@@ -19,6 +19,8 @@ pub enum StoreEvent {
     SignedOut,
     /// A gateway event, for the views that act on it themselves.
     Gateway(String),
+    /// STORAGE_TRANSFER_UPDATE's transfer.
+    Transfer(Value),
 }
 
 pub struct Store {
@@ -208,6 +210,9 @@ impl Store {
                     self.run(fx, cx);
                 }
                 self.refresh_identify();
+                if kind == "STORAGE_TRANSFER_UPDATE" {
+                    cx.emit(StoreEvent::Transfer(data.clone()));
+                }
                 cx.emit(StoreEvent::Gateway(kind));
                 cx.notify();
             }
