@@ -292,6 +292,38 @@ pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
     mentions(emphasize(segs), names)
 }
 
+/// Whether a character is drawn from Twemoji, as the source's `unicode-range` gives it the emoji (those Roboto has, as
+/// © ® ™ and the arrows, stay Roboto's, as the browser draws them from the first face that has them).
+pub fn is_emoji_char(c: char) -> bool {
+    matches!(c as u32,
+        0x203C | 0x2049 | 0x231A..=0x231B | 0x2328 | 0x23CF | 0x23E9..=0x23F3 | 0x23F8..=0x23FA | 0x24C2 | 0x25AA..=0x25AB
+        | 0x25B6 | 0x25C0 | 0x25FB..=0x25FE | 0x2600..=0x27BF | 0x2934..=0x2935 | 0x2B05..=0x2B07 | 0x2B1B..=0x2B1C
+        | 0x2B50 | 0x2B55 | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0xFE0F | 0x200D | 0x1F000..=0x1FAFF | 0xE0020..=0xE007F)
+}
+
+/// A text cut where emoji start and stop: (piece, is emoji).
+pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
+    let mut out = vec![];
+    let mut start = 0;
+    let mut current: Option<bool> = None;
+    for (i, c) in text.char_indices() {
+        let e = is_emoji_char(c);
+        match current {
+            Some(was) if was != e => {
+                out.push((&text[start..i], was));
+                start = i;
+                current = Some(e);
+            }
+            None => current = Some(e),
+            _ => {}
+        }
+    }
+    if let Some(was) = current {
+        out.push((&text[start..], was));
+    }
+    out
+}
+
 /// The runs of a line's segments, on the content font at `size`.
 fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> StyledText {
     let mut text = String::new();
@@ -303,7 +335,6 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         text.push_str(&s.text);
         let code = s.style & CODE != 0;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
-        font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![faces::EMOJI.to_string()]));
         font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
         font.style = if s.style & ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal };
         let mut color = ink;
@@ -330,7 +361,14 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         let underline = (s.style & (UNDERLINE | LINK) != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
         let _ = size;
-        runs.push(TextRun { len: s.text.len(), font, color, background_color: background, underline, strikethrough });
+        // Emoji go to Twemoji, in runs of their own: GPUI's Linux text system takes no fallback family per run.
+        for (piece, emoji) in emoji_pieces(&s.text) {
+            let mut f = font.clone();
+            if emoji && !code {
+                f = gpui::font(faces::EMOJI);
+            }
+            runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
+        }
     }
     StyledText::new(SharedString::from(text)).with_runs(runs)
 }
@@ -523,6 +561,12 @@ mod tests {
         assert!(segs.iter().any(|s| s.text == "https://a.example/x" && s.style & LINK != 0));
         assert!(segs.iter().any(|s| s.text == "@alice" && s.style & MENTION != 0));
         assert!(!segs.iter().any(|s| s.style & ITALIC != 0));
+    }
+
+    #[test]
+    fn emoji_get_runs_of_their_own() {
+        assert_eq!(emoji_pieces("so far 👀!"), vec![("so far ", false), ("👀", true), ("!", false)]);
+        assert_eq!(emoji_pieces("❤️‍🔥"), vec![("❤️‍🔥", true)]);
     }
 
     #[test]

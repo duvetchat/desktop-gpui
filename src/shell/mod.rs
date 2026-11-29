@@ -98,6 +98,11 @@ pub struct AppView {
     pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
     /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
     pub(crate) kept_dividers: HashMap<String, String>,
+    /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
+    pub(crate) hovered_message: Option<String>,
+    pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
+    pub(crate) editing: Option<crate::chat::actions::Editing>,
+    pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
@@ -155,6 +160,10 @@ impl AppView {
             switcher: None,
             room_views: HashMap::new(),
             kept_dividers: HashMap::new(),
+            hovered_message: None,
+            message_menu: None,
+            editing: None,
+            confirm: None,
             focus: {
                 let f = cx.focus_handle();
                 f.focus(window);
@@ -508,6 +517,8 @@ impl Render for AppView {
                     .child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()).children(overlay))
             })
             .children(self.switcher_view(window, cx))
+            .children(self.message_menu_view(cx))
+            .children(self.confirm_view(window, cx))
             .into_any_element()
     }
 }

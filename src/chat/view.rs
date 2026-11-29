@@ -41,6 +41,9 @@ struct Row {
     mine: bool,
     failed: bool,
     is_bot: bool,
+    hovered: bool,
+    /// The editor's box when this message is being edited, and whether it's saving.
+    editing: Option<(Entity<TextInput>, bool)>,
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -126,6 +129,8 @@ impl AppView {
                     mine: me.as_deref() == Some(m.author().as_str()),
                     failed: m.is_pending() && failed_nonces.contains(&m.id),
                     is_bot,
+                    hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
+                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| (e.input.clone(), e.saving)),
                 }
             })
             .collect();
@@ -185,6 +190,7 @@ impl AppView {
         }
         let rows = Rc::new(rows);
         let space_name = space.name.clone();
+        let space_id = space.id.clone();
         let room_name_s = room_name.to_string();
         let intro_th = th.clone();
         let list_el = list(list_state, move |ix, _window, cx| {
@@ -194,7 +200,7 @@ impl AppView {
             }
             let i = ix - usize::from(with_intro);
             match rows.get(i) {
-                Some(row) => message_row(row, &room, &entity, &th, cx),
+                Some(row) => message_row(row, &room, &space_id, &entity, &th, cx),
                 None => div().into_any_element(),
             }
         })
@@ -283,7 +289,7 @@ fn skeleton(th: &Theme) -> impl IntoElement {
     d
 }
 
-fn message_row(row: &Row, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
     if let Some(n) = row.divider {
@@ -398,7 +404,10 @@ fn message_row(row: &Row, room: &str, entity: &WeakEntity<AppView>, th: &Theme, 
         );
     }
     let content = m.content.clone().unwrap_or_default();
-    if !content.is_empty() {
+    if let Some((input, saving)) = row.editing.as_ref() {
+        let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
+        body = body.child(crate::chat::actions::editor(&e, entity, th, cx));
+    } else if !content.is_empty() {
         body = body.child(
             div()
                 .max_w(px(760.))
@@ -429,8 +438,29 @@ fn message_row(row: &Row, room: &str, entity: &WeakEntity<AppView>, th: &Theme, 
         .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
         .when(!row.failed, |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
+        .on_hover({
+            let entity = entity.clone();
+            let id = m.id.clone();
+            move |hovered, _, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    if *hovered {
+                        if this.hovered_message.as_deref() != Some(id.as_str()) {
+                            this.hovered_message = Some(id.clone());
+                            cx.notify();
+                        }
+                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
+                        this.hovered_message = None;
+                        cx.notify();
+                    }
+                });
+            }
+        })
         .child(div().w(px(52.)).flex_none().child(gutter))
         .child(body);
+    let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
+    if (row.hovered || menu_on_this) && !m.is_pending() && !m.is_ephemeral() && row.editing.is_none() {
+        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, entity, th, cx));
+    }
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
         let (room_a, room_b) = (room.to_string(), room.to_string());

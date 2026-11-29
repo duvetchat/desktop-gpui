@@ -20,7 +20,9 @@ pub fn load(cx: &gpui::App) {
         font!("roboto-400-italic-latin.ttf"),
         font!("roboto-500-italic-latin.ttf"),
         font!("roboto-700-italic-latin.ttf"),
-        // Twemoji (Twemoji Mozilla, COLR), which follows each face for the emoji in its text.
+        // Twemoji (Twemoji Mozilla, COLR), which follows each face for the emoji in its text. GPUI's Linux text system
+        // draws colour glyphs only from a font whose PostScript name is NotoColorEmoji, and drops a family with no `m`:
+        // the file is the source's with that name and an empty `m`.
         font!("twemoji.ttf"),
         font!("fira-mono-400-latin.ttf"),
         font!("fira-mono-500-latin.ttf"),
