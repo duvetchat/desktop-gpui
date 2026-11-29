@@ -1,0 +1,10 @@
+[package]
+name = "picture-shrink"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Decodes a picture's frames and shrinks them to the box they're drawn in, in BGRA."
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["gif", "webp", "png", "jpeg", "bmp", "ico", "avif", "tiff"] }
+anyhow = "1"

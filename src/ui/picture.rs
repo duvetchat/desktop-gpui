@@ -4,12 +4,13 @@
 //! window's pixels, and its loader shrinks every frame to it with a Catmull-Rom filter before GPUI sees it; a picture
 //! already smaller is left as it is. The bytes are fetched once for every size they're shown at (`Fetched`).
 use std::collections::{HashMap, VecDeque};
-use std::io::Cursor;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::AsyncReadExt;
 use gpui::{App, Asset, ImageCacheError, ImageSource, Img, ObjectFit, RenderImage, SharedString, Window, img};
-use image::{AnimationDecoder, DynamicImage, Frame, ImageFormat, RgbaImage, imageops::FilterType};
+use image::Frame;
+#[cfg(test)]
+use image::RgbaImage;
 use smallvec::SmallVec;
 
 /// How a picture fills its box, which decides the size it's shrunk to: covered, it keeps the larger of the two ratios
@@ -31,18 +32,7 @@ pub struct Sized {
 
 /// The size a `width`×`height` picture is shrunk to for a `box_w`×`box_h` box: never larger than it is.
 pub fn shrunk_size(width: u32, height: u32, box_w: u32, box_h: u32, fit: Fit) -> (u32, u32) {
-    if width == 0 || height == 0 || box_w == 0 || box_h == 0 {
-        return (width, height);
-    }
-    let (rw, rh) = (box_w as f64 / width as f64, box_h as f64 / height as f64);
-    let ratio = match fit {
-        Fit::Cover => rw.max(rh),
-        Fit::Contain => rw.min(rh),
-    };
-    if ratio >= 1. {
-        return (width, height);
-    }
-    (((width as f64 * ratio).ceil() as u32).max(1), ((height as f64 * ratio).ceil() as u32).max(1))
+    picture_shrink::shrunk_size(width, height, box_w, box_h, fit == Fit::Cover)
 }
 
 /// The bytes of the pictures loaded lately, so one shown at two sizes is fetched once: 64 MiB at most, the oldest
@@ -77,35 +67,9 @@ fn keep_fetched(src: SharedString, bytes: Arc<Vec<u8>>) {
     }
 }
 
-/// Each frame shrunk to the box, in BGRA as GPUI draws it.
+/// Each frame shrunk to the box, in BGRA as GPUI draws it (picture-shrink, built optimized).
 pub fn shrink_frames(bytes: &[u8], box_w: u32, box_h: u32, fit: Fit) -> anyhow::Result<SmallVec<[Frame; 1]>> {
-    let format = image::guess_format(bytes)?;
-    let frames: Vec<Frame> = match format {
-        ImageFormat::Gif => image::codecs::gif::GifDecoder::new(Cursor::new(bytes))?.into_frames().collect::<Result<_, _>>()?,
-        ImageFormat::WebP => {
-            let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))?;
-            if decoder.has_animation() {
-                let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
-                decoder.into_frames().collect::<Result<_, _>>()?
-            } else {
-                vec![Frame::new(DynamicImage::from_decoder(decoder)?.into_rgba8())]
-            }
-        }
-        _ => vec![Frame::new(image::load_from_memory_with_format(bytes, format)?.into_rgba8())],
-    };
-    Ok(frames
-        .into_iter()
-        .map(|frame| {
-            let (left, top, delay) = (frame.left(), frame.top(), frame.delay());
-            let buffer = frame.into_buffer();
-            let (w, h) = shrunk_size(buffer.width(), buffer.height(), box_w, box_h, fit);
-            let mut out: RgbaImage = if (w, h) == buffer.dimensions() { buffer } else { image::imageops::resize(&buffer, w, h, FilterType::CatmullRom) };
-            for pixel in out.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            Frame::from_parts(out, left, top, delay)
-        })
-        .collect())
+    Ok(picture_shrink::shrink_frames(bytes, box_w, box_h, fit == Fit::Cover)?.into_iter().collect())
 }
 
 pub enum PictureLoader {}
