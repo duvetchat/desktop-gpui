@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, img, prelude::*, px, relative,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
 };
 
 use crate::theme::faces;
