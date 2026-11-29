@@ -52,7 +52,7 @@ struct Row {
     /// The message a jump went to, lit for 3 s.
     highlighted: bool,
     /// The editor's box when this message is being edited, and whether it's saving.
-    editing: Option<(Entity<crate::ui::text_input::TextInput>, bool)>,
+    editing: Option<Entity<crate::ui::message_box::MessageBox>>,
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -174,7 +174,7 @@ impl AppView {
                     is_bot,
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
-                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| (e.input.clone(), e.saving)),
+                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
                 }
             })
             .collect();
@@ -627,9 +627,13 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     let content = m.content.clone().unwrap_or_default();
     let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
     let flags = m.flags.unwrap_or(0);
-    if let Some((input, saving)) = row.editing.as_ref() {
-        let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
-        body = body.child(crate::chat::actions::editor(&e, entity, th, cx));
+    if row.editing.is_some() {
+        if let Some(e) = entity.upgrade() {
+            let e = e.read(cx);
+            if let Some(ed) = e.editing.as_ref() {
+                body = body.child(crate::chat::actions::editor(ed, entity, th, cx));
+            }
+        }
     } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
         body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if flags & crate::chat::model::flags::LOADING != 0 {
@@ -954,5 +958,16 @@ impl AppView {
             i.replace_range(s.start..caret, &crate::chat::composer::insertion(&item), cx);
         });
         cx.notify();
+    }
+}
+
+/// The names a room's chips and mentions show: the Space's members, every room the user can view, every custom emoji.
+pub(crate) fn chip_names(room: &str, st: &crate::store::state::State) -> crate::ui::message_box::ChipNames {
+    let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room));
+    crate::ui::message_box::ChipNames {
+        users: space.map(|sp| crate::chat::members::space_members(sp, st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+        rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+        emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
+        unknown_room: t("chat_room_unknown"),
     }
 }

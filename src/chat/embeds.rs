@@ -127,6 +127,14 @@ fn revealed(place: &Place, key: &str, _: &App) -> bool {
     place.seen.revealed.contains(&format!("{}:{key}", place.message))
 }
 
+/// onPreview: a picture's click shows it whole.
+fn preview_on(place: &Place, src: String, size: Option<(f32, f32)>) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
+    let entity = place.entity.clone();
+    move |_, _, cx| {
+        let _ = entity.update(cx, |this, cx| this.open_preview(src.clone(), String::new(), size, cx));
+    }
+}
+
 /// SpoilerCover: the scrim over a spoiler until a click reveals it.
 pub(crate) fn spoiler_cover(place: &Place, key: &str, round: gpui::Pixels) -> AnyElement {
     let entity = place.entity.clone();
@@ -479,10 +487,17 @@ fn gallery_item(item: &Value, key: &str, alone: bool, max_w: f64, max_h: f64, pl
         _ => None,
     };
     let mode = if alone { ObjectFit::Contain } else { ObjectFit::Cover };
+    let natural = media["width"].as_f64().zip(media["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
     let inner: AnyElement = if is_video(media) {
         video_frame(src, radius::CARD, th).size_full().into_any_element()
     } else {
-        picture(src, mode, radius::CARD).size_full().when(hidden, |i| i.opacity(0.)).into_any_element()
+        div()
+            .id(SharedString::from(format!("gal-{}-{key}", place.message)))
+            .size_full()
+            .cursor_pointer()
+            .on_click(preview_on(place, src.clone(), natural))
+            .child(picture(src, mode, radius::CARD).size_full().when(hidden, |i| i.opacity(0.)))
+            .into_any_element()
     };
     div()
         .relative()
@@ -583,7 +598,20 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
             (Some(w), Some(h)) if w > 0. && h > 0. => fit(w, h, fit_w as f64, fit_h as f64),
             _ => (fit_w, fit_h),
         };
-        return Some(div().rounded(radius::CARD).shadow(th.shadow.raised.clone()).w(px(w)).h(px(h)).max_w_full().child(picture(src, ObjectFit::Contain, radius::CARD).size_full()).into_any_element());
+        let natural = card["image"]["width"].as_f64().zip(card["image"]["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
+        return Some(
+            div()
+                .id(SharedString::from(format!("bare-{}-{key}", place.message)))
+                .rounded(radius::CARD)
+                .shadow(th.shadow.raised.clone())
+                .w(px(w))
+                .h(px(h))
+                .max_w_full()
+                .cursor_pointer()
+                .on_click(preview_on(place, src.clone(), natural))
+                .child(picture(src, ObjectFit::Contain, radius::CARD).size_full())
+                .into_any_element(),
+        );
     }
     let title = s("title");
     let description = s("description");
@@ -686,7 +714,17 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
             root = root.child(player_poster(v, image.or(thumb), 214., th));
         }
     } else if let Some(src) = image {
-        root = root.child(div().w_full().h(px(214.)).overflow_hidden().child(img(SharedString::from(src)).size_full().object_fit(ObjectFit::Cover)));
+        let natural = card["image"]["width"].as_f64().zip(card["image"]["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
+        root = root.child(
+            div()
+                .id(SharedString::from(format!("cardimg-{}-{key}", place.message)))
+                .w_full()
+                .h(px(214.))
+                .overflow_hidden()
+                .cursor_pointer()
+                .on_click(preview_on(place, src.clone(), natural))
+                .child(img(SharedString::from(src)).size_full().object_fit(ObjectFit::Cover)),
+        );
     }
     Some(root.into_any_element())
 }
