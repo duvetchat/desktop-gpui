@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame and Overview; the other sections to come)
+- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview and Roles; the other sections to come)
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -251,7 +251,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/moderation.ts (kick and ban done; the bans list comes with Space settings)
 - [ ] src/mainview/src/lib/api/notifications.ts
 - [ ] src/mainview/src/lib/api/reactions.ts
-- [ ] src/mainview/src/lib/api/roles.ts
+- [ ] src/mainview/src/lib/api/roles.ts (create, update, delete; a member's roles to come with Members)
 - [ ] src/mainview/src/lib/api/rooms.ts
 - [ ] src/mainview/src/lib/api/space-buckets.ts
 - [ ] src/mainview/src/lib/api/spaces.ts

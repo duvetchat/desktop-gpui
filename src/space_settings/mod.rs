@@ -3,6 +3,7 @@
 //! its controls need (lib/space-settings.ts's settingsSections), grouped as the design map arranges them: the Space's
 //! own face, the people in it, and the apps and data behind it.
 pub mod overview;
+pub mod roles;
 
 use std::rc::Rc;
 
@@ -128,6 +129,7 @@ pub struct SpaceSettings {
     pub section: SpaceSection,
     pub query: gpui::Entity<TextInput>,
     pub overview: overview::OverviewForm,
+    pub roles: roles::RolesForm,
 }
 
 impl AppView {
@@ -141,8 +143,9 @@ impl AppView {
         let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let overview = overview::OverviewForm::new(&space, cx);
+        let roles = roles::RolesForm::new(cx);
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles });
         cx.notify();
     }
 
@@ -210,6 +213,7 @@ impl AppView {
 
         let content = match active {
             SpaceSection::Overview => self.overview_section(&space, window, cx),
+            SpaceSection::Roles => self.roles_section(&space, window, cx),
             _ => vec![],
         };
         let sheet = self.settings_frame(
@@ -225,12 +229,12 @@ impl AppView {
                 content,
                 bars: vec![],
                 close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_space_settings(cx)),
-                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open)),
+                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none())),
             },
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).into_any_element())
     }
 }
 

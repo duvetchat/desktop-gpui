@@ -189,3 +189,27 @@ pub fn rich_text(text: &str, tag_weight: FontWeight, tag_ink: Option<Hsla>) -> g
     }
     gpui::StyledText::new(plain).with_highlights(highlights)
 }
+
+/// A quiet small button in the danger's ink, the danger at 15% under the pointer (`text-duvet-danger!
+/// hover:bg-duvet-danger/15!`), with an optional icon before its label.
+pub fn danger_quiet_button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, icon: Option<&str>, disabled: bool, cx: &App) -> Stateful<gpui::Div> {
+    let th = theme(cx);
+    let danger = th.c.danger;
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(10.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(radius::TILE)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .font_family(crate::theme::faces::SANS)
+        .text_color(danger)
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.15))))
+        .children(icon.map(|i| ui::lucide(i, 13., danger)))
+        .child(label.into())
+}
