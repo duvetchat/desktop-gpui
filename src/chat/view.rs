@@ -139,6 +139,13 @@ impl AppView {
                     this.refresh_suggestion(&room_id, cx);
                 }
                 MessageBoxEvent::Submitted => this.send_from_box(&room_id, cx),
+                // handlePaste: a paste's pictures join the draft's files, after those it has.
+                MessageBoxEvent::Pasted(files) => {
+                    if let Some(v) = this.room_views.get_mut(&room_id) {
+                        v.files.extend(files.iter().cloned());
+                        cx.notify();
+                    }
+                }
                 MessageBoxEvent::MenuKey(key) if this.room_views.get(&room_id).is_some_and(|v| v.command_menu.is_some()) => match key {
                     MenuKey::Up | MenuKey::Down => {
                         let n = this.command_count(&room_id).max(1);

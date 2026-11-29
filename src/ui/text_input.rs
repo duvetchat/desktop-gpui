@@ -15,8 +15,18 @@ use crate::theme::{mix_alpha, theme};
 
 actions!(
     text_input,
-    [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit, WordLeft, WordRight, BackspaceWord]
+    [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord]
 );
+
+/// The start of the word before `at` (0 when none): where Ctrl+← goes.
+pub fn word_start_before(text: &str, at: usize) -> usize {
+    text.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0)
+}
+
+/// The end of the word after `at` (the text's end when none): where Ctrl+→ goes.
+pub fn word_end_after(text: &str, at: usize) -> usize {
+    text.unicode_word_indices().map(|(i, w)| i + w.len()).find(|e| *e > at).unwrap_or(text.len())
+}
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("TextInput");
@@ -33,6 +43,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-x", Cut, ctx),
         KeyBinding::new("secondary-left", WordLeft, ctx),
         KeyBinding::new("secondary-right", WordRight, ctx),
+        KeyBinding::new("secondary-shift-left", SelectWordLeft, ctx),
+        KeyBinding::new("secondary-shift-right", SelectWordRight, ctx),
         KeyBinding::new("secondary-backspace", BackspaceWord, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
@@ -182,20 +194,20 @@ impl TextInput {
     }
 
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_offset();
-        let to = self.content.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0);
-        self.move_to(to, cx);
+        self.move_to(word_start_before(&self.content, self.cursor_offset()), cx);
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_offset();
-        let to = self
-            .content
-            .unicode_word_indices()
-            .map(|(i, w)| i + w.len())
-            .find(|e| *e > at)
-            .unwrap_or(self.content.len());
-        self.move_to(to, cx);
+        self.move_to(word_end_after(&self.content, self.cursor_offset()), cx);
+    }
+
+    /// Ctrl+Shift+← and →: the selection grows (or shrinks) to the word's start or end, as a browser field's.
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_start_before(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_end_after(&self.content, self.cursor_offset()), cx);
     }
 
     fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
@@ -700,6 +712,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::backspace_word))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
@@ -721,5 +735,25 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    #[test]
+    fn words_bound_where_ctrl_arrows_go() {
+        let text = "hello big world";
+        assert_eq!(word_start_before(text, 15), 10);
+        assert_eq!(word_start_before(text, 10), 6);
+        assert_eq!(word_start_before(text, 3), 0);
+        assert_eq!(word_start_before(text, 0), 0);
+        assert_eq!(word_end_after(text, 0), 5);
+        assert_eq!(word_end_after(text, 5), 9);
+        assert_eq!(word_end_after(text, 12), 15);
+        assert_eq!(word_end_after(text, 15), 15);
+        // Accented words are one word, in bytes.
+        assert_eq!(word_end_after("árbol niño", 0), "árbol".len());
     }
 }
