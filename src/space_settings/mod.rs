@@ -2,6 +2,7 @@
 //! chassis (settings/frame.rs), its head the Space's icon and name, its sections each shown to those whose permissions
 //! its controls need (lib/space-settings.ts's settingsSections), grouped as the design map arranges them: the Space's
 //! own face, the people in it, and the apps and data behind it.
+pub mod members;
 pub mod overview;
 pub mod roles;
 
@@ -130,6 +131,7 @@ pub struct SpaceSettings {
     pub query: gpui::Entity<TextInput>,
     pub overview: overview::OverviewForm,
     pub roles: roles::RolesForm,
+    pub members: members::MembersForm,
 }
 
 impl AppView {
@@ -144,8 +146,9 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let overview = overview::OverviewForm::new(&space, cx);
         let roles = roles::RolesForm::new(cx);
+        let members = members::MembersForm::new(cx);
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members });
         cx.notify();
     }
 
@@ -214,6 +217,7 @@ impl AppView {
         let content = match active {
             SpaceSection::Overview => self.overview_section(&space, window, cx),
             SpaceSection::Roles => self.roles_section(&space, window, cx),
+            SpaceSection::Members => self.members_section(&space, window, cx),
             _ => vec![],
         };
         let sheet = self.settings_frame(
@@ -229,12 +233,12 @@ impl AppView {
                 content,
                 bars: vec![],
                 close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_space_settings(cx)),
-                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none())),
+                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none() && s.members.open.is_none())),
             },
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).children(self.members_menus(&space, cx)).into_any_element())
     }
 }
 

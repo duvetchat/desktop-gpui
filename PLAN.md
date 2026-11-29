@@ -98,7 +98,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/MemberBanner.svelte (the members list's rows; the suggestions' and commands' rows to come)
 - [x] src/mainview/src/lib/components/MemberList.svelte (the user's own typing on their row comes with the message box's notices)
 - [x] src/mainview/src/lib/components/MemberMenu.svelte (Share history and Verify security number wait for phase 8)
-- [ ] src/mainview/src/lib/components/MemberPagesStatus.svelte
+- [x] src/mainview/src/lib/components/MemberPagesStatus.svelte
 - [x] src/mainview/src/lib/components/MemberProfileCard.svelte
 - [x] src/mainview/src/lib/components/MemberProfilePopover.svelte (Remove from group waits for phase 8: a group's members change through MLS commits)
 - [x] src/mainview/src/lib/components/MembersButton.svelte
@@ -140,8 +140,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/SpaceBans.svelte
 - [ ] src/mainview/src/lib/components/SpaceEdge.svelte
 - [ ] src/mainview/src/lib/components/SpaceInviteModal.svelte
-- [ ] src/mainview/src/lib/components/SpaceMemberDetails.svelte
-- [ ] src/mainview/src/lib/components/SpaceMembers.svelte
+- [x] src/mainview/src/lib/components/SpaceMemberDetails.svelte
+- [x] src/mainview/src/lib/components/SpaceMembers.svelte
 - [ ] src/mainview/src/lib/components/SpaceNav.svelte (phase 2: header, switcher field, Chats, Spaces tree, folds, Quiet row, profile row, filter; menus, Now section, drag and pins UI to come)
 - [x] src/mainview/src/lib/components/SpoilerCover.svelte
 - [x] src/mainview/src/lib/components/StatusDot.svelte
@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview and Roles; the other sections to come)
+- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview, Roles and Members; the other sections to come)
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -436,7 +436,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/stores/chrome.svelte.ts
 - [x] src/mainview/src/lib/stores/confirm.svelte.ts
 - [ ] src/mainview/src/lib/stores/interactionModal.svelte.ts
-- [ ] src/mainview/src/lib/stores/member-pages.svelte.ts
+- [x] src/mainview/src/lib/stores/member-pages.svelte.ts
 - [ ] src/mainview/src/lib/stores/message-layout.svelte.ts
 - [ ] src/mainview/src/lib/stores/notice-place.svelte.ts
 - [x] src/mainview/src/lib/stores/prompt.svelte.ts

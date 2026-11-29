@@ -487,6 +487,29 @@ pub fn format_date(iso: &str) -> Option<String> {
     parse_rfc3339(iso).map(|s| format_date_numeric(&locale(), local_date(s)))
 }
 
+const MONTHS_SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// formatDate(at, { dateStyle: "medium" }), in English's words as the app's other dates are until their locales are
+/// in: "Nov 29, 2026".
+pub fn format_date_medium((y, m, d): (i32, u32, u32)) -> String {
+    format!("{} {d}, {y}", MONTHS_SHORT[(m.clamp(1, 12) - 1) as usize])
+}
+
+/// formatDate(at, { dateStyle: "long", timeStyle: "short" }) of an instant: "November 29, 2026 at 12:51 PM", on this
+/// device's clock and its 12- or 24-hour habit.
+pub fn format_date_long_time(secs: i64) -> String {
+    let tm = crate::local_time::local_tm(secs);
+    let (y, m, d) = (tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
+    let (h, min) = (tm.tm_hour as u32, tm.tm_min as u32);
+    let time = if crate::chat::groups::twelve_hour() {
+        format!("{}:{min:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{min:02}")
+    };
+    format!("{} {d}, {y} at {time}", MONTHS_LONG[(m.clamp(1, 12) - 1) as usize])
+}
+
 /// formatList(items, { type: "unit", style: "short" }) in `locale`: Intl.ListFormat's separators for two items, between
 /// the first ones of several, and before the last of several (read from Bun's Intl for each shipped language).
 pub fn format_unit_list_in(locale: &str, items: &[String]) -> String {

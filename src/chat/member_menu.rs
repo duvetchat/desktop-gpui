@@ -147,11 +147,13 @@ pub struct MemberMenuState {
     /// What a role's tick was turned to, shown until the Space has it or the API refuses it.
     pub wanted: HashMap<String, bool>,
     pub changing: HashSet<String>,
+    /// What Profile does instead of opening their card (MemberMenu's onProfile: their details in Space settings).
+    pub on_profile: Option<Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>>,
 }
 
 impl MemberMenuState {
     pub fn new(person: MenuPerson, space: Option<String>, room: Option<String>, profile_at: Point<Pixels>, profile_right: bool) -> Self {
-        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, wanted: HashMap::new(), changing: HashSet::new() }
+        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, wanted: HashMap::new(), changing: HashSet::new(), on_profile: None }
     }
 }
 
@@ -294,6 +296,7 @@ impl AppView {
     pub(crate) fn member_items(&mut self, holder: Holder, left: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(s) = self.member_state(holder) else { return vec![] };
         let (person, space_id, room, profile_at, profile_right, roles_open) = (s.person.clone(), s.space.clone(), s.room.clone(), s.profile_at, s.profile_right, s.roles_open);
+        let on_profile = s.on_profile.clone();
         let wanted = s.wanted.clone();
         let st = store(cx).read(cx).state.clone();
         let space = space_id.as_ref().and_then(|id| st.space(id)).cloned();
@@ -334,9 +337,13 @@ impl AppView {
         if items.profile {
             let user = person.id.clone();
             let sp = space_id.clone();
+            let on_profile = on_profile.clone();
             groups[0].push(item("profile", "user", t("people_menu_profile"), false, Rc::new(move |this, _, cx| {
                 this.close_menus(cx);
-                this.open_profile(&user, sp.clone(), profile_at, profile_right, cx);
+                match &on_profile {
+                    Some(f) => f(this, cx),
+                    None => this.open_profile(&user, sp.clone(), profile_at, profile_right, cx),
+                }
             }), cx));
         }
         if let (true, Some(room)) = (items.mention, room.clone()) {
