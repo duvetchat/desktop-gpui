@@ -17,6 +17,7 @@ mod shell;
 mod store;
 mod http;
 mod i18n;
+mod i18n_units;
 mod storage;
 mod theme;
 mod ui;

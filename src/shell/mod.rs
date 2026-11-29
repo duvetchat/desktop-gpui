@@ -7,7 +7,9 @@ mod now;
 pub mod pane;
 mod panes;
 pub mod new_chat;
+pub mod invite;
 pub mod prompt;
+pub mod sidebar_menus;
 pub mod status_menu;
 pub mod prefs;
 pub mod sidebar;
@@ -139,6 +141,12 @@ pub struct AppView {
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
+    pub(crate) sidebar_menu: Option<crate::shell::sidebar_menus::SidebarMenu>,
+    pub(crate) create_room: Option<crate::shell::sidebar_menus::CreateRoom>,
+    pub(crate) invite: Option<crate::shell::invite::Invite>,
+    /// The Space whose settings are open (ServerSettings), and the room whose are (ChannelSettings).
+    pub(crate) space_settings: Option<String>,
+    pub(crate) room_settings: Option<(String, String)>,
     /// The sidebar's History button, as it was last drawn: the call history opens under it.
     pub(crate) calls_trigger: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The status menu's trigger, the profile row, as it was last drawn.
@@ -234,6 +242,11 @@ impl AppView {
             calls_popover: None,
             members_popover: None,
             new_chat: None,
+            sidebar_menu: None,
+            create_room: None,
+            invite: None,
+            space_settings: None,
+            room_settings: None,
             calls_trigger: Default::default(),
             status_trigger: Default::default(),
             toasts: vec![],
@@ -610,6 +623,9 @@ impl Render for AppView {
             .children(self.member_menu_view(window, cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
+            .children(self.create_room_view(window, cx))
+            .children(self.invite_view(window, cx))
+            .children(self.sidebar_menu_view(window, cx))
             .children(self.flags_view(window, cx))
             .children(self.prompt_view(window, cx))
             .children(self.toasts_view(window, cx))
