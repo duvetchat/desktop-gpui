@@ -145,17 +145,17 @@ impl AppView {
             }
             match active_now {
                 Section::Attachments => {
-                    self.load_attachments(cx);
-                    self.watch_transfers(cx);
+                    self.load_attachments(&files::Owner::Me, cx);
+                    self.watch_transfers(&files::Owner::Me, cx);
                 }
                 Section::Buckets => {
-                    self.load_buckets(cx);
-                    self.watch_transfers(cx);
+                    self.load_buckets(&files::Owner::Me, cx);
+                    self.watch_transfers(&files::Owner::Me, cx);
                 }
                 // The teams, and the buckets: a bot's pictures need an active one (myBuckets).
                 Section::Developer => {
                     self.load_dev_teams(cx);
-                    self.load_buckets(cx);
+                    self.load_buckets(&files::Owner::Me, cx);
                 }
                 _ => {}
             }
@@ -261,7 +261,7 @@ impl AppView {
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(cx)).children(self.files_dialogs(window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).

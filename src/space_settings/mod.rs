@@ -4,6 +4,7 @@
 //! own face, the people in it, and the apps and data behind it.
 pub mod bans;
 pub mod emojis;
+mod files;
 pub mod invites;
 pub mod members;
 pub mod overview;
@@ -142,6 +143,8 @@ pub struct SpaceSettings {
     pub emojis: emojis::ItemsForm,
     pub stickers: emojis::ItemsForm,
     pub webhooks: webhooks::WebhooksForm,
+    /// The Space's files and buckets, as Settings keeps the user's (settings/files.rs, its owner the Space).
+    pub files: crate::settings::files::FilesForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<SpaceSection>,
 }
@@ -162,7 +165,7 @@ impl AppView {
         let webhooks = webhooks::WebhooksForm::new(cx);
         let (emojis, stickers) = (emojis::ItemsForm::new(emojis::ItemKind::Emoji, cx), emojis::ItemsForm::new(emojis::ItemKind::Sticker, cx));
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), emojis, stickers, webhooks, loaded: None });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), emojis, stickers, webhooks, files: crate::settings::files::FilesForm::of(crate::settings::files::Owner::Space(space_id.to_string())), loaded: None });
         cx.notify();
     }
 
@@ -198,6 +201,20 @@ impl AppView {
                 }
                 SpaceSection::Emojis => self.load_items(&space.id, emojis::ItemKind::Emoji, cx),
                 SpaceSection::Stickers => self.load_items(&space.id, emojis::ItemKind::Sticker, cx),
+                // Storage lists the buckets; Attachments its files and, for who manages buckets, the buckets as its
+                // locations. The transfer under way shows on both, for who manages buckets.
+                SpaceSection::Storage | SpaceSection::Attachments => {
+                    let owner = crate::settings::files::Owner::Space(space.id.clone());
+                    let can_buckets = crate::permissions::has_space_permission(&space, crate::permissions::flag::MANAGE_SPACE_BUCKETS);
+                    if active == SpaceSection::Attachments {
+                        self.load_attachments(&owner, cx);
+                    } else if can_buckets {
+                        self.load_buckets(&owner, cx);
+                    }
+                    if can_buckets {
+                        self.watch_transfers(&owner, cx);
+                    }
+                }
                 _ => {}
             }
         }
@@ -259,8 +276,11 @@ impl AppView {
             }
             SpaceSection::Emojis => self.items_section(&space, emojis::ItemKind::Emoji, window, cx),
             SpaceSection::Stickers => self.items_section(&space, emojis::ItemKind::Sticker, window, cx),
-            _ => vec![],
+            SpaceSection::Storage => self.space_storage_section(&space, window, cx),
+            SpaceSection::Attachments => self.space_attachments_section(&space, cx),
         };
+        let files_owner = crate::settings::files::Owner::Space(space.id.clone());
+        let bars: Vec<AnyElement> = self.move_bar(&files_owner, cx).into_iter().collect();
         let sheet = self.settings_frame(
             Frame {
                 id: "space-settings",
@@ -272,14 +292,14 @@ impl AppView {
                 page_key: format!("{active:?}"),
                 wide: active == SpaceSection::Roles,
                 content,
-                bars: vec![],
+                bars,
                 close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_space_settings(cx)),
-                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none() && s.members.open.is_none() && !s.webhooks.room_open)),
+                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none() && s.members.open.is_none() && !s.webhooks.room_open && !s.files.location_open && s.files.text_preview.is_none() && s.files.bucket_files.is_none()) && this.transfers.move_dialog.is_none() && this.transfers.failures.is_none()),
             },
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).children(self.members_menus(&space, cx)).children(self.webhook_room_menu(webhooks::Holder::Space, &webhooks::webhook_rooms(&space), cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).children(self.members_menus(&space, cx)).children(self.webhook_room_menu(webhooks::Holder::Space, &webhooks::webhook_rooms(&space), cx)).children(self.location_menu(&files_owner, cx)).children(self.files_dialogs(&files_owner, window, cx)).children(self.transfer_dialogs(window, cx)).into_any_element())
     }
 }
 

@@ -222,7 +222,7 @@ impl AppView {
     /// The save bar, under every section while the profile differs from the account's or its save failed.
     pub(crate) fn settings_bars(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
-        let mut bars: Vec<AnyElement> = self.move_bar(cx).into_iter().collect();
+        let mut bars: Vec<AnyElement> = self.move_bar(&super::files::Owner::Me, cx).into_iter().collect();
         let changed = self.profile_changed(cx);
         let Some(f) = self.form() else { return bars };
         if !changed && f.save_error.is_none() {

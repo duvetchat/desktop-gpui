@@ -11,7 +11,7 @@ use gpui::{
 };
 use serde::Deserialize;
 
-use super::files::{StorageBucket, StorageStatus, UserAttachment, list_file_size};
+use super::files::{Owner, StorageBucket, StorageStatus, UserAttachment, list_file_size};
 use super::recipes::{self, Tone};
 use crate::i18n::{Arg, t, tv};
 use crate::shell::AppView;
@@ -284,6 +284,8 @@ pub fn end_notice(tr: &StorageTransfer, target: Option<&str>) -> (String, Kind) 
 
 /// MoveFilesDialog's state.
 pub struct MoveDialog {
+    /// Whose files it moves.
+    pub owner: Owner,
     pub source: String,
     pub files: Vec<u64>,
     pub filter: Filter,
@@ -298,6 +300,7 @@ pub struct MoveDialog {
 
 /// StorageTransferFailures' state: a page at a time of the files that didn't move.
 pub struct Failures {
+    pub owner: Owner,
     pub transfer: StorageTransfer,
     pub files: Vec<TransferFile>,
     pub loading: bool,
@@ -319,8 +322,8 @@ pub struct Transfers {
     pub move_dialog: Option<MoveDialog>,
     pub cancelling: Option<String>,
     pub moving_bucket: Option<String>,
-    /// Whether the poll runs (while Settings shows Attachments or S3 buckets).
-    pub watching: bool,
+    /// The owners whose poll runs (while their files' sections show).
+    pub watching: HashSet<Owner>,
 }
 
 impl Transfers {
@@ -335,6 +338,20 @@ impl Transfers {
 }
 
 impl AppView {
+    /// Whose a transfer is: the user's, or else its Space's.
+    pub(crate) fn owner_of_transfer(&self, tr: &StorageTransfer, cx: &gpui::App) -> Owner {
+        let me = crate::store::store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+        if tr.owner_id == me { Owner::Me } else { Owner::Space(tr.owner_id.clone()) }
+    }
+
+    /// Whether an owner's files show: Settings' Attachments or S3 buckets, or a Space's Storage or Attachments.
+    fn files_showing(&self, owner: &Owner) -> bool {
+        match owner {
+            Owner::Me => self.settings.is_some() && matches!(self.settings_section, super::Section::Attachments | super::Section::Buckets),
+            Owner::Space(id) => self.space_settings.as_ref().is_some_and(|s| &s.space_id == id && matches!(s.section, crate::space_settings::SpaceSection::Storage | crate::space_settings::SpaceSection::Attachments)),
+        }
+    }
+
     /// set: a state of a transfer, unless the one known is later; an end is told (live: an end first heard of in an
     /// event is told too, while a list's ended transfers are old news).
     pub(crate) fn transfer_set(&mut self, tr: StorageTransfer, live: bool, cx: &mut Context<Self>) {
@@ -354,13 +371,17 @@ impl AppView {
             } else {
                 self.toast_with(text, kind, Duration::from_secs(6), None, cx);
             }
-            // Settings' lists show where the files are now.
-            let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
-            if self.settings.is_some() && me.as_deref() == Some(tr.owner_id.as_str()) {
-                match self.settings_section {
-                    super::Section::Attachments => self.load_attachments(cx),
-                    super::Section::Buckets => self.load_buckets(cx),
-                    _ => {}
+            // The lists show where the files are now.
+            let owner = self.owner_of_transfer(&tr, cx);
+            if self.files_showing(&owner) {
+                let lists = match &owner {
+                    Owner::Me => self.settings_section == super::Section::Attachments,
+                    Owner::Space(_) => self.space_settings.as_ref().is_some_and(|s| s.section == crate::space_settings::SpaceSection::Attachments),
+                };
+                if lists {
+                    self.load_attachments(&owner, cx);
+                } else {
+                    self.load_buckets(&owner, cx);
                 }
             }
         }
@@ -369,13 +390,14 @@ impl AppView {
 
     /// watch: the user's transfers loaded, then the active one read again while no state of it came for a while, for as
     /// long as Settings shows their files.
-    pub(crate) fn watch_transfers(&mut self, cx: &mut Context<Self>) {
-        if self.transfers.watching {
+    pub(crate) fn watch_transfers(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        if !self.transfers.watching.insert(owner.clone()) {
             return;
         }
-        self.transfers.watching = true;
+        let (owner, base) = (owner.clone(), owner.base());
         cx.spawn(async move |this, cx| {
-            let list = cx.background_spawn(async { crate::api::get::<Vec<StorageTransfer>>("/api/users/@me/storage/transfers") }).await;
+            let b = base.clone();
+            let list = cx.background_spawn(async move { crate::api::get::<Vec<StorageTransfer>>(&format!("{b}/storage/transfers")) }).await;
             let _ = this.update(cx, |this, cx| match list {
                 Ok(list) => list.into_iter().for_each(|tr| this.transfer_set(tr, false, cx)),
                 Err(e) => log::warn!("[transfers] Failed to load the transfers: {e}"),
@@ -384,9 +406,8 @@ impl AppView {
                 cx.background_executor().timer(POLL).await;
                 let stale: Option<Vec<String>> = this
                     .update(cx, |this, _| {
-                        let showing = this.settings.is_some() && matches!(this.settings_section, super::Section::Attachments | super::Section::Buckets);
-                        if !showing {
-                            this.transfers.watching = false;
+                        if !this.files_showing(&owner) {
+                            this.transfers.watching.remove(&owner);
                             return None;
                         }
                         Some(this.transfers.by_id.values().filter(|t| is_active(t) && this.transfers.seen_at.get(&t.id).is_none_or(|s| s.elapsed() >= STALE)).map(|t| t.id.clone()).collect())
@@ -395,7 +416,8 @@ impl AppView {
                     .flatten();
                 let Some(stale) = stale else { break };
                 for id in stale {
-                    let read = cx.background_spawn(async move { crate::api::get::<StorageTransfer>(&format!("/api/users/@me/storage/transfers/{id}")) }).await;
+                    let b = base.clone();
+                    let read = cx.background_spawn(async move { crate::api::get::<StorageTransfer>(&format!("{b}/storage/transfers/{id}")) }).await;
                     match read {
                         Ok(tr) => {
                             let _ = this.update(cx, |this, cx| this.transfer_set(tr, false, cx));
@@ -409,15 +431,16 @@ impl AppView {
     }
 
     fn cancel_transfer(&mut self, tr: StorageTransfer, cx: &mut Context<Self>) {
+        let base = self.owner_of_transfer(&tr, cx).base();
         self.transfers.cancelling = Some(tr.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let id = tr.id.clone();
             let res = cx
                 .background_spawn(async move {
-                    match crate::api::request("POST", &format!("/api/users/@me/storage/transfers/{id}/cancel"), None, crate::api::ANSWER_MS) {
+                    match crate::api::request("POST", &format!("{base}/storage/transfers/{id}/cancel"), None, crate::api::ANSWER_MS) {
                         Err(e) if !e.downcast_ref::<crate::api::ApiError>().is_some_and(|a| a.status == 409) => Err(e),
-                        _ => crate::api::get::<StorageTransfer>(&format!("/api/users/@me/storage/transfers/{id}")),
+                        _ => crate::api::get::<StorageTransfer>(&format!("{base}/storage/transfers/{id}")),
                     }
                 })
                 .await;
@@ -436,13 +459,13 @@ impl AppView {
     }
 
     /// StorageTransferCard: the user's transfer under way, with its progress and Cancel.
-    pub(crate) fn transfer_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn transfer_card(&mut self, owner: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string)?;
-        let tr = self.transfers.active(&me)?.clone();
+        let tr = self.transfers.active(&owner.id(&me))?.clone();
         let th = theme(cx).clone();
         let names = |b: Option<&str>| -> Option<String> {
             let b = b?;
-            self.settings.as_ref().and_then(|s| s.files.buckets.iter().find(|x| x.id == b).map(|x| x.name.clone())).or_else(|| self.transfers.name(Some(b)))
+            self.files_ref(owner).and_then(|f| f.buckets.iter().find(|x| x.id == b).map(|x| x.name.clone())).or_else(|| self.transfers.name(Some(b)))
         };
         let (source, target) = (names(tr.source_bucket_id.as_deref()), names(tr.target_bucket_id.as_deref()));
         let (done, total, percent) = progress(&tr);
@@ -499,27 +522,30 @@ impl AppView {
     }
 
     /// openMovePicked: the files picked in a storage's list.
-    pub(crate) fn open_move_picked(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return };
+    pub(crate) fn open_move_picked(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let Some(f) = self.files_ref(owner) else { return };
         let Some(source) = f.listed.clone().filter(|l| l != "all") else { return };
         let kinds: Vec<&'static str> = f.kinds.clone();
         let filter = transfer_filter(&f.attachments, &kinds, &f.picked);
         let files: Vec<u64> = f.attachments.iter().filter(|a| f.picked.contains(&a.id)).map(|a| a.size_bytes).collect();
         let all = filter == Filter::All;
-        self.open_move(source, files, filter, all, cx);
+        self.open_move(owner, source, files, filter, all, cx);
     }
 
     /// openMoveBucket: all of a bucket's files, with fresh numbers for the room left in each storage.
-    pub(crate) fn open_move_bucket(&mut self, bucket: StorageBucket, cx: &mut Context<Self>) {
+    pub(crate) fn open_move_bucket(&mut self, owner: &Owner, bucket: StorageBucket, cx: &mut Context<Self>) {
         self.transfers.moving_bucket = Some(bucket.id.clone());
+        let (owner, base) = (owner.clone(), owner.base());
+        let is_space = matches!(owner, Owner::Space(_));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let id = bucket.id.clone();
             let res = cx
                 .background_spawn(async move {
-                    let files: Vec<UserAttachment> = crate::api::get(&format!("/api/users/@me/attachments?bucket={id}"))?;
-                    let status: StorageStatus = crate::api::get("/api/users/@me/storage")?;
-                    let buckets: Vec<StorageBucket> = crate::api::get("/api/users/@me/buckets")?;
+                    let files: Vec<UserAttachment> = crate::api::get(&format!("{base}/attachments?bucket={id}"))?;
+                    // A Space has no quota: its choices are its buckets.
+                    let status: Option<StorageStatus> = if is_space { None } else { Some(crate::api::get(&format!("{base}/storage"))?) };
+                    let buckets: Vec<StorageBucket> = crate::api::get(&format!("{base}/buckets"))?;
                     Ok::<_, anyhow::Error>((files, status, buckets))
                 })
                 .await;
@@ -530,14 +556,14 @@ impl AppView {
                         for b in &buckets {
                             this.transfers.bucket_names.insert(b.id.clone(), b.name.clone());
                         }
-                        if let Some(f) = this.settings.as_mut().map(|s| &mut s.files) {
-                            f.status = Some(status);
+                        if let Some(f) = this.files_of(&owner) {
+                            f.status = status;
                             f.buckets = buckets;
                         }
                         if files.is_empty() {
                             this.toast(tv("settings_bucket_no_files", &[("name", bucket.name.clone().into())]), Kind::Info, cx);
                         } else {
-                            this.open_move(bucket.id.clone(), files.iter().map(|a| a.size_bytes).collect(), Filter::All, true, cx);
+                            this.open_move(&owner, bucket.id.clone(), files.iter().map(|a| a.size_bytes).collect(), Filter::All, true, cx);
                         }
                     }
                     Err(e) => this.toast(crate::api::api_error(&e, &t("settings_bucket_files_load_failed")), Kind::Error, cx),
@@ -548,17 +574,18 @@ impl AppView {
         .detach();
     }
 
-    fn open_move(&mut self, source: String, files: Vec<u64>, filter: Filter, takes_all: bool, cx: &mut Context<Self>) {
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return };
+    fn open_move(&mut self, owner: &Owner, source: String, files: Vec<u64>, filter: Filter, takes_all: bool, cx: &mut Context<Self>) {
+        let Some(f) = self.files_ref(owner) else { return };
         let choices = choices(f.status.as_ref(), &f.buckets);
         let targets: Vec<&Choice> = choices.iter().filter(|c| c.id != source).collect();
         let target = targets.iter().find(|c| c.active).or(targets.first()).map(|c| c.id.clone()).unwrap_or_default();
-        self.transfers.move_dialog = Some(MoveDialog { source, files, filter, target, keep_source: false, make_active: takes_all, starting: false, error: None, target_bounds: Default::default(), target_open: false });
+        self.transfers.move_dialog = Some(MoveDialog { owner: owner.clone(), source, files, filter, target, keep_source: false, make_active: takes_all, starting: false, error: None, target_bounds: Default::default(), target_open: false });
         cx.notify();
     }
 
     fn start_move(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return };
+        let Some(owner) = self.transfers.move_dialog.as_ref().map(|d| d.owner.clone()) else { return };
+        let Some(f) = self.files_ref(&owner) else { return };
         let choices = choices(f.status.as_ref(), &f.buckets);
         let Some(d) = self.transfers.move_dialog.as_mut() else { return };
         let (Some(source), Some(target)) = (choices.iter().find(|c| c.id == d.source).cloned(), choices.iter().find(|c| c.id == d.target).cloned()) else { return };
@@ -581,7 +608,8 @@ impl AppView {
         let active_bucket = choices.iter().find(|c| c.is_bucket && c.active).map(|c| c.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async move { crate::api::request("POST", "/api/users/@me/storage/transfers", Some(&body), crate::api::SLOW_ANSWER_MS) }).await;
+            let path = format!("{}/storage/transfers", owner.base());
+            let res = cx.background_spawn(async move { crate::api::request("POST", &path, Some(&body), crate::api::SLOW_ANSWER_MS) }).await;
             let created = match res {
                 Ok(v) => serde_json::from_value::<StorageTransfer>(v).map_err(|e| e.to_string()),
                 Err(e) => {
@@ -599,12 +627,12 @@ impl AppView {
                     Ok(tr) => {
                         this.transfers.move_dialog = None;
                         this.transfer_set(tr, false, cx);
-                        if let Some(f) = this.settings.as_mut().map(|s| &mut s.files) {
+                        if let Some(f) = this.files_of(&owner) {
                             f.picked.clear();
                         }
-                        this.load_buckets(cx);
+                        this.load_buckets(&owner, cx);
                         if make_active {
-                            this.activate_storage(target.clone(), active_bucket.clone(), cx);
+                            this.activate_storage(&owner, target.clone(), active_bucket.clone(), cx);
                         }
                     }
                     Err(e) => {
@@ -621,9 +649,10 @@ impl AppView {
     }
 
     /// activateStorage: a bucket activated, or for the default storage the active bucket deactivated.
-    fn activate_storage(&mut self, target: Choice, active_bucket: Option<String>, cx: &mut Context<Self>) {
+    fn activate_storage(&mut self, owner: &Owner, target: Choice, active_bucket: Option<String>, cx: &mut Context<Self>) {
+        let (owner, base) = (owner.clone(), owner.base());
         cx.spawn(async move |this, cx| {
-            let path = if target.is_bucket { Some(format!("/api/users/@me/buckets/{}/activate", target.id)) } else { active_bucket.map(|b| format!("/api/users/@me/buckets/{b}/deactivate")) };
+            let path = if target.is_bucket { Some(format!("{base}/buckets/{}/activate", target.id)) } else { active_bucket.map(|b| format!("{base}/buckets/{b}/deactivate")) };
             let Some(path) = path else { return };
             let res = cx.background_spawn(async move { crate::api::request("POST", &path, None, crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
@@ -631,14 +660,15 @@ impl AppView {
                     let reason = crate::api::api_error(&e, &t("storage_move_activate_failed_unknown"));
                     this.toast(tv("storage_move_activate_failed", &[("to", (if target.is_bucket { "named" } else { "default" }).into()), ("name", target.name.clone().into()), ("reason", reason.into())]), Kind::Error, cx);
                 }
-                this.load_buckets(cx);
+                this.load_buckets(&owner, cx);
             });
         })
         .detach();
     }
 
     fn open_failures(&mut self, tr: StorageTransfer, cx: &mut Context<Self>) {
-        self.transfers.failures = Some(Failures { transfer: tr, files: vec![], loading: false, error: None, has_more: false });
+        let owner = self.owner_of_transfer(&tr, cx);
+        self.transfers.failures = Some(Failures { owner, transfer: tr, files: vec![], loading: false, error: None, has_more: false });
         self.load_failures_page(None, cx);
     }
 
@@ -646,14 +676,14 @@ impl AppView {
         let Some(fl) = self.transfers.failures.as_mut() else { return };
         fl.loading = true;
         fl.error = None;
-        let id = fl.transfer.id.clone();
+        let (id, base) = (fl.transfer.id.clone(), fl.owner.base());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let tid = id.clone();
             let after_q = after.clone();
             let res = cx
                 .background_spawn(async move {
-                    let mut path = format!("/api/users/@me/storage/transfers/{tid}/files?status=4&limit={FAILURES_PAGE}");
+                    let mut path = format!("{base}/storage/transfers/{tid}/files?status=4&limit={FAILURES_PAGE}");
                     if let Some(a) = after_q {
                         path.push_str(&format!("&after={a}"));
                     }
@@ -681,8 +711,8 @@ impl AppView {
     }
 
     /// FilePickerBar: Select all over a storage's list, and its kind filters, those of the kinds it has.
-    pub(crate) fn picker_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let f = self.settings.as_ref().map(|s| &s.files)?;
+    pub(crate) fn picker_bar(&mut self, owner: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.files_ref(owner)?;
         let th = theme(cx).clone();
         let shown = shown_files(&f.attachments, &f.kinds);
         let all = !shown.is_empty() && shown.iter().all(|a| f.picked.contains(&a.id));
@@ -701,8 +731,10 @@ impl AppView {
                 ui::select::pill(SharedString::from(format!("kind-{kind}")), "", on, cx)
                     .child(div().child(kind_label(kind)))
                     .child(div().opacity(0.7).child(n.to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = this.settings.as_mut().map(|s| &mut s.files) {
+                    .on_click(cx.listener({
+                        let o = owner.clone();
+                        move |this, _, _, cx| {
+                        if let Some(f) = this.files_of(&o) {
                             let turn_on = !f.kinds.contains(&kind);
                             f.kinds = FILE_KINDS.iter().copied().filter(|k| if *k == kind { turn_on } else { f.kinds.contains(k) }).collect();
                             // The files it hides are unpicked.
@@ -710,10 +742,11 @@ impl AppView {
                             f.picked.retain(|id| shown.contains(id));
                         }
                         cx.notify();
-                    })),
+                    }})),
             );
         }
         let disabled = shown.is_empty();
+        let o = owner.clone();
         let select_all = div()
             .id("pick-all")
             .flex()
@@ -724,7 +757,7 @@ impl AppView {
             .text_color(th.c.ink)
             .when(!disabled, |d| {
                 d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(f) = this.settings.as_mut().map(|s| &mut s.files) {
+                    if let Some(f) = this.files_of(&o) {
                         let ids: Vec<String> = shown_files(&f.attachments, &f.kinds).into_iter().map(|a| a.id.clone()).collect();
                         if all {
                             ids.iter().for_each(|i| {
@@ -743,11 +776,15 @@ impl AppView {
     }
 
     /// The move bar under Attachments while files of a location are picked.
-    pub(crate) fn move_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.settings_section != super::Section::Attachments {
+    pub(crate) fn move_bar(&mut self, owner: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let on_attachments = match owner {
+            Owner::Me => self.settings_section == super::Section::Attachments,
+            Owner::Space(_) => self.space_settings.as_ref().is_some_and(|s| s.section == crate::space_settings::SpaceSection::Attachments),
+        };
+        if !on_attachments {
             return None;
         }
-        let f = self.settings.as_ref().map(|s| &s.files)?;
+        let f = self.files_ref(owner)?;
         let picking = f.listed.as_deref() == Some(f.location.as_str()) && f.location != "all";
         let picked: Vec<&UserAttachment> = f.attachments.iter().filter(|a| f.picked.contains(&a.id)).collect();
         if !picking || picked.is_empty() {
@@ -755,21 +792,25 @@ impl AppView {
         }
         let th = theme(cx).clone();
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
-        let busy = self.transfers.active(&me).is_some();
+        let busy = self.transfers.active(&owner.id(&me)).is_some();
         let too_many = matches!(transfer_filter(&f.attachments, &f.kinds, &f.picked), Filter::Ids(ref ids) if ids.len() > MAX_PICKED_FILES);
         let count = picked.len();
         let bytes: u64 = picked.iter().map(|a| a.size_bytes).sum();
+        // The words are a Space's own in its settings (its keys, the same texts).
+        let space = matches!(owner, Owner::Space(_));
         let line = if busy {
-            t("settings_transfer_wait_notice")
+            t(if space { "space_attachments_wait_transfer" } else { "settings_transfer_wait_notice" })
         } else if too_many {
-            tv("settings_move_too_many", &[("max", MAX_PICKED_FILES.into())])
+            if space { tv("space_attachments_pick_max", &[("count", MAX_PICKED_FILES.into())]) } else { tv("settings_move_too_many", &[("max", MAX_PICKED_FILES.into())]) }
         } else {
-            tv("settings_move_picked", &[("count", count.into())])
+            tv(if space { "space_attachments_picked" } else { "settings_move_picked" }, &[("count", count.into())])
         };
-        let mut go = ui::button("move-picked", tv("settings_move_files", &[("count", count.into()), ("size", list_file_size(bytes).into())]), Variant::Primary, Size::Md, busy || too_many, cx).flex_row_reverse().child(ui::lucide("arrow-right-left", 15., th.c.on_accent));
+        let mut go = ui::button("move-picked", tv(if space { "space_attachments_move_picked" } else { "settings_move_files" }, &[("count", count.into()), ("size", list_file_size(bytes).into())]), Variant::Primary, Size::Md, busy || too_many, cx).flex_row_reverse().child(ui::lucide("arrow-right-left", 15., th.c.on_accent));
         if !busy && !too_many {
-            go = go.on_click(cx.listener(|this, _, _, cx| this.open_move_picked(cx)));
+            let o = owner.clone();
+            go = go.on_click(cx.listener(move |this, _, _, cx| this.open_move_picked(&o, cx)));
         }
+        let o = owner.clone();
         Some(
             recipes::action_bar(cx)
                 .child(div().min_w_0().truncate().text_color(th.c.ink2).child(line))
@@ -779,8 +820,8 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(ui::button("move-clear", t("settings_move_clear"), Variant::Quiet, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = this.settings.as_mut().map(|s| &mut s.files) {
+                        .child(ui::button("move-clear", t(if space { "space_attachments_clear_picked" } else { "settings_move_clear" }), Variant::Quiet, Size::Md, false, cx).on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(f) = this.files_of(&o) {
                                 f.picked.clear();
                             }
                             cx.notify();
@@ -795,7 +836,7 @@ impl AppView {
     pub(crate) fn transfer_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
         let mut out = vec![];
-        if let (Some(d), Some(f)) = (self.transfers.move_dialog.as_ref(), self.settings.as_ref().map(|s| &s.files)) {
+        if let Some((d, f)) = self.transfers.move_dialog.as_ref().and_then(|d| self.files_ref(&d.owner).map(|f| (d, f))) {
             let choices = choices(f.status.as_ref(), &f.buckets);
             let source = choices.iter().find(|c| c.id == d.source).cloned();
             let targets: Vec<Choice> = choices.iter().filter(|c| c.id != d.source).cloned().collect();
