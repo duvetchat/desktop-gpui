@@ -487,6 +487,32 @@ pub fn format_date(iso: &str) -> Option<String> {
     parse_rfc3339(iso).map(|s| format_date_numeric(&locale(), local_date(s)))
 }
 
+/// formatList(items, { type: "unit", style: "short" }) in `locale`: Intl.ListFormat's separators for two items, between
+/// the first ones of several, and before the last of several (read from Bun's Intl for each shipped language).
+pub fn format_unit_list_in(locale: &str, items: &[String]) -> String {
+    let (pair, middle, end) = match locale {
+        "es" | "es-ES" => (" y ", ", ", ", "),
+        "pt-BR" | "it" => (" e ", ", ", " e "),
+        "fr" => (" et ", ", ", " et "),
+        "de" => (", ", ", ", " und "),
+        "uk" => (" і ", ", ", " і "),
+        "th" => (" ", " ", " และ "),
+        "zh-CN" => ("", "", ""),
+        "ru" | "zh-TW" | "ja" | "ko" => (" ", " ", " "),
+        _ => (", ", ", ", ", "),
+    };
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a}{pair}{b}"),
+        [first @ .., last] => format!("{}{end}{last}", first.join(middle)),
+    }
+}
+
+pub fn format_unit_list(items: &[String]) -> String {
+    format_unit_list_in(&locale(), items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,4 +610,33 @@ pub fn iso_utc(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+#[cfg(test)]
+mod unit_list_tests {
+    use super::format_unit_list_in;
+
+    fn abc(n: usize) -> Vec<String> {
+        ["A", "B", "C"][..n].iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn lists_join_as_intl_does() {
+        // Bun's Intl.ListFormat({ type: "unit", style: "short" }).
+        for (locale, two, three) in [
+            ("en", "A, B", "A, B, C"),
+            ("es", "A y B", "A, B, C"),
+            ("pt-BR", "A e B", "A, B e C"),
+            ("fr", "A et B", "A, B et C"),
+            ("de", "A, B", "A, B und C"),
+            ("ru", "A B", "A B C"),
+            ("uk", "A і B", "A, B і C"),
+            ("zh-CN", "AB", "ABC"),
+            ("th", "A B", "A B และ C"),
+        ] {
+            assert_eq!(format_unit_list_in(locale, &abc(2)), two, "{locale}");
+            assert_eq!(format_unit_list_in(locale, &abc(3)), three, "{locale}");
+        }
+        assert_eq!(format_unit_list_in("en", &abc(1)), "A");
+    }
 }
