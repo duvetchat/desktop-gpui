@@ -1,0 +1,30 @@
+//! The faces the app ships (lib/fonts at the pinned commit, converted to TrueType), loaded before the first window.
+use std::borrow::Cow;
+
+macro_rules! font {
+    ($f:literal) => {
+        Cow::Borrowed(include_bytes!(concat!("../assets/fonts/", $f)).as_slice())
+    };
+}
+
+pub fn load(cx: &gpui::App) {
+    let fonts = vec![
+        font!("inter-400-latin.ttf"),
+        font!("inter-500-latin.ttf"),
+        font!("inter-600-latin.ttf"),
+        font!("inter-700-latin.ttf"),
+        font!("roboto-400-latin.ttf"),
+        font!("roboto-500-latin.ttf"),
+        font!("roboto-700-latin.ttf"),
+        font!("fira-mono-400-latin.ttf"),
+        font!("fira-mono-500-latin.ttf"),
+        font!("fira-mono-700-latin.ttf"),
+        font!("fraunces-lg.ttf"),
+        font!("fraunces-md.ttf"),
+        font!("fraunces-sm.ttf"),
+        font!("fraunces-wordmark.ttf"),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("fonts: {err:#}");
+    }
+}

@@ -1,0 +1,100 @@
+//! ui/Sheet.svelte: a dialog in the window's middle on the strong glass, over a scrim. Its title in the large serif,
+//! the close button at its right, then its body and its foot (buttons, the first pushed left). Escape and a click on
+//! the scrim close it.
+use gpui::{
+    AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, deferred, div, prelude::*, px, relative,
+};
+
+use crate::theme::{faces, theme};
+use crate::ui::{self, Size};
+
+pub struct SheetParts {
+    pub title: SharedString,
+    pub description: Option<SharedString>,
+    pub body: Vec<AnyElement>,
+    pub foot: Vec<AnyElement>,
+    pub width: f32,
+}
+
+pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> impl IntoElement {
+    let th = theme(cx);
+    let vp = window.viewport_size();
+    let width = parts.width.min(f32::from(vp.width) - 48.);
+    let close_key = on_close.clone();
+    let close_scrim = on_close.clone();
+    let close_button = on_close;
+    let mut shadow = th.shadow.float.clone();
+    shadow.push(gpui::BoxShadow {
+        color: th.c.glass_edge,
+        offset: gpui::point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.),
+    });
+    let card = div()
+        .id("sheet")
+        .occlude()
+        .w(px(width))
+        .max_h(relative(0.84))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .rounded(px(24.))
+        .p(px(16.))
+        .bg(th.c.glass_strong)
+        .shadow(shadow)
+        .text_color(th.c.ink)
+        .font_family(faces::SANS)
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .font_family(faces::SERIF_LG)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(px(21.))
+                        .line_height(relative(1.2))
+                        .child(parts.title),
+                )
+                .child(ui::icon_button("sheet-close", "x", Size::Md, false, false, move |_, w, cx| close_button(w, cx), cx)),
+        )
+        .when_some(parts.description, |d, desc| {
+            d.child(div().mt(px(-6.)).text_color(th.c.ink2).text_size(px(13.)).child(desc))
+        })
+        .children(parts.body)
+        .when(!parts.foot.is_empty(), |d| {
+            d.child(div().mt(px(4.)).flex().flex_wrap().items_center().justify_end().gap(px(8.)).children(parts.foot))
+        });
+    deferred(
+        div()
+            .id("sheet-scrim")
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(vp.width)
+            .h(vp.height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(th.c.scrim)
+            .occlude()
+            .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                if ev.keystroke.key == "escape" {
+                    close_key(w, cx);
+                }
+            })
+            .on_click(move |_, w, cx| close_scrim(w, cx))
+            .child(card),
+    )
+    .with_priority(900)
+}
+
+pub fn sheet_text(text: impl Into<SharedString>, cx: &App) -> Div {
+    let th = theme(cx);
+    div().text_color(th.c.ink2).font_family(faces::CONTENT).pb(px(4.)).text_size(px(14.)).line_height(relative(1.5)).child(text.into())
+}

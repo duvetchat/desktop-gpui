@@ -1,0 +1,229 @@
+//! The design system's primitives (lib/components/ui and recipes.ts): the one text field, buttons, icon buttons,
+//! links, overlines and badges, drawn with the theme's tokens.
+pub mod sheet;
+pub mod svg_image;
+pub mod text_input;
+
+use gpui::{Focusable,
+    AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px, svg,
+};
+
+use crate::assets::icon;
+use crate::theme::{faces, mix_alpha, radius, theme};
+use text_input::TextInput;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    Primary,
+    Secondary,
+    Danger,
+    Warn,
+    Quiet,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Md,
+    Sm,
+}
+
+fn ring(color: Hsla, width: f32) -> BoxShadow {
+    BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(width) }
+}
+
+/// fieldClass("line", size): the card's fill inside a hairline, the accent's line in a 4 px tint while focused, the
+/// danger's while wrong. `trailing` sits at its right (an eye), 44 px of padding kept for it.
+pub fn field(
+    input: &Entity<TextInput>,
+    large: bool,
+    invalid: bool,
+    trailing: Option<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let t = theme(cx);
+    let focused = input.read(cx).is_focused(window);
+    let mut shadows = vec![];
+    if focused {
+        shadows.push(ring(t.c.accent_tint, 4.));
+        shadows.push(ring(t.c.accent, 1.));
+    } else if invalid {
+        shadows.push(ring(t.c.danger, 1.));
+    } else {
+        shadows.push(ring(t.c.line, 1.));
+    }
+    let handle = input.read(cx).focus_handle(cx);
+    div()
+        .relative()
+        .w_full()
+        .h(px(if large { 44. } else { 38. }))
+        .flex()
+        .items_center()
+        .px(px(if large { 14. } else { 12. }))
+        .when(trailing.is_some(), |d| d.pr(px(44.)))
+        .rounded(radius::CONTROL)
+        .bg(t.c.card)
+        .shadow(shadows)
+        .text_size(px(if large { 14.5 } else { 13.5 }))
+        .line_height(px(20.))
+        .text_color(t.c.ink)
+        .font_family(faces::SANS)
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+        .child(input.clone())
+        .when_some(trailing, |d, el| d.child(div().absolute().top_0().bottom_0().right(px(4.)).flex().items_center().child(el)))
+}
+
+/// buttonClass(variant, size).
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    variant: Variant,
+    size: Size,
+    disabled: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let t = theme(cx);
+    let (bg, ink, shadow) = match variant {
+        Variant::Primary => (Some(t.c.accent), t.c.on_accent, t.shadow.control.clone()),
+        Variant::Secondary => (Some(t.c.secondary_fill), t.c.accent_text, vec![]),
+        Variant::Danger => (Some(t.c.danger), t.c.on_danger, t.shadow.control.clone()),
+        Variant::Warn => (Some(t.c.warn), t.c.bg, t.shadow.control.clone()),
+        Variant::Quiet => (None, t.c.ink2, vec![]),
+    };
+    let hover = t.c.hover;
+    let ink_hover = t.c.ink;
+    let mut b = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .font_weight(FontWeight::MEDIUM)
+        .font_family(faces::SANS)
+        .text_color(ink)
+        .when(!disabled, |d| d.shadow(shadow))
+        .child(label.into());
+    b = match size {
+        Size::Md => b.h(px(34.)).rounded(radius::CONTROL).px(px(14.)).text_size(px(13.)),
+        Size::Sm => b.h(px(28.)).rounded(radius::TILE).px(px(10.)).text_size(px(12.5)),
+    };
+    if let Some(bg) = bg {
+        b = b.bg(bg);
+    }
+    if disabled {
+        b = b.opacity(0.45);
+    } else {
+        b = b.cursor_pointer().hover(move |s| match variant {
+            Variant::Quiet => s.bg(hover).text_color(ink_hover),
+            // brightness(1.06), as a light veil over the fill.
+            _ => s.opacity(0.94),
+        });
+    }
+    b
+}
+
+/// iconButtonClass: 30 px (26 small), idle in the second ink, the hover's fill under it.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    size: Size,
+    active: bool,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let t = theme(cx);
+    let (bx, r, glyph) = match size {
+        Size::Md => (30., radius::TILE, 16.),
+        Size::Sm => (26., px(8.), 14.),
+    };
+    let ink = if active { t.c.accent_text } else { t.c.ink2 };
+    let hover = t.c.hover;
+    let hover_ink = t.c.ink;
+    div()
+        .id(id)
+        .size(px(bx))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(r)
+        .when(active, |d| d.bg(t.c.accent_tint))
+        .text_color(ink)
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover).text_color(hover_ink)).on_click(on_click)
+        })
+        .child(svg().path(icon(name)).size(px(glyph)).text_color(ink))
+}
+
+/// A Lucide icon at `size`, in `color`.
+pub fn lucide(name: &str, size: f32, color: Hsla) -> gpui::Svg {
+    svg().path(icon(name)).size(px(size)).flex_none().text_color(color)
+}
+
+/// `.auth-link`: the accent's text, bold and underlined (an `<a>`'s own line, which the class leaves).
+pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> gpui::Stateful<Div> {
+    let t = theme(cx);
+    div()
+        .id(id)
+        .text_color(t.c.accent_text)
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .underline()
+        .child(label.into())
+}
+
+/// OVERLINE: the small uppercase label over a group.
+pub fn overline(text: impl Into<SharedString>, cx: &App) -> Div {
+    let t = theme(cx);
+    div()
+        .text_color(t.c.ink2)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into().to_uppercase())
+}
+
+/// A spinner (`animate-spin`, a turn a second): its ring in `track`, a quarter of it lit in `lit`.
+pub fn spinner(id: impl Into<ElementId>, size: f32, track: Hsla, lit: Hsla) -> impl IntoElement {
+    use gpui::{Animation, AnimationExt, Transformation, percentage};
+    div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .child(svg().path(icon("duvet-ring")).absolute().inset_0().size(px(size)).text_color(track))
+        .child(
+            svg()
+                .path(icon("duvet-arc"))
+                .absolute()
+                .inset_0()
+                .size(px(size))
+                .text_color(lit)
+                .with_animation(id, Animation::new(std::time::Duration::from_secs(1)).repeat(), |s, delta| {
+                    s.with_transformation(Transformation::rotate(percentage(delta)))
+                }),
+        )
+}
+
+/// The busy button's spinner: its ink at 30% with its ink lit (`border-current/30 border-t-current`).
+pub fn button_spinner(color: Hsla) -> impl IntoElement {
+    spinner("button-spinner", 16., mix_alpha(color, 0.3), color)
+}
+
+/// Checkbox.Root: a 20 px well; checked, the accent's fill with its check.
+pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stateful<Div> {
+    let t = theme(cx);
+    div()
+        .id(id)
+        .size(px(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(checked, |d| d.bg(t.c.accent).child(lucide("check", 14., t.c.on_accent)))
+        .when(!checked, |d| d.bg(t.c.card).shadow(vec![ring(t.c.line, 1.)]))
+}
