@@ -137,7 +137,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/ReactionsDialog.svelte
 - [ ] src/mainview/src/lib/components/Rich.svelte
 - [x] src/mainview/src/lib/components/ServerSettings.svelte
-- [ ] src/mainview/src/lib/components/SpaceBans.svelte
+- [x] src/mainview/src/lib/components/SpaceBans.svelte
 - [ ] src/mainview/src/lib/components/SpaceEdge.svelte
 - [ ] src/mainview/src/lib/components/SpaceInviteModal.svelte
 - [x] src/mainview/src/lib/components/SpaceMemberDetails.svelte
@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview, Roles and Members; the other sections to come)
+- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview, Roles, Members, Invites and Bans; the other sections to come)
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -270,7 +270,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/audio/waveform.ts
 - [x] src/mainview/src/lib/auth-form.ts
 - [ ] src/mainview/src/lib/badges.ts
-- [ ] src/mainview/src/lib/bans.ts
+- [x] src/mainview/src/lib/bans.ts
 - [x] src/mainview/src/lib/call-history.ts
 - [x] src/mainview/src/lib/call-notices.ts (the history's sentences; the conversation's notices and read states come with phase 8)
 - [ ] src/mainview/src/lib/calls.ts

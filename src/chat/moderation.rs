@@ -117,8 +117,15 @@ impl AppView {
             let res = cx.background_spawn(async move { crate::api::request("PUT", &path, Some(&body), crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
                 match res {
-                    Ok(_) => {
+                    Ok(answer) => {
                         this.ban_ask = None;
+                        // The Space's list of bans has them at once (banAdded), if it's loaded.
+                        if let Ok(ban) = serde_json::from_value::<crate::store::bans::SpaceBan>(answer) {
+                            crate::store::store(cx).update(cx, |s, cx| {
+                                s.ban_added(ban);
+                                cx.notify();
+                            });
+                        }
                         this.toast(tv("mod_ban_done", &[("name", target.name.clone().into())]), Kind::Success, cx);
                     }
                     Err(e) => {
