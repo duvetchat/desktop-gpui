@@ -251,6 +251,7 @@ impl AppView {
             Section::Appearance => self.appearance_section(window, cx),
             Section::Language => self.language_section(cx),
             Section::Activity => self.activity_section(cx),
+            Section::Licenses => self.licenses_section(cx),
             _ => vec![],
         };
         let bars = self.settings_bars(cx);

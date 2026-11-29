@@ -38,7 +38,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/routes/app/+page.svelte
 - [ ] src/mainview/src/routes/download/+page.svelte
 - [ ] src/mainview/src/routes/invite/+page.svelte
-- [ ] src/mainview/src/routes/licenses/+page.svelte
+- [x] src/mainview/src/routes/licenses/+page.svelte
 - [ ] src/mainview/src/routes/link-preview.json/+server.ts
 - [ ] src/mainview/src/routes/settings/+page.svelte
 - [ ] src/mainview/src/routes/space-settings/+page.svelte
@@ -90,7 +90,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/InviteModal.svelte
 - [ ] src/mainview/src/lib/components/JoinInviteModal.svelte
 - [ ] src/mainview/src/lib/components/KeyboardLayer.svelte
-- [ ] src/mainview/src/lib/components/Licenses.svelte
+- [x] src/mainview/src/lib/components/Licenses.svelte
 - [x] src/mainview/src/lib/components/MascotPeek.svelte
 - [ ] src/mainview/src/lib/components/MediaButton.svelte
 - [ ] src/mainview/src/lib/components/MediaControls.svelte
@@ -363,7 +363,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/layout-prefs.svelte.ts
 - [ ] src/mainview/src/lib/layout-prefs.ts
 - [ ] src/mainview/src/lib/lazy.ts
-- [ ] src/mainview/src/lib/licenses.ts
+- [x] src/mainview/src/lib/licenses.ts
 - [ ] src/mainview/src/lib/markdown.ts
 - [ ] src/mainview/src/lib/media-popout.svelte.ts
 - [ ] src/mainview/src/lib/media-source.ts
