@@ -112,6 +112,9 @@ pub struct AppView {
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
+    /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
+    pub(crate) component_select: Option<crate::chat::component_select::OpenSelect>,
+    pub(crate) select_shown: HashMap<String, Vec<String>>,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -235,6 +238,8 @@ impl AppView {
             confirm: None,
             sent_notices: HashMap::new(),
             component_waits: HashMap::new(),
+            component_select: None,
+            select_shown: HashMap::new(),
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,
@@ -639,6 +644,7 @@ impl Render for AppView {
             .children(self.calls_view(window, cx))
             .children(self.status_menu_view(window, cx))
             .children(self.member_menu_view(window, cx))
+            .children(self.component_select_view(window, cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.create_room_view(window, cx))

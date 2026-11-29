@@ -23,4 +23,5 @@ pub mod thread;
 pub mod model;
 pub mod reactors;
 pub mod recent_emoji;
+pub mod component_select;
 pub mod view;
