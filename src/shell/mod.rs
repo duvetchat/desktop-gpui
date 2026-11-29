@@ -171,6 +171,8 @@ pub struct AppView {
     pub(crate) crop: Option<crate::settings::image_crop::ImageCrop>,
     /// The notices open in Settings → Licenses.
     pub(crate) licenses_open: std::collections::HashSet<String>,
+    /// The user's storage transfers, as STORAGE_TRANSFER_UPDATE and the API tell them.
+    pub(crate) transfers: crate::settings::transfers::Transfers,
     /// The section Settings opens on: the one viewed last.
     pub(crate) settings_section: crate::settings::Section,
     last_room_by_space: HashMap<String, String>,
@@ -193,10 +195,15 @@ impl AppView {
             cx.notify();
         })
         .detach();
-        cx.subscribe_in(&s, window, |_, _, ev: &StoreEvent, _, cx| {
-            if let StoreEvent::SignedOut = ev {
-                cx.emit(Navigate(Route::SignIn));
+        cx.subscribe_in(&s, window, |this, _, ev: &StoreEvent, _, cx| match ev {
+            StoreEvent::SignedOut => cx.emit(Navigate(Route::SignIn)),
+            // Only who started a transfer gets it: when it's created, starts, moves and ends.
+            StoreEvent::Transfer(data) => {
+                if let Ok(tr) = serde_json::from_value(data.clone()) {
+                    this.transfer_set(tr, true, cx);
+                }
             }
+            _ => {}
         })
         .detach();
         s.update(cx, |s, cx| s.connect(cx));
@@ -273,6 +280,7 @@ impl AppView {
             settings: None,
             crop: None,
             licenses_open: Default::default(),
+            transfers: Default::default(),
             settings_section: crate::settings::Section::Account,
             last_room_by_space: HashMap::new(),
             friends_tab: FriendsTab::Friends,

@@ -174,6 +174,9 @@ pub struct FilesForm {
     pub toggling: Option<String>,
     pub bucket_files: Option<BucketFiles>,
     pub text_preview: Option<TextPreview>,
+    /// FilePicker: the files picked to move, and the kind filters on.
+    pub picked: HashSet<String>,
+    pub kinds: Vec<&'static str>,
 }
 
 impl FilesForm {
@@ -218,7 +221,13 @@ impl AppView {
                         f.attachments = list;
                         f.listed = Some(location);
                         f.status = Some(status);
-                        f.buckets = buckets;
+                        f.picked.retain(|p| f.attachments.iter().any(|a| &a.id == p));
+                        for b in &buckets {
+                            this.transfers.bucket_names.insert(b.id.clone(), b.name.clone());
+                        }
+                        if let Some(f) = this.files() {
+                            f.buckets = buckets;
+                        }
                     }
                     Err(e) => f.error = Some(crate::api::api_error(&e, &t("settings_load_failed"))),
                 }
@@ -231,6 +240,8 @@ impl AppView {
     fn set_location(&mut self, location: String, cx: &mut Context<Self>) {
         let Some(f) = self.files() else { return };
         f.selected.clear();
+        f.picked.clear();
+        f.kinds.clear();
         f.location = location;
         f.location_open = false;
         self.load_attachments(cx);
@@ -364,8 +375,8 @@ impl AppView {
 
     pub(crate) fn attachments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return vec![] };
-        let mut out = vec![];
+        let mut out: Vec<AnyElement> = self.transfer_card(cx).into_iter().collect();
+        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
         // Uploads go to the user's own active bucket.
         if let Some(active) = f.buckets.iter().find(|b| b.is_active) {
             let (c, ink) = recipes::callout(Tone::Good, cx);
@@ -458,10 +469,17 @@ impl AppView {
                     .into_any_element(),
             );
         } else {
+            let picking = f.location != "all";
+            let shown: Vec<UserAttachment> = if picking { super::transfers::shown_files(&f.attachments, &f.kinds).into_iter().cloned().collect() } else { f.attachments.clone() };
+            if picking {
+                out.extend(self.picker_bar(cx));
+            }
+            let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
             let mut list = recipes::card(cx);
             let hover = th.c.hover_soft;
-            for (i, a) in f.attachments.clone().into_iter().enumerate() {
+            for (i, a) in shown.into_iter().enumerate() {
                 let picked = f.selected.contains(&a.id);
+                let moving = f.picked.contains(&a.id);
                 let encrypted = a.kind == Some(1);
                 let image = !encrypted && is_image(&a.content_type);
                 let text = !encrypted && is_text(&a.content_type, &a.filename);
@@ -549,6 +567,18 @@ impl AppView {
                                 .px(px(14.))
                                 .py(px(10.))
                                 .child(check)
+                                // A second box, while files are picked to move, with the move picker's own meaning.
+                                .when(picking, |d| {
+                                    let pid = a.id.clone();
+                                    d.child(ui::checkbox(SharedString::from(format!("att-move-{}", a.id)), moving, cx).tooltip(ui::tooltip::tip(t("settings_attachment_select_title"), None)).on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(f) = this.files() {
+                                            if !f.picked.remove(&pid) {
+                                                f.picked.insert(pid.clone());
+                                            }
+                                        }
+                                        cx.notify();
+                                    })))
+                                })
                                 .child(thumb)
                                 .child(
                                     div()
@@ -601,7 +631,12 @@ impl AppView {
                 let Some(f) = this.files() else { return };
                 f.buckets_loading = false;
                 match res {
-                    Ok(b) => f.buckets = b,
+                    Ok(b) => {
+                        f.buckets = b.clone();
+                        for x in &b {
+                            this.transfers.bucket_names.insert(x.id.clone(), x.name.clone());
+                        }
+                    }
                     Err(e) => f.buckets_error = Some(crate::api::api_error(&e, &t("settings_load_failed"))),
                 }
                 cx.notify();
@@ -812,8 +847,9 @@ impl AppView {
 
     pub(crate) fn buckets_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return vec![] };
-        let mut out = vec![recipes::note(t("settings_buckets_note"), cx).into_any_element()];
+        let mut out: Vec<AnyElement> = self.transfer_card(cx).into_iter().collect();
+        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
+        out.push(recipes::note(t("settings_buckets_note"), cx).into_any_element());
         if !f.buckets_loading {
             let (c, ink) = recipes::callout(Tone::Warn, cx);
             let rich = |key: &str| div().child(recipes::rich_text(&t(key), FontWeight::BOLD, None));
@@ -951,7 +987,10 @@ impl AppView {
                     info = info.child(div().mt(px(2.)).text_size(px(12.)).text_color(th.c.ink2).child(tv("settings_bucket_file_limit", &[("size", mb(u, 0).into())])));
                 }
                 let toggling = f.toggling.as_deref() == Some(b.id.as_str());
-                let (b1, b2, b3) = (b.clone(), b.clone(), b.clone());
+                let (b1, b2, b3, b4) = (b.clone(), b.clone(), b.clone(), b.clone());
+                let me = crate::store::store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+                let busy = self.transfers.active(&me).is_some();
+                let moving = self.transfers.moving_bucket.as_deref() == Some(b.id.as_str());
                 let tools = div()
                     .flex_none()
                     .flex()
@@ -962,6 +1001,10 @@ impl AppView {
                     .child(
                         ui::icon_button(SharedString::from(format!("bucket-toggle-{}", b.id)), if b.is_active { "x" } else { "check" }, Size::Md, false, toggling, cx.listener(move |this, _, _, cx| this.toggle_bucket(b1.clone(), cx)), cx)
                             .tooltip(ui::tooltip::tip(if b.is_active { t("settings_bucket_deactivate") } else { t("settings_bucket_activate") }, None)),
+                    )
+                    .child(
+                        ui::icon_button(SharedString::from(format!("bucket-move-{}", b.id)), if moving { "loader-2" } else { "arrow-right-left" }, Size::Md, false, moving || busy, cx.listener(move |this, _, _, cx| this.open_move_bucket(b4.clone(), cx)), cx)
+                            .tooltip(ui::tooltip::tip(if busy { t("settings_transfer_wait") } else { t("settings_bucket_move_files") }, None)),
                     )
                     .child(ui::icon_button(SharedString::from(format!("bucket-edit-{}", b.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.open_bucket_form(Some(b2.clone()), cx)), cx).tooltip(ui::tooltip::tip(t("settings_edit"), None)))
                     .child(recipes::danger_icon_button(SharedString::from(format!("bucket-del-{}", b.id)), "trash-2", cx).tooltip(ui::tooltip::tip(t("settings_delete"), None)).on_click(cx.listener(move |this, _, _, cx| this.delete_bucket(b3.clone(), cx))));
@@ -1083,8 +1126,17 @@ impl AppView {
             if !deleting {
                 delete = delete.on_click(cx.listener(|this, _, _, cx| this.delete_bucket_with_files(cx)));
             }
+            let bucket = r.bucket.clone();
             let foot = vec![
                 ui::button("bucket-files-cancel", t("settings_cancel"), Variant::Quiet, Size::Md, deleting, cx).on_click(move |_, w, cx| cancel(w, cx)).into_any_element(),
+                ui::button("bucket-files-move", t("storage_bucket_files_move"), Variant::Secondary, Size::Md, deleting, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.files().filter(|f| f.bucket_files.as_ref().is_some_and(|r| !r.deleting)) {
+                            f.bucket_files = None;
+                        }
+                        this.open_move_bucket(bucket.clone(), cx);
+                    }))
+                    .into_any_element(),
                 delete.into_any_element(),
             ];
             out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: tv("storage_bucket_files_title", &[("count", r.files.into())]).into(), description: None, body, foot, width: 448. }, close, window, cx).into_any_element());

@@ -222,10 +222,11 @@ impl AppView {
     /// The save bar, under every section while the profile differs from the account's or its save failed.
     pub(crate) fn settings_bars(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
+        let mut bars: Vec<AnyElement> = self.move_bar(cx).into_iter().collect();
         let changed = self.profile_changed(cx);
-        let Some(f) = self.form() else { return vec![] };
+        let Some(f) = self.form() else { return bars };
         if !changed && f.save_error.is_none() {
-            return vec![];
+            return bars;
         }
         let too_long = bio_length(f.bio.read(cx).text()) > BIO_MAX;
         let left = match &f.save_error {
@@ -251,7 +252,8 @@ impl AppView {
         if !saving {
             reset = reset.on_click(cx.listener(|this, _, _, cx| this.reset_profile_form(cx)));
         }
-        vec![recipes::action_bar(cx).child(div().min_w_0().flex().items_center().gap(px(8.)).child(left)).child(div().flex_none().flex().items_center().gap(px(8.)).child(reset).child(save)).into_any_element()]
+        bars.push(recipes::action_bar(cx).child(div().min_w_0().flex().items_center().gap(px(8.)).child(left)).child(div().flex_none().flex().items_center().gap(px(8.)).child(reset).child(save)).into_any_element());
+        bars
     }
 
     fn switch_to_account(&mut self, account: StoredAccount, cx: &mut Context<Self>) {

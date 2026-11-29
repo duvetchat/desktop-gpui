@@ -5,6 +5,7 @@
 mod account;
 pub mod app_media;
 pub mod files;
+pub mod transfers;
 pub mod image_crop;
 pub mod recipes;
 
@@ -145,8 +146,14 @@ impl AppView {
                 s.loaded = Some(active_now);
             }
             match active_now {
-                Section::Attachments => self.load_attachments(cx),
-                Section::Buckets => self.load_buckets(cx),
+                Section::Attachments => {
+                    self.load_attachments(cx);
+                    self.watch_transfers(cx);
+                }
+                Section::Buckets => {
+                    self.load_buckets(cx);
+                    self.watch_transfers(cx);
+                }
                 _ => {}
             }
         }
@@ -353,7 +360,7 @@ impl AppView {
         )
         // Under the dialogs, menus and toasts it opens (900 and up).
         .with_priority(800);
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(cx)).children(self.files_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(cx)).children(self.files_dialogs(window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).
