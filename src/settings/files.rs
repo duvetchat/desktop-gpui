@@ -153,8 +153,37 @@ pub struct TextPreview {
     pub copied: bool,
 }
 
+/// Whose files a list shows: the user's own (Settings), or a Space's (its settings). Their routes are the same under
+/// the owner's base, but the storage's total.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Owner {
+    #[default]
+    Me,
+    Space(String),
+}
+
+impl Owner {
+    pub fn base(&self) -> String {
+        match self {
+            Owner::Me => "/api/users/@me".into(),
+            Owner::Space(id) => format!("/api/spaces/{id}"),
+        }
+    }
+
+    /// The transfers' owner: the user's ID, or the Space's.
+    pub fn id(&self, me: &str) -> String {
+        match self {
+            Owner::Me => me.to_string(),
+            Owner::Space(id) => id.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FilesForm {
+    pub owner: Owner,
+    /// A Space's storage used in all (getSpaceStorageUsed's total_size).
+    pub space_used: Option<u64>,
     pub attachments: Vec<UserAttachment>,
     pub loading: bool,
     pub error: Option<String>,
@@ -183,51 +212,82 @@ impl FilesForm {
     pub fn new() -> Self {
         FilesForm { location: "all".into(), ..Default::default() }
     }
+
+    pub fn of(owner: Owner) -> Self {
+        FilesForm { owner, location: "all".into(), ..Default::default() }
+    }
 }
 
 /// TEXT_PREVIEW_LIMIT: a text file's preview shows its first million characters.
 const TEXT_PREVIEW_LIMIT: usize = 1_000_000;
 
+/// A message in the owner's words: Settings' for the user, Space settings' for a Space.
+fn said(owner: &Owner, me: &'static str, space: &'static str) -> String {
+    t(if matches!(owner, Owner::Space(_)) { space } else { me })
+}
+
 impl AppView {
-    fn files(&mut self) -> Option<&mut FilesForm> {
-        self.settings.as_mut().map(|s| &mut s.files)
+    /// The files' form of an owner: Settings' for the user, the open Space settings' for that Space.
+    pub(crate) fn files_of(&mut self, owner: &Owner) -> Option<&mut FilesForm> {
+        match owner {
+            Owner::Me => self.settings.as_mut().map(|s| &mut s.files),
+            Owner::Space(id) => self.space_settings.as_mut().filter(|s| &s.space_id == id).map(|s| &mut s.files),
+        }
+    }
+
+    pub(crate) fn files_ref(&self, owner: &Owner) -> Option<&FilesForm> {
+        match owner {
+            Owner::Me => self.settings.as_ref().map(|s| &s.files),
+            Owner::Space(id) => self.space_settings.as_ref().filter(|s| &s.space_id == id).map(|s| &s.files),
+        }
     }
 
     /// loadAttachments: a location's files, the quota and the buckets, at once; an older load's answer is dropped.
-    pub(crate) fn load_attachments(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = self.files() else { return };
+    pub(crate) fn load_attachments(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let Some(f) = self.files_of(&owner) else { return };
         f.load_id += 1;
         let (id, location) = (f.load_id, f.location.clone());
         f.loading = true;
         f.error = None;
         cx.notify();
+        let is_space = matches!(owner, Owner::Space(_));
         cx.spawn(async move |this, cx| {
             let loc = location.clone();
             let res = cx
                 .background_spawn(async move {
-                    let path = if loc == "all" { "/api/users/@me/attachments".to_string() } else { format!("/api/users/@me/attachments?bucket={loc}") };
+                    let path = if loc == "all" { format!("{base}/attachments") } else { format!("{base}/attachments?bucket={loc}") };
                     let list: Vec<UserAttachment> = crate::api::get(&path)?;
-                    let status: StorageStatus = crate::api::get("/api/users/@me/storage")?;
-                    let buckets: Vec<StorageBucket> = crate::api::get("/api/users/@me/buckets")?;
-                    Ok::<_, anyhow::Error>((list, status, buckets))
+                    // The user's quota, or a Space's total (getSpaceStorageUsed).
+                    let status: Option<StorageStatus> = if is_space { None } else { Some(crate::api::get(&format!("{base}/storage"))?) };
+                    let used = if is_space { crate::api::get::<serde_json::Value>(&format!("{base}/attachments/storage"))?["total_size"].as_u64() } else { None };
+                    let buckets: Vec<StorageBucket> = crate::api::get(&format!("{base}/buckets"))?;
+                    Ok::<_, anyhow::Error>((list, (status, used), buckets))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let Some(f) = this.files().filter(|f| f.load_id == id) else { return };
+                let Some(f) = this.files_of(&owner).filter(|f| f.load_id == id) else { return };
                 f.loading = false;
                 match res {
-                    Ok((list, status, buckets)) => {
+                    Ok((list, (status, used), buckets)) => {
                         f.selected.retain(|s| list.iter().any(|a| &a.id == s));
                         f.attachments = list;
                         f.listed = Some(location);
-                        f.status = Some(status);
+                        f.status = status;
+                        f.space_used = used;
                         f.picked.retain(|p| f.attachments.iter().any(|a| &a.id == p));
                         for b in &buckets {
                             this.transfers.bucket_names.insert(b.id.clone(), b.name.clone());
                         }
-                        if let Some(f) = this.files() {
+                        if let Some(f) = this.files_of(&owner) {
                             f.buckets = buckets;
                         }
+                    }
+                    Err(e) if is_space => {
+                        // A Space's says so in a toast, its list saying the location didn't load.
+                        let said = crate::api::api_error(&e, &t("space_attachments_load_failed"));
+                        this.toast(said, Kind::Error, cx);
                     }
                     Err(e) => f.error = Some(crate::api::api_error(&e, &t("settings_load_failed"))),
                 }
@@ -237,22 +297,37 @@ impl AppView {
         .detach();
     }
 
-    fn set_location(&mut self, location: String, cx: &mut Context<Self>) {
-        let Some(f) = self.files() else { return };
+    pub(crate) fn set_location(&mut self, owner: &Owner, location: String, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let Some(f) = self.files_of(&owner) else { return };
         f.selected.clear();
         f.picked.clear();
         f.kinds.clear();
         f.location = location;
         f.location_open = false;
-        self.load_attachments(cx);
+        self.load_attachments(&owner, cx);
     }
 
-    fn refresh_storage_status(&mut self, cx: &mut Context<Self>) {
+    fn refresh_storage_status(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let is_space = matches!(owner, Owner::Space(_));
         cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async { crate::api::get::<StorageStatus>("/api/users/@me/storage") }).await;
+            let res = cx
+                .background_spawn(async move {
+                    if is_space {
+                        Ok::<_, anyhow::Error>((None, crate::api::get::<serde_json::Value>(&format!("{base}/attachments/storage"))?["total_size"].as_u64()))
+                    } else {
+                        Ok((Some(crate::api::get::<StorageStatus>(&format!("{base}/storage"))?), None))
+                    }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if let (Ok(s), Some(f)) = (res, this.files()) {
-                    f.status = Some(s);
+                if let (Ok((status, used)), Some(f)) = (res, this.files_of(&owner)) {
+                    if status.is_some() {
+                        f.status = status;
+                    }
+                    f.space_used = used.or(f.space_used);
                 }
                 cx.notify();
             });
@@ -261,19 +336,21 @@ impl AppView {
     }
 
     /// Deletes these files, asked first; the list loses those that went, and the first failure is said.
-    fn delete_attachments(&mut self, ids: Vec<String>, question: String, cx: &mut Context<Self>) {
+    pub(crate) fn delete_attachments(&mut self, owner: &Owner, ids: Vec<String>, question: String, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
         let all = ids.is_empty();
         let deleted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let gone = deleted.clone();
         let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
             let mut failure = None;
             if all {
-                if let Err(e) = crate::api::request("DELETE", "/api/users/@me/attachments", None, 24 * 60 * 60 * 1000) {
+                if let Err(e) = crate::api::request("DELETE", &format!("{base}/attachments"), None, 24 * 60 * 60 * 1000) {
                     failure = Some(crate::api::api_error(&e, &t("settings_load_failed")));
                 }
             } else {
                 for id in &ids {
-                    match crate::api::request("DELETE", &format!("/api/users/@me/attachments/{id}"), None, crate::api::SLOW_ANSWER_MS) {
+                    match crate::api::request("DELETE", &format!("{base}/attachments/{id}"), None, crate::api::SLOW_ANSWER_MS) {
                         Ok(_) => gone.lock().map(|mut g| g.push(id.clone())).unwrap_or_default(),
                         Err(e) => {
                             failure.get_or_insert(crate::api::api_error(&e, &t("settings_load_failed")));
@@ -286,11 +363,11 @@ impl AppView {
                 None => Ok(None),
             }
         });
-        self.confirm_action(question, t("settings_delete"), t("settings_delete_busy"), run, cx);
+        self.confirm_action(question, said(&owner, "settings_delete", "space_item_delete"), said(&owner, "settings_delete_busy", "space_item_delete_busy"), run, cx);
         if let Some(c) = self.confirm.as_mut() {
             c.then = Some(Rc::new(move |this, ok, cx| {
                 let deleted = deleted.lock().map(|d| d.clone()).unwrap_or_default();
-                if let Some(f) = this.files() {
+                if let Some(f) = this.files_of(&owner) {
                     if all && ok {
                         f.attachments.clear();
                         f.selected.clear();
@@ -299,13 +376,14 @@ impl AppView {
                         f.selected.retain(|s| !deleted.contains(s));
                     }
                 }
-                this.refresh_storage_status(cx);
+                this.refresh_storage_status(&owner, cx);
             }));
         }
     }
 
-    fn open_text_preview(&mut self, src: String, filename: String, cx: &mut Context<Self>) {
-        let Some(f) = self.files() else { return };
+    fn open_text_preview(&mut self, owner: &Owner, src: String, filename: String, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let Some(f) = self.files_of(&owner) else { return };
         f.text_preview = Some(TextPreview { filename, text: None, copied: false });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -317,7 +395,7 @@ impl AppView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(p) = this.files().and_then(|f| f.text_preview.as_mut()) {
+                if let Some(p) = this.files_of(&owner).and_then(|f| f.text_preview.as_mut()) {
                     p.text = Some(match res {
                         Ok(body) => {
                             let truncated = body.chars().count() > TEXT_PREVIEW_LIMIT;
@@ -375,7 +453,7 @@ impl AppView {
 
     pub(crate) fn attachments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
-        let mut out: Vec<AnyElement> = self.transfer_card(cx).into_iter().collect();
+        let mut out: Vec<AnyElement> = self.transfer_card(&Owner::Me, cx).into_iter().collect();
         let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
         // Uploads go to the user's own active bucket.
         if let Some(active) = f.buckets.iter().find(|b| b.is_active) {
@@ -420,7 +498,7 @@ impl AppView {
                     .text_color(th.c.ink2)
                     .child(t("settings_attachments_location"))
                     .child(ui::select::select_field("attachments-location", label, f.location_bounds.clone(), cx).max_w(px(224.)).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(f) = this.files() {
+                        if let Some(f) = this.files_of(&Owner::Me) {
                             f.location_open = !f.location_open;
                         }
                         cx.notify();
@@ -433,7 +511,7 @@ impl AppView {
             let ids = picked.clone();
             delete_selected = delete_selected.on_click(cx.listener(move |this, _, _, cx| {
                 let q = tv("settings_attachments_delete_selected_confirm", &[("count", ids.len().into())]);
-                this.delete_attachments(ids.clone(), q, cx);
+                this.delete_attachments(&Owner::Me, ids.clone(), q, cx);
             }));
         }
         let mut buttons = div().flex_none().flex().items_center().gap(px(8.)).child(delete_selected);
@@ -442,7 +520,7 @@ impl AppView {
                 ui::button("att-delete-all", t("settings_attachments_delete_all"), Variant::Danger, Size::Sm, false, cx)
                     .flex_row_reverse()
                     .child(ui::lucide("trash-2", 13., th.c.on_danger))
-                    .on_click(cx.listener(|this, _, _, cx| this.delete_attachments(vec![], t("settings_attachments_delete_all_confirm"), cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_attachments(&Owner::Me, vec![], t("settings_attachments_delete_all_confirm"), cx))),
             );
         }
         summary = summary.child(actions.child(buttons));
@@ -472,7 +550,7 @@ impl AppView {
             let picking = f.location != "all";
             let shown: Vec<UserAttachment> = if picking { super::transfers::shown_files(&f.attachments, &f.kinds).into_iter().cloned().collect() } else { f.attachments.clone() };
             if picking {
-                out.extend(self.picker_bar(cx));
+                out.extend(self.picker_bar(&Owner::Me, cx));
             }
             let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
             let mut list = recipes::card(cx);
@@ -488,7 +566,7 @@ impl AppView {
                 let group = SharedString::from(format!("att-{}", a.id));
                 let id = a.id.clone();
                 let check = ui::checkbox(SharedString::from(format!("att-check-{}", a.id)), picked, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(f) = this.files() {
+                    if let Some(f) = this.files_of(&Owner::Me) {
                         if !f.selected.remove(&id) {
                             f.selected.insert(id.clone());
                         }
@@ -501,7 +579,7 @@ impl AppView {
                         if image {
                             this.open_preview(src.clone(), name.clone(), size, cx);
                         } else {
-                            this.open_text_preview(src.clone(), name.clone(), cx);
+                            this.open_text_preview(&Owner::Me, src.clone(), name.clone(), cx);
                         }
                     }
                 };
@@ -548,7 +626,7 @@ impl AppView {
                 tools = tools.child(
                     recipes::danger_icon_button(SharedString::from(format!("att-del-{}", a.id)), "trash-2", cx)
                         .tooltip(ui::tooltip::tip(t("settings_attachment_delete"), None))
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete_attachments(vec![del_id.clone()], tv("settings_attachment_delete_confirm", &[("name", del_name.clone().into())]), cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete_attachments(&Owner::Me, vec![del_id.clone()], tv("settings_attachment_delete_confirm", &[("name", del_name.clone().into())]), cx))),
                 );
                 let name = if encrypted { t("e2e_file_encrypted") } else { a.filename.clone() };
                 let date = crate::i18n::format_date(&a.created_at).unwrap_or_default();
@@ -571,7 +649,7 @@ impl AppView {
                                 .when(picking, |d| {
                                     let pid = a.id.clone();
                                     d.child(ui::checkbox(SharedString::from(format!("att-move-{}", a.id)), moving, cx).tooltip(ui::tooltip::tip(t("settings_attachment_select_title"), None)).on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(f) = this.files() {
+                                        if let Some(f) = this.files_of(&Owner::Me) {
                                             if !f.picked.remove(&pid) {
                                                 f.picked.insert(pid.clone());
                                             }
@@ -597,22 +675,27 @@ impl AppView {
     }
 
     /// The location's options, under its field.
-    pub(crate) fn location_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let f = self.settings.as_ref().map(|s| &s.files).filter(|f| f.location_open)?;
-        let mut options: Vec<(String, String)> = vec![("all".into(), t("settings_attachments_all")), ("default".into(), t("settings_storage_default"))];
+    pub(crate) fn location_menu(&mut self, owner: &Owner, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let owner = owner.clone();
+        let f = self.files_ref(&owner).filter(|f| f.location_open)?;
+        // A Space's: everywhere, then its buckets; the user's also the default storage.
+        let mut options: Vec<(String, String)> = match owner {
+            Owner::Me => vec![("all".into(), t("settings_attachments_all")), ("default".into(), t("settings_storage_default"))],
+            Owner::Space(_) => vec![("all".into(), t("space_attachments_location_all"))],
+        };
         options.extend(f.buckets.iter().map(|b| (b.id.clone(), b.name.clone())));
         let current = f.location.clone();
         let items = options
             .into_iter()
             .map(|(value, label)| {
-                let v = value.clone();
-                ui::menu::check_item(SharedString::from(format!("loc-{value}")), None, label, value == current, cx.listener(move |this, _, _, cx| this.set_location(v.clone(), cx)), cx)
+                let (v, o) = (value.clone(), owner.clone());
+                ui::menu::check_item(SharedString::from(format!("loc-{value}")), None, label, value == current, cx.listener(move |this, _, _, cx| this.set_location(&o, v.clone(), cx)), cx)
             })
             .collect();
         let view = cx.entity().downgrade();
         Some(ui::select::select_menu(f.location_bounds.get(), items, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
-                if let Some(f) = this.files() {
+                if let Some(f) = this.files_of(&owner) {
                     f.location_open = false;
                 }
                 cx.notify();
@@ -620,15 +703,17 @@ impl AppView {
         }, cx))
     }
 
-    pub(crate) fn load_buckets(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = self.files() else { return };
+    pub(crate) fn load_buckets(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let Some(f) = self.files_of(&owner) else { return };
         f.buckets_loading = true;
         f.buckets_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async { crate::api::get::<Vec<StorageBucket>>("/api/users/@me/buckets") }).await;
+            let res = cx.background_spawn(async move { crate::api::get::<Vec<StorageBucket>>(&format!("{base}/buckets")) }).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(f) = this.files() else { return };
+                let Some(f) = this.files_of(&owner) else { return };
                 f.buckets_loading = false;
                 match res {
                     Ok(b) => {
@@ -645,7 +730,8 @@ impl AppView {
         .detach();
     }
 
-    fn open_bucket_form(&mut self, editing: Option<StorageBucket>, cx: &mut Context<Self>) {
+    pub(crate) fn open_bucket_form(&mut self, owner: &Owner, editing: Option<StorageBucket>, cx: &mut Context<Self>) {
+        let owner = owner.clone();
         let field = |cx: &mut Context<Self>, placeholder: String, text: String, masked: bool| {
             let input = cx.new(|cx| {
                 let mut i = TextInput::new(cx, placeholder);
@@ -661,27 +747,29 @@ impl AppView {
         let b = editing.clone().unwrap_or_default();
         let mb = |v: Option<u64>| v.filter(|v| *v > 0).map(|v| { let m = v as f64 / 1024. / 1024.; if m.fract() == 0. { format!("{m}") } else { format!("{m:.2}") } }).unwrap_or_default();
         let form = BucketForm {
-            name: field(cx, t("settings_bucket_name_placeholder"), b.name.clone(), false),
+            name: field(cx, said(&owner, "settings_bucket_name_placeholder", "space_bucket_field_name_placeholder"), b.name.clone(), false),
             region: field(cx, "auto".into(), if editing.is_some() { b.region.clone() } else { "auto".into() }, false),
             endpoint: field(cx, "https://account-id.r2.cloudflarestorage.com".into(), b.endpoint.clone(), false),
-            bucket_name: field(cx, t("settings_bucket_bucket_name_placeholder"), b.bucket_name.clone(), false),
-            access_key: field(cx, t("settings_bucket_access_key_placeholder"), b.access_key_id.clone(), false),
-            secret_key: field(cx, if editing.is_some() { t("settings_bucket_secret_key_keep") } else { t("settings_bucket_secret_key_placeholder") }, String::new(), true),
-            max_mb: field(cx, t("settings_bucket_no_limit"), mb(b.max_bytes), false),
-            upload_mb: field(cx, t("settings_bucket_no_limit"), mb(b.upload_limit_bytes), false),
+            bucket_name: field(cx, said(&owner, "settings_bucket_bucket_name_placeholder", "space_bucket_field_bucket_placeholder"), b.bucket_name.clone(), false),
+            access_key: field(cx, said(&owner, "settings_bucket_access_key_placeholder", "space_bucket_field_access_key_placeholder"), b.access_key_id.clone(), false),
+            secret_key: field(cx, if editing.is_some() { said(&owner, "settings_bucket_secret_key_keep", "space_bucket_field_secret_key_keep") } else { said(&owner, "settings_bucket_secret_key_placeholder", "space_bucket_field_secret_key_placeholder") }, String::new(), true),
+            max_mb: field(cx, said(&owner, "settings_bucket_no_limit", "space_bucket_field_no_limit"), mb(b.max_bytes), false),
+            upload_mb: field(cx, said(&owner, "settings_bucket_no_limit", "space_bucket_field_no_limit"), mb(b.upload_limit_bytes), false),
             path_style: b.use_path_style,
             saving: false,
             editing,
         };
-        if let Some(f) = self.files() {
+        if let Some(f) = self.files_of(&owner) {
             f.form = Some(form);
         }
         cx.notify();
     }
 
     /// handleSaveBucket: a new bucket is asked about first (whoever owns it reads every file); an edit saves at once.
-    fn save_bucket(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.settings.as_ref().and_then(|s| s.files.form.as_ref()) else { return };
+    pub(crate) fn save_bucket(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let Some(form) = self.files_ref(&owner).and_then(|f| f.form.as_ref()) else { return };
         let text = |e: &Entity<TextInput>| e.read(cx).text().trim().to_string();
         let (name, endpoint, bucket_name, access) = (text(&form.name), text(&form.endpoint), text(&form.bucket_name), text(&form.access_key));
         if name.is_empty() || endpoint.is_empty() || bucket_name.is_empty() || access.is_empty() {
@@ -695,16 +783,18 @@ impl AppView {
             "max_bytes": megabytes(text(&form.max_mb)), "upload_limit_bytes": megabytes(text(&form.upload_mb)),
         });
         let editing = form.editing.as_ref().map(|b| b.id.clone());
+        let o2 = owner.clone();
         let save = move || -> Result<(), String> {
             let res = match &editing {
-                Some(id) => crate::api::request("PATCH", &format!("/api/users/@me/buckets/{id}"), Some(&body), crate::api::SLOW_ANSWER_MS),
-                None => crate::api::request("POST", "/api/users/@me/buckets", Some(&body), crate::api::SLOW_ANSWER_MS),
+                Some(id) => crate::api::request("PATCH", &format!("{base}/buckets/{id}"), Some(&body), crate::api::SLOW_ANSWER_MS),
+                None => crate::api::request("POST", &format!("{base}/buckets"), Some(&body), crate::api::SLOW_ANSWER_MS),
             };
-            res.map(|_| ()).map_err(|e| crate::api::api_error(&e, &t("settings_save_failed")))
+            res.map(|_| ()).map_err(|e| crate::api::api_error(&e, &said(&o2, "settings_save_failed", "space_bucket_save_failed")))
         };
         // What follows a save, here: the form goes, or the error shows over it.
-        let after = |this: &mut AppView, result: Result<(), String>, cx: &mut Context<AppView>| {
-            if let Some(f) = this.files() {
+        let after_owner = owner.clone();
+        let after = move |this: &mut AppView, result: Result<(), String>, cx: &mut Context<AppView>| {
+            if let Some(f) = this.files_of(&after_owner) {
                 if let Some(form) = f.form.as_mut() {
                     form.saving = false;
                 }
@@ -716,10 +806,10 @@ impl AppView {
                     }
                 }
             }
-            this.load_buckets(cx);
+            this.load_buckets(&after_owner, cx);
         };
         if form.editing.is_some() {
-            if let Some(form) = self.files().and_then(|f| f.form.as_mut()) {
+            if let Some(form) = self.files_of(&owner).and_then(|f| f.form.as_mut()) {
                 form.saving = true;
             }
             cx.notify();
@@ -739,7 +829,7 @@ impl AppView {
                 // A refusal shows over the form, as the source's bucketsError: the dialog closes either way.
                 Ok(None)
             });
-            self.confirm_action(t("settings_bucket_add_confirm"), t("settings_bucket_add_confirm_button"), t("settings_bucket_add_busy"), run, cx);
+            self.confirm_action(said(&owner, "settings_bucket_add_confirm", "space_bucket_add_confirm"), said(&owner, "settings_bucket_add_confirm_button", "space_bucket_add_confirm_button"), said(&owner, "settings_bucket_add_busy", "space_bucket_add_busy"), run, cx);
             if let Some(c) = self.confirm.as_mut() {
                 c.then = Some(Rc::new(move |this, _, cx| {
                     let e = failed.lock().ok().and_then(|mut f| f.take());
@@ -749,20 +839,22 @@ impl AppView {
         }
     }
 
-    fn toggle_bucket(&mut self, b: StorageBucket, cx: &mut Context<Self>) {
-        let Some(f) = self.files() else { return };
+    pub(crate) fn toggle_bucket(&mut self, owner: &Owner, b: StorageBucket, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let Some(f) = self.files_of(&owner) else { return };
         f.toggling = Some(b.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/users/@me/buckets/{}/{}", b.id, if b.is_active { "deactivate" } else { "activate" });
+            let path = format!("{base}/buckets/{}/{}", b.id, if b.is_active { "deactivate" } else { "activate" });
             let res = cx.background_spawn(async move { crate::api::request("POST", &path, None, crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(f) = this.files() {
+                if let Some(f) = this.files_of(&owner) {
                     f.toggling = None;
                 }
                 match res {
-                    Ok(_) => this.load_buckets(cx),
-                    Err(e) => this.toast(crate::api::api_error(&e, &t("settings_bucket_toggle_failed")), Kind::Error, cx),
+                    Ok(_) => this.load_buckets(&owner, cx),
+                    Err(e) => this.toast(crate::api::api_error(&e, &said(&owner, "settings_bucket_toggle_failed", "space_bucket_toggle_failed")), Kind::Error, cx),
                 }
                 cx.notify();
             });
@@ -771,22 +863,31 @@ impl AppView {
     }
 
     /// handleDeleteBucket: asked first; a bucket with files gets BucketFilesDialog instead.
-    fn delete_bucket(&mut self, b: StorageBucket, cx: &mut Context<Self>) {
+    pub(crate) fn delete_bucket(&mut self, owner: &Owner, b: StorageBucket, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
         let id = b.id.clone();
+        // A Space's bucket with files is moved or deleted with them only by whoever may manage its files.
+        let can_files = match &owner {
+            Owner::Me => true,
+            Owner::Space(sid) => self.space_of(sid, cx).is_some_and(|sp| crate::permissions::has_space_permission(&sp, crate::permissions::flag::MANAGE_SPACE_ATTACHMENTS)),
+        };
         let with_files = std::sync::Arc::new(std::sync::Mutex::new(None::<u64>));
         let seen = with_files.clone();
         let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
-            let res = crate::api::request("DELETE", &format!("/api/users/@me/buckets/{id}"), None, crate::api::ANSWER_MS);
+            let res = crate::api::request("DELETE", &format!("{base}/buckets/{id}"), None, crate::api::ANSWER_MS);
             let files = res.as_ref().err().and_then(|e| e.downcast_ref::<crate::api::ApiError>()).filter(|e| e.status == 409).and_then(|e| e.body.as_ref()).filter(|b| b["error"] == "bucket has files").and_then(|b| b["files"].as_u64());
             if let Ok(mut slot) = seen.lock() {
                 *slot = files;
             }
             match (&res, files) {
                 (Err(e), None) => Err(crate::api::api_error(e, &t("storage_bucket_delete_failed"))),
+                (_, Some(n)) if !can_files => Err(tv("space_bucket_delete_needs_permission", &[("count", n.into())])),
                 _ => Ok(None),
             }
         });
-        self.confirm_action(tv("settings_bucket_delete_confirm", &[("name", b.name.clone().into())]), t("settings_delete"), t("settings_delete_busy"), run, cx);
+        let question = tv(if matches!(owner, Owner::Space(_)) { "space_bucket_delete_confirm" } else { "settings_bucket_delete_confirm" }, &[("name", b.name.clone().into())]);
+        self.confirm_action(question, said(&owner, "settings_delete", "space_item_delete"), said(&owner, "settings_delete_busy", "space_item_delete_busy"), run, cx);
         if let Some(c) = self.confirm.as_mut() {
             c.then = Some(Rc::new(move |this, ok, cx| {
                 if !ok {
@@ -794,26 +895,29 @@ impl AppView {
                 }
                 match with_files.lock().ok().and_then(|f| *f) {
                     Some(n) => {
-                        if let Some(f) = this.files() {
+                        if let Some(f) = this.files_of(&owner) {
                             f.bucket_files = Some(BucketFiles { bucket: b.clone(), files: n, deleting: false, error: None });
                         }
                     }
-                    None => this.after_bucket_deleted(&b.id, cx),
+                    None => this.after_bucket_deleted(&owner, &b.id, cx),
                 }
             }));
         }
     }
 
-    fn after_bucket_deleted(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.settings.as_ref().is_some_and(|s| s.files.location == id) {
-            self.set_location("all".into(), cx);
+    fn after_bucket_deleted(&mut self, owner: &Owner, id: &str, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        if self.files_ref(&owner).is_some_and(|f| f.location == id) {
+            self.set_location(&owner, "all".into(), cx);
         }
-        self.load_buckets(cx);
+        self.load_buckets(&owner, cx);
     }
 
     /// BucketFilesDialog's Delete them: the bucket and its files, however long that takes.
-    fn delete_bucket_with_files(&mut self, cx: &mut Context<Self>) {
-        let Some(req) = self.files().and_then(|f| f.bucket_files.as_mut()) else { return };
+    fn delete_bucket_with_files(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        let owner = owner.clone();
+        let base = owner.base();
+        let Some(req) = self.files_of(&owner).and_then(|f| f.bucket_files.as_mut()) else { return };
         if req.deleting {
             return;
         }
@@ -822,18 +926,18 @@ impl AppView {
         let id = req.bucket.id.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/users/@me/buckets/{id}?delete_files=true");
+            let path = format!("{base}/buckets/{id}?delete_files=true");
             let res = cx.background_spawn(async move { crate::api::request("DELETE", &path, None, 24 * 60 * 60 * 1000) }).await;
             let _ = this.update(cx, |this, cx| {
                 match res {
                     Ok(_) => {
-                        if let Some(f) = this.files() {
+                        if let Some(f) = this.files_of(&owner) {
                             f.bucket_files = None;
                         }
-                        this.after_bucket_deleted(&id, cx);
+                        this.after_bucket_deleted(&owner, &id, cx);
                     }
                     Err(e) => {
-                        if let Some(r) = this.files().and_then(|f| f.bucket_files.as_mut()) {
+                        if let Some(r) = this.files_of(&owner).and_then(|f| f.bucket_files.as_mut()) {
                             r.deleting = false;
                             r.error = Some(crate::api::api_error(&e, &t("storage_bucket_delete_failed")));
                         }
@@ -847,7 +951,7 @@ impl AppView {
 
     pub(crate) fn buckets_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
-        let mut out: Vec<AnyElement> = self.transfer_card(cx).into_iter().collect();
+        let mut out: Vec<AnyElement> = self.transfer_card(&Owner::Me, cx).into_iter().collect();
         let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
         out.push(recipes::note(t("settings_buckets_note"), cx).into_any_element());
         if !f.buckets_loading {
@@ -883,7 +987,7 @@ impl AppView {
             let editing = form.editing.is_some();
             let mut save = ui::button("bucket-save", if saving { t("settings_saving") } else if editing { t("settings_bucket_update") } else { t("settings_create") }, Variant::Primary, Size::Md, saving, cx);
             if !saving {
-                save = save.on_click(cx.listener(|this, _, _, cx| this.save_bucket(cx)));
+                save = save.on_click(cx.listener(|this, _, _, cx| this.save_bucket(&Owner::Me, cx)));
             }
             let inside = div()
                 .flex()
@@ -901,7 +1005,7 @@ impl AppView {
                         .gap(px(8.))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(form) = this.files().and_then(|f| f.form.as_mut()) {
+                            if let Some(form) = this.files_of(&Owner::Me).and_then(|f| f.form.as_mut()) {
                                 form.path_style = !form.path_style;
                             }
                             cx.notify();
@@ -918,7 +1022,7 @@ impl AppView {
                         .justify_end()
                         .gap(px(8.))
                         .child(ui::button("bucket-cancel", t("settings_cancel"), Variant::Quiet, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = this.files() {
+                            if let Some(f) = this.files_of(&Owner::Me) {
                                 f.form = None;
                             }
                             cx.notify();
@@ -930,7 +1034,7 @@ impl AppView {
             out.push(
                 div()
                     .flex()
-                    .child(ui::button("bucket-add", t("settings_bucket_add"), Variant::Secondary, Size::Md, false, cx).flex_row_reverse().child(ui::lucide("plus", 15., th.c.accent_text)).on_click(cx.listener(|this, _, _, cx| this.open_bucket_form(None, cx))))
+                    .child(ui::button("bucket-add", t("settings_bucket_add"), Variant::Secondary, Size::Md, false, cx).flex_row_reverse().child(ui::lucide("plus", 15., th.c.accent_text)).on_click(cx.listener(|this, _, _, cx| this.open_bucket_form(&Owner::Me, None, cx))))
                     .into_any_element(),
             );
         }
@@ -999,15 +1103,15 @@ impl AppView {
                     .opacity(0.)
                     .group_hover(group.clone(), |s| s.opacity(1.))
                     .child(
-                        ui::icon_button(SharedString::from(format!("bucket-toggle-{}", b.id)), if b.is_active { "x" } else { "check" }, Size::Md, false, toggling, cx.listener(move |this, _, _, cx| this.toggle_bucket(b1.clone(), cx)), cx)
+                        ui::icon_button(SharedString::from(format!("bucket-toggle-{}", b.id)), if b.is_active { "x" } else { "check" }, Size::Md, false, toggling, cx.listener(move |this, _, _, cx| this.toggle_bucket(&Owner::Me, b1.clone(), cx)), cx)
                             .tooltip(ui::tooltip::tip(if b.is_active { t("settings_bucket_deactivate") } else { t("settings_bucket_activate") }, None)),
                     )
                     .child(
-                        ui::icon_button(SharedString::from(format!("bucket-move-{}", b.id)), if moving { "loader-2" } else { "arrow-right-left" }, Size::Md, false, moving || busy, cx.listener(move |this, _, _, cx| this.open_move_bucket(b4.clone(), cx)), cx)
+                        ui::icon_button(SharedString::from(format!("bucket-move-{}", b.id)), if moving { "loader-2" } else { "arrow-right-left" }, Size::Md, false, moving || busy, cx.listener(move |this, _, _, cx| this.open_move_bucket(&Owner::Me, b4.clone(), cx)), cx)
                             .tooltip(ui::tooltip::tip(if busy { t("settings_transfer_wait") } else { t("settings_bucket_move_files") }, None)),
                     )
-                    .child(ui::icon_button(SharedString::from(format!("bucket-edit-{}", b.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.open_bucket_form(Some(b2.clone()), cx)), cx).tooltip(ui::tooltip::tip(t("settings_edit"), None)))
-                    .child(recipes::danger_icon_button(SharedString::from(format!("bucket-del-{}", b.id)), "trash-2", cx).tooltip(ui::tooltip::tip(t("settings_delete"), None)).on_click(cx.listener(move |this, _, _, cx| this.delete_bucket(b3.clone(), cx))));
+                    .child(ui::icon_button(SharedString::from(format!("bucket-edit-{}", b.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.open_bucket_form(&Owner::Me, Some(b2.clone()), cx)), cx).tooltip(ui::tooltip::tip(t("settings_edit"), None)))
+                    .child(recipes::danger_icon_button(SharedString::from(format!("bucket-del-{}", b.id)), "trash-2", cx).tooltip(ui::tooltip::tip(t("settings_delete"), None)).on_click(cx.listener(move |this, _, _, cx| this.delete_bucket(&Owner::Me, b3.clone(), cx))));
                 list = list.child(
                     div()
                         .id(group.clone())
@@ -1029,10 +1133,11 @@ impl AppView {
     }
 
     /// The sheets over the Files sections: TextFilePreview and BucketFilesDialog.
-    pub(crate) fn files_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn files_dialogs(&mut self, owner: &Owner, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let owner = owner.clone();
         let th = theme(cx).clone();
         let mut out = vec![];
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
+        let Some(f) = self.files_ref(&owner) else { return out };
         if let Some(p) = f.text_preview.as_ref() {
             let mut body: Vec<AnyElement> = vec![];
             match &p.text {
@@ -1040,6 +1145,7 @@ impl AppView {
                 Some(Err(e)) => body.push(div().py(px(24.)).text_center().text_size(px(13.)).text_color(th.c.danger).child(e.clone()).into_any_element()),
                 Some(Ok((text, truncated))) => {
                     let copy_text = text.clone();
+                    let o = owner.clone();
                     body.push(
                         div()
                             .flex()
@@ -1049,14 +1155,15 @@ impl AppView {
                             .when(p.copied, |d| d.child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th.c.alive_text).child(t("media_text_preview_copied"))))
                             .child(ui::icon_button("text-copy", "copy", Size::Md, false, false, cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                if let Some(p) = this.files().and_then(|f| f.text_preview.as_mut()) {
+                                if let Some(p) = this.files_of(&o).and_then(|f| f.text_preview.as_mut()) {
                                     p.copied = true;
                                 }
                                 cx.notify();
+                                let o = o.clone();
                                 cx.spawn(async move |this, cx| {
                                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                                     let _ = this.update(cx, |this, cx| {
-                                        if let Some(p) = this.files().and_then(|f| f.text_preview.as_mut()) {
+                                        if let Some(p) = this.files_of(&o).and_then(|f| f.text_preview.as_mut()) {
                                             p.copied = false;
                                         }
                                         cx.notify();
@@ -1091,10 +1198,11 @@ impl AppView {
                 }
             }
             let view = cx.entity().downgrade();
+            let o = owner.clone();
             out.push(
                 ui::sheet::sheet(ui::sheet::SheetParts { title: p.filename.clone().into(), description: Some(t("media_text_preview_description").into()), body, foot: vec![], width: 520. }, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        if let Some(f) = this.files() {
+                        if let Some(f) = this.files_of(&o) {
                             f.text_preview = None;
                         }
                         cx.notify();
@@ -1103,7 +1211,7 @@ impl AppView {
                 .into_any_element(),
             );
         }
-        let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
+        let Some(f) = self.files_ref(&owner) else { return out };
         if let Some(r) = f.bucket_files.as_ref() {
             let mut body = vec![div().text_size(px(13.5)).line_height(relative(1.4)).font_family(faces::CONTENT).text_color(th.c.ink2).child(tv("storage_bucket_files_description", &[("count", r.files.into()), ("name", r.bucket.name.clone().into())])).into_any_element()];
             if let Some(e) = &r.error {
@@ -1112,9 +1220,10 @@ impl AppView {
             let deleting = r.deleting;
             let close = {
                 let view = cx.entity().downgrade();
+                let o = owner.clone();
                 move |_: &mut Window, cx: &mut gpui::App| {
                     let _ = view.update(cx, |this, cx| {
-                        if let Some(f) = this.files().filter(|f| f.bucket_files.as_ref().is_some_and(|r| !r.deleting)) {
+                        if let Some(f) = this.files_of(&o).filter(|f| f.bucket_files.as_ref().is_some_and(|r| !r.deleting)) {
                             f.bucket_files = None;
                         }
                         cx.notify();
@@ -1124,17 +1233,18 @@ impl AppView {
             let cancel = close.clone();
             let mut delete = ui::button("bucket-files-delete", if deleting { t("storage_bucket_files_deleting") } else { t("storage_bucket_files_delete") }, Variant::Danger, Size::Md, deleting, cx);
             if !deleting {
-                delete = delete.on_click(cx.listener(|this, _, _, cx| this.delete_bucket_with_files(cx)));
+                let o = owner.clone();
+                delete = delete.on_click(cx.listener(move |this, _, _, cx| this.delete_bucket_with_files(&o, cx)));
             }
-            let bucket = r.bucket.clone();
+            let (bucket, o) = (r.bucket.clone(), owner.clone());
             let foot = vec![
                 ui::button("bucket-files-cancel", t("settings_cancel"), Variant::Quiet, Size::Md, deleting, cx).on_click(move |_, w, cx| cancel(w, cx)).into_any_element(),
                 ui::button("bucket-files-move", t("storage_bucket_files_move"), Variant::Secondary, Size::Md, deleting, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = this.files().filter(|f| f.bucket_files.as_ref().is_some_and(|r| !r.deleting)) {
+                        if let Some(f) = this.files_of(&o).filter(|f| f.bucket_files.as_ref().is_some_and(|r| !r.deleting)) {
                             f.bucket_files = None;
                         }
-                        this.open_move_bucket(bucket.clone(), cx);
+                        this.open_move_bucket(&o, bucket.clone(), cx);
                     }))
                     .into_any_element(),
                 delete.into_any_element(),
@@ -1146,7 +1256,7 @@ impl AppView {
 }
 
 /// A usage bar: a 6 px track, filled in the usage's tone.
-fn usage_bar(percent: u32, cx: &gpui::App) -> gpui::Div {
+pub fn usage_bar(percent: u32, cx: &gpui::App) -> gpui::Div {
     let th = theme(cx);
     div().h(px(6.)).w_full().overflow_hidden().rounded_full().bg(th.c.toggle_off).child(div().h_full().w(relative(percent as f32 / 100.)).rounded_full().bg(usage_tone(percent, th)))
 }
