@@ -24,6 +24,8 @@ pub const MEMBER_FACES: usize = 4;
 #[derive(Clone)]
 pub struct Member {
     pub user_id: String,
+    /// Their member ID in the Space (None in a conversation), which a role and a kick go by.
+    pub member_id: Option<String>,
     pub name: String,
     /// The account's own name (raw_username), and its banner.
     pub username: String,
@@ -47,6 +49,7 @@ pub fn space_members(space: &Space, st: &State) -> Vec<Member> {
             let roles = space.roles.iter().filter(|r| role_ids.contains(&r.id) && r.id != space.id).cloned().collect();
             Some(Member {
                 user_id: u.id.clone(),
+                member_id: Some(m.id.clone()),
                 name: m.alias.clone().or_else(|| u.alias.clone()).unwrap_or_else(|| u.username.clone()),
                 username: u.username.clone(),
                 banner: avatar_url(u.banner.as_deref()),
@@ -122,15 +125,22 @@ fn overline(text: String, th: &Theme) -> Div {
 }
 
 impl AppView {
-    /// The bar's faces: the column's toggle, pressed while it's open (MembersButton).
-    pub(crate) fn members_button(&mut self, space: &Space, column_open: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The bar's faces over a Space's text room: the rooms' column's toggle where the pane has room for it, else the
+    /// popover (MembersButton).
+    pub(crate) fn members_button(&mut self, space: &Space, room: &str, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
-        self.members_button_of(members, column_open, false, cx)
+        let column_open = roomy && self.layout.members_column.rooms;
+        self.members_button_of(members, roomy.then_some(false), column_open, MembersOf::Space(space.id.clone()), t("people_members_title"), Some(room.to_string()), cx)
     }
 
-    /// MembersButton over any chat's members: a room's toggles the rooms' column, a group's the groups'.
-    pub(crate) fn members_button_of(&mut self, members: Vec<Member>, column_open: bool, group: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// MembersButton over any chat's members: with a column (`Some(group)`) it toggles the rooms' column or the groups';
+    /// without one (a DM, a narrow pane) it opens the member list in a popover under it, its right edge at the button's.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn members_button_of(&mut self, members: Vec<Member>, column: Option<bool>, column_open: bool, of: MembersOf, title: String, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let popover_open = column.is_none() && self.members_popover.as_ref().is_some_and(|p| p.of == of);
+        let column_open = column_open || popover_open;
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
         let th = theme(cx).clone();
         let mut ordered: Vec<&Member> = members.iter().filter(|m| m.status != 0).collect();
         ordered.extend(members.iter().filter(|m| m.status == 0));
@@ -164,8 +174,27 @@ impl AppView {
             .cursor_pointer()
             .when(column_open, |d| d.bg(th.c.accent_tint))
             .when(!column_open, |d| d.hover(move |s| s.bg(hover)))
-            .tooltip(ui::tooltip::tip(if column_open { t("people_members_hide") } else { t("people_members_show") }, None))
+            .tooltip(ui::tooltip::tip(match column {
+                None => t("people_members_title"),
+                Some(_) if column_open => t("people_members_hide"),
+                Some(_) => t("people_members_show"),
+            }, None))
+            .relative()
+            .child({
+                let b = bounds.clone();
+                gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()
+            })
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(group) = column else {
+                    this.members_popover = if this.members_popover.as_ref().is_some_and(|p| p.of == of) {
+                        None
+                    } else {
+                        Some(MembersPopover { of: of.clone(), room: room.clone(), title: title.clone(), anchor: bounds.get() })
+                    };
+                    cx.notify();
+                    return;
+                };
                 if group {
                     this.layout.members_column.groups = !this.layout.members_column.groups;
                     crate::shell::edge::save_layout_prefs(&this.layout);
@@ -182,15 +211,33 @@ impl AppView {
     }
 
     /// MembersColumn with its panel: the head (Members, how many online), then the list's groups.
-    pub(crate) fn members_column(&mut self, space: &Space, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn members_column(&mut self, space: &Space, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let space_id = space.id.clone();
         crate::store::store(cx).update(cx, |s, cx| s.load_space_members_once(&space_id, cx));
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
-        self.members_column_of(members, Some(space.id.clone()), cx)
+        self.members_column_of(members, Some(space.id.clone()), room, cx)
     }
 
-    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, space: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let ground = th.c.bg;
+        div()
+            .w(px(240.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .border_l_1()
+            .border_color(th.c.line)
+            .child(self.members_panel(members, space, room, t("people_members_title"), ground, cx))
+            .into_any_element()
+    }
+
+    /// MembersPanel: the head (its title, how many online), then MemberList's groups, on `ground` (the pane's colour,
+    /// or the popover's), whose colour offline names and status rings take. A member's profile opens at its left.
+    pub(crate) fn members_panel(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, title: String, ground: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
         let th = theme(cx).clone();
         let in_space = space.is_some();
         // The row whose profile is open stays lit, as its trigger's open state.
@@ -206,7 +253,7 @@ impl AppView {
                 let hover = th.c.hover;
                 // getMemberColorStyle: an offline name is its colour mixed 60% into the list's ground, not an opacity.
                 let color = name_color(&m).unwrap_or(th.c.ink);
-                let ink = if offline { crate::theme::mix(color, th.c.bg, 0.6) } else { color };
+                let ink = if offline { crate::theme::mix(color, ground, 0.6) } else { color };
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("member-{}", m.user_id)))
@@ -220,6 +267,16 @@ impl AppView {
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .when(open_profile.as_deref() == Some(m.user_id.as_str()), |d| d.bg(hover))
+                        .on_mouse_down(gpui::MouseButton::Right, {
+                            let (b, m, space, room) = (bounds.clone(), m.clone(), space.clone(), room.clone());
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                let st = crate::store::store(cx).read(cx).state.clone();
+                                let sp = space.as_ref().and_then(|id| st.space(id));
+                                let person = crate::chat::member_menu::person_of(&m.user_id, m.member_id.as_deref(), &m.name, m.bot, sp);
+                                let state = crate::chat::member_menu::MemberMenuState::new(person, space.clone(), room.clone(), gpui::point(b.get().origin.x + px(9.), ev.position.y - px(20.)), false);
+                                this.open_member_menu(state, ev.position, cx);
+                            })
+                        })
                         .on_click({
                             let (b, user, space) = (bounds.clone(), m.user_id.clone(), space.clone());
                             cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
@@ -233,7 +290,7 @@ impl AppView {
                                 .flex_none()
                                 .when(offline, |d| d.opacity(0.6))
                                 .child(avatar(SharedString::from(format!("col-av-{}", m.user_id)), m.avatar.clone(), &m.name, 30.))
-                                .child(status_dot(m.status, m.mobile, 10., 2., th.c.bg, &th).absolute().right(px(-2.)).bottom(px(-2.))),
+                                .child(status_dot(m.status, m.mobile, 10., 2., ground, &th).absolute().right(px(-2.)).bottom(px(-2.))),
                         )
                         .child(
                             div()
@@ -256,14 +313,10 @@ impl AppView {
             }
         }
         div()
-            .w(px(240.))
-            .h_full()
-            .flex_none()
+            .size_full()
+            .min_h_0()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .border_l_1()
-            .border_color(th.c.line)
             .text_color(th.c.ink)
             .relative()
             .child({
@@ -279,11 +332,75 @@ impl AppView {
                     .px(px(16.))
                     .pt(px(14.))
                     .pb(px(4.))
-                    .child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("people_members_title")))
+                    .child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().flex_none().text_size(px(12.)).text_color(th.c.ink2).child(tv("people_members_online", &[("count", online.into())]))),
             )
             .child(list)
-            .into_any_element()
+    }
+}
+
+/// Whose members a popover lists.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MembersOf {
+    Space(String),
+    Conversation(String),
+}
+
+/// MembersButton's popover, open: whose members, the text room Mention writes in, its heading, and the button.
+pub struct MembersPopover {
+    pub of: MembersOf,
+    pub room: Option<String>,
+    pub title: String,
+    pub anchor: gpui::Bounds<gpui::Pixels>,
+}
+
+impl AppView {
+    /// The members popover: under its button (side bottom, align end, 8 px away), min(340, the window less 20) wide, up
+    /// to min(560 px, 72% of the window) tall.
+    pub(crate) fn members_popover_view(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.members_popover.as_ref()?;
+        let (of, room, title, anchor) = (p.of.clone(), p.room.clone(), p.title.clone(), p.anchor);
+        let th = theme(cx).clone();
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let (members, space) = match &of {
+            MembersOf::Space(id) => match st.space(id) {
+                Some(sp) => (space_members(sp, &st), Some(id.clone())),
+                None => return None,
+            },
+            MembersOf::Conversation(id) => match st.conversations.iter().find(|c| &c.id == id) {
+                Some(c) => (conversation_members(c, &st), None),
+                None => return None,
+            },
+        };
+        let vp = window.viewport_size();
+        let w = (f32::from(vp.width) - 20.).min(340.);
+        let h = (f32::from(vp.height) * 0.72).min(560.);
+        let left = (f32::from(anchor.origin.x + anchor.size.width) - w).max(10.);
+        let panel = self.members_panel(members, space, room, title, th.c.bg, cx);
+        Some(
+            div()
+                .id("members-popover")
+                .absolute()
+                .left(px(left))
+                .top(anchor.origin.y + anchor.size.height + px(8.))
+                .w(px(w))
+                .max_h(px(h))
+                .h(px(h))
+                .occlude()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(20.))
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.members_popover = None;
+                    cx.notify();
+                }))
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 
@@ -294,6 +411,7 @@ pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Ve
         .iter()
         .map(|m| Member {
             user_id: m.user_id.clone(),
+            member_id: None,
             name: m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()),
             username: m.user.username.clone(),
             banner: avatar_url(m.user.banner.as_deref()),

@@ -1,7 +1,9 @@
 //! Clicks and types in a wlroots compositor (tools/shot.sh's headless sway, whose seat has neither pointer nor
 //! keyboard) through the wlr-virtual-pointer and virtual-keyboard protocols: `vpointer <width> <height> step…`.
 //! `x,y` is a left click at that point of the output, a second and a half apart; `move:x,y` only moves; `wait:ms`
-//! waits; `rclick:x,y` is a right click; `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
+//! waits; `rclick:x,y` is a right click; `slow:x,y` a left click held 300 ms with a 1 px move while held, so the app
+//! draws a frame between press and release (GPUI's InteractiveText listens for the release only once the press has been
+//! drawn); `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
 //! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`).
 use std::{thread::sleep, time::Duration};
 
@@ -166,9 +168,10 @@ fn main() {
             sleep(Duration::from_millis(400));
             continue;
         }
+        let slow = step.starts_with("slow:");
         let (only_move, at) = match step.strip_prefix("move:") {
             Some(at) => (true, at),
-            None => (false, step.strip_prefix("rclick:").unwrap_or(step.as_str())),
+            None => (false, step.strip_prefix("rclick:").or_else(|| step.strip_prefix("slow:")).unwrap_or(step.as_str())),
         };
         let button = if step.starts_with("rclick:") { BTN_RIGHT } else { BTN_LEFT };
         let Some((x, y)) = at.split_once(',').and_then(|(x, y)| Some((x.parse::<u32>().ok()?, y.parse::<u32>().ok()?))) else {
@@ -185,6 +188,18 @@ fn main() {
             pointer.frame();
             conn.flush().expect("flush");
             sleep(Duration::from_millis(60));
+            if slow {
+                // A move while held damages the output, so the app draws the press before the release comes.
+                sleep(Duration::from_millis(150));
+                pointer.motion_absolute(tick(150), x + 1, y, w, h);
+                pointer.frame();
+                conn.flush().expect("flush");
+                sleep(Duration::from_millis(150));
+                pointer.motion_absolute(tick(150), x, y, w, h);
+                pointer.frame();
+                conn.flush().expect("flush");
+                sleep(Duration::from_millis(60));
+            }
             pointer.button(tick(60), button, ButtonState::Released);
             pointer.frame();
             conn.flush().expect("flush");

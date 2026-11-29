@@ -301,7 +301,7 @@ impl AppView {
         let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
         let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
         if let Some(c) = conv.as_ref() {
-            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, window, cx));
+            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, roomy, window, cx));
         }
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
@@ -317,7 +317,7 @@ impl AppView {
                     .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
                 })
                 .child(self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx))
-                .child(self.members_button(space, column_open, cx));
+                .child(self.members_button(space, &room.as_ref().map(|r| r.id.clone()).unwrap_or_default(), roomy, cx));
         }
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
             ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
@@ -354,7 +354,7 @@ impl AppView {
                     }
                     let chat = self.room_chat(space.clone(), &r.id, &r.name, on_screen, window, cx);
                     if column_open {
-                        div().size_full().flex().child(div().min_w_0().flex_1().h_full().child(chat)).child(self.members_column(&space, cx)).into_any_element()
+                        div().size_full().flex().child(div().min_w_0().flex_1().h_full().child(chat)).child(self.members_column(&space, Some(r.id.clone()), cx)).into_any_element()
                     } else {
                         chat
                     }

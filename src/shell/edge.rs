@@ -220,8 +220,19 @@ impl AppView {
                 .border_color(th.c.sb_edge)
                 .child(
                     div()
+                        .id("edge-status-menu")
                         .relative()
                         .rounded_full()
+                        .cursor_pointer()
+                        // StatusMenu's trigger on the folded edge, as the profile row is in the column.
+                        .child({
+                            let b = self.status_trigger.clone();
+                            gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let trigger = this.status_trigger.clone();
+                            this.toggle_status_menu(&trigger, cx);
+                        }))
                         .child(avatar("edge-me", avatar_url(me.avatar.as_deref()), me.name(), 28.))
                         .child(status_dot(choice, st.mobile_only(&me.id), 12., 2., th.c.sb_ring, &th).absolute().right(px(-2.)).bottom(px(-2.))),
                 )

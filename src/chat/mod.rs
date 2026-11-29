@@ -2,6 +2,7 @@
 //! (channelMessages), and the views that draw them (MessageList, Chat, ChatInput).
 pub mod actions;
 pub mod attachments;
+pub mod calls;
 pub mod command_mode;
 pub mod commands;
 pub mod composer;
@@ -11,6 +12,7 @@ pub mod embeds;
 pub mod groups;
 pub mod image_preview;
 pub mod markdown;
+pub mod member_menu;
 pub mod members;
 pub mod moderation;
 pub mod picker;

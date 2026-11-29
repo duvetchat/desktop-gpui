@@ -86,6 +86,11 @@ pub fn with_reaction(list: &mut Vec<crate::chat::model::MessageReaction>, emoji_
 
 #[derive(Debug, Default, Clone)]
 pub struct State {
+    /// The call history once it started loading (lib/call-history.ts's callHistory), what went while its page was on
+    /// its way, and the session it belongs to (forgetCalls bumps it).
+    pub call_history: Option<crate::chat::calls::LoadedCalls>,
+    pub calls_on_the_way: Option<crate::chat::calls::Gone>,
+    pub calls_epoch: u64,
     pub current_user: Option<GatewayUser>,
     pub ws_session_token: Option<String>,
     pub spaces: Vec<Space>,
@@ -257,6 +262,10 @@ impl State {
                 if r.guild_ids.is_empty() {
                     self.all_spaces_ready = true;
                 }
+                // forgetCalls: the time away's notices never came.
+                self.call_history = None;
+                self.calls_on_the_way = None;
+                self.calls_epoch += 1;
                 fx.push(Effect::LoadLists);
                 fx.push(Effect::MentionCounts);
             }
@@ -759,6 +768,24 @@ impl State {
                     });
                 }
             }
+            // callNoticeCame and callNoticeDeleted: a conversation's call notice goes into the history, if it's loaded,
+            // and a deleted one out of it and of the page on its way.
+            "DM_MESSAGE_CREATE" => {
+                if let Some(n) = serde_json::from_value::<crate::chat::calls::Notice>(data.clone()).ok().filter(|n| n.is_call()) {
+                    if let Some(list) = self.call_history.as_mut() {
+                        list.with_call(n);
+                    }
+                }
+            }
+            "DM_MESSAGE_DELETE" => {
+                let id = s(data, "id").or_else(|| s(data, "message_id")).unwrap_or_default();
+                if let Some(gone) = self.calls_on_the_way.as_mut() {
+                    gone.ids.insert(id.clone());
+                }
+                if let Some(list) = self.call_history.as_mut() {
+                    list.calls.retain(|c| c.id != id);
+                }
+            }
             "CONVERSATION_MEMBER_REMOVE" => {
                 let conv = s(data, "conversation_id").unwrap_or_default();
                 let user = s(data, "user_id").unwrap_or_default();
@@ -795,6 +822,13 @@ impl State {
     pub fn conversation_left(&mut self, id: &str) {
         self.conversations.retain(|c| c.id != id);
         self.conversations_with_calls.remove(id);
+        // conversationCallsGone: its calls leave the history, and stay out of the page on its way.
+        if let Some(gone) = self.calls_on_the_way.as_mut() {
+            gone.conversations.insert(id.to_string());
+        }
+        if let Some(list) = self.call_history.as_mut() {
+            list.calls.retain(|c| c.conversation_id.as_deref() != Some(id));
+        }
     }
 
     /// The Spaces in the gateway's order, for the column.

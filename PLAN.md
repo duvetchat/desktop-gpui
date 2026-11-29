@@ -55,8 +55,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/BotInviteModal.svelte
 - [ ] src/mainview/src/lib/components/BucketFilesDialog.svelte
 - [ ] src/mainview/src/lib/components/CallCard.svelte
-- [ ] src/mainview/src/lib/components/CallHistory.svelte
-- [ ] src/mainview/src/lib/components/CallHistoryPopover.svelte
+- [x] src/mainview/src/lib/components/CallHistory.svelte (a call's row opens its conversation, at its notice once conversations show their messages in phase 8; its Call button waits for calls in phase 7)
+- [x] src/mainview/src/lib/components/CallHistoryPopover.svelte
 - [ ] src/mainview/src/lib/components/ChannelSettings.svelte
 - [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte
 - [ ] src/mainview/src/lib/components/Chat.svelte
@@ -97,15 +97,15 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MediaPanel.svelte
 - [ ] src/mainview/src/lib/components/MemberBanner.svelte
 - [ ] src/mainview/src/lib/components/MemberList.svelte
-- [ ] src/mainview/src/lib/components/MemberMenu.svelte
+- [x] src/mainview/src/lib/components/MemberMenu.svelte (Share history and Verify security number wait for phase 8)
 - [ ] src/mainview/src/lib/components/MemberPagesStatus.svelte
 - [ ] src/mainview/src/lib/components/MemberProfileCard.svelte
 - [x] src/mainview/src/lib/components/MemberProfilePopover.svelte (Remove from group waits for phase 8: a group's members change through MLS commits)
-- [ ] src/mainview/src/lib/components/MembersButton.svelte
+- [x] src/mainview/src/lib/components/MembersButton.svelte
 - [ ] src/mainview/src/lib/components/MembersColumn.svelte
-- [ ] src/mainview/src/lib/components/MembersPanel.svelte
+- [x] src/mainview/src/lib/components/MembersPanel.svelte
 - [ ] src/mainview/src/lib/components/MentionNotices.svelte
-- [ ] src/mainview/src/lib/components/MentionProfile.svelte
+- [x] src/mainview/src/lib/components/MentionProfile.svelte
 - [ ] src/mainview/src/lib/components/MessageAttachments.svelte (media, tiles, files, spoilers, stickers; players draw, playback comes with the voice phase)
 - [ ] src/mainview/src/lib/components/MessageCards.svelte
 - [ ] src/mainview/src/lib/components/MessageComponents.svelte (all but the selects' popover: their closed field draws)
@@ -124,13 +124,13 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/OnlineFriendFaces.svelte
 - [ ] src/mainview/src/lib/components/OverlayLayer.svelte
 - [ ] src/mainview/src/lib/components/PaneView.svelte
-- [ ] src/mainview/src/lib/components/PersonButton.svelte
+- [x] src/mainview/src/lib/components/PersonButton.svelte (the members column, the Friends rows; voice rooms' people come in phase 7)
 - [x] src/mainview/src/lib/components/PickerSearch.svelte
 - [x] src/mainview/src/lib/components/PinnedMessages.svelte
 - [x] src/mainview/src/lib/components/ProfileBio.svelte (in the profile card; its code blocks' copy button comes with the message list's)
 - [ ] src/mainview/src/lib/components/ProfileControls.svelte
-- [ ] src/mainview/src/lib/components/ProfileRow.svelte
-- [ ] src/mainview/src/lib/components/PromptDialog.svelte
+- [x] src/mainview/src/lib/components/ProfileRow.svelte (the speaking ring comes with voice, phase 7)
+- [x] src/mainview/src/lib/components/PromptDialog.svelte
 - [ ] src/mainview/src/lib/components/QuickSwitcher.svelte
 - [ ] src/mainview/src/lib/components/ReactionCount.svelte
 - [ ] src/mainview/src/lib/components/ReactionEmoji.svelte
@@ -145,7 +145,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/SpaceNav.svelte (phase 2: header, switcher field, Chats, Spaces tree, folds, Quiet row, profile row, filter; menus, Now section, drag and pins UI to come)
 - [x] src/mainview/src/lib/components/SpoilerCover.svelte
 - [x] src/mainview/src/lib/components/StatusDot.svelte
-- [ ] src/mainview/src/lib/components/StatusMenu.svelte
+- [x] src/mainview/src/lib/components/StatusMenu.svelte
 - [ ] src/mainview/src/lib/components/Sticker.svelte
 - [x] src/mainview/src/lib/components/StickerPicker.svelte
 - [ ] src/mainview/src/lib/components/StorageTransferCard.svelte
@@ -160,7 +160,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/TypingIndicator.svelte
 - [ ] src/mainview/src/lib/components/TypingMark.svelte
 - [x] src/mainview/src/lib/components/UserAvatar.svelte
-- [ ] src/mainview/src/lib/components/UserFlagsSheet.svelte
+- [x] src/mainview/src/lib/components/UserFlagsSheet.svelte
 - [ ] src/mainview/src/lib/components/UserSettings.svelte
 - [ ] src/mainview/src/lib/components/VoiceChannelView.svelte
 - [ ] src/mainview/src/lib/components/VoiceChat.svelte
@@ -271,8 +271,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/auth-form.ts
 - [ ] src/mainview/src/lib/badges.ts
 - [ ] src/mainview/src/lib/bans.ts
-- [ ] src/mainview/src/lib/call-history.ts
-- [ ] src/mainview/src/lib/call-notices.ts
+- [x] src/mainview/src/lib/call-history.ts
+- [x] src/mainview/src/lib/call-notices.ts (the history's sentences; the conversation's notices and read states come with phase 8)
 - [ ] src/mainview/src/lib/calls.ts
 - [ ] src/mainview/src/lib/camera-devices.ts
 - [ ] src/mainview/src/lib/code-copy.ts
@@ -369,8 +369,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/media-source.ts
 - [ ] src/mainview/src/lib/media-state.ts
 - [ ] src/mainview/src/lib/media-window.ts
-- [ ] src/mainview/src/lib/member-actions.ts
-- [ ] src/mainview/src/lib/member-menu.ts
+- [x] src/mainview/src/lib/member-actions.ts (shareHistoryRequest waits for phase 8)
+- [x] src/mainview/src/lib/member-menu.ts
 - [ ] src/mainview/src/lib/members.ts
 - [ ] src/mainview/src/lib/mention-notices.ts
 - [ ] src/mainview/src/lib/message-box.ts
@@ -439,7 +439,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/stores/member-pages.svelte.ts
 - [ ] src/mainview/src/lib/stores/message-layout.svelte.ts
 - [ ] src/mainview/src/lib/stores/notice-place.svelte.ts
-- [ ] src/mainview/src/lib/stores/prompt.svelte.ts
+- [x] src/mainview/src/lib/stores/prompt.svelte.ts
 - [ ] src/mainview/src/lib/stores/settings-guest-link.svelte.ts
 - [ ] src/mainview/src/lib/stores/settings-host-link.svelte.ts
 - [ ] src/mainview/src/lib/stores/settings-shared.svelte.ts

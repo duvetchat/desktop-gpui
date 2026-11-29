@@ -4,9 +4,12 @@
 //! a piece of the text, which GPUI draws with TextRun.
 use std::collections::HashMap;
 
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Div, FontStyle, FontWeight, IntoElement, ParentElement, SharedString, StrikethroughStyle, Styled,
-    StyledText, TextRun, UnderlineStyle, div, px, relative,
+    AnyElement, App, Div, FontStyle, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
+    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, TextRun, UnderlineStyle, Window, div, px, relative,
 };
 
 use crate::theme::{Theme, faces};
@@ -43,6 +46,18 @@ impl Seg {
     }
 }
 
+/// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Link(String),
+    User(String),
+    Room(String),
+}
+
+/// What the view does with a click on a target, at the pointer's place: MessageText's handlers (a link opens in the
+/// browser, a mention the member's profile beside its chip, a room mention the room).
+pub type OnClick = Rc<dyn Fn(&Target, Point<Pixels>, &mut Window, &mut App)>;
+
 /// What the text's IDs read as: members' names, rooms' names, custom emojis' names.
 #[derive(Default, Clone)]
 pub struct Names {
@@ -51,6 +66,8 @@ pub struct Names {
     pub emojis: HashMap<String, String>,
     /// A search's words, folded, which a result's text marks where they start a word.
     pub hits: Vec<String>,
+    /// Clicks on links and mentions; without it the text is inert (a preview's notification text, a bio's names).
+    pub on_click: Option<OnClick>,
 }
 
 fn is_word(c: char) -> bool {
@@ -405,14 +422,19 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
 }
 
 /// The runs of a line's segments, on the content font at `size`.
-fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> StyledText {
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>) {
     let mut text = String::new();
     let mut runs = vec![];
+    let mut targets = vec![];
     for s in segs {
         if s.text.is_empty() {
             continue;
         }
+        let start = text.len();
         text.push_str(&s.text);
+        if let Some(target) = target_of(s) {
+            targets.push((start..text.len(), target));
+        }
         let code = s.style & CODE != 0;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
         font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
@@ -455,7 +477,75 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
         }
     }
-    StyledText::new(SharedString::from(text)).with_runs(runs)
+    (StyledText::new(SharedString::from(text)).with_runs(runs), targets)
+}
+
+/// What a click on a piece of text opens: an http(s) link (a `duvet://` one is text), a known member's mention (one
+/// nobody knows is a name with no pointer), a room the reader can view (`#unknown` opens nothing).
+fn target_of(s: &Seg) -> Option<Target> {
+    let data = s.data.clone()?;
+    if s.style & LINK != 0 {
+        return (data.starts_with("http://") || data.starts_with("https://")).then_some(Target::Link(data));
+    }
+    if s.style & UNKNOWN != 0 {
+        return None;
+    }
+    if s.style & MENTION != 0 {
+        return Some(Target::User(data));
+    }
+    if s.style & ROOM != 0 {
+        return Some(Target::Room(data));
+    }
+    None
+}
+
+/// The drawn text, its links and mentions taking clicks when the view hands it a handler.
+fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
+    let (text, targets) = styled(segs, size, base_weight, ink, th);
+    match (&names.on_click, targets.is_empty()) {
+        (Some(on_click), false) => {
+            let on_click = on_click.clone();
+            let id = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                segs.iter().for_each(|s| s.text.hash(&mut h));
+                SharedString::from(format!("md-{key}-{:x}", h.finish()))
+            };
+            // A div takes the click and the text's own layout says where it landed: GPUI's InteractiveText keeps the
+            // press in element state that a message list's rows don't carry from one frame to the next.
+            let layout = text.layout().clone();
+            let (hover_layout, ranges): (gpui::TextLayout, Vec<Range<usize>>) = (layout.clone(), targets.iter().map(|(r, _)| r.clone()).collect());
+            div()
+                .id(id)
+                .relative()
+                // The pointer's hand over a link or a mention alone, as their CSS's cursor: pointer.
+                .child(
+                    gpui::canvas(
+                        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                        move |_, hitbox, window, _| {
+                            if let Ok(ix) = hover_layout.index_for_position(window.mouse_position()) {
+                                if ranges.iter().any(|r| r.contains(&ix)) {
+                                    window.set_cursor_style(gpui::CursorStyle::PointingHand, &hitbox);
+                                }
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .on_click(move |ev, window, cx| {
+                    let at = ev.position();
+                    let Ok(ix) = layout.index_for_position(at) else { return };
+                    if let Some((_, target)) = targets.iter().find(|(r, _)| r.contains(&ix)) {
+                        cx.stop_propagation();
+                        on_click(target, at, window, cx);
+                    }
+                })
+                .child(text)
+                .into_any_element()
+        }
+        _ => text.into_any_element(),
+    }
 }
 
 /// A block of the message.
@@ -572,7 +662,7 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
 /// headings and subtext sized from it in em, as the source's CSS has them.
 pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
     let mut col: Div = div().flex().flex_col();
-    for b in blocks(content) {
+    for (n, b) in blocks(content).into_iter().enumerate() {
         col = col.child(match b {
             Block::Code(_lang, code) => div()
                 .mt(px(4.))
@@ -594,21 +684,21 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                         2 => 1.25,
                         _ => 1.05,
                     };
-                div().text_size(px(size)).line_height(relative(1.2)).child(styled(&inline(&text, names), size, FontWeight::BOLD, ink, th)).into_any_element()
+                div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline(&text, names), size, FontWeight::BOLD, ink, th, names, n)).into_any_element()
             }
-            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(styled(&inline(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, th)).into_any_element(),
-            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(styled(&inline(&text, names), base, FontWeight::NORMAL, ink, th)).into_any_element(),
+            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, th, names, n)).into_any_element(),
+            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(text_el(&inline(&text, names), base, FontWeight::NORMAL, ink, th, names, n)).into_any_element(),
             Block::List(ordered, items) => {
                 let mut l = div().my(px(4.)).flex().flex_col();
-                for (n, (indent, item)) in items.iter().enumerate() {
-                    let mark = if ordered { format!("{}.", n + 1) } else { "•".into() };
+                for (i, (indent, item)) in items.iter().enumerate() {
+                    let mark = if ordered { format!("{}.", i + 1) } else { "•".into() };
                     l = l.child(
                         div()
                             .flex()
                             .gap(px(8.))
                             .pl(px(8. + *indent as f32 * 8.))
                             .child(div().flex_none().min_w(px(14.)).child(mark))
-                            .child(div().min_w_0().flex_1().child(styled(&inline(item, names), base, FontWeight::NORMAL, ink, th))),
+                            .child(div().min_w_0().flex_1().child(text_el(&inline(item, names), base, FontWeight::NORMAL, ink, th, names, n * 1000 + i))),
                     );
                 }
                 l.into_any_element()
@@ -617,7 +707,7 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                 if text.is_empty() {
                     div().h(px(base * 1.25)).into_any_element()
                 } else {
-                    div().child(styled(&inline(&text, names), base, FontWeight::NORMAL, ink, th)).into_any_element()
+                    div().child(text_el(&inline(&text, names), base, FontWeight::NORMAL, ink, th, names, n)).into_any_element()
                 }
             }
         });

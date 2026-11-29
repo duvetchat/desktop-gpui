@@ -24,6 +24,8 @@ pub struct MessageMenu {
     pub space: String,
     pub message: GatewayMessage,
     pub at: Point<Pixels>,
+    /// The author's submenu (a MemberMenu under their name), while it's open.
+    pub author: Option<crate::chat::member_menu::MemberMenuState>,
 }
 
 /// The message being edited, in its box.
@@ -156,7 +158,7 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, view: 
                 cx.stop_propagation();
                 let (view, room, space, msg) = more.clone();
                 let _ = view.update(cx, |this, cx| {
-                    this.message_menu = Some(MessageMenu { room, space, message: msg, at: ev.position });
+                    this.message_menu = Some(MessageMenu { room, space, message: msg, at: ev.position, author: None });
                     cx.notify();
                 });
             }),
@@ -388,11 +390,12 @@ impl AppView {
     }
 
     /// The message's More menu, at the root of the window.
-    pub(crate) fn message_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn message_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu_state = self.message_menu.as_ref()?;
         let th = theme(cx).clone();
         let m = menu_state.message.clone();
         let (room, space, at) = (menu_state.room.clone(), menu_state.space.clone(), menu_state.at);
+        let author_open = menu_state.author.is_some();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string).unwrap_or_default();
         let mine = m.author() == me;
@@ -471,6 +474,50 @@ impl AppView {
                 let (r, msg) = (room.clone(), m.clone());
                 let pinned = m.pinned_at.is_some();
                 items.push(menu::menu_item("msg-pin", Some(if pinned { "pin-off" } else { "pin" }), if pinned { t("chat_unpin") } else { t("chat_pin") }, None, false, false, cx.listener(move |this, _, _, cx| this.toggle_pin(&r, &msg, cx)), cx));
+            }
+            // Hovering any other item closes the author's submenu.
+            let view = cx.entity().downgrade();
+            items = items
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let view = view.clone();
+                    div()
+                        .id(SharedString::from(format!("msg-item-{i}")))
+                        .w_full()
+                        .on_hover(move |on, _, cx| {
+                            if *on {
+                                let _ = view.update(cx, |this, cx| {
+                                    if let Some(menu) = this.message_menu.as_mut().filter(|m| m.author.is_some()) {
+                                        menu.author = None;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        })
+                        .child(item)
+                        .into_any_element()
+                })
+                .collect();
+            // The author's menu (MemberMenu) under their name; a webhook has none.
+            if m.webhook_id.is_none() {
+                let (name, _, is_bot) = crate::chat::view::author_of(&m, sp.as_ref());
+                let open = author_open;
+                let left = f32::from(at.x) + 232. > f32::from(window.viewport_size().width);
+                let panel = if open { self.member_items(crate::chat::member_menu::Holder::Author, left, window, cx) } else { vec![] };
+                let author = m.author();
+                let member_id = sp.as_ref().and_then(|s| s.members.iter().find(|x| x.user_id == author)).map(|x| x.id.clone());
+                let person = crate::chat::member_menu::person_of(&author, member_id.as_deref(), &name, is_bot, sp.as_ref());
+                let (sid, rid, view) = (space.clone(), room.clone(), view.clone());
+                items.push(menu::sub_trigger("msg-author", Some("user"), name, open, left, panel, move |_, cx| {
+                    let (person, sid, rid) = (person.clone(), sid.clone(), rid.clone());
+                    let _ = view.update(cx, |this, cx| {
+                        if let Some(menu) = this.message_menu.as_mut().filter(|m| m.author.is_none()) {
+                            menu.author = Some(crate::chat::member_menu::MemberMenuState::new(person, Some(sid), Some(rid), at, true));
+                            cx.notify();
+                        }
+                    });
+                }, cx));
             }
             if mine || can(crate::permissions::flag::MANAGE_MESSAGES) {
                 items.push(menu::menu_separator(cx));

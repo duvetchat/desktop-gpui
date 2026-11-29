@@ -260,6 +260,7 @@ impl AppView {
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
+            on_click: Some(text_clicks(Some(space.id.clone()), cx.entity().downgrade())),
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
@@ -620,6 +621,22 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                 d.cursor_pointer().on_click(move |ev, _, cx| {
                     let at = ev.position();
                     let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true, cx));
+                })
+            })
+            // A right-click opens their menu (MemberMenu), whose Profile opens beside the picture; a webhook has none.
+            .when(m.webhook_id.is_none(), |d| {
+                let (e, user, space, room, name, bot) = (entity.clone(), m.author(), space_id.to_string(), room.to_string(), row.author.clone(), row.is_bot);
+                d.on_mouse_down(gpui::MouseButton::Right, move |ev, _, cx| {
+                    cx.stop_propagation();
+                    let at = ev.position;
+                    let _ = e.update(cx, |this, cx| {
+                        let st = crate::store::store(cx).read(cx).state.clone();
+                        let sp = st.space(&space);
+                        let member_id = sp.and_then(|s| s.members.iter().find(|x| x.user_id == user)).map(|x| x.id.clone());
+                        let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, sp);
+                        let state = crate::chat::member_menu::MemberMenuState::new(person, Some(space.clone()), Some(room.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                        this.open_member_menu(state, at, cx);
+                    });
                 })
             })
             .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.))
@@ -1038,6 +1055,27 @@ impl AppView {
 }
 
 /// The names a room's chips and mentions show: the Space's members, every room the user can view, every custom emoji.
+/// MessageText's clicks: a link opens in the browser; an @mention opens the member's profile beside its chip (the same
+/// chip closes it); a room mention opens the room, first closing the pins list or a thread it was clicked in, as what
+/// a preview opens elsewhere does (onOpenElsewhere). The search panel stays.
+pub(crate) fn text_clicks(space: Option<String>, view: WeakEntity<AppView>) -> crate::chat::markdown::OnClick {
+    Rc::new(move |target, at, _, cx| match target {
+        crate::chat::markdown::Target::Link(url) => cx.open_url(url),
+        crate::chat::markdown::Target::User(user) => {
+            let _ = view.update(cx, |this, cx| this.open_profile(user, space.clone(), gpui::point(at.x + px(12.), at.y - px(12.)), true, cx));
+        }
+        crate::chat::markdown::Target::Room(room) => {
+            let _ = view.update(cx, |this, cx| {
+                let st = store(cx).read(cx).state.clone();
+                let Some(sp) = st.spaces.iter().find(|s| s.rooms.iter().any(|r| &r.id == room)) else { return };
+                this.pins_panel = None;
+                this.thread = None;
+                this.open_room(&sp.id.clone(), room, crate::shell::pane::OpenHow::Here, cx);
+            });
+        }
+    })
+}
+
 pub(crate) fn chip_names(room: &str, st: &crate::store::state::State) -> crate::ui::message_box::ChipNames {
     let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room));
     crate::ui::message_box::ChipNames {

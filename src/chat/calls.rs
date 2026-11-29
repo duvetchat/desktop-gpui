@@ -1,0 +1,538 @@
+//! lib/call-notices.ts, lib/call-history.ts, CallHistory and CallHistoryPopover: the user's calls, the newest first, from
+//! the call notices of the conversations they're in (`GET /api/users/@me/calls`, 50 a page), in a popover from the
+//! sidebar's History button. Each row names the conversation as the DM list does, says the notice's own sentence (red,
+//! with a missed phone, for a call the user missed), when it rang, and offers Call or Join. The list follows the call
+//! notices that come and go and the conversations the user leaves; a new gateway session forgets it.
+use std::collections::HashSet;
+
+use gpui::{
+    AnyElement, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px, relative,
+};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::i18n::{Piece, rich, t, tv};
+use crate::model::Conversation;
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{faces, theme};
+use crate::ui::{self, avatar::avatar};
+
+/// CALLS_PAGE_SIZE.
+pub const CALLS_PAGE_SIZE: usize = 50;
+/// MessageType.Call.
+pub const MESSAGE_TYPE_CALL: u8 = 3;
+
+/// A call notice's call: who got into it (its caller first), when it started ringing and when it ended.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CallNotice {
+    pub participants: Vec<String>,
+    pub started_at: String,
+    pub ended_at: String,
+}
+
+/// A conversation's call notice, as the API lists it (a DirectMessage of type 3).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Notice {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub conversation_id: Option<String>,
+    pub author_id: String,
+    /// The caller, as the API gives a message's author, and their alias in the conversation.
+    pub user: Option<Value>,
+    pub member_alias: Option<String>,
+    pub call: Option<CallNotice>,
+}
+
+impl Notice {
+    pub fn is_call(&self) -> bool {
+        self.kind == MESSAGE_TYPE_CALL && self.call.is_some() && self.conversation_id.is_some()
+    }
+
+    /// authorLabel: the caller's alias in the conversation, else their own alias, else their username.
+    fn caller_name(&self) -> String {
+        if let Some(a) = self.member_alias.as_ref().filter(|a| !a.is_empty()) {
+            return a.clone();
+        }
+        let a = self.user.as_ref();
+        a.and_then(|a| a["alias"].as_str().filter(|s| !s.is_empty()))
+            .or_else(|| a.and_then(|a| a["username"].as_str()))
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+/// LoadedCalls: the pages loaded so far, where the next starts, and whether one may follow.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoadedCalls {
+    pub calls: Vec<Notice>,
+    pub before: Option<String>,
+    pub more: bool,
+}
+
+impl LoadedCalls {
+    pub fn empty() -> Self {
+        LoadedCalls { calls: vec![], before: None, more: true }
+    }
+
+    /// withCall: the notice in its place by ID; one the list has stays as it is.
+    pub fn with_call(&mut self, notice: Notice) {
+        if self.calls.iter().any(|c| c.id == notice.id) {
+            return;
+        }
+        let at = self.calls.iter().position(|c| c.id < notice.id).unwrap_or(self.calls.len());
+        self.calls.insert(at, notice);
+    }
+
+    /// withPage: each call notice in its place but those that went meanwhile; the next page starts before this one's
+    /// last, and there's one only when this one was full and went further back than the list had.
+    pub fn with_page(&mut self, page: &[Notice], count: usize, gone: &Gone) {
+        for n in page {
+            if n.is_call() && !gone.ids.contains(&n.id) && !gone.conversations.contains(n.conversation_id.as_deref().unwrap_or("")) {
+                self.with_call(n.clone());
+            }
+        }
+        let last = page.last().map(|n| n.id.clone());
+        let further = last.as_ref().is_some_and(|l| self.before.as_ref().is_none_or(|b| l < b));
+        if further {
+            self.before = last;
+        }
+        self.more = further && page.len() >= count;
+    }
+}
+
+/// What went while a page was on its way: the notices deleted, the conversations the user left.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gone {
+    pub ids: HashSet<String>,
+    pub conversations: HashSet<String>,
+}
+
+/// callNoticeCase's sentences: its message key, whether the reader missed the call.
+pub fn call_notice_key(call: &CallNotice, caller: &str, me: Option<&str>, before_joining: bool) -> (&'static str, bool) {
+    let mine = me == Some(caller);
+    if !call.participants.iter().any(|p| p != caller) {
+        if mine {
+            return ("chat_call_notice_you_unanswered", false);
+        }
+        return if before_joining { ("chat_call_notice_unanswered", false) } else { ("chat_call_notice_missed_unanswered", true) };
+    }
+    if mine || me.is_some_and(|m| call.participants.iter().any(|p| p == m)) || before_joining {
+        return (if mine { "chat_call_notice_you_started" } else { "chat_call_notice_started" }, false);
+    }
+    ("chat_call_notice_missed", true)
+}
+
+/// callDuration: "a few seconds" under a minute, then minutes, then hours and minutes.
+pub fn call_duration(call: &CallNotice) -> String {
+    let ms = match (crate::i18n::parse_rfc3339(&call.started_at), crate::i18n::parse_rfc3339(&call.ended_at)) {
+        (Some(a), Some(b)) => (b - a) * 1000,
+        _ => 0,
+    };
+    let minutes = (ms.max(0) / 60_000) as usize;
+    if minutes < 1 {
+        return t("chat_call_duration_seconds");
+    }
+    if minutes < 60 {
+        return tv("chat_call_duration_minutes", &[("minutes", minutes.into())]);
+    }
+    let hours = minutes / 60;
+    if minutes % 60 == 0 {
+        tv("chat_call_duration_hours", &[("hours", hours.into())])
+    } else {
+        tv("chat_call_duration_hours_minutes", &[("hours", hours.into()), ("minutes", (minutes % 60).into())])
+    }
+}
+
+/// callNoticeSentence: the notice's whole sentence for the reader, and whether they missed the call. A notice older than
+/// the reader's membership of its conversation (both UUIDv7s) is from before they joined.
+pub fn call_notice_line(n: &Notice, me: Option<&str>, joined: Option<&str>) -> Option<(String, bool)> {
+    let call = n.call.as_ref().filter(|_| n.kind == MESSAGE_TYPE_CALL)?;
+    let before = joined.is_some_and(|j| n.id.as_str() < j);
+    let (key, missed) = call_notice_key(call, &n.author_id, me, before);
+    let text = tv(key, &[("name", n.caller_name().into()), ("duration", call_duration(call).into())]);
+    let words: String = rich(&text).into_iter().map(|p| match p {
+        Piece::Plain(s) | Piece::Tag(_, s) => s,
+    }).collect();
+    Some((words, missed))
+}
+
+/// A row of the history: a call, in its conversation, as the user saw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallRow {
+    pub id: String,
+    pub conversation_id: String,
+    pub title: String,
+    pub group: bool,
+    pub avatar: Option<String>,
+    pub line: String,
+    pub missed: bool,
+    pub at: String,
+}
+
+/// callRow: a call notice's row for the user, in its conversation (None: one this client doesn't know).
+pub fn call_row(n: &Notice, conv: Option<&Conversation>, me: Option<&str>) -> Option<CallRow> {
+    let joined = conv.and_then(|c| c.members.iter().find(|m| Some(m.user_id.as_str()) == me)).map(|m| m.id.as_str());
+    let (line, missed) = call_notice_line(n, me, joined)?;
+    let call = n.call.as_ref()?;
+    let other = conv.and_then(|c| crate::shell::pane::other_member(c, me));
+    Some(CallRow {
+        id: n.id.clone(),
+        conversation_id: n.conversation_id.clone()?,
+        title: conv.map(|c| crate::shell::pane::conversation_title(c, me)).unwrap_or_else(|| t("call_unknown_chat")),
+        group: other.is_none(),
+        avatar: other.and_then(|o| crate::common::avatar_url(o.user.avatar.as_deref())),
+        line,
+        missed,
+        at: call.started_at.clone(),
+    })
+}
+
+/// callTime: its time today, "Yesterday", the weekday within a week, then the date (with the year when it isn't
+/// this one).
+pub fn call_time(iso: &str, now: i64) -> String {
+    let Some(at) = crate::i18n::parse_rfc3339(iso) else { return String::new() };
+    let day = |s: i64| {
+        let (y, m, d) = crate::i18n::local_date(s);
+        crate::i18n::local_midnight(y, m, d)
+    };
+    let days = ((day(now) - day(at)) as f64 / 86_400.).round() as i64;
+    if days == 0 {
+        return crate::chat::groups::short_clock_time(iso);
+    }
+    if days == 1 {
+        return t("call_history_yesterday");
+    }
+    let (y, m, d) = crate::i18n::local_date(at);
+    if (2..7).contains(&days) {
+        return crate::i18n::weekday_short(&crate::i18n::locale(), weekday(y, m, d));
+    }
+    crate::i18n::format_short_date(&crate::i18n::locale(), (y, m, d), y != crate::i18n::local_date(now).0)
+}
+
+/// The day of the week, 0 for Sunday (Sakamoto's).
+fn weekday(y: i32, m: u32, d: u32) -> u32 {
+    let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { y - 1 } else { y };
+    ((y + y / 4 - y / 100 + y / 400 + t[(m - 1) as usize] + d as i32).rem_euclid(7)) as u32
+}
+
+/// The history's popover: open, loading, failed.
+#[derive(Default)]
+pub struct CallsPopover {
+    pub loading: bool,
+    pub failed: bool,
+}
+
+impl AppView {
+    pub(crate) fn toggle_calls(&mut self, cx: &mut Context<Self>) {
+        self.calls_popover = match self.calls_popover {
+            Some(_) => None,
+            None => Some(CallsPopover::default()),
+        };
+        if self.calls_popover.is_some() && store(cx).read(cx).state.call_history.is_none() {
+            self.load_calls(cx);
+        }
+        cx.notify();
+    }
+
+    /// loadCalls: the next page, or the first; one at a time.
+    pub(crate) fn load_calls(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.calls_popover.as_mut() else { return };
+        if p.loading {
+            return;
+        }
+        p.loading = true;
+        p.failed = false;
+        let (before, epoch) = store(cx).update(cx, |s, _| {
+            let st = &mut s.state;
+            let list = st.call_history.get_or_insert_with(LoadedCalls::empty);
+            st.calls_on_the_way = Some(Gone::default());
+            (list.before.clone(), st.calls_epoch)
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = match &before {
+                Some(b) => format!("/api/users/@me/calls?limit={CALLS_PAGE_SIZE}&before={b}"),
+                None => format!("/api/users/@me/calls?limit={CALLS_PAGE_SIZE}"),
+            };
+            let res = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let ok = store(cx).update(cx, |s, cx| {
+                    let st = &mut s.state;
+                    let gone = st.calls_on_the_way.take().unwrap_or_default();
+                    let page = match &res {
+                        Ok(v) => serde_json::from_value::<Vec<Notice>>(v.clone()).ok(),
+                        Err(_) => None,
+                    };
+                    let Some(page) = page else { return false };
+                    if st.calls_epoch == epoch {
+                        if let Some(list) = st.call_history.as_mut() {
+                            list.with_page(&page, CALLS_PAGE_SIZE, &gone);
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if let Err(e) = &res {
+                    log::warn!("[Calls] Failed to load: {e}");
+                }
+                if let Some(p) = this.calls_popover.as_mut() {
+                    p.loading = false;
+                    p.failed = !ok;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn calls_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pop = self.calls_popover.as_ref()?;
+        let (loading, failed) = (pop.loading, pop.failed);
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let me = st.me().map(str::to_string);
+        let list = st.call_history.clone();
+        let rows: Vec<(CallRow, Option<Conversation>)> = list
+            .as_ref()
+            .map(|l| {
+                l.calls
+                    .iter()
+                    .filter_map(|n| {
+                        let conv = st.conversations.iter().find(|c| Some(&c.id) == n.conversation_id.as_ref()).cloned();
+                        call_row(n, conv.as_ref(), me.as_deref()).map(|r| (r, conv))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let more = list.as_ref().is_none_or(|l| l.more);
+        // The next page as the list's end comes into view: here, once its rows are drawn, while more may follow.
+        if !loading && !failed && list.is_some() && more && !rows.is_empty() {
+            cx.defer_in(window, |this, _, cx| this.load_calls(cx));
+        }
+        let placeholder = |mood: crate::auth_form::Mood, title: String, line: String, retry: bool, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(24.))
+                .py(px(40.))
+                .child(crate::auth::mascot::mascot(mood, 0., th.mode, px(88.)))
+                .child(div().mt(px(12.)).font_family(faces::SERIF).text_size(px(17.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(title))
+                .child(div().mt(px(4.)).max_w(px(288.)).text_size(px(13.)).text_color(th.c.ink2).text_center().child(line))
+                .when(retry, |d| d.child(ui::button("calls-retry", t("call_history_try_again"), ui::Variant::Secondary, ui::Size::Sm, false, cx).mt(px(16.)).on_click(cx.listener(|this, _, _, cx| this.load_calls(cx)))))
+                .into_any_element()
+        };
+        let body: AnyElement = if failed && rows.is_empty() {
+            placeholder(crate::auth_form::Mood::Shy, t("call_history_load_failed"), t("call_history_load_failed_line"), true, cx)
+        } else if list.is_none() || (rows.is_empty() && more) {
+            let mut col = div().flex().flex_col();
+            for i in 0..4usize {
+                col = col.child(
+                    div()
+                        .id(("calls-skeleton", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .py(px(6.))
+                        .pr(px(6.))
+                        .pl(px(8.))
+                        .child(div().size(px(32.)).flex_none().rounded_full().bg(th.c.secondary_fill))
+                        .child(div().flex_1().flex().flex_col().gap(px(6.)).child(div().h(px(12.)).w(px(112.)).rounded(px(4.)).bg(th.c.secondary_fill)).child(div().h(px(10.)).w(px(192.)).rounded(px(4.)).bg(th.c.secondary_fill))),
+                );
+            }
+            col.into_any_element()
+        } else if rows.is_empty() {
+            placeholder(crate::auth_form::Mood::Peek, t("call_history_empty"), t("call_history_empty_line"), false, cx)
+        } else {
+            let mut col = div().flex().flex_col();
+            let busy = false;
+            for (row, conv) in rows {
+                let ink = if row.missed { th.c.danger } else { th.c.ink };
+                let line_ink = if row.missed { th.c.danger } else { th.c.ink2 };
+                let join = st.conversations_with_calls.contains(&row.conversation_id);
+                let action = (conv.is_some() && !busy).then_some(if join { "join" } else { "call" });
+                let hover = th.c.hover;
+                let face: AnyElement = if row.group {
+                    crate::shell::sidebar::group_mark(32., &th)
+                } else {
+                    avatar(gpui::SharedString::from(format!("call-av-{}", row.id)), row.avatar.clone(), &row.title, 32.)
+                };
+                let (cid, nid) = (row.conversation_id.clone(), row.id.clone());
+                let tip = if action == Some("join") { t("call_history_join_tip") } else { t("call_history_call_tip") };
+                col = col.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("call-{}", row.id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .py(px(6.))
+                        .pr(px(6.))
+                        .pl(px(8.))
+                        .rounded(px(12.))
+                        .hover(move |s| s.bg(hover))
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!("call-open-{}", row.id)))
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    // Its conversation, at the notice once conversations show their messages (phase 8).
+                                    this.calls_popover = None;
+                                    let _ = &nid;
+                                    this.open_conversation(&cid, crate::shell::pane::OpenHow::Here, cx);
+                                }))
+                                .child(face)
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.))
+                                        .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(row.title.clone()))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .text_size(px(11.5))
+                                                .line_height(relative(1.25))
+                                                .text_color(line_ink)
+                                                .child(ui::lucide(if row.missed { "phone-missed" } else { "phone" }, 12., line_ink).flex_none())
+                                                .child(div().truncate().child(row.line.clone())),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id(gpui::SharedString::from(format!("call-time-{}", row.id)))
+                                        .flex_none()
+                                        .text_size(px(11.5))
+                                        .text_color(th.c.ink2)
+                                        .tooltip(ui::tooltip::tip(crate::chat::pins::short_date_time(&row.at), None))
+                                        .child(call_time(&row.at, (crate::common::now_ms() / 1000) as i64)),
+                                ),
+                        )
+                        .child({
+                            let cid = row.conversation_id.clone();
+                            ui::icon_button(gpui::SharedString::from(format!("call-back-{}", row.id)), "phone", ui::Size::Md, action.is_none(), false, cx.listener(move |this, _, _, cx| {
+                                if let Some(a) = action {
+                                    this.start_conversation_call(&cid, false, cx);
+                                    let _ = a;
+                                }
+                            }), cx)
+                            .tooltip(ui::tooltip::tip(tip, None))
+                        }),
+                );
+            }
+            if more {
+                col = col.child(if failed {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .py(px(12.))
+                        .child(div().text_size(px(13.)).text_color(th.c.ink2).child(t("call_history_more_failed")))
+                        .child(ui::button("calls-more-retry", t("call_history_try_again"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| this.load_calls(cx))))
+                        .into_any_element()
+                } else {
+                    div().py(px(12.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(t("call_history_loading_more")).into_any_element()
+                });
+            }
+            col.into_any_element()
+        };
+        let vp = window.viewport_size();
+        let max_h = (f32::from(vp.height) * 0.72).min(560.);
+        let at = self.calls_trigger.get();
+        Some(
+            div()
+                .id("calls-popover")
+                .absolute()
+                .left(at.origin.x)
+                .top(at.origin.y + at.size.height + px(6.))
+                .w(px(360.))
+                .max_h(px(max_h))
+                .occlude()
+                .flex()
+                .flex_col()
+                .rounded(px(20.))
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.calls_popover = None;
+                    cx.notify();
+                }))
+                .child(div().flex_none().px(px(16.)).pt(px(14.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
+                .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pb(px(8.)).child(body))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice(id: &str, conv: &str, caller: &str, participants: &[&str]) -> Notice {
+        Notice {
+            id: id.into(),
+            kind: MESSAGE_TYPE_CALL,
+            conversation_id: Some(conv.into()),
+            author_id: caller.into(),
+            user: Some(serde_json::json!({ "username": caller })),
+            member_alias: None,
+            call: Some(CallNotice { participants: participants.iter().map(|s| s.to_string()).collect(), started_at: "2026-11-29T10:00:00Z".into(), ended_at: "2026-11-29T10:05:30Z".into() }),
+        }
+    }
+
+    #[test]
+    fn a_notice_says_what_the_reader_saw() {
+        let n = notice("b", "c", "ana", &["ana", "me"]);
+        assert_eq!(call_notice_line(&n, Some("me"), None), Some(("ana started a call that lasted 5 minutes.".into(), false)));
+        let missed = notice("b", "c", "ana", &["ana", "bo"]);
+        assert_eq!(call_notice_line(&missed, Some("me"), None).unwrap().1, true);
+        let unanswered = notice("b", "c", "me", &["me"]);
+        assert_eq!(call_notice_line(&unanswered, Some("me"), None).unwrap().0, "You started a call. No one answered.");
+        // Before the reader joined: no red phone.
+        assert_eq!(call_notice_line(&missed, Some("me"), Some("c-later")).unwrap().1, false);
+    }
+
+    #[test]
+    fn pages_keep_their_order_and_stop_when_the_api_ignores_the_cursor() {
+        let mut l = LoadedCalls::empty();
+        let page: Vec<Notice> = (0..50).rev().map(|i| notice(&format!("{i:03}"), "c", "ana", &["ana"])).collect();
+        l.with_page(&page, 50, &Gone::default());
+        assert_eq!(l.before.as_deref(), Some("000"));
+        assert!(l.more);
+        l.with_page(&page, 50, &Gone::default());
+        assert!(!l.more);
+        l.with_call(notice("100", "c", "ana", &["ana"]));
+        assert_eq!(l.calls[0].id, "100");
+    }
+
+    #[test]
+    fn what_went_meanwhile_stays_out() {
+        let mut l = LoadedCalls::empty();
+        let gone = Gone { ids: ["b".to_string()].into(), conversations: ["x".to_string()].into() };
+        l.with_page(&[notice("b", "c", "a", &["a"]), notice("a", "x", "a", &["a"])], 50, &gone);
+        assert!(l.calls.is_empty());
+    }
+
+    #[test]
+    fn weekdays() {
+        assert_eq!(weekday(2026, 11, 29), 0);
+        assert_eq!(weekday(2026, 11, 30), 1);
+    }
+}
