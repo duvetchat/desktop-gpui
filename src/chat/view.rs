@@ -35,6 +35,10 @@ pub struct RoomView {
     pub suggest: Option<crate::chat::composer::Suggest>,
     /// The files the next message takes (the draft's files).
     pub files: Vec<crate::store::messages::DraftFile>,
+    /// The room's Space, the "/" menu and the box in command mode.
+    pub space: String,
+    pub command_menu: Option<crate::chat::command_mode::CommandMenu>,
+    pub command: Option<crate::chat::command_mode::CommandMode>,
 }
 
 /// What a row needs, read once a frame.
@@ -81,6 +85,7 @@ impl AppView {
         if !self.room_views.contains_key(room) {
             let st = &store(cx).read(cx).state;
             let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
+            let space_id = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).map(|s| s.id.clone()).unwrap_or_default();
             let input = cx.new(|cx| MessageBox::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
             let room_id = room.to_string();
             cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, window, cx| match ev {
@@ -100,6 +105,23 @@ impl AppView {
                     this.refresh_suggestion(&room_id, cx);
                 }
                 MessageBoxEvent::Submitted => this.send_from_box(&room_id, cx),
+                MessageBoxEvent::MenuKey(key) if this.room_views.get(&room_id).is_some_and(|v| v.command_menu.is_some()) => match key {
+                    MenuKey::Up | MenuKey::Down => {
+                        let n = this.command_count(&room_id).max(1);
+                        if let Some(m) = this.room_views.get_mut(&room_id).and_then(|v| v.command_menu.as_mut()) {
+                            m.selected = if *key == MenuKey::Up { (m.selected + n - 1) % n } else { (m.selected + 1) % n };
+                            cx.notify();
+                        }
+                    }
+                    MenuKey::Pick => this.pick_command(&room_id, None, window, cx),
+                    MenuKey::Close => {
+                        if let Some(v) = this.room_views.get_mut(&room_id) {
+                            v.command_menu = None;
+                            v.input.update(cx, |i, _| i.menu_open = false);
+                        }
+                        cx.notify();
+                    }
+                },
                 MessageBoxEvent::MenuKey(key) => match key {
                     MenuKey::Up | MenuKey::Down => {
                         if let Some(s) = this.room_views.get_mut(&room_id).and_then(|v| v.suggest.as_mut()) {
@@ -131,7 +153,7 @@ impl AppView {
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![] });
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None });
         }
         self.room_views.get_mut(room).expect("just made")
     }
@@ -340,6 +362,8 @@ impl AppView {
         }
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
+        let command_menu = self.command_menu_view(room_id, &th, cx);
+        let command_row = self.command_row(room_id, window, cx);
         div()
             .size_full()
             .min_h_0()
@@ -356,7 +380,10 @@ impl AppView {
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
-                    .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx))),
+                    .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
+                        Some(row) => d.child(row),
+                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx)),
+                    })),
             )
             .into_any_element()
     }
@@ -921,7 +948,16 @@ impl AppView {
     /// checkAutocomplete: what the room's box suggests for the text before its caret, from the room's Space.
     pub(crate) fn refresh_suggestion(&mut self, room: &str, cx: &mut Context<Self>) {
         let Some(view) = self.room_views.get(room) else { return };
+        let raw = view.input.read(cx).text().to_string();
         let before = view.input.read(cx).before_caret().to_string();
+        // A command's name typed as the whole message opens the "/" menu instead.
+        if self.refresh_command_menu(room, &raw, cx) {
+            if let Some(v) = self.room_views.get_mut(room) {
+                v.suggest = None;
+            }
+            cx.notify();
+            return;
+        }
         let st = &store(cx).read(cx).state;
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
         let (members, rooms) = match space.as_ref() {
@@ -979,5 +1015,14 @@ pub(crate) fn chip_names(room: &str, st: &crate::store::state::State) -> crate::
         rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
         emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
         unknown_room: t("chat_room_unknown"),
+    }
+}
+
+impl AppView {
+    /// How many entries the room's "/" menu lists.
+    pub(crate) fn command_count(&self, room: &str) -> usize {
+        let Some(v) = self.room_views.get(room) else { return 0 };
+        let Some(m) = v.command_menu.as_ref() else { return 0 };
+        self.space_commands.get(&v.space).and_then(|(_, l)| l.as_ref()).map(|l| crate::chat::commands::matching(l, &m.query).len()).unwrap_or(0)
     }
 }

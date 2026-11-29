@@ -127,6 +127,9 @@ pub struct AppView {
     pub(crate) preview_focus: gpui::FocusHandle,
     /// Who reacted to a message, while its dialog is open.
     pub(crate) reactors: Option<crate::chat::reactors::Reactors>,
+    /// Each Space's commands, kept 5 minutes (None while on their way), and the focus of a command without fields.
+    pub(crate) space_commands: HashMap<String, (std::time::Instant, Option<crate::chat::commands::SpaceCommands>)>,
+    pub(crate) command_focus: gpui::FocusHandle,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -204,6 +207,8 @@ impl AppView {
             preview: None,
             preview_focus: cx.focus_handle(),
             reactors: None,
+            space_commands: HashMap::new(),
+            command_focus: cx.focus_handle(),
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();

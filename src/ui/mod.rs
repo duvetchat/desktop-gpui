@@ -242,3 +242,28 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stat
         .relative()
         .when(!checked, |d| d.bg(t.c.card).child(ring(1., t.c.line, px(6.))))
 }
+
+/// ui/Toggle: a 40 × 24 switch, the accent when on, its thumb sliding to the right.
+pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> gpui::Stateful<Div> {
+    let t = theme(cx);
+    div()
+        .id(id)
+        .relative()
+        .w(px(40.))
+        .h(px(24.))
+        .flex_none()
+        .rounded(px(12.))
+        .bg(if on { t.c.accent } else { t.c.toggle_off })
+        .when(disabled, |d| d.opacity(0.5))
+        .when(!disabled, |d| d.cursor_pointer())
+        .child(
+            div()
+                .absolute()
+                .top(px(3.))
+                .left(px(if on { 19. } else { 3. }))
+                .size(px(18.))
+                .rounded(px(10.))
+                .bg(gpui::white())
+                .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.22), offset: gpui::point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]),
+        )
+}
