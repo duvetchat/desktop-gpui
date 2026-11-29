@@ -321,7 +321,7 @@ impl AppView {
                                 }
                             }
                             CropTarget::WebhookNew | CropTarget::WebhookEdit => {
-                                if let Some(f) = this.hooks_form(crate::space_settings::webhooks::Holder::Space) {
+                                if let Some(f) = this.hooks_form(if this.room_settings.is_some() { crate::space_settings::webhooks::Holder::Room } else { crate::space_settings::webhooks::Holder::Space }) {
                                     if target == CropTarget::WebhookNew {
                                         f.new_avatar = Some(staged);
                                     } else if let Some((_, _, a)) = f.editing.as_mut() {

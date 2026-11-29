@@ -57,8 +57,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/CallCard.svelte
 - [x] src/mainview/src/lib/components/CallHistory.svelte (a call's row opens its conversation, at its notice once conversations show their messages in phase 8; its Call button waits for calls in phase 7)
 - [x] src/mainview/src/lib/components/CallHistoryPopover.svelte
-- [ ] src/mainview/src/lib/components/ChannelSettings.svelte
-- [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte (rows, menus, Create room, Delete room, Invite people; dragging rooms and the voice people's menu to come; Room settings with phase 6)
+- [x] src/mainview/src/lib/components/ChannelSettings.svelte
+- [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte (rows, menus, Create room, Delete room, Invite people, Room settings; dragging rooms and the voice people's menu to come)
 - [ ] src/mainview/src/lib/components/Chat.svelte
 - [ ] src/mainview/src/lib/components/ChatInput.svelte (field, chips, suggestions, pickers, + menu, files, commands; voice notes to come)
 - [x] src/mainview/src/lib/components/ChatIntro.svelte
@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (every section but Storage and Attachments, to come)
+- [x] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -248,10 +248,10 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/interactions.ts
 - [ ] src/mainview/src/lib/api/invites.ts
 - [ ] src/mainview/src/lib/api/messages.ts
-- [ ] src/mainview/src/lib/api/moderation.ts (kick and ban done; the bans list comes with Space settings)
+- [x] src/mainview/src/lib/api/moderation.ts
 - [ ] src/mainview/src/lib/api/notifications.ts
 - [ ] src/mainview/src/lib/api/reactions.ts
-- [ ] src/mainview/src/lib/api/roles.ts (create, update, delete; a member's roles to come with Members)
+- [x] src/mainview/src/lib/api/roles.ts
 - [ ] src/mainview/src/lib/api/rooms.ts
 - [ ] src/mainview/src/lib/api/space-buckets.ts
 - [ ] src/mainview/src/lib/api/spaces.ts
@@ -418,7 +418,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/shell-layout.ts
 - [ ] src/mainview/src/lib/sideways-scroll.ts
 - [ ] src/mainview/src/lib/space-emojis.ts
-- [ ] src/mainview/src/lib/space-settings.ts (settingsSections and groupSettingsSections; webhookRooms to come)
+- [x] src/mainview/src/lib/space-settings.ts
 - [ ] src/mainview/src/lib/space-tree.ts
 - [ ] src/mainview/src/lib/spoiler-specks.ts
 - [ ] src/mainview/src/lib/spoilers.ts

@@ -147,7 +147,7 @@ pub struct AppView {
     /// The Space whose settings are open (ServerSettings), and the room whose are (ChannelSettings).
     /// A Space's settings, while open (ServerSettings).
     pub(crate) space_settings: Option<crate::space_settings::SpaceSettings>,
-    pub(crate) room_settings: Option<(String, String)>,
+    pub(crate) room_settings: Option<crate::space_settings::room::RoomSettings>,
     /// The sidebar's History button, as it was last drawn: the call history opens under it.
     pub(crate) calls_trigger: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The status menu's trigger, the profile row, as it was last drawn.
@@ -648,6 +648,7 @@ impl Render for AppView {
             .children(self.prompt_view(window, cx))
             .children(self.settings_view(window, cx))
             .children(self.space_settings_view(window, cx))
+            .children(self.room_settings_view(window, cx))
             .children(self.crop_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()

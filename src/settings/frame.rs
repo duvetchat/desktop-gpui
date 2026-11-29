@@ -89,7 +89,8 @@ impl AppView {
             nav = nav.child(div().px(px(10.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("settings_search_empty")));
         }
         for (title, items) in f.groups {
-            let mut group = div().flex().flex_col().gap(px(4.)).child(div().px(px(10.)).pt(px(12.)).pb(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(title));
+            // A group without a title (a room's settings) has its items alone.
+            let mut group = div().flex().flex_col().gap(px(4.)).when(!title.is_empty(), |d| d.child(div().px(px(10.)).pt(px(12.)).pb(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(title)));
             for e in items {
                 let pick = e.pick.clone();
                 group = group.child(
