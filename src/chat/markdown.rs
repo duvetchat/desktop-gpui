@@ -398,6 +398,45 @@ pub fn is_emoji_char(c: char) -> bool {
         | 0x2B50 | 0x2B55 | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0xFE0F | 0x200D | 0x1F000..=0x1FAFF | 0xE0020..=0xE007F)
 }
 
+/// largeEmojis: a text of nothing but emojis (custom ones `<:id:>` too) and spaces, five at most, which shows them large.
+pub fn large_emojis(text: &str) -> bool {
+    use unicode_segmentation::UnicodeSegmentation;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut count = 0;
+    let mut rest = trimmed;
+    let mut plain = String::new();
+    // The custom ones first: `<:` and a UUID's characters up to `:>`.
+    while let Some(i) = rest.find("<:") {
+        plain.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        match after.find(":>") {
+            Some(j) if j > 0 && after[..j].chars().all(|c| c.is_ascii_hexdigit() || c == '-') => {
+                count += 1;
+                rest = &after[j + 2..];
+            }
+            _ => {
+                plain.push_str("<:");
+                rest = after;
+            }
+        }
+    }
+    plain.push_str(rest);
+    for g in plain.graphemes(true) {
+        if g.chars().all(char::is_whitespace) {
+            continue;
+        }
+        let emoji = g.chars().any(|c| is_emoji_char(c) && c != '\u{FE0F}' && c != '\u{200D}') || g.contains('\u{20E3}');
+        if !emoji {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0 && count <= 5
+}
+
 /// A text cut where emoji start and stop: (piece, is emoji).
 pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
     let mut out = vec![];
@@ -718,6 +757,17 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_few_emojis_show_large() {
+        assert!(large_emojis("😀"));
+        assert!(large_emojis(" 👍🏽 🇫🇷 1️⃣ "));
+        assert!(large_emojis("<:0190a1b2-0000-7000-8000-000000000001:>😀"));
+        assert!(!large_emojis("😀😀😀😀😀😀"));
+        assert!(!large_emojis("hi 😀"));
+        assert!(!large_emojis(""));
+        assert!(!large_emojis("<:nope:>"));
+    }
 
     fn flat(segs: &[Seg]) -> Vec<(String, u16)> {
         segs.iter().map(|s| (s.text.clone(), s.style)).collect()

@@ -60,6 +60,37 @@ struct Row {
     color: Option<gpui::Hsla>,
     /// The editor's box when this message is being edited, and whether it's saving.
     editing: Option<Entity<crate::ui::message_box::MessageBox>>,
+    /// A mention of the user (its text names them, or it replies to them with the @ on): whether it's the oldest of a
+    /// run of them that meet, and whether it's alone.
+    mention: Option<(bool, bool)>,
+    /// Bubbles, not flat rows (Settings → Appearance).
+    bubbles: bool,
+}
+
+/// mentionRuns: each message's mention of the user, and its place in a run of them (the oldest, alone). A day or the
+/// unread divider between two ends the run.
+fn mention_runs(messages: &[GatewayMessage], shapes: &[GroupShape], unread_from: Option<usize>, me: Option<&str>) -> Vec<Option<(bool, bool)>> {
+    let mentioned: Vec<bool> = messages
+        .iter()
+        .map(|m| {
+            let Some(me) = me else { return false };
+            m.author() != me
+                && (m.content.as_deref().unwrap_or("").contains(&format!("<@{me}>"))
+                    || m.referenced_message.as_ref().is_some_and(|r| r.author_id.as_deref() == Some(me) && r.mention_author == Some(true)))
+        })
+        .collect();
+    // Whether message i joins the one before it (older).
+    let joins = |i: usize| i > 0 && i < mentioned.len() && unread_from != Some(i) && !shapes[i].new_day;
+    (0..mentioned.len())
+        .map(|i| {
+            if !mentioned[i] {
+                return None;
+            }
+            let older = joins(i) && mentioned[i - 1];
+            let newer = joins(i + 1) && mentioned[i + 1];
+            Some((!older, !older && !newer))
+        })
+        .collect()
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -185,6 +216,8 @@ impl AppView {
         let colors: std::collections::HashMap<String, Option<gpui::Hsla>> =
             crate::chat::members::space_members(&space, &st).iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
+        let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
+        let bubbles = crate::settings::app_media::message_layout() == "bubbles";
         let rows: Vec<Row> = messages
             .iter()
             .enumerate()
@@ -204,6 +237,8 @@ impl AppView {
                     editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
+                    mention: runs[i],
+                    bubbles,
                 }
             })
             .collect();
@@ -535,9 +570,9 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                 .line_height(relative(1.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(th.c.ink2)
-                .child(div().h(px(1.)).flex_1().bg(th.c.line))
+                .when(!row.bubbles, |d| d.child(div().h(px(1.)).flex_1().bg(th.c.line)))
                 .child(day_label(&m.created_at))
-                .child(div().h(px(1.)).flex_1().bg(th.c.line)),
+                .when(!row.bubbles, |d| d.child(div().h(px(1.)).flex_1().bg(th.c.line))),
         );
     }
     if m.is_notice() {
@@ -608,6 +643,9 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                     .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))),
             )
             .into_any_element();
+    }
+    if row.bubbles {
+        return col.child(bubble_row(row, room, space_id, names, seen, entity, th, cx)).into_any_element();
     }
     let pending = m.is_pending() && !row.failed;
     let hover_bg = th.c.hover_soft;
@@ -698,43 +736,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                 .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(head_time(&m.created_at))),
         );
     }
-    let content = m.content.clone().unwrap_or_default();
-    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
-    let flags = m.flags.unwrap_or(0);
-    if row.editing.is_some() {
-        if let Some(e) = entity.upgrade() {
-            let e = e.read(cx);
-            if let Some(ed) = e.editing.as_ref() {
-                body = body.child(crate::chat::actions::editor(ed, entity, th, cx));
-            }
-        }
-    } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
-        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
-    } else if flags & crate::chat::model::flags::LOADING != 0 {
-        body = body.child(deferred_response(m, &row.author, th));
-    } else if flags & crate::chat::model::flags::IS_COMPONENTS_V2 != 0 {
-        body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
-    } else {
-        if !content.is_empty() {
-            body = body.child(
-                div()
-                    .max_w(px(760.))
-                    .font_family(faces::CONTENT)
-                    .text_size(px(16.))
-                    .line_height(relative(1.25))
-                    .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                    .child(crate::chat::markdown::render_with(&content, names, th))
-                    .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
-            );
-        }
-        for (i, e) in m.embeds.iter().flatten().enumerate() {
-            body = body.children(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
-        }
-        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
-        if let Some(list) = m.components.as_ref().filter(|l| !l.is_empty()) {
-            body = body.child(crate::chat::embeds::components(list, &place, th, cx));
-        }
-    }
+    body = body.children(message_content(row, room, names, seen, entity, th, cx));
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
         body = body.child(reactions_row(reactions, &m.id, room, entity, th, cx));
     }
@@ -743,12 +745,20 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
         .group(group)
         .relative()
         .flex()
-        .px(px(28.))
         .py(px(3.))
-        .when(row.shape.first, |d| d.mt(px(12.)).pt(px(6.)))
+        // A mention of the user: the lit 3 px border down its left, its wash behind it, and a run of them as one block.
+        .map(|d| match row.mention {
+            Some(_) => d.border_l(px(3.)).border_color(th.c.mention_lit).pl(px(25.)).pr(px(28.)),
+            None => d.px(px(28.)),
+        })
+        .when(row.shape.first, |d| if row.mention.is_some_and(|(top, _)| !top) { d.pt(px(6.)) } else { d.mt(px(12.)).pt(px(6.)) })
         .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
         .when(row.highlighted && !row.failed, |d| d.bg(th.c.accent_tint))
-        .when(!row.failed, |d| d.hover(move |s| s.bg(hover_bg)))
+        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| {
+            let reach = if row.mention.is_some_and(|(_, only)| only) { 0.55 } else { 0.62 };
+            d.bg(gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), reach)))
+        })
+        .when(!row.failed && row.mention.is_none(), |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
         .on_hover({
             let entity = entity.clone();
@@ -771,7 +781,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
         .child(body);
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
     if (row.hovered || menu_on_this) && !m.is_pending() && !m.is_ephemeral() && row.editing.is_none() {
-        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, entity, th, cx));
+        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, entity, th, cx));
     }
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
@@ -793,6 +803,212 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     }
     let _ = row.mine;
     col.child(r).into_any_element()
+}
+
+/// A bubble's row: yours to the right. In a room, the others' avatar sits beside their group's last bubble and their
+/// name over its first; the time is under the last, and in the hover bar of the others.
+#[allow(clippy::too_many_arguments)]
+fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+    let m = &row.message;
+    let mine = row.mine;
+    let pending = m.is_pending() && !row.failed;
+    let profile = {
+        let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
+        move |ev: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            let at = ev.position();
+            let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true, cx));
+        }
+    };
+    let mut column = div().relative().max_w(relative(0.65)).min_w_0().flex().flex_col().gap(px(4.)).map(|d| if mine { d.items_end() } else { d.items_start() });
+    if !mine && row.shape.first {
+        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).child(row.author.clone());
+        let name = if row.member { name.cursor_pointer().hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
+        column = column.child(
+            div()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(4.))
+                .text_size(px(12.5))
+                .line_height(relative(1.2))
+                .child(name)
+                .when(row.is_bot, |d| {
+                    d.child(div().flex_none().px(px(4.)).py(px(3.)).rounded(px(4.)).bg(th.c.accent).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_accent).child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }))
+                }),
+        );
+    }
+    if let Some(r) = &m.referenced_message {
+        column = column.child(reference_line(r, th));
+    }
+    column = column.children(message_content(row, room, names, seen, entity, th, cx));
+    let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
+    if (row.hovered || menu_on_this) && !m.is_pending() && !m.is_ephemeral() && row.editing.is_none() {
+        let time = (!row.shape.last).then(|| crate::chat::groups::clock_time(&m.created_at));
+        column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, crate::chat::actions::BarPlace::Beside { mine, time }, entity, th, cx));
+    }
+    let mut line = div().w_full().flex().items_end().gap(px(8.)).when(mine, |d| d.flex_row_reverse());
+    if !mine {
+        let mut gutter = div().w(px(28.)).flex_none();
+        if row.shape.last {
+            gutter = gutter.child(
+                div()
+                    .id(SharedString::from(format!("msg-avb-{}", m.id)))
+                    .rounded_full()
+                    .when(row.member, |d| d.cursor_pointer().on_click(profile.clone()))
+                    .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 28.)),
+            );
+        }
+        line = line.child(gutter);
+    }
+    line = line.child(column);
+    let mut r = div()
+        .id(SharedString::from(format!("msg-{}", m.id)))
+        .relative()
+        .flex()
+        .flex_col()
+        .px(px(28.))
+        .py(px(1.))
+        .map(|d| if mine { d.items_end() } else { d.items_start() })
+        .when(row.shape.first, |d| d.mt(px(10.)))
+        .when(pending, |d| d.opacity(0.5))
+        .on_hover({
+            let entity = entity.clone();
+            let id = m.id.clone();
+            move |hovered, _, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    if *hovered {
+                        if this.hovered_message.as_deref() != Some(id.as_str()) {
+                            this.hovered_message = Some(id.clone());
+                            cx.notify();
+                        }
+                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
+                        this.hovered_message = None;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .child(line);
+    let reactions = m.reactions.as_ref().filter(|r| !r.is_empty());
+    if row.shape.last || reactions.is_some() {
+        r = r.child(
+            div()
+                .mt(px(4.))
+                .max_w(relative(0.65))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .map(|d| if mine { d.items_end() } else { d.items_start().ml(px(36.)) })
+                .children(reactions.map(|rs| reactions_row(rs, &m.id, room, entity, th, cx)))
+                .when(row.shape.last, |d| d.child(div().px(px(4.)).text_size(px(11.)).line_height(relative(1.3)).text_color(th.c.ink2).child(crate::chat::groups::clock_time(&m.created_at)))),
+        );
+    }
+    if row.failed {
+        let (a, b) = (m.id.clone(), m.id.clone());
+        let (room_a, room_b) = (room.to_string(), room.to_string());
+        r = r.child(
+            div()
+                .mt(px(4.))
+                .flex()
+                .gap(px(4.))
+                .child(ui::button(SharedString::from(format!("retry-{a}")), t("chat_message_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
+                    store(cx).update(cx, |s, cx| s.retry_failed(&room_a, &a, cx));
+                }))
+                .child(ui::button(SharedString::from(format!("dismiss-{b}")), t("chat_message_dismiss"), ui::Variant::Quiet, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
+                    store(cx).update(cx, |s, cx| s.dismiss_failed(&room_b, &b, cx));
+                })),
+        );
+    }
+    r.into_any_element()
+}
+
+/// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
+/// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
+fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
+    let m = &row.message;
+    let mut body: Vec<AnyElement> = vec![];
+    let content = m.content.clone().unwrap_or_default();
+    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
+    let flags = m.flags.unwrap_or(0);
+    if row.editing.is_some() {
+        if let Some(e) = entity.upgrade() {
+            let e = e.read(cx);
+            if let Some(ed) = e.editing.as_ref() {
+                body.push(crate::chat::actions::editor(ed, entity, th, cx));
+            }
+        }
+    } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
+        body.extend(crate::chat::attachments::attachments(m, &place, th, cx));
+    } else if flags & crate::chat::model::flags::LOADING != 0 {
+        let pending = deferred_response(m, &row.author, th);
+        body.push(if row.bubbles { div().px(px(12.)).py(px(8.)).rounded(crate::theme::radius::CARD).bg(th.c.card).shadow(th.shadow.raised.clone()).child(pending).into_any_element() } else { pending });
+    } else if flags & crate::chat::model::flags::IS_COMPONENTS_V2 != 0 {
+        body.push(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
+    } else {
+        if !content.is_empty() {
+            let edited = m.edited().then(|| div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))));
+            if crate::chat::markdown::large_emojis(&content) {
+                // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
+                body.push(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_at(&content, names, 40., th.c.ink, th)).children(edited).into_any_element());
+            } else if row.bubbles {
+                // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
+                let own = row.mine;
+                let lit = row.mention.is_some() && !own;
+                let (bg, ink) = if row.failed {
+                    (crate::theme::mix_alpha(th.c.danger, 0.15), th.c.danger)
+                } else if own {
+                    (th.c.azure, gpui::white())
+                } else {
+                    (th.c.card, th.c.ink)
+                };
+                let mut shadow = th.shadow.raised.clone();
+                if lit {
+                    shadow.extend(th.shadow.prism.clone());
+                }
+                body.push(
+                    div()
+                        .relative()
+                        .max_w_full()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(crate::theme::radius::CARD)
+                        .bg(bg)
+                        .when(!row.highlighted, |d| d.shadow(shadow))
+                        .when(row.highlighted, |d| d.shadow(th.shadow.raised.clone()).child(ui::ring(3., th.c.accent, crate::theme::radius::CARD)))
+                        // PRISM_RIM: the lit bubble's 1 px edge, from violet to blue (one colour here: GPUI draws no gradient border).
+                        .when(lit && !row.highlighted, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD).top_0().left_0().right_0().bottom_0()))
+                        .font_family(faces::CONTENT)
+                        .text_size(px(16.))
+                        .line_height(relative(1.45))
+                        .text_color(ink)
+                        .child(crate::chat::markdown::render_at(&content, names, 16., ink, th))
+                        .children(edited.map(|e| e.text_color(if own { crate::theme::mix_alpha(gpui::white(), 0.7) } else { th.c.ink2 })))
+                        .into_any_element(),
+                );
+            } else {
+                body.push(
+                    div()
+                        .max_w(px(760.))
+                        .font_family(faces::CONTENT)
+                        .text_size(px(16.))
+                        .line_height(relative(1.25))
+                        .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                        .child(crate::chat::markdown::render_with(&content, names, th))
+                        .children(edited)
+                        .into_any_element(),
+                );
+            }
+        }
+        for (i, e) in m.embeds.iter().flatten().enumerate() {
+            body.extend(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
+        }
+        body.extend(crate::chat::attachments::attachments(m, &place, th, cx));
+        if let Some(list) = m.components.as_ref().filter(|l| !l.is_empty()) {
+            body.push(crate::chat::embeds::components(list, &place, th, cx));
+        }
+    }
+    body
 }
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
