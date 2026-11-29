@@ -168,6 +168,24 @@ fn main() {
             sleep(Duration::from_millis(400));
             continue;
         }
+        // `scroll:x,y,dy`: the pointer moved there, then a wheel's vertical scroll of dy (positive goes down).
+        if let Some(rest) = step.strip_prefix("scroll:") {
+            let v: Vec<f64> = rest.split(',').filter_map(|n| n.parse().ok()).collect();
+            if let [x, y, dy] = v[..] {
+                pointer.motion_absolute(tick(10), x as u32, y as u32, w, h);
+                pointer.frame();
+                // A touchpad's continuous scroll, in pixels, then its stop.
+                pointer.axis_source(wayland_client::protocol::wl_pointer::AxisSource::Finger);
+                pointer.axis(tick(10), wayland_client::protocol::wl_pointer::Axis::VerticalScroll, dy);
+                pointer.frame();
+                pointer.axis_stop(tick(10), wayland_client::protocol::wl_pointer::Axis::VerticalScroll);
+                pointer.frame();
+                conn.flush().expect("flush");
+                queue.roundtrip(&mut state).expect("roundtrip");
+                sleep(Duration::from_millis(600));
+            }
+            continue;
+        }
         let slow = step.starts_with("slow:");
         let (only_move, at) = match step.strip_prefix("move:") {
             Some(at) => (true, at),

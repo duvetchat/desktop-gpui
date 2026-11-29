@@ -37,7 +37,84 @@ fn tables() -> &'static HashMap<&'static str, Table> {
 
 fn current() -> &'static RwLock<String> {
     static L: OnceLock<RwLock<String>> = OnceLock::new();
-    L.get_or_init(|| RwLock::new(system_locale()))
+    L.get_or_init(|| RwLock::new(match locale_pref() {
+        Some(code) => code,
+        None => system_locale(),
+    }))
+}
+
+/// lib/i18n/locale.ts's LOCALE_KEY: the language picked in Settings; none is Match system.
+pub const LOCALE_KEY: &str = "duvet.locale.v1";
+
+/// parseLocalePref: a saved pick, if it's a language the app ships; an unknown one is Match system.
+pub fn parse_locale_pref(raw: Option<&str>) -> Option<String> {
+    raw.filter(|r| LOCALES.iter().any(|(c, _)| c == r)).map(str::to_string)
+}
+
+pub fn locale_pref() -> Option<String> {
+    parse_locale_pref(crate::storage::Storage::shared().get(LOCALE_KEY).as_deref())
+}
+
+/// setLocalePref: the pick saved, and the app in that language (Match system: the system's).
+pub fn set_locale_pref(pick: Option<&str>) {
+    let store = crate::storage::Storage::shared();
+    match pick {
+        Some(code) => store.set(LOCALE_KEY, code),
+        None => store.set(LOCALE_KEY, "system"),
+    }
+    set_locale(&pick.map(str::to_string).unwrap_or_else(system_locale));
+}
+
+/// LOCALE_NAMES: each language's name in itself.
+pub fn locale_name(code: &str) -> &'static str {
+    match code {
+        "en" => "English",
+        "es" => "Español",
+        "fr" => "Français",
+        "de" => "Deutsch",
+        "pt-BR" => "Português (Brasil)",
+        "it" => "Italiano",
+        "fi" => "Suomi",
+        "en-GB" => "English (UK)",
+        "es-ES" => "Español (España)",
+        "ru" => "Русский",
+        "uk" => "Українська",
+        "zh-CN" => "简体中文",
+        "zh-TW" => "繁體中文",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "th" => "ไทย",
+        "vi" => "Tiếng Việt",
+        _ => "English",
+    }
+}
+
+/// SHIPPED: the languages the picker lists, in its order.
+pub const SHIPPED: [&str; 17] = ["en", "en-GB", "es", "es-ES", "pt-BR", "it", "fr", "de", "fi", "ru", "uk", "zh-CN", "zh-TW", "ja", "ko", "th", "vi"];
+
+/// LOCALE_FLAGS and flagEmoji: the flag the picker shows beside a language, as regional indicator symbols.
+pub fn locale_flag(code: &str) -> String {
+    let region = match code {
+        "en" => "US",
+        "es" => "MX",
+        "fr" => "FR",
+        "de" => "DE",
+        "pt-BR" => "BR",
+        "it" => "IT",
+        "fi" => "FI",
+        "en-GB" => "GB",
+        "es-ES" => "ES",
+        "ru" => "RU",
+        "uk" => "UA",
+        "zh-CN" => "CN",
+        "zh-TW" => "TW",
+        "ja" => "JP",
+        "ko" => "KR",
+        "th" => "TH",
+        "vi" => "VN",
+        _ => return String::new(),
+    };
+    region.chars().filter_map(|c| char::from_u32(0x1F1E6 + (c as u32 - 'A' as u32))).collect()
 }
 
 /// The system's language, as lib/i18n/locale.ts picks one: the exact tag, else its language alone, else English.
