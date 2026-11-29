@@ -3,7 +3,7 @@
 //!
 //! GPUI plays no audio or video: the players draw as the source's do, and their play button hands the file to the
 //! system (the voice phase brings playback in).
-use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, prelude::FluentBuilder, px, relative};
+use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
 
 use crate::chat::embeds::Place;
 use crate::chat::model::{Attachment, GatewayMessage, kind};
@@ -169,7 +169,7 @@ fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui:
     }
 }
 
-fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, th: &Theme) -> AnyElement {
+fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, (bw, bh): (f32, f32), th: &Theme) -> AnyElement {
     div()
         .relative()
         .size_full()
@@ -177,7 +177,7 @@ fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, th
         .bg(th.c.secondary_fill)
         // GPUI paints a cover-fit image past its box: the box clips it, square, as its masks have no corners.
         .when(matches!(fit, ObjectFit::Cover), |d| d.overflow_hidden())
-        .child(img(SharedString::from(src_of(a))).size_full().object_fit(fit).rounded(round).when(hidden, |i| i.opacity(0.)))
+        .child(crate::ui::picture::picture(src_of(a), bw, bh, fit).size_full().rounded(round).when(hidden, |i| i.opacity(0.)))
         .into_any_element()
 }
 
@@ -192,7 +192,7 @@ fn tiles(list: &[&Attachment], place: &Place, th: &Theme, cx: &App) -> AnyElemen
             .relative()
             .w(px(tw))
             .h(px(th_))
-            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Cover, px(4.), hidden, th)))
+            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Cover, px(4.), hidden, (tw, th_), th)))
             .when(hidden, |d| d.child(cover(place, &a.id, px(4.))))
     };
     let grid = match list.len() {
@@ -287,7 +287,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         });
     }
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
-        return Some(img(SharedString::from(format!("{}/attachments/{sticker}", crate::common::host_url()))).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());
+        return Some(crate::ui::picture::picture(format!("{}/attachments/{sticker}", crate::common::host_url()), 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());
     }
     if atts.is_empty() {
         return None;
@@ -337,7 +337,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .rounded(radius::CARD)
                     .bg(th.c.sunk)
                     .shadow(th.shadow.raised.clone())
-                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, th)))
+                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, (w, h), th)))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("video/") {

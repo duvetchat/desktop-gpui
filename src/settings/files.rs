@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
+    ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, 
     prelude::FluentBuilder, px, relative,
 };
 use serde::Deserialize;
@@ -518,7 +518,7 @@ impl AppView {
                         .cursor_pointer()
                         .tooltip(ui::tooltip::tip(t("settings_attachment_preview"), None))
                         .on_click(cx.listener(move |this, _, _, cx| p(this, cx)))
-                        .child(img(SharedString::from(src.clone())).size(px(40.)).object_fit(ObjectFit::Cover))
+                        .child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)))
                         .into_any_element()
                 } else {
                     let tile = div().size(px(40.)).flex_none().rounded(radius::TILE).bg(th.c.secondary_fill).flex().items_center().justify_center().child(ui::lucide(if audio { "mic" } else { "paperclip" }, 16., th.c.ink2));

@@ -296,7 +296,7 @@ impl AppView {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .child(gpui::img(SharedString::from(src)).absolute().inset_0().w(px(224.)).h(px(40.)).object_fit(gpui::ObjectFit::Cover).opacity(if offline { 0.15 } else { 0.25 }))
+                                .child(crate::ui::picture::picture(src, 224., 40., gpui::ObjectFit::Cover).absolute().inset_0().w(px(224.)).h(px(40.)).opacity(if offline { 0.15 } else { 0.25 }))
                                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
                         }))
                         .child({

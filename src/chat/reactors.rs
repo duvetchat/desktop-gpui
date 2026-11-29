@@ -89,7 +89,7 @@ impl AppView {
             let key = x.key();
             let hover = th.c.hover;
             let glyph: AnyElement = match &x.emoji_id {
-                Some(id) => gpui::img(SharedString::from(format!("{}/emojis/{id}", crate::common::host_url()))).size(px(18.)).into_any_element(),
+                Some(id) => crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), 18., 18., gpui::ObjectFit::Contain).size(px(18.)).into_any_element(),
                 None => div().font_family(faces::EMOJI).text_size(px(16.)).line_height(px(18.)).child(x.emoji_name.clone()).into_any_element(),
             };
             tabs = tabs.child(

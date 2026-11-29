@@ -225,7 +225,7 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
                     .child(div().min_w_0().flex_1().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone())),
                 crate::chat::composer::Item::Emoji { text, name, attachment } => row
                     .child(match attachment {
-                        Some(att) => gpui::img(SharedString::from(format!("{}/attachments/{att}", crate::common::host_url()))).size(px(20.)).into_any_element(),
+                        Some(att) => crate::ui::picture::picture(format!("{}/attachments/{att}", crate::common::host_url()), 20., 20., gpui::ObjectFit::Contain).size(px(20.)).into_any_element(),
                         None => div().flex_none().font_family(faces::EMOJI).text_size(px(16.)).child(text.clone()).into_any_element(),
                     })
                     .child(div().min_w_0().flex_1().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone())),

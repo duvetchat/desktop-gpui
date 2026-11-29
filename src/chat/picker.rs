@@ -2,7 +2,7 @@
 //! a message's Add reaction (the emoji picker alone): 372 × 440 glass panels over the window.
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,  prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 
@@ -162,7 +162,7 @@ fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Wind
 
 fn emoji_glyph(code: &str, custom: Option<&CustomEmoji>) -> AnyElement {
     match custom {
-        Some(ce) => img(SharedString::from(attachment_src(&ce.attachment_id))).size(px(22.)).object_fit(ObjectFit::Contain).into_any_element(),
+        Some(ce) => crate::ui::picture::picture(attachment_src(&ce.attachment_id), 22., 22., ObjectFit::Contain).size(px(22.)).into_any_element(),
         None => div().font_family(faces::EMOJI).text_size(px(22.)).line_height(px(22.)).child(code.to_string()).into_any_element(),
     }
 }
@@ -591,7 +591,7 @@ impl AppView {
                     .cursor_pointer()
                     .hover(move |s| s.border_2().border_color(accent))
                     .on_click(cx.listener(move |this, _, window, cx| this.pick_gif(url.clone(), window, cx)))
-                    .child(img(SharedString::from(g.preview.clone())).w(px(col_w)).h(px(h)).rounded(px(12.)).object_fit(ObjectFit::Cover));
+                    .child(crate::ui::picture::picture(g.preview.clone(), col_w, h, ObjectFit::Cover).w(px(col_w)).h(px(h)).rounded(px(12.)));
                 if lh <= rh {
                     left = left.child(tile);
                     lh += h + 6.;
@@ -643,7 +643,7 @@ impl AppView {
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(att.clone(), window, cx)))
-                            .child(img(SharedString::from(attachment_src(&s.attachment_id))).size_full().object_fit(ObjectFit::Contain))
+                            .child(crate::ui::picture::picture(attachment_src(&s.attachment_id), 100., 100., ObjectFit::Contain).size_full())
                             .tooltip(ui::tooltip::tip(s.name.clone(), None))
                             .into_any_element()
                     })

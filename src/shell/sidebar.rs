@@ -47,7 +47,7 @@ pub fn space_icon(src: Option<String>, name: &str, size: f32, th: &Theme) -> Any
         .line_height(relative(1.))
         .child(monogram(name));
     if let Some(src) = src {
-        d = d.child(gpui::img(SharedString::from(src)).absolute().inset_0().size(px(size)).object_fit(gpui::ObjectFit::Cover));
+        d = d.child(crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover).absolute().inset_0().size(px(size)));
     }
     d.into_any_element()
 }

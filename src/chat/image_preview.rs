@@ -111,9 +111,15 @@ impl AppView {
         };
         let fit = (max_w / w).min(max_h / h).min(1.);
         let (bw, bh) = (w * fit * p.scale, h * fit * p.scale);
-        let source: ImageSource = match (&p.turned, p.turns) {
-            (Some((t, image)), turns) if *t == turns && turns != 0 => ImageSource::Render(image.clone()),
-            _ => ImageSource::from(SharedString::from(p.src.clone())),
+        let (fw, fh) = (w * fit, h * fit);
+        let picture = match (&p.turned, p.turns) {
+            (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())),
+            // Zoomed past the fitted box, the picture whole; the fitted one shows while it loads.
+            _ if p.scale > 1. => {
+                let src = p.src.clone();
+                img(ImageSource::from(SharedString::from(p.src.clone()))).with_loading(move || crate::ui::picture::picture(src.clone(), fw, fh, ObjectFit::Contain).size_full().into_any_element())
+            }
+            _ => crate::ui::picture::picture(p.src.clone(), fw, fh, ObjectFit::Contain),
         };
         let left = (f32::from(vp.width) - bw) / 2. + f32::from(p.offset.x);
         let top = (f32::from(vp.height) - bh) / 2. + f32::from(p.offset.y);
@@ -230,7 +236,7 @@ impl AppView {
                                 p.drag = Some((ev.position, p.offset));
                             }
                         }))
-                        .child(img(source).w(px(bw)).h(px(bh)).object_fit(ObjectFit::Contain)),
+                        .child(picture.w(px(bw)).h(px(bh)).object_fit(ObjectFit::Contain)),
                 )
                 .child(toolbar)
                 .children(label),
