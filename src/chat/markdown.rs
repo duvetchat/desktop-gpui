@@ -340,7 +340,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         let mut color = ink;
         let mut background = None;
         if code {
-            background = Some(th.c.sunk);
+            background = Some(th.c.field);
         }
         if s.style & (MENTION | ROOM) != 0 {
             if s.style & UNKNOWN != 0 && s.style & ROOM != 0 {
@@ -358,7 +358,8 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             background = Some(crate::theme::mix_alpha(th.c.ink2, 0.3));
             color = gpui::transparent_black();
         }
-        let underline = (s.style & (UNDERLINE | LINK) != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN).
+        let underline = (s.style & UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
         let _ = size;
         // Emoji go to Twemoji, in runs of their own: GPUI's Linux text system takes no fallback family per run.
@@ -484,17 +485,16 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
     for b in blocks(content) {
         col = col.child(match b {
             Block::Code(_lang, code) => div()
-                .my(px(4.))
+                .mt(px(4.))
+                .mb(px(2.))
                 .w_full()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(th.c.line)
+                .rounded(px(10.))
                 .bg(th.c.code_bg)
                 .px(px(10.))
                 .py(px(6.))
                 .font_family(faces::MONO)
-                .text_size(px(16. * 0.82))
-                .line_height(relative(1.6))
+                .text_size(px(12.5))
+                .line_height(relative(1.5))
                 .child(code)
                 .into_any_element(),
             Block::Heading(level, text) => {
