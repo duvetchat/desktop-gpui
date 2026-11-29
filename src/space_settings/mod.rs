@@ -3,6 +3,7 @@
 //! its controls need (lib/space-settings.ts's settingsSections), grouped as the design map arranges them: the Space's
 //! own face, the people in it, and the apps and data behind it.
 pub mod bans;
+pub mod emojis;
 pub mod invites;
 pub mod members;
 pub mod overview;
@@ -137,6 +138,8 @@ pub struct SpaceSettings {
     /// The Space's invites, none while they load.
     pub invites: Option<Vec<invites::InviteLink>>,
     pub bans: bans::BansForm,
+    pub emojis: emojis::ItemsForm,
+    pub stickers: emojis::ItemsForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<SpaceSection>,
 }
@@ -154,8 +157,9 @@ impl AppView {
         let overview = overview::OverviewForm::new(&space, cx);
         let roles = roles::RolesForm::new(cx);
         let members = members::MembersForm::new(cx);
+        let (emojis, stickers) = (emojis::ItemsForm::new(emojis::ItemKind::Emoji, cx), emojis::ItemsForm::new(emojis::ItemKind::Sticker, cx));
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), loaded: None });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), emojis, stickers, loaded: None });
         cx.notify();
     }
 
@@ -185,6 +189,8 @@ impl AppView {
             match active {
                 SpaceSection::Invites => self.load_space_invites(&space.id, cx),
                 SpaceSection::Bans => self.load_space_bans(&space.id, true, cx),
+                SpaceSection::Emojis => self.load_items(&space.id, emojis::ItemKind::Emoji, cx),
+                SpaceSection::Stickers => self.load_items(&space.id, emojis::ItemKind::Sticker, cx),
                 _ => {}
             }
         }
@@ -238,6 +244,8 @@ impl AppView {
             SpaceSection::Members => self.members_section(&space, window, cx),
             SpaceSection::Invites => self.invites_section(&space, cx),
             SpaceSection::Bans => self.bans_section(&space, cx),
+            SpaceSection::Emojis => self.items_section(&space, emojis::ItemKind::Emoji, window, cx),
+            SpaceSection::Stickers => self.items_section(&space, emojis::ItemKind::Sticker, window, cx),
             _ => vec![],
         };
         let sheet = self.settings_frame(
