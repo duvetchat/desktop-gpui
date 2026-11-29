@@ -297,6 +297,12 @@ impl AppView {
         let roomy = pane_width >= crate::chat::members::MEMBERS_COLUMN_MIN_PANE;
         let column_open = roomy && self.layout.members_column.rooms;
         let mut chat_actions = div().flex_none().flex().items_center().gap(px(2.));
+        // A conversation's actions, as ConversationView hands them to the bar; a group's members column where it fits.
+        let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
+        let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
+        if let Some(c) = conv.as_ref() {
+            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, window, cx));
+        }
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
                 .child({
@@ -355,7 +361,10 @@ impl AppView {
                 }
                 None => self.room_start(&r.name, None, &th),
             },
-            (Some(tab), None) if tab.is_conversation() => div().flex_1().into_any_element(),
+            (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
+                Some(c) => self.conversation_body(c, conv_column, cx),
+                None => div().flex_1().into_any_element(),
+            },
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
             _ => self.empty_pane(&st, &th, cx),
         };

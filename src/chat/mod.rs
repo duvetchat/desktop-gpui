@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod attachments;
 pub mod composer;
+pub mod conversation;
 pub mod emoji_data;
 pub mod embeds;
 pub mod groups;

@@ -120,6 +120,8 @@ pub struct AppView {
     pub(crate) searches: HashMap<String, crate::chat::search::SearchBox>,
     /// The message thread that's open.
     pub(crate) thread: Option<crate::chat::thread::ThreadView>,
+    /// A conversation's call menu (Voice call, Video call) and where it opened.
+    pub(crate) call_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -193,6 +195,7 @@ impl AppView {
             expanded_previews: std::collections::HashSet::new(),
             searches: HashMap::new(),
             thread: None,
+            call_menu: None,
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();
