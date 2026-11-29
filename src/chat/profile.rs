@@ -1,0 +1,430 @@
+//! MemberProfilePopover: a person's card beside what opened it (a member's row, a message's author, a mention): the
+//! banner (their picture, else their highest coloured role's colour), the avatar with its status, the friend button
+//! and View permissions, then their name, @username, badges, About, activities, roles, permissions and the roles
+//! the user may assign; Send direct message for someone they can chat with.
+use gpui::{
+    AnyElement, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Point,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, relative,
+};
+
+use crate::i18n::{t, tv};
+use crate::model::{GatewayRole, Space};
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{radius, theme};
+use crate::ui::{self, avatar::avatar};
+
+/// Whose card is open, and beside what.
+pub struct ProfileOpen {
+    pub user: String,
+    pub space: Option<String>,
+    pub at: Point<Pixels>,
+    /// The card's side of its anchor: right of it (a message's author), or left (the members column).
+    pub right: bool,
+    pub show_permissions: bool,
+    /// The friend button's request: idle, loading, sent, error.
+    pub request: &'static str,
+    /// The card's height as last drawn, which keeps it inside the window.
+    pub height: std::rc::Rc<std::cell::Cell<f32>>,
+}
+
+/// A person as the card shows them.
+#[derive(Clone, Debug, Default)]
+pub struct Person {
+    pub id: String,
+    pub member_id: Option<String>,
+    pub name: String,
+    pub username: String,
+    pub avatar: Option<String>,
+    pub banner: Option<String>,
+    pub bio: String,
+    pub badges: i64,
+    pub status: u8,
+    pub mobile: bool,
+    pub bot: bool,
+    pub owner: bool,
+    pub roles: Vec<GatewayRole>,
+}
+
+/// The person from the Space's members, else the conversations' or the friends', else the user's own profile.
+pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::State) -> Option<Person> {
+    if let Some(sp) = space {
+        if let Some(u) = sp.users.iter().find(|u| u.id == user) {
+            let m = sp.members.iter().find(|m| m.user_id == user);
+            let role_ids = sp.member_roles.get(user).cloned().unwrap_or_default();
+            let mut roles: Vec<GatewayRole> = sp.roles.iter().filter(|r| role_ids.contains(&r.id) && r.id != sp.id).cloned().collect();
+            roles.sort_by(|a, b| b.position.cmp(&a.position));
+            return Some(Person {
+                id: u.id.clone(),
+                member_id: m.map(|m| m.id.clone()),
+                name: m.and_then(|m| m.alias.clone()).or_else(|| u.alias.clone()).unwrap_or_else(|| u.username.clone()),
+                username: u.username.clone(),
+                avatar: crate::common::avatar_url(u.avatar.as_deref()),
+                banner: crate::common::avatar_url(u.banner.as_deref()),
+                bio: u.custom.clone(),
+                badges: u.badges,
+                status: st.member_status(&u.id, &sp.id, u.is_bot),
+                mobile: st.mobile_only(&u.id),
+                bot: u.is_bot,
+                owner: u.id == sp.owner_id,
+                roles,
+            });
+        }
+    }
+    for c in &st.conversations {
+        if let Some(m) = c.members.iter().find(|m| m.user_id == user) {
+            return Some(Person {
+                id: user.to_string(),
+                name: m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()),
+                username: m.user.username.clone(),
+                avatar: crate::common::avatar_url(m.user.avatar.as_deref()),
+                banner: crate::common::avatar_url(m.user.banner.as_deref()),
+                bio: m.user.custom.clone().unwrap_or_default(),
+                badges: m.user.badges.unwrap_or(0),
+                status: if st.statuses.contains_key(user) { st.status_of(user) } else { m.status_id.unwrap_or(0) },
+                mobile: st.mobile_only(user),
+                bot: m.user.is_bot.unwrap_or(false),
+                ..Default::default()
+            });
+        }
+    }
+    let me = st.current_user.as_ref().filter(|u| u.id == user)?;
+    Some(Person {
+        id: me.id.clone(),
+        name: me.alias.clone().unwrap_or_else(|| me.username.clone()),
+        username: me.username.clone(),
+        avatar: crate::common::avatar_url(me.avatar.as_deref()),
+        banner: crate::common::avatar_url(me.banner.as_deref()),
+        bio: me.custom.clone(),
+        badges: me.badges,
+        status: st.status_of(&me.id),
+        ..Default::default()
+    })
+}
+
+fn color(n: i64) -> gpui::Hsla {
+    gpui::rgb((n as u32) & 0xff_ffff).into()
+}
+
+/// getMemberBannerStyle: the highest coloured role's colour, a gradient of its stops; else the ink half over the card.
+fn banner_fill(p: &Person, th: &crate::theme::Theme) -> gpui::Background {
+    match p.roles.iter().filter(|r| r.color_from.is_some()).max_by_key(|r| r.position) {
+        Some(r) => match r.color_to {
+            Some(to) => gpui::linear_gradient(90., gpui::linear_color_stop(color(r.color_from.unwrap_or(0)), 0.), gpui::linear_color_stop(color(to), 1.)),
+            None => color(r.color_from.unwrap_or(0)).into(),
+        },
+        None => crate::theme::mix(th.c.ink2, th.c.card, 0.5).into(),
+    }
+}
+
+fn role_dot(r: &GatewayRole, th: &crate::theme::Theme) -> gpui::Div {
+    div().size(px(9.)).flex_none().rounded_full().bg(r.color_from.map(color).unwrap_or(th.c.ink2))
+}
+
+impl AppView {
+    pub(crate) fn open_profile(&mut self, user: &str, space: Option<String>, at: Point<Pixels>, right: bool, cx: &mut Context<Self>) {
+        if self.profile.as_ref().is_some_and(|p| p.user == user) {
+            self.profile = None;
+        } else {
+            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, show_permissions: false, request: "idle", height: Default::default() });
+        }
+        cx.notify();
+    }
+
+    fn send_profile_request(&mut self, user: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.profile.as_mut() else { return };
+        p.request = "loading";
+        cx.notify();
+        let user = user.to_string();
+        cx.spawn(async move |this, cx| {
+            let u = user.clone();
+            let res = cx.background_spawn(async move { crate::api::friends::send_friend_request(&u) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(p) = this.profile.as_mut().filter(|p| p.user == user) {
+                    p.request = if res.is_ok() { "sent" } else { "error" };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_member_role(&mut self, space: &str, member: &str, role: &str, has: bool, cx: &mut Context<Self>) {
+        let path = format!("/api/spaces/{space}/members/{member}/roles/{role}");
+        cx.background_spawn(async move {
+            if let Err(e) = crate::api::request(if has { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS) {
+                log::warn!("[roles] {e}");
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn profile_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.profile.as_ref()?;
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let space = open.space.as_ref().and_then(|id| st.space(id)).cloned();
+        let p = person_of(&open.user, space.as_ref(), &st)?;
+        let me = st.me().map(str::to_string).unwrap_or_default();
+        let friend = st.friends.iter().any(|f| (f.sender_id == me && f.recipient_id == p.id) || (f.sender_id == p.id && f.recipient_id == me));
+        let asked_me = st.pending.iter().find(|r| r.sender_id == p.id).map(|r| r.id.clone());
+        let dm = st.conversations.iter().any(|c| c.kind == 1 && c.members.iter().any(|m| m.user_id == p.id));
+        let can_message = !me.is_empty() && me != p.id && !p.bot && (dm || friend);
+        let entity = cx.entity().downgrade();
+        // The friend button.
+        let mut actions = div().relative().mt(px(8.)).h(px(40.)).w_full().flex().items_center().justify_end().gap(px(8.));
+        if !me.is_empty() && p.id != me && !p.bot {
+            let small = |id: &str, glyph: &str, tip: String, th: &crate::theme::Theme| {
+                div().id(SharedString::from(id.to_string())).h(px(28.)).w(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).cursor_pointer().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(glyph, 16., th.c.accent_text))
+            };
+            let done = |id: &str, tip: String, th: &crate::theme::Theme| {
+                div().id(SharedString::from(id.to_string())).h(px(28.)).w(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).bg(crate::theme::mix_alpha(th.c.alive, 0.15)).tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide("user-check", 16., th.c.alive_text))
+            };
+            if friend {
+                actions = actions.child(done("pf-friends", t("people_profile_friends"), &th));
+            } else if let Some(req) = asked_me {
+                actions = actions.child(small("pf-accept", "user-plus", t("people_profile_accept"), &th).on_click(cx.listener(move |_, _, _, cx| {
+                    let r = req.clone();
+                    cx.background_spawn(async move {
+                        if let Err(e) = crate::api::friends::accept_friend_request(&r) {
+                            log::warn!("[friends] {e}");
+                        }
+                    })
+                    .detach();
+                })));
+            } else if open.request == "sent" || st.sent.iter().any(|r| r.recipient_id == p.id) {
+                actions = actions.child(done("pf-sent", t("people_profile_request_sent"), &th));
+            } else {
+                let (glyph, tip) = match open.request {
+                    "loading" => ("loader-2", t("people_profile_add_friend")),
+                    "error" => ("rotate-ccw", t("people_profile_retry")),
+                    _ => ("user-plus", t("people_profile_add_friend")),
+                };
+                let id = p.id.clone();
+                actions = actions.child(small("pf-add", glyph, tip, &th).on_click(cx.listener(move |this, _, _, cx| this.send_profile_request(&id, cx))));
+            }
+        }
+        if space.is_some() {
+            let label = if open.show_permissions { t("people_profile_hide_permissions") } else { t("people_profile_view_permissions") };
+            actions = actions.child(ui::button("pf-perms", label, ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(p) = this.profile.as_mut() {
+                    p.show_permissions = !p.show_permissions;
+                }
+                cx.notify();
+            })));
+        }
+        // The sunk box: who they are, then what's theirs.
+        let separator = || div().my(px(12.)).h(px(1.)).w_full().bg(th.c.line);
+        let overline = |s: String| div().mb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(s.to_uppercase());
+        let mut sunk = div()
+            .id("pf-sunk")
+            .mt(px(16.))
+            .max_h(px((f32::from(window.viewport_size().height) - if can_message { 376. } else { 330. }).max(160.)))
+            .overflow_y_scroll()
+            .rounded(px(14.))
+            .bg(th.c.sunk)
+            .p(px(12.))
+            .child(div().text_size(px(16.)).line_height(relative(1.15)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(p.name.clone()))
+            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{}", p.username)));
+        if p.badges & 1 != 0 {
+            sunk = sunk.child(div().mt(px(8.)).flex().gap(px(4.)).child(img("badges/silly.webp").size(px(24.)).rounded(px(6.)).id("badge-silly").tooltip(ui::tooltip::tip(t("shell_badge_silly"), None))));
+        }
+        if !p.bio.trim().is_empty() {
+            let names = space.as_ref().map(|s| crate::chat::view::chip_names(s.rooms.first().map(|r| r.id.as_str()).unwrap_or(""), &st)).unwrap_or_default();
+            let md = crate::chat::markdown::Names { users: names.users, rooms: Default::default(), emojis: names.emojis, hits: vec![] };
+            sunk = sunk
+                .child(separator())
+                .child(overline(t("people_profile_about")))
+                .child(div().font_family(crate::theme::faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&p.bio, &md, 13.5, th.c.ink, &th)));
+        }
+        let acts = crate::activity::shown_activities(st.activities.get(&p.id), crate::common::now_ms() as f64);
+        if !acts.is_empty() {
+            let mut list = div().flex().flex_col().gap(px(8.));
+            for a in &acts {
+                let (_, line) = crate::activity::activity_line(a);
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(40.)).flex_none().rounded(px(4.)).bg(th.c.card).flex().items_center().justify_center().child(ui::lucide(if crate::activity::is_spotify(a) { "music" } else { "gamepad-2" }, 20., th.c.ink2)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(a["name"].as_str().unwrap_or("").to_string()))
+                                .child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(line)),
+                        ),
+                );
+            }
+            sunk = sunk.child(div().my(px(12.)).h(px(1.)).w_full().bg(th.c.card)).child(div().mb(px(6.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).child(tv("call_activity_heading", &[("count", acts.len().into())]))).child(list);
+        }
+        if !p.roles.is_empty() {
+            let mut chips = div().flex().flex_wrap().gap(px(4.));
+            for r in &p.roles {
+                chips = chips.child(div().h(px(22.)).px(px(8.)).flex().items_center().gap(px(6.)).rounded(radius::CHIP).bg(th.c.secondary_fill).child(role_dot(r, &th)).child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(r.name.clone())));
+            }
+            sunk = sunk.child(separator()).child(overline(t("people_profile_roles"))).child(chips);
+        }
+        if open.show_permissions {
+            if let Some(sp) = space.as_ref() {
+                let mut combined: u32 = if p.owner { crate::permissions::flag::ADMINISTRATOR } else { 0 };
+                for r in &p.roles {
+                    combined |= r.permissions as u32;
+                }
+                if let Some(every) = sp.roles.iter().find(|r| r.id == sp.id) {
+                    combined |= every.permissions as u32;
+                }
+                let mut names: Vec<String> = crate::permissions::ALL.iter().filter(|(f, _, _)| combined & f == *f).map(|(_, n, _)| t(n)).collect();
+                names.sort();
+                let mut list = div().flex().flex_col().gap(px(6.));
+                if names.is_empty() {
+                    list = list.child(div().text_size(px(12.)).italic().text_color(th.c.ink2).child(t("people_profile_no_permissions")));
+                }
+                for n in names {
+                    list = list.child(div().flex().items_center().text_size(px(12.)).text_color(th.c.ink).child(div().mr(px(8.)).size(px(4.)).rounded_full().bg(th.c.ink2)).child(n));
+                }
+                sunk = sunk.child(separator()).child(overline(t("people_profile_permissions"))).child(list);
+            }
+        }
+        if let (Some(sp), Some(member)) = (space.as_ref(), p.member_id.clone()) {
+            if crate::permissions::has_space_permission(sp, crate::permissions::flag::MANAGE_ROLES) {
+                let mut roles: Vec<&GatewayRole> = sp.roles.iter().filter(|r| r.id != sp.id).collect();
+                roles.sort_by(|a, b| b.position.cmp(&a.position));
+                if !roles.is_empty() {
+                    let mut col = div().id("pf-assign").max_h(px(128.)).overflow_y_scroll().flex().flex_col().gap(px(6.));
+                    for r in roles {
+                        let has = p.roles.iter().any(|x| x.id == r.id);
+                        let manageable = crate::permissions::can_manage_role_at(sp, r.position);
+                        let (sid, mid, rid) = (sp.id.clone(), member.clone(), r.id.clone());
+                        col = col.child(
+                            div()
+                                .id(SharedString::from(format!("pf-role-{}", r.id)))
+                                .h(px(22.))
+                                .w_auto()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(8.))
+                                .rounded(radius::CHIP)
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .when(has, |d| d.bg(th.c.chosen).text_color(th.c.chosen_ink))
+                                .when(!has, |d| d.bg(th.c.secondary_fill).text_color(th.c.ink))
+                                .when(!manageable, |d| d.opacity(0.45).tooltip(ui::tooltip::tip(t("people_profile_role_locked"), None)))
+                                .when(manageable, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_member_role(&sid, &mid, &rid, has, cx))))
+                                .child(role_dot(r, &th))
+                                .child(r.name.clone())
+                                .when(has, |d| d.child(div().text_size(px(10.)).child("✓"))),
+                        );
+                    }
+                    sunk = sunk.child(separator()).child(overline(t("people_profile_assign_roles"))).child(div().flex().child(col));
+                }
+            }
+        }
+        let mut body = div().relative().px(px(16.)).pb(px(16.));
+        // The avatar, with its status dot, over the banner's lower left.
+        body = body.child(
+            div()
+                .absolute()
+                .top(px(-48.))
+                .left(px(16.))
+                .rounded_full()
+                // The ring as padding: GPUI draws a border over what's placed at the box's edge (the status dot).
+                .p(px(4.))
+                .bg(th.c.pop_ring)
+                .child(avatar(SharedString::from(format!("pf-av-{}", p.id)), p.avatar.clone(), &p.name, 80.))
+                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, 24., 4., th.c.pop_ring, &th).absolute().right_0().bottom_0()),
+        );
+        body = body.child(actions).child(sunk);
+        if can_message {
+            let id = p.id.clone();
+            body = body.child(
+                ui::button("pf-message", t("people_profile_message"), ui::Variant::Primary, ui::Size::Md, false, cx)
+                    .mt(px(12.))
+                    .w_full()
+                    .flex_row_reverse()
+                    .justify_center()
+                    .child(ui::lucide("message-circle", 16., th.c.on_accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profile = None;
+                        this.open_friend_dm(&id, crate::shell::pane::OpenHow::Here, cx);
+                    })),
+            );
+        }
+        // Kick and Ban, when the API would let the user act on this member: in a Space only.
+        if let Some((target, kick, ban)) = space.as_ref().and_then(|sp| crate::chat::moderation::moderation_of(sp, &p.id, p.member_id.as_deref(), &p.name)) {
+            let mut items = div().mt(px(12.)).pt(px(8.)).border_t_1().border_color(th.c.line).flex().flex_col().gap(px(2.));
+            if kick {
+                let t2 = target.clone();
+                let e = entity.clone();
+                items = items.child(ui::menu::menu_item("pf-kick", Some("user-minus"), tv("people_kick_member", &[("name", p.name.clone().into())]), None, true, false, move |_, _, cx| {
+                    let t2 = t2.clone();
+                    let _ = e.update(cx, |this, cx| {
+                        this.profile = None;
+                        this.kick_from_space(t2, cx);
+                    });
+                }, cx));
+            }
+            if ban {
+                let e = entity.clone();
+                items = items.child(ui::menu::menu_item("pf-ban", Some("ban"), tv("people_ban_member", &[("name", p.name.clone().into())]), None, true, false, move |_, window, cx| {
+                    let target = target.clone();
+                    let _ = e.update(cx, |this, cx| {
+                        this.profile = None;
+                        this.ask_ban(target, window, cx);
+                    });
+                }, cx));
+            }
+            body = body.child(items);
+        }
+        let banner: AnyElement = match &p.banner {
+            Some(src) => div().h(px(128.)).w_full().rounded_t(px(15.)).overflow_hidden().child(img(SharedString::from(src.clone())).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+            None => div().h(px(128.)).w_full().rounded_t(px(15.)).bg(banner_fill(&p, &th)).into_any_element(),
+        };
+        let vp = window.viewport_size();
+        let w = 320.;
+        let left = if open.right { f32::from(open.at.x) + 10. } else { f32::from(open.at.x) - 10. - w };
+        let left = left.max(10.).min(f32::from(vp.width) - w - 10.);
+        // bits-ui's collision avoidance: the card keeps 10 px inside the window, by the height it was last drawn at.
+        let height = open.height.clone();
+        let top = (f32::from(open.at.y)).min(f32::from(vp.height) - height.get() - 10.).max(10.);
+        Some(
+            div()
+                .id("profile")
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(w))
+                .occlude()
+                .rounded(radius::CARD)
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(radius::CARD).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .text_color(th.c.ink)
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.profile = None;
+                    cx.notify();
+                }))
+                .child(
+                    gpui::canvas(
+                        move |b, window, _| {
+                            let h = f32::from(b.size.height);
+                            if (h - height.get()).abs() > 0.5 {
+                                height.set(h);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(banner)
+                .child(body)
+                .into_any_element(),
+        )
+    }
+}

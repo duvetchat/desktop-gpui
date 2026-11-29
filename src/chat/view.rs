@@ -55,6 +55,9 @@ struct Row {
     hovered: bool,
     /// The message a jump went to, lit for 3 s.
     highlighted: bool,
+    /// Whether the author is a member the Space has loaded (a click on them opens their profile), and their name's colour.
+    member: bool,
+    color: Option<gpui::Hsla>,
     /// The editor's box when this message is being edited, and whether it's saving.
     editing: Option<Entity<crate::ui::message_box::MessageBox>>,
 }
@@ -179,6 +182,8 @@ impl AppView {
             self.kept_dividers.insert(room_id.to_string(), messages[i].id.clone());
         }
         let shapes = group_shapes(&messages, unread_from);
+        let colors: std::collections::HashMap<String, Option<gpui::Hsla>> =
+            crate::chat::members::space_members(&space, &st).iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
         let rows: Vec<Row> = messages
             .iter()
@@ -197,6 +202,8 @@ impl AppView {
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
                     editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
+                    member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
+                    color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                 }
             })
             .collect();
@@ -605,7 +612,18 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     let hover_bg = th.c.hover_soft;
     let group = SharedString::from(format!("row-{}", m.id));
     let gutter: AnyElement = if row.shape.first {
-        avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.)
+        let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
+        div()
+            .id(SharedString::from(format!("msg-avb-{}", m.id)))
+            .rounded_full()
+            .when(row.member, |d| {
+                d.cursor_pointer().on_click(move |ev, _, cx| {
+                    let at = ev.position();
+                    let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true, cx));
+                })
+            })
+            .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.))
+            .into_any_element()
     } else {
         div()
             .pt(px(5.))
@@ -631,7 +649,19 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                 .text_size(px(14.))
                 .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(div().min_w_0().truncate().text_color(th.c.ink).child(row.author.clone()))
+                .child({
+                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).child(row.author.clone());
+                    if row.member {
+                        let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
+                        name.cursor_pointer().hover(|s| s.underline()).on_click(move |ev, _, cx| {
+                            let at = ev.position();
+                            let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(10.)), true, cx));
+                        })
+                        .into_any_element()
+                    } else {
+                        name.into_any_element()
+                    }
+                })
                 .when(row.is_bot, |d| {
                     d.child(
                         // AuthorTag: the accent's pill, 9 px bold.

@@ -38,10 +38,16 @@ pub struct Editing {
     pub suggest: Option<crate::chat::composer::Suggest>,
 }
 
-/// ConfirmDialog's question: the message being deleted.
+/// What a confirmed action does, off the UI thread: Ok closes the dialog (with a toast to show, when it says one), Err
+/// keeps it open with the error under the question.
+pub type ConfirmRun = std::sync::Arc<dyn Fn() -> Result<Option<(String, crate::ui::toast::Kind)>, String> + Send + Sync>;
+
+/// stores/confirm.svelte.ts's confirmAction: the question, its button, the button's label while the action runs.
 pub struct Confirm {
-    pub room: String,
-    pub id: String,
+    pub message: String,
+    pub button: String,
+    pub busy_label: String,
+    pub run: ConfirmRun,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -486,26 +492,42 @@ impl AppView {
 
     fn ask_delete(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
         self.message_menu = None;
-        self.confirm = Some(Confirm { room: room.to_string(), id: id.to_string(), busy: false, error: None });
+        let path = format!("/api/rooms/{room}/messages/{id}");
+        let run: ConfirmRun = std::sync::Arc::new(move || {
+            crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS).map(|_| None).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback")))
+        });
+        self.confirm_action(t("chat_delete_confirm"), t("chat_delete_confirm_button"), t("chat_delete_busy"), run, cx);
+    }
+
+    /// confirmAction: asks, then runs `run` on the confirm button.
+    pub(crate) fn confirm_action(&mut self, message: String, button: String, busy_label: String, run: ConfirmRun, cx: &mut Context<Self>) {
+        self.confirm = Some(Confirm { message, button, busy_label, run, busy: false, error: None });
         cx.notify();
     }
 
-    fn run_delete(&mut self, cx: &mut Context<Self>) {
+    fn run_confirmed(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.confirm.as_mut() else { return };
+        if c.busy {
+            return;
+        }
         c.busy = true;
         c.error = None;
-        let (room, id) = (c.room.clone(), c.id.clone());
+        let run = c.run.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/messages/{id}");
-            let res = cx.background_spawn(async move { crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS) }).await;
+            let res = cx.background_spawn(async move { run() }).await;
             let _ = this.update(cx, |this, cx| {
                 match res {
-                    Ok(_) => this.confirm = None,
+                    Ok(note) => {
+                        this.confirm = None;
+                        if let Some((message, kind)) = note {
+                            this.toast(message, kind, cx);
+                        }
+                    }
                     Err(e) => {
                         if let Some(c) = this.confirm.as_mut() {
                             c.busy = false;
-                            c.error = Some(crate::api::api_error(&e, "delete failed"));
+                            c.error = Some(e);
                         }
                     }
                 }
@@ -520,7 +542,7 @@ impl AppView {
         let c = self.confirm.as_ref()?;
         let th = theme(cx).clone();
         let busy = c.busy;
-        let mut body = vec![div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).text_color(th.c.ink).child(t("chat_delete_confirm")).into_any_element()];
+        let mut body = vec![div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).text_color(th.c.ink).child(c.message.clone()).into_any_element()];
         if let Some(err) = c.error.clone() {
             body.push(div().text_size(px(13.)).text_color(th.c.danger).child(err).into_any_element());
         }
@@ -530,7 +552,7 @@ impl AppView {
                 cx.notify();
             }
         }));
-        let go = ui::button("confirm-go", if busy { t("chat_delete_busy") } else { t("chat_delete_confirm_button") }, Variant::Danger, Size::Md, busy, cx).min_w(px(80.)).on_click(cx.listener(|this, _, _, cx| this.run_delete(cx)));
+        let go = ui::button("confirm-go", if busy { c.busy_label.clone() } else { c.button.clone() }, Variant::Danger, Size::Md, busy, cx).min_w(px(80.)).on_click(cx.listener(|this, _, _, cx| this.run_confirmed(cx)));
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(

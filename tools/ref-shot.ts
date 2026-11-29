@@ -65,6 +65,21 @@ if (process.env.REF_EVAL) {
 	await send("Runtime.evaluate", { expression: process.env.REF_EVAL, awaitPromise: true });
 	await Bun.sleep(1500);
 }
+// REF_CLICKS: real mouse input after the script, as vpointer gives the port: "x,y" a left click, "r:x,y" a right one,
+// "wait:ms" a pause, space-separated. A popover that opens on a pointer press ignores a script's synthetic events.
+for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) {
+	if (step.startsWith("wait:")) {
+		await Bun.sleep(Number(step.slice(5)));
+		continue;
+	}
+	const right = step.startsWith("r:");
+	const [x, y] = step.replace(/^r:/, "").split(",").map(Number);
+	const button = right ? "right" : "left";
+	await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+	await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount: 1 });
+	await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount: 1 });
+	await Bun.sleep(600);
+}
 const shot = await send("Page.captureScreenshot", { format: "png" });
 await Bun.write(out, Buffer.from(shot.data, "base64"));
 ws.close();

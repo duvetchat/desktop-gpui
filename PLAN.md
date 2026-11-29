@@ -50,7 +50,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/AudioFilePlayer.svelte
 - [ ] src/mainview/src/lib/components/AuthScene.svelte
 - [x] src/mainview/src/lib/components/AuthorTag.svelte
-- [ ] src/mainview/src/lib/components/BanDialog.svelte
+- [x] src/mainview/src/lib/components/BanDialog.svelte
 - [ ] src/mainview/src/lib/components/BotInviteEmbed.svelte
 - [ ] src/mainview/src/lib/components/BotInviteModal.svelte
 - [ ] src/mainview/src/lib/components/BucketFilesDialog.svelte
@@ -100,7 +100,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MemberMenu.svelte
 - [ ] src/mainview/src/lib/components/MemberPagesStatus.svelte
 - [ ] src/mainview/src/lib/components/MemberProfileCard.svelte
-- [ ] src/mainview/src/lib/components/MemberProfilePopover.svelte
+- [x] src/mainview/src/lib/components/MemberProfilePopover.svelte (Remove from group waits for phase 8: a group's members change through MLS commits)
 - [ ] src/mainview/src/lib/components/MembersButton.svelte
 - [ ] src/mainview/src/lib/components/MembersColumn.svelte
 - [ ] src/mainview/src/lib/components/MembersPanel.svelte
@@ -127,7 +127,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/PersonButton.svelte
 - [x] src/mainview/src/lib/components/PickerSearch.svelte
 - [x] src/mainview/src/lib/components/PinnedMessages.svelte
-- [ ] src/mainview/src/lib/components/ProfileBio.svelte
+- [x] src/mainview/src/lib/components/ProfileBio.svelte (in the profile card; its code blocks' copy button comes with the message list's)
 - [ ] src/mainview/src/lib/components/ProfileControls.svelte
 - [ ] src/mainview/src/lib/components/ProfileRow.svelte
 - [ ] src/mainview/src/lib/components/PromptDialog.svelte
@@ -156,7 +156,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/TabIcon.svelte
 - [ ] src/mainview/src/lib/components/TextFilePreview.svelte
 - [ ] src/mainview/src/lib/components/TitleStrip.svelte (phase 2: Friends tab, New tab, show sidebar; tabs with the panes, update offer with updates)
-- [ ] src/mainview/src/lib/components/Toast.svelte
+- [x] src/mainview/src/lib/components/Toast.svelte (above the call card once phase 7 brings it)
 - [ ] src/mainview/src/lib/components/TypingIndicator.svelte
 - [ ] src/mainview/src/lib/components/TypingMark.svelte
 - [x] src/mainview/src/lib/components/UserAvatar.svelte
@@ -248,7 +248,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/interactions.ts
 - [ ] src/mainview/src/lib/api/invites.ts
 - [ ] src/mainview/src/lib/api/messages.ts
-- [ ] src/mainview/src/lib/api/moderation.ts
+- [ ] src/mainview/src/lib/api/moderation.ts (kick and ban done; the bans list comes with Space settings)
 - [ ] src/mainview/src/lib/api/notifications.ts
 - [ ] src/mainview/src/lib/api/reactions.ts
 - [ ] src/mainview/src/lib/api/roles.ts
@@ -381,7 +381,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/message-styles.ts
 - [ ] src/mainview/src/lib/mic-devices.ts
 - [ ] src/mainview/src/lib/modals.ts
-- [ ] src/mainview/src/lib/moderation.ts
+- [x] src/mainview/src/lib/moderation.ts
 - [ ] src/mainview/src/lib/module-graph.ts
 - [ ] src/mainview/src/lib/motion.ts
 - [ ] src/mainview/src/lib/name-colors.ts
@@ -434,7 +434,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/stores/audio.svelte.ts
 - [ ] src/mainview/src/lib/stores/auth.ts
 - [ ] src/mainview/src/lib/stores/chrome.svelte.ts
-- [ ] src/mainview/src/lib/stores/confirm.svelte.ts
+- [x] src/mainview/src/lib/stores/confirm.svelte.ts
 - [ ] src/mainview/src/lib/stores/interactionModal.svelte.ts
 - [ ] src/mainview/src/lib/stores/member-pages.svelte.ts
 - [ ] src/mainview/src/lib/stores/message-layout.svelte.ts
@@ -446,7 +446,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/stores/sidebar.svelte.ts
 - [ ] src/mainview/src/lib/stores/space-tree.svelte.ts
 - [ ] src/mainview/src/lib/stores/storage-transfers.svelte.ts
-- [ ] src/mainview/src/lib/stores/toast.svelte.ts
+- [x] src/mainview/src/lib/stores/toast.svelte.ts
 - [ ] src/mainview/src/lib/stores/voiceNotePlayer.svelte.ts
 - [ ] src/mainview/src/lib/system-notifications.ts
 - [ ] src/mainview/src/lib/tab-notifications.ts
