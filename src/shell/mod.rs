@@ -127,6 +127,10 @@ pub struct AppView {
     pub(crate) preview_focus: gpui::FocusHandle,
     /// Who reacted to a message, while its dialog is open.
     pub(crate) reactors: Option<crate::chat::reactors::Reactors>,
+    pub(crate) profile: Option<crate::chat::profile::ProfileOpen>,
+    pub(crate) ban_ask: Option<crate::chat::moderation::BanAsk>,
+    pub(crate) toasts: Vec<crate::ui::toast::Toast>,
+    pub(crate) next_toast: u64,
     /// Each Space's commands, kept 5 minutes (None while on their way), and the focus of a command without fields.
     pub(crate) space_commands: HashMap<String, (std::time::Instant, Option<crate::chat::commands::SpaceCommands>)>,
     pub(crate) command_focus: gpui::FocusHandle,
@@ -207,6 +211,10 @@ impl AppView {
             preview: None,
             preview_focus: cx.focus_handle(),
             reactors: None,
+            profile: None,
+            ban_ask: None,
+            toasts: vec![],
+            next_toast: 0,
             space_commands: HashMap::new(),
             command_focus: cx.focus_handle(),
             focused_room: None,
@@ -568,10 +576,13 @@ impl Render for AppView {
             .children(self.pins_view(window, cx))
             .children(self.search_views(window, cx))
             .children(self.thread_view(window, cx))
+            .children(self.profile_view(window, cx))
             .children(self.reactors_view(window, cx))
             .children(self.preview_view(window, cx))
             .children(self.plus_menu_view(cx))
             .children(self.confirm_view(window, cx))
+            .children(self.ban_view(window, cx))
+            .children(self.toasts_view(window, cx))
             .into_any_element()
     }
 }

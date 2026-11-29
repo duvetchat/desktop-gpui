@@ -187,11 +187,16 @@ impl AppView {
         crate::store::store(cx).update(cx, |s, cx| s.load_space_members_once(&space_id, cx));
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
-        self.members_column_of(members, true, cx)
+        self.members_column_of(members, Some(space.id.clone()), cx)
     }
 
-    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, in_space: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, space: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
+        let in_space = space.is_some();
+        // The row whose profile is open stays lit, as its trigger's open state.
+        let open_profile = self.profile.as_ref().filter(|p| !p.right).map(|p| p.user.clone());
+        // The column's box, for the profile that opens at its left.
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
         let online = members.iter().filter(|m| m.status != 0).count();
         let mut list = div().id("members-list").min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
         for (title, group) in member_groups_in(&members, in_space) {
@@ -199,7 +204,9 @@ impl AppView {
             for m in group {
                 let offline = m.status == 0;
                 let hover = th.c.hover;
-                let ink = if offline { th.c.ink2 } else { name_color(&m).unwrap_or(th.c.ink) };
+                // getMemberColorStyle: an offline name is its colour mixed 60% into the list's ground, not an opacity.
+                let color = name_color(&m).unwrap_or(th.c.ink);
+                let ink = if offline { crate::theme::mix(color, th.c.bg, 0.6) } else { color };
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("member-{}", m.user_id)))
@@ -212,6 +219,14 @@ impl AppView {
                         .rounded(radius::ROW)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
+                        .when(open_profile.as_deref() == Some(m.user_id.as_str()), |d| d.bg(hover))
+                        .on_click({
+                            let (b, user, space) = (bounds.clone(), m.user_id.clone(), space.clone());
+                            cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                let at = ev.position();
+                                this.open_profile(&user, space.clone(), gpui::point(b.get().origin.x + px(9.), at.y - px(20.)), false, cx);
+                            })
+                        })
                         .child(
                             div()
                                 .relative()
@@ -250,6 +265,11 @@ impl AppView {
             .border_l_1()
             .border_color(th.c.line)
             .text_color(th.c.ink)
+            .relative()
+            .child({
+                let b = bounds.clone();
+                gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()
+            })
             .child(
                 div()
                     .flex_none()

@@ -23,7 +23,7 @@ actions!(
     [
         Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End,
         SelectHome, SelectEnd, Paste, Cut, Copy, WordLeft, WordRight, BackspaceWord, Submit, Newline, Escape, Tab, Undo,
-        Redo
+        Redo, SubmitArea
     ]
 );
 
@@ -53,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-end", SelectEnd, ctx),
         KeyBinding::new("enter", Submit, ctx),
         KeyBinding::new("shift-enter", Newline, ctx),
+        KeyBinding::new("secondary-enter", SubmitArea, ctx),
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("tab", Tab, ctx),
         KeyBinding::new("secondary-z", Undo, ctx),
@@ -258,6 +259,8 @@ pub struct MessageBox {
     autoscroll: bool,
     was_focused: bool,
     max_height: Pixels,
+    /// A textarea's keys: Enter puts a line break, Ctrl/Cmd+Enter submits (BanDialog's reason).
+    pub area: bool,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBox {}
@@ -283,6 +286,7 @@ impl MessageBox {
             autoscroll: false,
             was_focused: false,
             max_height: px(132.),
+            area: false,
         }
     }
 
@@ -529,8 +533,18 @@ impl MessageBox {
         self.select_to(self.line_edge(true), cx);
     }
 
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+    fn submit_area(&mut self, _: &SubmitArea, _: &mut Window, cx: &mut Context<Self>) {
+        if self.area && self.marked_range.is_none() {
+            cx.emit(MessageBoxEvent::Submitted);
+        }
+    }
+
+    fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.is_some() {
+            return;
+        }
+        if self.area {
+            self.newline(&Newline, window, cx);
             return;
         }
         cx.emit(if self.menu_open { MessageBoxEvent::MenuKey(MenuKey::Pick) } else { MessageBoxEvent::Submitted });
@@ -1033,6 +1047,7 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::submit_area))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(Self::tab))

@@ -117,6 +117,13 @@ pub fn mix_alpha(c: Hsla, share: f32) -> Hsla {
     Hsla { a: c.a * share, ..c }
 }
 
+/// `color-mix(in oklab, a share, b)`, mixed in sRGB.
+pub fn mix(a: Hsla, b: Hsla, share: f32) -> Hsla {
+    let (x, y) = (a.to_rgb(), b.to_rgb());
+    let m = |p: f32, q: f32| p * share + q * (1. - share);
+    gpui::Rgba { r: m(x.r, y.r), g: m(x.g, y.g), b: m(x.b, y.b), a: m(x.a, y.a) }.into()
+}
+
 pub fn px_(v: f32) -> Pixels {
     px(v)
 }
