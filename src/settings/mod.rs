@@ -3,6 +3,7 @@
 //! builder's tools) with a search over their names, and the page of the one picked under a toolbar that names it. The
 //! sheet comes back on the section viewed last.
 mod account;
+pub mod app_media;
 pub mod image_crop;
 pub mod recipes;
 
@@ -112,6 +113,7 @@ pub fn filter_nav(groups: Vec<(&'static str, Vec<Section>)>, query: &str, label:
 pub struct Settings {
     pub query: Entity<TextInput>,
     pub account: AccountForm,
+    pub app_media: app_media::AppMediaForm,
     pub sign_out_open: bool,
 }
 
@@ -121,7 +123,8 @@ impl AppView {
         let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
-        self.settings = Some(Settings { query, account, sign_out_open: false });
+        let app_media = app_media::AppMediaForm::new(cx);
+        self.settings = Some(Settings { query, account, app_media, sign_out_open: false });
         cx.notify();
     }
 
@@ -245,6 +248,9 @@ impl AppView {
         let content = match active {
             Section::Account => self.account_section(window, cx),
             Section::Security => self.security_section(window, cx),
+            Section::Appearance => self.appearance_section(window, cx),
+            Section::Language => self.language_section(cx),
+            Section::Activity => self.activity_section(cx),
             _ => vec![],
         };
         let bars = self.settings_bars(cx);
@@ -328,7 +334,7 @@ impl AppView {
         )
         // Under the dialogs, menus and toasts it opens (900 and up).
         .with_priority(800);
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).

@@ -84,6 +84,12 @@ for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) 
 		await Bun.sleep(400);
 		continue;
 	}
+	if (step.startsWith("s:")) {
+		const [sx, sy, dy] = step.slice(2).split(",").map(Number);
+		await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: sx, y: sy, deltaX: 0, deltaY: dy });
+		await Bun.sleep(600);
+		continue;
+	}
 	if (step.startsWith("m:")) {
 		const [mx, my] = step.slice(2).split(",").map(Number);
 		await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });
