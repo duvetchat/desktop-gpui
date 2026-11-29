@@ -160,6 +160,15 @@ fn audio_file(a: &Attachment, name: &str, th: &Theme) -> AnyElement {
 }
 
 /// A picture in its box: the sunk frame it waits in, then its pixels, cropped or whole.
+/// A picture's click: ImagePreview of it, whole (onPreview).
+fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
+    let (entity, src, alt) = (place.entity.clone(), src_of(a), display_name(&a.filename));
+    let size = a.width.zip(a.height).map(|(w, h)| (w as f32, h as f32));
+    move |_, _, cx| {
+        let _ = entity.update(cx, |this, cx| this.open_preview(src.clone(), alt.clone(), size, cx));
+    }
+}
+
 fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, th: &Theme) -> AnyElement {
     div()
         .relative()
@@ -183,7 +192,7 @@ fn tiles(list: &[&Attachment], place: &Place, th: &Theme, cx: &App) -> AnyElemen
             .relative()
             .w(px(tw))
             .h(px(th_))
-            .child(picture(a, ObjectFit::Cover, px(4.), hidden, th))
+            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Cover, px(4.), hidden, th)))
             .when(hidden, |d| d.child(cover(place, &a.id, px(4.))))
     };
     let grid = match list.len() {
@@ -328,7 +337,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .rounded(radius::CARD)
                     .bg(th.c.sunk)
                     .shadow(th.shadow.raised.clone())
-                    .child(picture(a, ObjectFit::Contain, radius::CARD, hidden, th))
+                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, th)))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("video/") {

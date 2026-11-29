@@ -56,6 +56,8 @@ impl AppView {
     /// openThreadModal: the sheet, then the thread from the API.
     pub(crate) fn open_thread(&mut self, room: &str, root: GatewayMessage, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| MessageBox::new(cx, t("chat_thread_placeholder")));
+        let names = crate::chat::view::chip_names(room, &store(cx).read(cx).state);
+        input.update(cx, |i, cx| i.set_names(names, cx));
         cx.subscribe_in(&input, window, |this, _, ev: &MessageBoxEvent, window, cx| match ev {
             MessageBoxEvent::Submitted => this.send_in_thread(cx),
             MessageBoxEvent::Escape => {

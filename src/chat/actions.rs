@@ -2,7 +2,7 @@
 //! Edit for the user's own and More, whose menu has five quick reactions, Reply, Copy text, Copy link, Edit, Pin or
 //! Unpin and Delete; InlineMessageEditor (Enter saves, Escape discards); and ConfirmDialog before a deletion.
 use gpui::{
-    AnyElement, App, Context, Corner, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    AnyElement, App, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px, relative,
 };
 
@@ -11,8 +11,8 @@ use crate::chat::recent_emoji::{emoji_used, quick_reactions, recent_emoji};
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
-use crate::theme::{Theme, faces, theme};
-use crate::ui::{self, Size, Variant, menu, text_input::{InputEvent, TextInput}};
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, Size, Variant, menu};
 
 pub const QUICK_REACTIONS: [&str; 3] = ["😂", "❤️", "👍"];
 pub const MENU_REACTIONS: [&str; 5] = ["😀", "🙂", "🤭", "👍", "❤️"];
@@ -30,8 +30,12 @@ pub struct MessageMenu {
 pub struct Editing {
     pub room: String,
     pub id: String,
-    pub input: Entity<TextInput>,
+    pub input: Entity<crate::ui::message_box::MessageBox>,
     pub saving: bool,
+    /// Why the API refused the edit, under the box.
+    pub refused: Option<String>,
+    /// What the box suggests for the text before its caret, listed under it.
+    pub suggest: Option<crate::chat::composer::Suggest>,
 }
 
 /// ConfirmDialog's question: the message being deleted.
@@ -61,34 +65,21 @@ pub fn quick_react(room: &str, m: &GatewayMessage, emoji: &str, cx: &mut App) {
     if !mine {
         emoji_used(emoji);
     }
-    let target = crate::chat::view::encode(emoji);
-    let path = format!("/api/rooms/{room}/messages/{}/reactions/{target}", m.id);
-    cx.background_spawn(async move {
-        let res = crate::api::request(if mine { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS);
-        if let Err(e) = res {
-            log::warn!("[reactions] {e}");
-        }
-    })
-    .detach();
+    crate::chat::view::toggle_reaction(room, &m.id, emoji, None, mine, cx);
 }
 
-/// toggleReaction from a picker: a custom emoji (`<:id:>`) by its ID, any other by itself.
+/// toggleReaction from a picker: a custom emoji (`<:id:>`) by its ID and name, any other by itself.
 pub fn react(room: &str, m: &GatewayMessage, code: &str, cx: &mut App) {
-    let me = store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+    let st = &store(cx).read(cx).state;
+    let me = st.me().map(str::to_string).unwrap_or_default();
     let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).map(str::to_string);
+    let name = match &custom {
+        Some(id) => crate::chat::emoji_data::custom_emojis(st).into_iter().find(|e| &e.id == id).map(|e| e.name).unwrap_or_default(),
+        None => code.to_string(),
+    };
     let key = custom.clone().unwrap_or_else(|| code.to_string());
     let mine = m.reactions.as_ref().is_some_and(|rs| rs.iter().any(|r| r.key() == key && r.users.iter().any(|u| *u == me)));
-    let target = match &custom {
-        Some(id) => id.clone(),
-        None => crate::chat::view::encode(code),
-    };
-    let path = format!("/api/rooms/{room}/messages/{}/reactions/{target}", m.id);
-    cx.background_spawn(async move {
-        if let Err(e) = crate::api::request(if mine { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS) {
-            log::warn!("[reactions] {e}");
-        }
-    })
-    .detach();
+    crate::chat::view::toggle_reaction(room, &m.id, &name, custom.as_deref(), mine, cx);
 }
 
 /// The hover bar, over a flat row's top right corner.
@@ -168,8 +159,50 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, view: 
 }
 
 /// The inline editor in the message's place: its box on the card, the keys' hint, Discard and Save.
-pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
-    let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
+pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+    let (v2, v3) = (view.clone(), view.clone());
+    // The edit's suggestions, under its box (InlineMessageEditor's list), each pick in place of its query.
+    let suggestions = e.suggest.as_ref().filter(|s| !s.items.is_empty()).map(|s| {
+        let mut list = div().id("edit-suggest").max_h(px(224.)).overflow_y_scroll().p(px(6.)).rounded(radius::PANEL).bg(th.c.bg).border_1().border_color(th.c.line);
+        for (i, item) in s.items.iter().enumerate() {
+            let lit = i == s.selected;
+            let v = view.clone();
+            let mut row = div()
+                .id(SharedString::from(format!("edit-sug-{i}")))
+                .min_h(px(32.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(6.))
+                .rounded(radius::TILE)
+                .cursor_pointer()
+                .when(lit, |d| d.bg(th.c.accent_tint))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    let _ = v.update(cx, |this, cx| this.pick_edit_suggestion(Some(i), cx));
+                });
+            row = match item {
+                crate::chat::composer::Item::Member { name, username, avatar: a, .. } => row
+                    .child(crate::ui::avatar::avatar(SharedString::from(format!("edit-av-{name}")), a.clone(), name, 22.))
+                    .child(div().min_w_0().flex_1().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(name.clone()))
+                    .when(username != name, |d| d.child(div().flex_none().text_size(px(12.)).text_color(th.c.ink2).child(format!("@{username}")))),
+                crate::chat::composer::Item::Room { name, .. } => row
+                    .child(div().flex_none().text_size(px(13.)).text_color(th.c.ink2).child("#"))
+                    .child(div().min_w_0().flex_1().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone())),
+                crate::chat::composer::Item::Emoji { text, name, attachment } => row
+                    .child(match attachment {
+                        Some(att) => gpui::img(SharedString::from(format!("{}/attachments/{att}", crate::common::host_url()))).size(px(20.)).into_any_element(),
+                        None => div().flex_none().font_family(faces::EMOJI).text_size(px(16.)).child(text.clone()).into_any_element(),
+                    })
+                    .child(div().min_w_0().flex_1().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone())),
+            };
+            list = list.child(row);
+        }
+        list
+    });
     div()
         .relative()
         .w_full()
@@ -182,16 +215,9 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App)
         .bg(th.c.card)
         .shadow(th.shadow.raised.clone())
         .child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.35), px(16.)).top_0().left_0().right_0().bottom_0())
-        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-            if ev.keystroke.key == "escape" {
-                let _ = v1.update(cx, |this, cx| {
-                    this.editing = None;
-                    cx.notify();
-                });
-                cx.stop_propagation();
-            }
-        })
         .child(div().min_h(px(56.)).px(px(4.)).py(px(4.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(e.input.clone()))
+        .children(e.refused.clone().map(|r| div().px(px(4.)).text_size(px(12.)).text_color(th.c.danger).child(r)))
+        .children(suggestions)
         .child(
             div()
                 .flex()
@@ -229,21 +255,82 @@ impl AppView {
 
     /// startEdit: the message's text in the editor, its caret at the end.
     pub(crate) fn start_edit(&mut self, room: &str, m: &GatewayMessage, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new(cx, t("chat_edit_placeholder")));
-        input.update(cx, |i, cx| i.set_text(m.content.clone().unwrap_or_default(), cx));
-        cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
-            if let InputEvent::Submitted = ev {
-                this.save_edit(cx);
+        use crate::ui::message_box::{MenuKey, MessageBox, MessageBoxEvent};
+        let input = cx.new(|cx| MessageBox::new(cx, t("chat_edit_placeholder")));
+        let names = crate::chat::view::chip_names(room, &store(cx).read(cx).state);
+        input.update(cx, |i, cx| {
+            i.set_names(names, cx);
+            i.set_text(m.content.clone().unwrap_or_default(), cx);
+        });
+        cx.subscribe_in(&input, window, |this, _, ev: &MessageBoxEvent, _, cx| match ev {
+            MessageBoxEvent::Submitted => this.save_edit(cx),
+            // Escape discards the edit; with its suggestions open, it closes them first.
+            MessageBoxEvent::Escape => {
+                this.editing = None;
+                cx.notify();
             }
+            MessageBoxEvent::Changed => this.refresh_edit_suggestion(cx),
+            MessageBoxEvent::MenuKey(key) => match key {
+                MenuKey::Up | MenuKey::Down => {
+                    if let Some(s) = this.editing.as_mut().and_then(|e| e.suggest.as_mut()) {
+                        let n = s.items.len().max(1);
+                        s.selected = if *key == MenuKey::Up { (s.selected + n - 1) % n } else { (s.selected + 1) % n };
+                        cx.notify();
+                    }
+                }
+                MenuKey::Pick => this.pick_edit_suggestion(None, cx),
+                MenuKey::Close => {
+                    if let Some(e) = this.editing.as_mut() {
+                        e.suggest = None;
+                        e.input.update(cx, |i, _| i.menu_open = false);
+                    }
+                    cx.notify();
+                }
+            },
+            _ => {}
         })
         .detach();
         gpui::Focusable::focus_handle(input.read(cx), cx).focus(window);
-        self.editing = Some(Editing { room: room.to_string(), id: m.id.clone(), input, saving: false });
+        self.editing = Some(Editing { room: room.to_string(), id: m.id.clone(), input, saving: false, refused: None, suggest: None });
         self.message_menu = None;
         cx.notify();
     }
 
-    /// onSaveEdit: the text changed goes; an unchanged or emptied one closes the editor.
+    fn refresh_edit_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_ref() else { return };
+        let before = e.input.read(cx).before_caret().to_string();
+        let st = &store(cx).read(cx).state;
+        let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == e.room)).cloned();
+        let (members, rooms) = match space.as_ref() {
+            Some(sp) => (crate::chat::members::space_members(sp, st), crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone(), r.kind == 2)).collect::<Vec<_>>()),
+            None => (vec![], vec![]),
+        };
+        let emojis = crate::chat::emoji_data::custom_emojis(st);
+        let next = crate::chat::composer::compute(&before, &members, &rooms, &emojis, space.as_ref().map(|s| s.id.as_str()));
+        let open = next.as_ref().is_some_and(|s| !s.items.is_empty());
+        let e = self.editing.as_mut().expect("read above");
+        e.suggest = next;
+        e.input.update(cx, |i, _| i.menu_open = open);
+        cx.notify();
+    }
+
+    fn pick_edit_suggestion(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        let Some(s) = e.suggest.take() else { return };
+        let Some(item) = s.items.get(index.unwrap_or(s.selected)).cloned() else { return };
+        if let crate::chat::composer::Item::Emoji { text, .. } = &item {
+            crate::chat::recent_emoji::emoji_used(text);
+        }
+        let input = e.input.clone();
+        let caret = input.read(cx).caret();
+        input.update(cx, |i, cx| {
+            i.menu_open = false;
+            i.replace_range(s.start..caret, &crate::chat::composer::insertion(&item), cx);
+        });
+        cx.notify();
+    }
+
+    /// saveEdit: the text changed goes; an unchanged or emptied one closes the editor.
     pub(crate) fn save_edit(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editing.as_mut() else { return };
         let text = e.input.read(cx).text().trim().to_string();
@@ -254,19 +341,15 @@ impl AppView {
             cx.notify();
             return;
         }
-        e.saving = true;
+        // A room's edit goes and the box closes at once (updateMessage, not awaited); its MESSAGE_UPDATE brings it.
+        self.editing = None;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        cx.background_spawn(async move {
             let path = format!("/api/rooms/{room}/messages/{id}");
             let body = serde_json::json!({ "content": text });
-            let res = cx.background_spawn(async move { crate::api::request("PATCH", &path, Some(&body), crate::api::ANSWER_MS) }).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(err) = res {
-                    log::warn!("[edit] {}", crate::api::api_error(&err, "edit failed"));
-                }
-                this.editing = None;
-                cx.notify();
-            });
+            if let Err(err) = crate::api::request("PATCH", &path, Some(&body), crate::api::ANSWER_MS) {
+                log::warn!("[edit] {}", crate::api::api_error(&err, "edit failed"));
+            }
         })
         .detach();
     }
@@ -367,7 +450,8 @@ impl AppView {
             let (s, r, msg) = (space.clone(), room.clone(), m.clone());
             items.push(menu::menu_item("msg-link", Some("link"), t("chat_copy_link"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_link(&s, &r, &msg, cx)), cx));
             if m.reactions.as_ref().is_some_and(|r| !r.is_empty()) {
-                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, |_, _, _| {}, cx));
+                let (r, id) = (room.clone(), m.id.clone());
+                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, cx.listener(move |this, _, _, cx| this.show_reactors(&r, &id, None, cx)), cx));
             }
             if editable(&m, mine) {
                 let (r, msg) = (room.clone(), m.clone());

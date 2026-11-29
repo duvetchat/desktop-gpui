@@ -35,6 +35,10 @@ pub struct RoomView {
     pub suggest: Option<crate::chat::composer::Suggest>,
     /// The files the next message takes (the draft's files).
     pub files: Vec<crate::store::messages::DraftFile>,
+    /// The room's Space, the "/" menu and the box in command mode.
+    pub space: String,
+    pub command_menu: Option<crate::chat::command_mode::CommandMenu>,
+    pub command: Option<crate::chat::command_mode::CommandMode>,
 }
 
 /// What a row needs, read once a frame.
@@ -52,7 +56,7 @@ struct Row {
     /// The message a jump went to, lit for 3 s.
     highlighted: bool,
     /// The editor's box when this message is being edited, and whether it's saving.
-    editing: Option<(Entity<crate::ui::text_input::TextInput>, bool)>,
+    editing: Option<Entity<crate::ui::message_box::MessageBox>>,
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -81,6 +85,7 @@ impl AppView {
         if !self.room_views.contains_key(room) {
             let st = &store(cx).read(cx).state;
             let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
+            let space_id = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).map(|s| s.id.clone()).unwrap_or_default();
             let input = cx.new(|cx| MessageBox::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
             let room_id = room.to_string();
             cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, window, cx| match ev {
@@ -100,6 +105,23 @@ impl AppView {
                     this.refresh_suggestion(&room_id, cx);
                 }
                 MessageBoxEvent::Submitted => this.send_from_box(&room_id, cx),
+                MessageBoxEvent::MenuKey(key) if this.room_views.get(&room_id).is_some_and(|v| v.command_menu.is_some()) => match key {
+                    MenuKey::Up | MenuKey::Down => {
+                        let n = this.command_count(&room_id).max(1);
+                        if let Some(m) = this.room_views.get_mut(&room_id).and_then(|v| v.command_menu.as_mut()) {
+                            m.selected = if *key == MenuKey::Up { (m.selected + n - 1) % n } else { (m.selected + 1) % n };
+                            cx.notify();
+                        }
+                    }
+                    MenuKey::Pick => this.pick_command(&room_id, None, window, cx),
+                    MenuKey::Close => {
+                        if let Some(v) = this.room_views.get_mut(&room_id) {
+                            v.command_menu = None;
+                            v.input.update(cx, |i, _| i.menu_open = false);
+                        }
+                        cx.notify();
+                    }
+                },
                 MessageBoxEvent::MenuKey(key) => match key {
                     MenuKey::Up | MenuKey::Down => {
                         if let Some(s) = this.room_views.get_mut(&room_id).and_then(|v| v.suggest.as_mut()) {
@@ -131,7 +153,7 @@ impl AppView {
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![] });
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None });
         }
         self.room_views.get_mut(room).expect("just made")
     }
@@ -174,7 +196,7 @@ impl AppView {
                     is_bot,
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
-                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| (e.input.clone(), e.saving)),
+                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
                 }
             })
             .collect();
@@ -340,6 +362,8 @@ impl AppView {
         }
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
+        let command_menu = self.command_menu_view(room_id, &th, cx);
+        let command_row = self.command_row(room_id, window, cx);
         div()
             .size_full()
             .min_h_0()
@@ -356,7 +380,10 @@ impl AppView {
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
-                    .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx))),
+                    .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
+                        Some(row) => d.child(row),
+                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx)),
+                    })),
             )
             .into_any_element()
     }
@@ -627,9 +654,13 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     let content = m.content.clone().unwrap_or_default();
     let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
     let flags = m.flags.unwrap_or(0);
-    if let Some((input, saving)) = row.editing.as_ref() {
-        let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
-        body = body.child(crate::chat::actions::editor(&e, entity, th, cx));
+    if row.editing.is_some() {
+        if let Some(e) = entity.upgrade() {
+            let e = e.read(cx);
+            if let Some(ed) = e.editing.as_ref() {
+                body = body.child(crate::chat::actions::editor(ed, entity, th, cx));
+            }
+        }
     } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
         body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if flags & crate::chat::model::flags::LOADING != 0 {
@@ -779,6 +810,13 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
         row = row.child(
             div()
                 .id(SharedString::from(format!("react-{message}-{key}")))
+                .on_mouse_down(gpui::MouseButton::Right, {
+                    let (e, room, message, key) = (entity.clone(), room.to_string(), message.to_string(), key.clone());
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = e.update(cx, |this, cx| this.show_reactors(&room, &message, Some(key.clone()), cx));
+                    }
+                })
                 .h(px(26.))
                 .flex()
                 .items_center()
@@ -801,14 +839,17 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
 }
 
 /// toggleReaction: the user's own reaction added or taken back; the gateway's event updates the list.
-pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut Context<AppView>) {
-    let target = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
-    let path = format!("/api/rooms/{room}/messages/{message}/reactions/{}", crate::chat::view::encode(&target));
+/// toggleReaction: takes back the user's reaction with that emoji (by its key: a custom emoji's ID, else the Unicode
+/// emoji), or adds it with its name and ID in the body (addRoomReaction). A failure is only logged.
+pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut gpui::App) {
+    let key = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
+    let base = format!("/api/rooms/{room}/messages/{message}/reactions");
+    let body = serde_json::json!({ "emoji_name": emoji, "emoji_id": emoji_id });
     cx.background_spawn(async move {
         let res = if mine {
-            crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS)
+            crate::api::request("DELETE", &format!("{base}/{}", crate::chat::view::encode(&key)), None, crate::api::ANSWER_MS)
         } else {
-            crate::api::request("PUT", &path, None, crate::api::ANSWER_MS)
+            crate::api::request("PUT", &base, Some(&body), crate::api::ANSWER_MS)
         };
         if let Err(e) = res {
             log::warn!("[reactions] {e}");
@@ -907,7 +948,16 @@ impl AppView {
     /// checkAutocomplete: what the room's box suggests for the text before its caret, from the room's Space.
     pub(crate) fn refresh_suggestion(&mut self, room: &str, cx: &mut Context<Self>) {
         let Some(view) = self.room_views.get(room) else { return };
+        let raw = view.input.read(cx).text().to_string();
         let before = view.input.read(cx).before_caret().to_string();
+        // A command's name typed as the whole message opens the "/" menu instead.
+        if self.refresh_command_menu(room, &raw, cx) {
+            if let Some(v) = self.room_views.get_mut(room) {
+                v.suggest = None;
+            }
+            cx.notify();
+            return;
+        }
         let st = &store(cx).read(cx).state;
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
         let (members, rooms) = match space.as_ref() {
@@ -954,5 +1004,25 @@ impl AppView {
             i.replace_range(s.start..caret, &crate::chat::composer::insertion(&item), cx);
         });
         cx.notify();
+    }
+}
+
+/// The names a room's chips and mentions show: the Space's members, every room the user can view, every custom emoji.
+pub(crate) fn chip_names(room: &str, st: &crate::store::state::State) -> crate::ui::message_box::ChipNames {
+    let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room));
+    crate::ui::message_box::ChipNames {
+        users: space.map(|sp| crate::chat::members::space_members(sp, st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+        rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+        emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
+        unknown_room: t("chat_room_unknown"),
+    }
+}
+
+impl AppView {
+    /// How many entries the room's "/" menu lists.
+    pub(crate) fn command_count(&self, room: &str) -> usize {
+        let Some(v) = self.room_views.get(room) else { return 0 };
+        let Some(m) = v.command_menu.as_ref() else { return 0 };
+        self.space_commands.get(&v.space).and_then(|(_, l)| l.as_ref()).map(|l| crate::chat::commands::matching(l, &m.query).len()).unwrap_or(0)
     }
 }

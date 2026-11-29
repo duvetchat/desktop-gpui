@@ -60,12 +60,12 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ChannelSettings.svelte
 - [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte
 - [ ] src/mainview/src/lib/components/Chat.svelte
-- [ ] src/mainview/src/lib/components/ChatInput.svelte (field, chips, suggestions, pickers, + menu, files; commands, voice notes and the edit box to come)
-- [ ] src/mainview/src/lib/components/ChatIntro.svelte
-- [ ] src/mainview/src/lib/components/CommandOptions.svelte
-- [ ] src/mainview/src/lib/components/ComponentSelect.svelte
-- [ ] src/mainview/src/lib/components/ConfirmDialog.svelte
-- [ ] src/mainview/src/lib/components/ConversationView.svelte
+- [ ] src/mainview/src/lib/components/ChatInput.svelte (field, chips, suggestions, pickers, + menu, files, commands; voice notes to come)
+- [x] src/mainview/src/lib/components/ChatIntro.svelte
+- [x] src/mainview/src/lib/components/CommandOptions.svelte
+- [ ] src/mainview/src/lib/components/ComponentSelect.svelte (the closed field; its popover to come)
+- [x] src/mainview/src/lib/components/ConfirmDialog.svelte
+- [ ] src/mainview/src/lib/components/ConversationView.svelte (bar actions, members column and ConversationUnavailable on this platform; the messages come with the E2E core)
 - [ ] src/mainview/src/lib/components/DMSidebar.svelte
 - [ ] src/mainview/src/lib/components/DefaultContextMenu.svelte
 - [x] src/mainview/src/lib/components/DeferredResponse.svelte
@@ -83,8 +83,8 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/GroupMark.svelte
 - [ ] src/mainview/src/lib/components/Header.svelte
 - [ ] src/mainview/src/lib/components/ImageCropModal.svelte
-- [ ] src/mainview/src/lib/components/ImagePreview.svelte
-- [ ] src/mainview/src/lib/components/InlineMessageEditor.svelte
+- [x] src/mainview/src/lib/components/ImagePreview.svelte
+- [x] src/mainview/src/lib/components/InlineMessageEditor.svelte
 - [ ] src/mainview/src/lib/components/InteractionModal.svelte
 - [ ] src/mainview/src/lib/components/InviteEmbed.svelte
 - [ ] src/mainview/src/lib/components/InviteModal.svelte
@@ -111,10 +111,10 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MessageComponents.svelte (all but the selects' popover: their closed field draws)
 - [ ] src/mainview/src/lib/components/MessageLinkEmbed.svelte
 - [ ] src/mainview/src/lib/components/MessageList.svelte
-- [ ] src/mainview/src/lib/components/MessagePreview.svelte
+- [x] src/mainview/src/lib/components/MessagePreview.svelte
 - [ ] src/mainview/src/lib/components/MessageReactions.svelte
 - [ ] src/mainview/src/lib/components/MessageReference.svelte
-- [ ] src/mainview/src/lib/components/MessageSearch.svelte
+- [x] src/mainview/src/lib/components/MessageSearch.svelte
 - [ ] src/mainview/src/lib/components/MessageText.svelte
 - [ ] src/mainview/src/lib/components/MoveFilesDialog.svelte
 - [ ] src/mainview/src/lib/components/Notice.svelte
@@ -126,7 +126,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/PaneView.svelte
 - [ ] src/mainview/src/lib/components/PersonButton.svelte
 - [x] src/mainview/src/lib/components/PickerSearch.svelte
-- [ ] src/mainview/src/lib/components/PinnedMessages.svelte
+- [x] src/mainview/src/lib/components/PinnedMessages.svelte
 - [ ] src/mainview/src/lib/components/ProfileBio.svelte
 - [ ] src/mainview/src/lib/components/ProfileControls.svelte
 - [ ] src/mainview/src/lib/components/ProfileRow.svelte
@@ -134,7 +134,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/QuickSwitcher.svelte
 - [ ] src/mainview/src/lib/components/ReactionCount.svelte
 - [ ] src/mainview/src/lib/components/ReactionEmoji.svelte
-- [ ] src/mainview/src/lib/components/ReactionsDialog.svelte
+- [x] src/mainview/src/lib/components/ReactionsDialog.svelte
 - [ ] src/mainview/src/lib/components/Rich.svelte
 - [ ] src/mainview/src/lib/components/ServerSettings.svelte
 - [ ] src/mainview/src/lib/components/SpaceBans.svelte

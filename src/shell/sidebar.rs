@@ -327,7 +327,7 @@ impl AppView {
             };
             let id = conv.id.clone();
             let hover = th.c.sb_hover;
-            let subtitle = if conv.kind == 2 { tv("shell_group_members", &[("count", conv.members.len().into())]) } else { other.map(|o| format!("@{}", o.user.username)).unwrap_or_default() };
+            let subtitle = if conv.kind == 2 { tv("shell_group_members", &[("count", conv.members.len().into())]) } else { t("shell_chat_kind_dm") };
             list = list.child(
                 div()
                     .id(SharedString::from(format!("conv-{}", conv.id)))

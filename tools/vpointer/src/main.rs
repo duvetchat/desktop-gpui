@@ -1,7 +1,7 @@
 //! Clicks and types in a wlroots compositor (tools/shot.sh's headless sway, whose seat has neither pointer nor
 //! keyboard) through the wlr-virtual-pointer and virtual-keyboard protocols: `vpointer <width> <height> step…`.
 //! `x,y` is a left click at that point of the output, a second and a half apart; `move:x,y` only moves; `wait:ms`
-//! waits; `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
+//! waits; `rclick:x,y` is a right click; `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
 //! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`).
 use std::{thread::sleep, time::Duration};
 
@@ -17,6 +17,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 
 #[derive(Default)]
 struct State {
@@ -167,8 +168,9 @@ fn main() {
         }
         let (only_move, at) = match step.strip_prefix("move:") {
             Some(at) => (true, at),
-            None => (false, step.as_str()),
+            None => (false, step.strip_prefix("rclick:").unwrap_or(step.as_str())),
         };
+        let button = if step.starts_with("rclick:") { BTN_RIGHT } else { BTN_LEFT };
         let Some((x, y)) = at.split_once(',').and_then(|(x, y)| Some((x.parse::<u32>().ok()?, y.parse::<u32>().ok()?))) else {
             eprintln!("vpointer: skipping {step}");
             continue;
@@ -179,11 +181,11 @@ fn main() {
         conn.flush().expect("flush");
         sleep(Duration::from_millis(120));
         if !only_move {
-            pointer.button(tick(10), BTN_LEFT, ButtonState::Pressed);
+            pointer.button(tick(10), button, ButtonState::Pressed);
             pointer.frame();
             conn.flush().expect("flush");
             sleep(Duration::from_millis(60));
-            pointer.button(tick(60), BTN_LEFT, ButtonState::Released);
+            pointer.button(tick(60), button, ButtonState::Released);
             pointer.frame();
             conn.flush().expect("flush");
         }
