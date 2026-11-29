@@ -1,0 +1,648 @@
+//! FriendsView.svelte: the bar (the title with how many friends are online, the lists as a segmented control, the
+//! search everywhere, Add friend), then the list picked: friends (online first, then offline), the requests waiting,
+//! those sent, or the form that sends one.
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
+};
+
+use crate::api::{self, friends as friends_api};
+use crate::auth::mascot::mascot;
+use crate::auth_form::Mood;
+use crate::common::avatar_url;
+use crate::i18n::{Piece, rich, t, tv};
+use crate::model::GatewayUser;
+use crate::shell::sidebar::status_dot;
+use crate::shell::{AppView, FriendsTab};
+use crate::store::state::State;
+use crate::store::store;
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, Size, Variant, avatar::avatar, text_input::{InputEvent, TextInput}};
+
+#[derive(Default)]
+pub struct AddState {
+    pub loading: bool,
+    pub missing_id: bool,
+    pub error: Option<String>,
+    pub sent: bool,
+}
+
+pub fn watch_inputs(query: &Entity<TextInput>, add: &Entity<TextInput>, window: &mut Window, cx: &mut Context<AppView>) {
+    cx.subscribe_in(query, window, |_, _, _: &InputEvent, _, cx| cx.notify()).detach();
+    cx.subscribe_in(add, window, |this, _, ev: &InputEvent, _, cx| match ev {
+        InputEvent::Submitted => this.send_request(cx),
+        InputEvent::Changed => cx.notify(),
+        _ => {}
+    })
+    .detach();
+}
+
+/// The inset shadow of the sunk wells (--duvet-shadow-press), drawn as a darker top edge GPUI's outer shadows can't.
+fn sunk_well(th: &Theme) -> Div {
+    div().bg(th.c.sunk).border_t_1().border_color(crate::theme::mix_alpha(gpui::black(), if th.mode == crate::theme::Mode::Light { 0.08 } else { 0.35 }))
+}
+
+/// cardIconButtonClass: 36 px on a raised card, its glyph the danger's on hover for a removal.
+fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger: bool, th: &Theme) -> gpui::Stateful<Div> {
+    let hover_ink = if danger { th.c.danger } else { th.c.ink };
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::ROW)
+        .bg(th.c.card)
+        .shadow(th.shadow.raised.clone())
+        .text_color(th.c.ink2)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(hover_ink))
+        .child(gpui::svg().path(crate::assets::icon(glyph)).size(px(16.)).text_color(th.c.ink2))
+}
+
+/// The `person` snippet: the 40 px avatar with its status dot, the name, then @username (or what they're doing).
+/// `gap` is the row's: PersonButton's 16 px in the friends list, the card's 12 px for a request.
+fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtitle: Option<AnyElement>, gap: f32, th: &Theme) -> Div {
+    let name = user.alias.clone().unwrap_or_else(|| user.username.clone());
+    let face = avatar(SharedString::from(format!("friend-{id}")), avatar_url(user.avatar.as_deref()), &name, 40.);
+    div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(gap))
+        .child(div().relative().flex_none().child(face).children(status.map(|st| status_dot(st, mobile, 14., 3., th.c.bg, th).absolute().right(px(-2.)).bottom(px(-2.)))))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .line_height(relative(1.25))
+                .child(div().truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(th.c.ink).child(name))
+                .child(subtitle.unwrap_or_else(|| div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(format!("@{}", user.username)).into_any_element())),
+        )
+}
+
+fn empty(id: &'static str, mood: Mood, title: String, line: String, action: Option<(String, gpui::Stateful<Div>)>, th: &Theme) -> Div {
+    let _ = id;
+    let mut d = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .px(px(24.))
+        .py(px(64.))
+        .child(mascot(mood, 0., th.mode, px(96.)))
+        .child(div().mt(px(16.)).text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::BOLD).text_color(th.c.ink).child(title))
+        .child(div().mt(px(4.)).max_w(px(320.)).text_size(px(14.)).line_height(px(20.)).text_color(th.c.ink2).text_center().child(line));
+    if let Some((_, button)) = action {
+        d = d.child(button.mt(px(20.)));
+    }
+    d
+}
+
+fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Theme) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(16.))
+        .rounded(px(12.))
+        .bg(th.c.accent)
+        .text_color(th.c.on_accent)
+        .shadow(th.shadow.raised.clone())
+        .text_size(px(14.)).line_height(px(20.))
+        .font_weight(FontWeight::BOLD)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.94))
+        .child(ui::lucide(glyph, 16., th.c.on_accent))
+        .child(label)
+}
+
+impl AppView {
+    pub(super) fn friends_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let me = st.me().map(str::to_string);
+        let online = st.friends.iter().filter(|f| st.status_of(&f.other(me.as_deref()).id) != 0).count();
+        let tabs = [
+            (FriendsTab::Friends, t("people_friends_tab_all"), st.friends.len(), false),
+            (FriendsTab::Pending, t("people_friends_tab_pending"), st.pending.len(), true),
+            (FriendsTab::Sent, t("people_friends_tab_sent"), st.sent.len(), false),
+        ];
+        let mut seg = div().flex_none().flex().items_center().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+        for (tab, label, count, alert) in tabs {
+            let chosen = self.friends_tab == tab;
+            let hover_ink = th.c.ink;
+            seg = seg.child(
+                div()
+                    .id(SharedString::from(format!("friends-tab-{label}")))
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .when(chosen, |d| d.bg(th.c.seg_thumb).text_color(th.c.ink).shadow(th.shadow.control.clone()))
+                    .when(!chosen, |d| d.text_color(th.c.ink2).hover(move |s| s.text_color(hover_ink)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.friends_tab = tab;
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .when(count > 0, |d| {
+                        let (bg, ink) = if alert { (th.c.accent, th.c.on_accent) } else { (th.c.secondary_fill, th.c.ink2) };
+                        d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded_full().bg(bg).text_color(ink).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(crate::i18n::format("{n, number}", &[("n", count.into())], None)))
+                    }),
+            );
+        }
+        let adding = self.friends_tab == FriendsTab::Add;
+        let add_button = {
+            let b = ui::button("add-friend", t("people_friends_add"), if adding { Variant::Secondary } else { Variant::Primary }, Size::Md, false, cx);
+            let ink = if adding { th.c.accent_text } else { th.c.on_accent };
+            b.child(ui::lucide("user-plus", 16., ink)).flex_row_reverse().on_click(cx.listener(|this, _, _, cx| {
+                this.friends_tab = FriendsTab::Add;
+                cx.notify();
+            }))
+        };
+        let search_everywhere = div()
+            .id("search-everywhere")
+            .mx(px(4.))
+            .w(px(192.))
+            .h(px(30.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .rounded(radius::TILE)
+            .bg(th.c.field)
+            .child(div().pl(px(8.)).child(ui::lucide("search", 14., th.c.ink2)))
+            .child(div().pl(px(10.)).truncate().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("chat_search_everywhere_placeholder")));
+        let bar = div()
+            .h(px(52.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .pl(px(12.))
+            .pr(px(10.))
+            .border_b_1()
+            .border_color(th.c.line)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(16.5)).line_height(relative(1.15)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("people_friends_title")))
+                            .child(div().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(tv("people_friends_online", &[("count", online.into())]))),
+                    ),
+            )
+            .child(seg)
+            .child(div().flex_1())
+            .child(search_everywhere)
+            .child(add_button);
+        let body = match self.friends_tab {
+            FriendsTab::Friends => self.friends_list(&st, window, cx),
+            FriendsTab::Pending => self.pending_list(&st, cx),
+            FriendsTab::Sent => self.sent_list(&st, cx),
+            FriendsTab::Add => self.add_form(&st, window, cx),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(th.c.bg)
+            .text_color(th.c.ink)
+            .font_family(faces::SANS)
+            .child(bar)
+            .child(div().id("friends-scroll").flex_1().min_h_0().overflow_y_scroll().child(div().mx_auto().w_full().max_w(px(768.)).px(px(16.)).py(px(16.)).child(body)))
+    }
+
+    fn friends_list(&mut self, st: &State, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let me = st.me().map(str::to_string);
+        if st.friends.is_empty() {
+            let action = accent_button("friends-empty-add", "user-plus", t("people_friends_empty_action"), &th).on_click(cx.listener(|this, _, _, cx| {
+                this.friends_tab = FriendsTab::Add;
+                cx.notify();
+            }));
+            return empty("friends-empty", Mood::Awake, t("people_friends_empty_title"), t("people_friends_empty_line"), Some((String::new(), action)), &th);
+        }
+        let q = self.friend_query.read(cx).text().trim().to_lowercase();
+        let focused = self.friend_query.read(cx).is_focused(window);
+        let search = sunk_well(&th)
+            .mb(px(16.))
+            .h(px(40.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(12.))
+            .rounded(px(12.))
+            .text_size(px(14.)).line_height(px(20.))
+            .text_color(th.c.ink)
+            .relative()
+            .when(focused, |d| d.child(ui::ring(2., th.c.accent, px(12.))))
+            .child(ui::lucide("search", 16., th.c.ink2))
+            .child(div().min_w_0().flex_1().child(self.friend_query.clone()));
+        let mut rows: Vec<(GatewayUser, String, u8, bool)> = st
+            .friends
+            .iter()
+            .map(|f| {
+                let u = f.other(me.as_deref());
+                let status = st.status_of(&u.id);
+                let mobile = st.mobile_only(&u.id);
+                (u, f.id.clone(), status, mobile)
+            })
+            .filter(|(u, _, _, _)| q.is_empty() || u.alias.clone().unwrap_or_else(|| u.username.clone()).to_lowercase().contains(&q) || u.username.to_lowercase().contains(&q))
+            .collect();
+        rows.sort_by_key(|(u, _, _, _)| u.alias.clone().unwrap_or_else(|| u.username.clone()).to_lowercase());
+        let groups = [
+            (t("people_presence_online"), rows.iter().filter(|r| r.2 != 0).cloned().collect::<Vec<_>>()),
+            (t("people_presence_offline"), rows.iter().filter(|r| r.2 == 0).cloned().collect::<Vec<_>>()),
+        ];
+        let mut list = div().flex().flex_col().child(search);
+        if groups.iter().all(|g| g.1.is_empty()) {
+            return list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(14.)).line_height(px(20.)).text_color(th.c.ink2).child(tv("people_friends_no_match", &[("query", self.friend_query.read(cx).text().to_string().into())])));
+        }
+        for (title, members) in groups {
+            if members.is_empty() {
+                continue;
+            }
+            let heading = tv("people_friends_group_heading", &[("group", title.into()), ("count", members.len().into())]);
+            let text: String = rich(&heading).into_iter().map(|p| match p {
+                Piece::Plain(s) => s,
+                Piece::Tag(_, s) => s,
+            }).collect();
+            // Its mt-2 collapses into the search's mb-4 and the list's mb-3 before it (block flow).
+            list = list.child(div().mx(px(8.)).mb(px(4.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).child(text));
+            let mut ul = div().mb(px(12.)).flex().flex_col().gap(px(1.));
+            for (u, fid, status, mobile) in members {
+                let card_hover = crate::theme::mix_alpha(th.c.card, 0.7);
+                let user_id = u.id.clone();
+                let name = u.alias.clone().unwrap_or_else(|| u.username.clone());
+                let mut row = div()
+                    .id(SharedString::from(format!("friend-row-{fid}")))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(8.))
+                    .py(px(12.))
+                    .rounded(radius::ROW)
+                    .overflow_hidden()
+                    .hover(move |s| s.bg(card_hover));
+                if let Some(banner) = u.banner.as_deref().and_then(|b| avatar_url(Some(b))) {
+                    row = row.child(
+                        div().absolute().top(px(6.)).bottom(px(6.)).right(px(6.)).left(px(24.)).rounded(px(8.)).overflow_hidden().opacity(if status == 0 { 0.25 } else { 0.4 }).child(gpui::img(SharedString::from(banner)).size_full().object_fit(gpui::ObjectFit::Cover)),
+                    );
+                }
+                let activity = crate::activity::shown_now(st.activities.get(&u.id)).first().map(crate::activity::activity_line);
+                let subtitle = activity.map(|(kind, text)| {
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(12.)).line_height(px(16.))
+                        .text_color(th.c.ink2)
+                        .child(ui::lucide(if kind { "music" } else { "gamepad-2" }, 12., th.c.ink2))
+                        .child(div().truncate().child(text))
+                        .into_any_element()
+                });
+                row = row
+                    .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th))
+                    .child(card_icon_button(SharedString::from(format!("message-{fid}")), "message-square", false, &th).tooltip(ui_tooltip(t("people_friends_message"))))
+                    .child(
+                        card_icon_button(SharedString::from(format!("unfriend-{fid}")), "user-x", true, &th)
+                            .tooltip(ui_tooltip(t("people_friends_remove")))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let id = user_id.clone();
+                                let _ = &name;
+                                cx.background_spawn(async move {
+                                    if let Err(e) = friends_api::remove_friend(&id) {
+                                        log::warn!("remove friend: {e}");
+                                    }
+                                })
+                                .detach();
+                            })),
+                    );
+                ul = ul.child(row);
+            }
+            list = list.child(ul);
+        }
+        list
+    }
+
+    fn pending_list(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        if st.pending.is_empty() {
+            return empty("requests-empty", Mood::Shy, t("people_requests_empty_title"), t("people_requests_empty_line"), None, &th);
+        }
+        let me = st.me().map(str::to_string);
+        let mut ul = div().flex().flex_col().gap(px(8.));
+        for req in &st.pending {
+            let other = req.other(me.as_deref());
+            let (accept_id, reject_id) = (req.id.clone(), req.id.clone());
+            let decline_hover = th.c.danger;
+            let hover_bg = th.c.bg;
+            ul = ul.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .p(px(12.))
+                    .rounded(radius::CARD)
+                    .bg(th.c.card)
+                    .shadow(th.shadow.raised.clone())
+                    .child(person(&req.id, &other, None, false, None, 12., &th))
+                    .children(crate::i18n::format_date(&req.created_at).map(|d| div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(d)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("accept-{}", req.id)))
+                            .h(px(36.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(12.))
+                            .rounded(px(12.))
+                            .bg(th.c.accent)
+                            .text_color(th.c.on_accent)
+                            .shadow(th.shadow.raised.clone())
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.94))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let id = accept_id.clone();
+                                cx.background_spawn(async move {
+                                    if let Err(e) = friends_api::accept_friend_request(&id) {
+                                        log::warn!("accept: {}", api::api_error(&e, "accept"));
+                                    }
+                                })
+                                .detach();
+                            }))
+                            .child(ui::lucide("user-check", 16., th.c.on_accent))
+                            .child(t("people_requests_accept")),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("decline-{}", req.id)))
+                            .size(px(36.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(12.))
+                            .text_color(th.c.ink2)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(decline_hover))
+                            .tooltip(ui_tooltip(t("people_requests_decline")))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let id = reject_id.clone();
+                                cx.background_spawn(async move {
+                                    if let Err(e) = friends_api::delete_friend_request(&id) {
+                                        log::warn!("decline: {e}");
+                                    }
+                                })
+                                .detach();
+                            }))
+                            .child(gpui::svg().path(crate::assets::icon("x")).size(px(16.)).text_color(th.c.ink2)),
+                    ),
+            );
+        }
+        ul
+    }
+
+    fn sent_list(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        if st.sent.is_empty() {
+            let action = accent_button("sent-empty-add", "user-plus", t("people_friends_empty_action"), &th).on_click(cx.listener(|this, _, _, cx| {
+                this.friends_tab = FriendsTab::Add;
+                cx.notify();
+            }));
+            return empty("sent-empty", Mood::Peek, t("people_sent_empty_title"), t("people_sent_empty_line"), Some((String::new(), action)), &th);
+        }
+        let me = st.me().map(str::to_string);
+        let mut ul = div().flex().flex_col().gap(px(8.));
+        for req in &st.sent {
+            let other = req.other(me.as_deref());
+            let id = req.id.clone();
+            let hover_bg = th.c.bg;
+            let danger = th.c.danger;
+            ul = ul.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .p(px(12.))
+                    .rounded(radius::CARD)
+                    .bg(th.c.card)
+                    .shadow(th.shadow.raised.clone())
+                    .child(person(&req.id, &other, None, false, None, 12., &th))
+                    .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(ui::lucide("clock", 14., th.c.ink2)).child(t("people_sent_waiting")))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("cancel-{}", req.id)))
+                            .h(px(36.))
+                            .flex()
+                            .items_center()
+                            .px(px(12.))
+                            .rounded(px(12.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.c.ink2)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(danger))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                let id = id.clone();
+                                cx.background_spawn(async move {
+                                    if let Err(e) = friends_api::delete_friend_request(&id) {
+                                        log::warn!("cancel: {e}");
+                                    }
+                                })
+                                .detach();
+                            }))
+                            .child(t("dialog_cancel")),
+                    ),
+            );
+        }
+        ul
+    }
+
+    fn add_form(&mut self, st: &State, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let has_id = !self.add_id.read(cx).text().trim().is_empty();
+        let field = ui::field(&self.add_id, false, false, None, window, cx).min_w_0().flex_1();
+        let loading = self.add_state.loading;
+        let send = div()
+            .id("send-request")
+            .h(px(40.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .px(px(16.))
+            .rounded(px(12.))
+            .bg(th.c.accent)
+            .text_color(th.c.on_accent)
+            .shadow(th.shadow.raised.clone())
+            .text_size(px(14.)).line_height(px(20.))
+            .font_weight(FontWeight::BOLD)
+            .when(loading, |d| d.opacity(0.6))
+            .when(!loading, |d| d.cursor_pointer().hover(|s| s.opacity(0.94)))
+            .on_click(cx.listener(|this, _, _, cx| this.send_request(cx)))
+            .when(loading, |d| d.child(t("people_friends_sending")))
+            .when(!loading, |d| d.child(ui::lucide("send", 16., th.c.on_accent)).child(t("people_friends_send_request")));
+        let mut card = div()
+            .relative()
+            .mx_auto()
+            .mt(px(40.))
+            .max_w(px(512.))
+            .w_full()
+            .px(px(24.))
+            .pt(px(56.))
+            .pb(px(24.))
+            .rounded(radius::CARD)
+            .bg(th.c.card)
+            .shadow(th.shadow.raised.clone())
+            .child(div().absolute().top(px(-48.)).left_0().right_0().flex().justify_center().child(mascot(if has_id { Mood::Awake } else { Mood::Peek }, 0., th.mode, px(96.))))
+            .child(div().text_center().text_size(px(18.)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(t("people_friends_add_title")))
+            .child(div().mt(px(4.)).text_center().text_size(px(14.)).line_height(px(20.)).text_color(th.c.ink2).child(t("people_friends_add_line")))
+            .child(div().mt(px(20.)).flex().gap(px(8.)).child(field).child(send));
+        if self.add_state.missing_id || self.add_state.error.is_some() {
+            let msg = if self.add_state.missing_id { t("people_friends_enter_id") } else { self.add_state.error.clone().unwrap_or_default() };
+            card = card.child(div().mt(px(12.)).text_size(px(14.)).line_height(px(20.)).text_color(th.c.danger).child(msg));
+        }
+        if self.add_state.sent {
+            card = card.child(div().mt(px(12.)).text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.alive_text).child(t("people_friend_request_sent")));
+        }
+        let mut col = div().flex().flex_col().child(card);
+        if let Some(me) = st.current_user.clone() {
+            col = col.child(self.duvet_code(&me, cx));
+        }
+        col
+    }
+
+    /// The user's own Duvet code: their ID, which a friend types or scans.
+    fn duvet_code(&mut self, me: &GatewayUser, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let shown = me.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| me.username.clone());
+        let id = me.id.clone();
+        div()
+            .mx_auto()
+            .mt(px(16.))
+            .max_w(px(512.))
+            .w_full()
+            .p(px(24.))
+            .rounded(radius::CARD)
+            .bg(th.c.card)
+            .shadow(th.shadow.raised.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(24.))
+                    .child(code_image(&me.id, &shown, avatar_url(me.avatar.as_deref()), &th))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(18.)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(t("people_code_title")))
+                            .child(div().mt(px(4.)).text_size(px(14.)).line_height(px(20.)).text_color(th.c.ink2).child(t("people_code_line")))
+                            .child(div().mt(px(16.)).truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(shown.clone()))
+                            .child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(format!("@{}", me.username)))
+                            .child(div().mt(px(8.)).font_family(faces::MONO).text_size(px(11.)).text_color(th.c.ink2).child(me.id.clone()))
+                            .child(
+                                // Copied for 2 s after a copy (copyMyId); GPUI's clipboard write can't fail.
+                                div().mt(px(12.)).flex().child(
+                                    ui::button("copy-id", if self.id_copied { t("people_invite_copied") } else { t("people_menu_copy_id") }, Variant::Secondary, Size::Sm, false, cx)
+                                        .flex_row_reverse()
+                                        .child(ui::lucide(if self.id_copied { "check" } else { "copy" }, 14., th.c.accent_text))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(id.clone()));
+                                            this.id_copied = true;
+                                            this.id_copy_round += 1;
+                                            let round = this.id_copy_round;
+                                            cx.notify();
+                                            cx.spawn(async move |this, cx| {
+                                                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                                                let _ = this.update(cx, |this, cx| {
+                                                    if this.id_copy_round == round {
+                                                        this.id_copied = false;
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            })
+                                            .detach();
+                                        })),
+                                ),
+                            ),
+                    ),
+            )
+    }
+
+    pub(crate) fn send_request(&mut self, cx: &mut Context<Self>) {
+        if self.add_state.loading {
+            return;
+        }
+        let id = self.add_id.read(cx).text().trim().to_string();
+        self.add_state = AddState::default();
+        if id.is_empty() {
+            self.add_state.missing_id = true;
+            cx.notify();
+            return;
+        }
+        self.add_state.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move { friends_api::send_friend_request(&id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.add_state.loading = false;
+                match done {
+                    Ok(_) => {
+                        this.add_state.sent = true;
+                        this.add_id.update(cx, |i, cx| i.set_text("", cx));
+                    }
+                    Err(e) => this.add_state.error = Some(api::api_error(&e, &t("people_friends_send_failed"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+
+fn ui_tooltip(text: String) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    crate::ui::tooltip::tip(text, None)
+}
+
+/// DuvetCode.svelte: the code on a white tile (white in either theme: scanners read dark on light), the avatar in its
+/// centre.
+fn code_image(id: &str, name: &str, avatar_src: Option<String>, th: &Theme) -> AnyElement {
+    use crate::duvet_code::{AVATAR, SIDE, TILE_RADIUS};
+    let size = 5. * SIDE as f32;
+    let face = (2. * AVATAR as f32 * size) / SIDE as f32;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .rounded(px((TILE_RADIUS as f32 * size) / SIDE as f32))
+        .bg(gpui::white())
+        .shadow(th.shadow.prism.clone())
+        .child(crate::ui::svg_image::svg_image(&crate::duvet_code::svg(id)).size(px(size)))
+        .child(div().absolute().inset_0().flex().items_center().justify_center().child(avatar(SharedString::from(format!("code-{id}")), avatar_src, name, face)))
+        .into_any_element()
+}

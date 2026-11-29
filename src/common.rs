@@ -51,3 +51,23 @@ pub fn is_uuid(s: &str) -> bool {
 pub fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
+
+/// The app's version, the source's root package.json at the pinned commit.
+pub const APP_VERSION: &str = "1.2.2";
+
+/// duvetClient (lib/e2e/client.ts): `<platform>/<version>`, the desktop app by its system.
+pub fn duvet_client() -> String {
+    let platform = if cfg!(target_os = "windows") {
+        "desktop-windows"
+    } else if cfg!(target_os = "macos") {
+        "desktop-macos"
+    } else {
+        "desktop-linux"
+    };
+    format!("{platform}/{APP_VERSION}")
+}
+
+/// clientPlatform (identify's `platform`): the packaged app is `desktop`.
+pub fn client_platform() -> &'static str {
+    "desktop"
+}

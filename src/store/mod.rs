@@ -1,0 +1,410 @@
+//! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
+//! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
+pub mod state;
+
+use std::time::{Duration, Instant};
+
+use gpui::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, Global, WeakEntity};
+use serde_json::Value;
+
+use crate::common::{client_platform, duvet_client, ws_host_url};
+use crate::gateway::connection::{self, Handle, IdentifyState, Incoming, Outgoing};
+use state::{Effect, State};
+
+/// What views hear of besides a change.
+#[derive(Debug, Clone)]
+pub enum StoreEvent {
+    /// The session ended: the window goes to sign in.
+    SignedOut,
+    /// A gateway event, for the views that act on it themselves.
+    Gateway(String),
+}
+
+pub struct Store {
+    pub state: State,
+    gateway: Option<Handle>,
+    last_seq: u64,
+    fresh_session_wanted: bool,
+    resume_probe: bool,
+    /// When the gateway last said anything, and how long it had been quiet before that (a sleep).
+    last_heard: Option<Instant>,
+    pub silence_before_last: Duration,
+    pub connection: u64,
+}
+
+impl EventEmitter<StoreEvent> for Store {}
+
+pub struct GlobalStore(pub Entity<Store>);
+impl Global for GlobalStore {}
+
+pub fn store(cx: &App) -> Entity<Store> {
+    cx.global::<GlobalStore>().0.clone()
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Store {
+            state: State::default(),
+            gateway: None,
+            last_seq: 0,
+            fresh_session_wanted: false,
+            resume_probe: false,
+            last_heard: None,
+            silence_before_last: Duration::ZERO,
+            connection: 0,
+        }
+    }
+
+    /// Opens the gateway connection (the app page's start): at once, unless the tokens are in their last hour, which
+    /// the gateway would refuse; then once they're renewed.
+    pub fn connect(&mut self, cx: &mut Context<Self>) {
+        if self.gateway.is_some() {
+            return;
+        }
+        let first = crate::session::renewal_first(crate::session::refreshed_at(), crate::common::now_ms());
+        cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+            if first {
+                cx.background_spawn(async { crate::session::check(crate::session::Check::Start) }).await;
+            }
+            let handle = connection::start(IdentifyState {
+                url: format!("{}/gateway", ws_host_url()),
+                token: crate::session::token(),
+                platform: client_platform().into(),
+                client: duvet_client(),
+                device_id: None,
+                resume: None,
+            });
+            let incoming = handle.incoming.clone();
+            if this.update(cx, |this, _| this.gateway = Some(handle)).is_err() {
+                return;
+            }
+            // keepSessionFresh: the 10-minute tick.
+            cx.spawn({
+                let this = this.clone();
+                async move |cx: &mut AsyncApp| loop {
+                    cx.background_executor().timer(Duration::from_secs(600)).await;
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    cx.background_spawn(async { crate::session::check(crate::session::Check::Tick) }).await;
+                }
+            })
+            .detach();
+            while let Ok(msg) = incoming.recv().await {
+                if this.update(cx, |this, cx| this.take(msg, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn send(&self, kind: &str, data: Value) {
+        if let Some(g) = &self.gateway {
+            if g.out.try_send(Outgoing::Message(kind.into(), data)).is_err() {
+                log::warn!("[WS] {kind} not sent: the connection is gone");
+            }
+        }
+    }
+
+    /// wantFreshSession: identify skips the resume until a READY comes.
+    pub fn want_fresh_session(&mut self) {
+        self.fresh_session_wanted = true;
+    }
+
+    pub fn disconnect(&mut self) {
+        if let Some(g) = self.gateway.take() {
+            let _destroyed = g.out.try_send(Outgoing::Destroy);
+        }
+    }
+
+    /// What the next identify sends: the current token, and the session to resume while there's one.
+    fn refresh_identify(&self) {
+        if let Some(g) = &self.gateway {
+            if let Ok(mut id) = g.identify.lock() {
+                id.token = crate::session::token();
+                id.resume = match (&self.state.ws_session_token, self.last_seq > 0 && !self.fresh_session_wanted) {
+                    (Some(s), true) => Some((self.last_seq, s.clone())),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    fn heard(&mut self) {
+        let now = Instant::now();
+        self.silence_before_last = self.last_heard.map(|t| now - t).unwrap_or_default();
+        self.last_heard = Some(now);
+    }
+
+    fn take(&mut self, msg: Incoming, cx: &mut Context<Self>) {
+        match msg {
+            Incoming::Opened { connection, resuming } => {
+                self.connection = connection;
+                self.resume_probe = resuming;
+            }
+            Incoming::HeartbeatAck => {
+                self.heard();
+                // No READY before it: the session resumed, and its replay has been handled.
+                if self.resume_probe {
+                    self.resume_probe = false;
+                    cx.emit(StoreEvent::Gateway("RESUMED".into()));
+                }
+            }
+            Incoming::CloseWithReason { code, reason } => {
+                log::info!("[WS] closed by the gateway: {code} {reason}");
+                // 4004: ask the API about the session now; a dead one gets a 401 there, which signs out.
+                if code == 4004 {
+                    cx.background_spawn(async {
+                        if let Err(err) = crate::api::get::<Value>("/api/users/@me") {
+                            log::warn!("[WS] Session check after a 4004 failed: {err}");
+                        }
+                    })
+                    .detach();
+                }
+            }
+            Incoming::Closed { attempt, failed_to_open, .. } => {
+                if crate::session::token().is_none() {
+                    self.disconnect();
+                    cx.emit(StoreEvent::SignedOut);
+                    return;
+                }
+                // On the first failure and every few after it, ask the API about the session.
+                if failed_to_open && (attempt - 1) % connection::RECONNECTS_PER_SESSION_CHECK == 0 {
+                    cx.background_spawn(async {
+                        if let Err(err) = crate::api::get::<Value>("/api/users/@me") {
+                            log::warn!("[WS] Session check while reconnecting failed: {err}");
+                        }
+                    })
+                    .detach();
+                }
+                self.refresh_identify();
+            }
+            Incoming::Payload { seq, kind, data } => {
+                self.heard();
+                if let Some(s) = seq {
+                    self.last_seq = s;
+                }
+                if kind == "READY" {
+                    self.resume_probe = false;
+                    self.last_seq = 0;
+                    self.fresh_session_wanted = false;
+                    if let Some(u) = data.get("user").and_then(|u| u.get("id")).and_then(Value::as_str) {
+                        crate::storage::Storage::shared().set("duvet.e2e.lastUser", u);
+                    }
+                }
+                let effects = self.state.apply(&kind, &data);
+                for fx in effects {
+                    self.run(fx, cx);
+                }
+                self.refresh_identify();
+                cx.emit(StoreEvent::Gateway(kind));
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, fx: Effect, cx: &mut Context<Self>) {
+        use crate::api::lists;
+        match fx {
+            Effect::LoadLists => {
+                // The app shows once the friends, the requests, the conversations and the levels are in, failed or not.
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    let (levels, pending, sent, friends, convs) = cx
+                        .background_spawn(async {
+                            (
+                                lists::notification_settings(),
+                                lists::pending_requests(),
+                                lists::sent_requests(),
+                                lists::friends(),
+                                lists::conversations(),
+                            )
+                        })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        let st = &mut this.state;
+                        match levels {
+                            Ok(l) => st.notification_levels = l.into_iter().map(|s| (s.target_id, s.level)).collect(),
+                            Err(e) => log::error!("[WS] Failed to load notification levels on READY: {e}"),
+                        }
+                        match pending {
+                            Ok(p) => st.pending = p,
+                            Err(e) => log::error!("[WS] Failed to load friend requests on READY: {e}"),
+                        }
+                        match sent {
+                            Ok(p) => st.sent = p,
+                            Err(e) => log::error!("[WS] Failed to load sent friend requests on READY: {e}"),
+                        }
+                        match friends {
+                            Ok(f) => {
+                                st.remember_friend_statuses(&f);
+                                st.friends = f;
+                            }
+                            Err(e) => log::error!("[WS] Failed to load friends on READY: {e}"),
+                        }
+                        match convs {
+                            Ok(c) => {
+                                st.remember_conversation_statuses(&c);
+                                st.conversations = c;
+                            }
+                            Err(e) => log::error!("[WS] Failed to load conversations on READY: {e}"),
+                        }
+                        st.friends_ready = true;
+                        cx.notify();
+                    })
+                    .ok();
+                    let (emojis, stickers, _invites, _buckets) = cx
+                        .background_spawn(async { (lists::my_emojis(), lists::my_stickers(), lists::team_invites(), lists::buckets()) })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        let by_space = |all: Vec<Value>| {
+                            let mut m: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+                            for e in all {
+                                let sp = e.get("space_id").and_then(Value::as_str).unwrap_or("").to_string();
+                                m.entry(sp).or_default().push(e);
+                            }
+                            m
+                        };
+                        if let Ok(e) = emojis {
+                            this.state.emojis = by_space(e);
+                        }
+                        if let Ok(s) = stickers {
+                            this.state.stickers = by_space(s);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            Effect::MentionCounts => {
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    if let Ok(c) = cx.background_spawn(async { lists::mention_counts() }).await {
+                        this.update(cx, |this, cx| {
+                            this.state.mention_counts = c;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                })
+                .detach();
+            }
+            Effect::FetchPending | Effect::FetchSent | Effect::FetchFriends => {
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    let which = fx.clone();
+                    let got = cx
+                        .background_spawn(async move {
+                            match which {
+                                Effect::FetchPending => lists::pending_requests().map(|v| (Some(v), None, None)),
+                                Effect::FetchSent => lists::sent_requests().map(|v| (None, Some(v), None)),
+                                _ => lists::friends().map(|v| (None, None, Some(v))),
+                            }
+                        })
+                        .await;
+                    match got {
+                        Ok((p, s, f)) => {
+                            this.update(cx, |this, cx| {
+                                if let Some(p) = p {
+                                    this.state.pending = p;
+                                }
+                                if let Some(s) = s {
+                                    this.state.sent = s;
+                                }
+                                if let Some(f) = f {
+                                    this.state.remember_friend_statuses(&f);
+                                    this.state.friends = f;
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                        Err(e) => log::error!("[WS] Failed to refresh {fx:?}: {e}"),
+                    }
+                })
+                .detach();
+            }
+            Effect::FetchConversationsFor(id) => {
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    match cx.background_spawn(async { lists::conversations() }).await {
+                        Ok(list) => {
+                            this.update(cx, |this, cx| {
+                                if let Some(conv) = list.into_iter().find(|c| c.id == id) {
+                                    this.state.remember_conversation_statuses(std::slice::from_ref(&conv));
+                                    if !this.state.conversations.iter().any(|c| c.id == conv.id) {
+                                        this.state.conversations.insert(0, conv);
+                                    }
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        }
+                        Err(e) => log::error!("[WS] Failed to load the group the user was added to: {e}"),
+                    }
+                })
+                .detach();
+            }
+            Effect::LoadSpaceMembers(space) => {
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    let sp = space.clone();
+                    match cx.background_spawn(async move { lists::space_members(&sp) }).await {
+                        Ok(rows) => {
+                            this.update(cx, |this, cx| {
+                                this.add_members(&space, rows);
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                        Err(e) => log::error!("[WS] Failed to load a space's members: {e}"),
+                    }
+                })
+                .detach();
+            }
+            Effect::LoadSpaceAssets(space) => {
+                cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
+                    let sp = space.clone();
+                    let (e, s) = cx.background_spawn(async move { (lists::space_emojis(&sp), lists::space_stickers(&sp)) }).await;
+                    this.update(cx, |this, cx| {
+                        if let Ok(e) = e {
+                            this.state.emojis.insert(space.clone(), e);
+                        }
+                        if let Ok(s) = s {
+                            this.state.stickers.insert(space.clone(), s);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// withMemberPage: a page of members with their users joins the Space's loaded ones.
+    pub fn add_members(&mut self, space: &str, rows: Vec<Value>) {
+        let Some(sp) = self.state.spaces.iter_mut().find(|s| s.id == space) else { return };
+        for row in rows {
+            let member: crate::model::GatewayMember = serde_json::from_value(row.clone()).unwrap_or_default();
+            if member.id.is_empty() {
+                continue;
+            }
+            if let Some(user) = row.get("user").and_then(|u| serde_json::from_value::<crate::model::GatewayUser>(u.clone()).ok()) {
+                match sp.users.iter_mut().find(|u| u.id == user.id) {
+                    Some(u) => *u = user,
+                    None => sp.users.push(user),
+                }
+            }
+            if let Some(roles) = row.get("roles").and_then(|r| serde_json::from_value::<Vec<String>>(r.clone()).ok()) {
+                sp.member_roles.insert(member.user_id.clone(), roles);
+            }
+            match sp.members.iter_mut().find(|m| m.id == member.id || m.user_id == member.user_id) {
+                Some(m) => *m = member,
+                None => sp.members.push(member),
+            }
+        }
+    }
+}
+
+pub fn init(cx: &mut App) {
+    let s = cx.new(|_| Store::new());
+    cx.set_global(GlobalStore(s));
+}

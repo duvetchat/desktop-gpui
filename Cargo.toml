@@ -19,6 +19,12 @@ log = "0.4"
 resvg = "0.45"
 image = { version = "0.25", default-features = false }
 smallvec = "1"
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+fastrand = "2"
+gpui_http_client = "0.2.2"
+futures = "0.3"
+libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
 
 [profile.dev]
 debug = 0

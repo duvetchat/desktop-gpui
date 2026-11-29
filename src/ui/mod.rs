@@ -1,8 +1,10 @@
 //! The design system's primitives (lib/components/ui and recipes.ts): the one text field, buttons, icon buttons,
 //! links, overlines and badges, drawn with the theme's tokens.
+pub mod avatar;
 pub mod sheet;
 pub mod svg_image;
 pub mod text_input;
+pub mod tooltip;
 
 use gpui::{Focusable,
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -28,8 +30,18 @@ pub enum Size {
     Sm,
 }
 
-fn ring(color: Hsla, width: f32) -> BoxShadow {
-    BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(width) }
+/// A `0 0 0 <width> <color>` ring. GPUI draws a box shadow with no blur as nothing (its Gaussian has no width), so
+/// the ring is a bordered overlay just outside its element, which must be `relative`; `radius` is the element's.
+pub fn ring(width: f32, color: Hsla, radius: gpui::Pixels) -> Div {
+    div()
+        .absolute()
+        .top(px(-width))
+        .left(px(-width))
+        .right(px(-width))
+        .bottom(px(-width))
+        .rounded(radius + px(width))
+        .border(px(width))
+        .border_color(color)
 }
 
 /// fieldClass("line", size): the card's fill inside a hairline, the accent's line in a 4 px tint while focused, the
@@ -44,14 +56,14 @@ pub fn field(
 ) -> Div {
     let t = theme(cx);
     let focused = input.read(cx).is_focused(window);
-    let mut shadows = vec![];
+    let mut rings = vec![];
     if focused {
-        shadows.push(ring(t.c.accent_tint, 4.));
-        shadows.push(ring(t.c.accent, 1.));
+        rings.push(ring(4., t.c.accent_tint, radius::CONTROL));
+        rings.push(ring(1., t.c.accent, radius::CONTROL));
     } else if invalid {
-        shadows.push(ring(t.c.danger, 1.));
+        rings.push(ring(1., t.c.danger, radius::CONTROL));
     } else {
-        shadows.push(ring(t.c.line, 1.));
+        rings.push(ring(1., t.c.line, radius::CONTROL));
     }
     let handle = input.read(cx).focus_handle(cx);
     div()
@@ -64,7 +76,7 @@ pub fn field(
         .when(trailing.is_some(), |d| d.pr(px(44.)))
         .rounded(radius::CONTROL)
         .bg(t.c.card)
-        .shadow(shadows)
+        .children(rings)
         .text_size(px(if large { 14.5 } else { 13.5 }))
         .line_height(px(20.))
         .text_color(t.c.ink)
@@ -225,5 +237,6 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stat
         .rounded(px(6.))
         .cursor_pointer()
         .when(checked, |d| d.bg(t.c.accent).child(lucide("check", 14., t.c.on_accent)))
-        .when(!checked, |d| d.bg(t.c.card).shadow(vec![ring(t.c.line, 1.)]))
+        .relative()
+        .when(!checked, |d| d.bg(t.c.card).child(ring(1., t.c.line, px(6.))))
 }

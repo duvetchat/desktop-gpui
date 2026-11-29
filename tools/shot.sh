@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs the app in a headless sway and saves a PNG of it:
 #   tools/shot.sh <out.png> [seconds] [VAR=value ...] [-- app arguments, a link]
-# The app draws over Wayland with Mesa's lavapipe; grim captures the output (wlr-screencopy).
+# The app draws over Wayland with Mesa's lavapipe; grim captures the output (wlr-screencopy). The headless seat has
+# no pointer of its own: SHOT_CLICKS clicks through a virtual one (tools/vpointer).
+#   [SHOT_CLICKS="x,y …"] tools/shot.sh …
 set -euo pipefail
 out=$1; wait=${2:-8}; shift 2 || true
 envs=(); args=()
@@ -21,6 +23,12 @@ export WAYLAND_DISPLAY=$(basename "$sock")
 env DISPLAY= VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json "${envs[@]}" "$here/target/debug/duvet-desktop" "${args[@]}" > "$out.log" 2>&1 &
 app=$!
 sleep "$wait"
+# SHOT_CLICKS="x,y wait:ms move:x,y …": clicks through a virtual pointer (tools/vpointer) before the capture.
+if [ -n "${SHOT_CLICKS:-}" ]; then
+  [ -x "$here/tools/vpointer/target/release/vpointer" ] || (cd "$here/tools/vpointer" && cargo build --release -q)
+  # shellcheck disable=SC2086
+  "$here/tools/vpointer/target/release/vpointer" 1440 900 $SHOT_CLICKS || echo "vpointer failed"
+fi
 grim "$out" || echo "grim failed"
 kill $app $sway_pid 2>/dev/null || true
 wait 2>/dev/null || true
