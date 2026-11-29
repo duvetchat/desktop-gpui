@@ -36,7 +36,9 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
         .rounded(px(24.))
         .p(px(16.))
         .relative()
-        .bg(th.c.glass_strong)
+        // No backdrop blur in GPUI: the glass lies over the page's colour.
+        .bg(th.c.bg)
+        .child(div().absolute().inset_0().rounded(px(24.)).bg(th.c.glass_strong))
         .shadow(shadow)
         .child(crate::ui::ring(1., th.c.glass_edge, px(24.)))
         .text_color(th.c.ink)

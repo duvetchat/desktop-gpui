@@ -285,6 +285,39 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .into_any_element()
 }
 
+/// A thread's box: the text and send (a thread's reply is no voice note and no command).
+pub fn thread_field(input: &Entity<MessageBox>, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+    let ready = !input.read(cx).text().trim().is_empty();
+    div()
+        .relative()
+        .min_h(px(42.))
+        .flex()
+        .items_end()
+        .px(px(4.))
+        .rounded(px(16.))
+        .bg(th.c.card)
+        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
+        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+        .child(div().min_w_0().flex_1().px(px(10.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
+        .child(
+            div()
+                .id("thread-send")
+                .my(px(4.))
+                .size(px(34.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .when(ready, |d| d.bg(th.c.accent).shadow(th.shadow.control.clone()).cursor_pointer())
+                .on_click(cx.listener(|this, _, _, cx| this.send_in_thread(cx)))
+                .child(ui::lucide("arrow-up", 18., if ready { th.c.on_accent } else { th.c.ink2 })),
+        )
+        .into_any_element()
+}
+
 /// The draft's files over the box: each one's name, size, spoiler switch and ×.
 pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
     if files.is_empty() {

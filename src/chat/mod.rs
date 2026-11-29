@@ -11,6 +11,7 @@ pub mod members;
 pub mod picker;
 pub mod pins;
 pub mod search;
+pub mod thread;
 pub mod model;
 pub mod recent_emoji;
 pub mod view;
