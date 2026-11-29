@@ -64,6 +64,26 @@ pub fn space_members(space: &Space, st: &State) -> Vec<Member> {
 /// memberGroups: in a Space, the online members under their highest hoisted role, the rest online under Online, then
 /// everyone offline; each group by name, an empty one left out.
 pub fn member_groups(members: &[Member]) -> Vec<(String, Vec<Member>)> {
+    member_groups_in(members, true)
+}
+
+/// memberGroups for a Space (roles) or a conversation (Online, Do not disturb, then Offline).
+pub fn member_groups_in(members: &[Member], in_space: bool) -> Vec<(String, Vec<Member>)> {
+    if !in_space {
+        let groups = vec![
+            (t("people_presence_online"), members.iter().filter(|m| m.status == 1).cloned().collect::<Vec<_>>()),
+            (t("people_presence_dnd"), members.iter().filter(|m| m.status == 2).cloned().collect()),
+            (t("people_presence_offline"), members.iter().filter(|m| m.status == 0).cloned().collect()),
+        ];
+        return groups
+            .into_iter()
+            .filter(|(_, l)| !l.is_empty())
+            .map(|(title, mut l)| {
+                l.sort_by_key(|m| m.name.to_lowercase());
+                (title, l)
+            })
+            .collect();
+    }
     let online: Vec<&Member> = members.iter().filter(|m| m.status != 0).collect();
     let mut by_role: Vec<(GatewayRole, Vec<Member>)> = vec![];
     let mut rest = vec![];
@@ -104,9 +124,14 @@ fn overline(text: String, th: &Theme) -> Div {
 impl AppView {
     /// The bar's faces: the column's toggle, pressed while it's open (MembersButton).
     pub(crate) fn members_button(&mut self, space: &Space, column_open: bool, cx: &mut Context<Self>) -> AnyElement {
-        let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
+        self.members_button_of(members, column_open, false, cx)
+    }
+
+    /// MembersButton over any chat's members: a room's toggles the rooms' column, a group's the groups'.
+    pub(crate) fn members_button_of(&mut self, members: Vec<Member>, column_open: bool, group: bool, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
         let mut ordered: Vec<&Member> = members.iter().filter(|m| m.status != 0).collect();
         ordered.extend(members.iter().filter(|m| m.status == 0));
         let faces: Vec<&Member> = ordered.iter().take(MEMBER_FACES).copied().collect();
@@ -140,7 +165,13 @@ impl AppView {
             .when(column_open, |d| d.bg(th.c.accent_tint))
             .when(!column_open, |d| d.hover(move |s| s.bg(hover)))
             .tooltip(ui::tooltip::tip(if column_open { t("people_members_hide") } else { t("people_members_show") }, None))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if group {
+                    this.layout.members_column.groups = !this.layout.members_column.groups;
+                    crate::shell::edge::save_layout_prefs(&this.layout);
+                    cx.notify();
+                    return;
+                }
                 this.layout.members_column.rooms = !this.layout.members_column.rooms;
                 crate::shell::edge::save_layout_prefs(&this.layout);
                 cx.notify();
@@ -152,14 +183,18 @@ impl AppView {
 
     /// MembersColumn with its panel: the head (Members, how many online), then the list's groups.
     pub(crate) fn members_column(&mut self, space: &Space, cx: &mut Context<Self>) -> AnyElement {
-        let th = theme(cx).clone();
         let space_id = space.id.clone();
         crate::store::store(cx).update(cx, |s, cx| s.load_space_members_once(&space_id, cx));
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
+        self.members_column_of(members, true, cx)
+    }
+
+    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, in_space: bool, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
         let online = members.iter().filter(|m| m.status != 0).count();
         let mut list = div().id("members-list").min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
-        for (title, group) in member_groups(&members) {
+        for (title, group) in member_groups_in(&members, in_space) {
             list = list.child(overline(tv("people_members_group", &[("group", title.into()), ("count", group.len().into())]), &th));
             for m in group {
                 let offline = m.status == 0;
@@ -230,4 +265,24 @@ impl AppView {
             .child(list)
             .into_any_element()
     }
+}
+
+/// A conversation's members as the lists draw them (gatewaySpaceToMembers for a conversation): their presence as the
+/// gateway gave it, no roles, the owner crowned in a group.
+pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Vec<Member> {
+    conv.members
+        .iter()
+        .map(|m| Member {
+            user_id: m.user_id.clone(),
+            name: m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()),
+            username: m.user.username.clone(),
+            banner: avatar_url(m.user.banner.as_deref()),
+            avatar: avatar_url(m.user.avatar.as_deref()),
+            status: if st.statuses.contains_key(&m.user_id) { st.status_of(&m.user_id) } else { m.status_id.unwrap_or(0) },
+            mobile: st.mobile_only(&m.user_id),
+            roles: vec![],
+            owner: conv.kind == 2 && m.user_id == conv.owner_id,
+            bot: m.user.is_bot.unwrap_or(false),
+        })
+        .collect()
 }

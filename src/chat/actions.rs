@@ -334,11 +334,32 @@ impl AppView {
                         .child(div().font_family(faces::EMOJI).text_size(px(16.)).child(emoji)),
                 );
             }
-            row = row.child(div().ml_auto().size(px(36.)).flex().items_center().justify_center().child(ui::lucide("smile-plus", 18., th.c.ink2)));
+            let (r, id) = (room.clone(), m.id.clone());
+            let hover = th.c.hover;
+            row = row.child(
+                div()
+                    .id("msg-more-reactions")
+                    .ml_auto()
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(ui::tooltip::tip(t("chat_reactions_more"), None))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        this.message_menu = None;
+                        let at = ev.position();
+                        this.open_picker(crate::chat::picker::Target::Reaction { room: r.clone(), message: id.clone() }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(18.), at.y - px(18.)), window, cx);
+                    }))
+                    .child(ui::lucide("smile-plus", 18., th.c.ink2)),
+            );
             items.push(row.into_any_element());
             let (r, id) = (room.clone(), m.id.clone());
             items.push(menu::menu_item("msg-reply", Some("reply"), t("chat_reply"), None, false, false, cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx)), cx));
-            items.push(menu::menu_item("msg-thread", Some("messages-square"), t("chat_thread_view"), None, false, false, |_, _, _| {}, cx));
+            let (r, msg) = (room.clone(), m.clone());
+            items.push(menu::menu_item("msg-thread", Some("messages-square"), t("chat_thread_view"), None, false, false, cx.listener(move |this, _, window, cx| this.open_thread(&r, msg.clone(), window, cx)), cx));
             if m.content.as_deref().is_some_and(|c| !c.is_empty()) {
                 let msg = m.clone();
                 items.push(menu::menu_item("msg-copy", Some("copy"), t("chat_copy_text"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_text(&msg, cx)), cx));

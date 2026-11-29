@@ -45,6 +45,13 @@ pub struct RoomList {
     pub loading: bool,
     /// Its first page failed (channelLoadFailed): the list says so, with Try again.
     pub failed: bool,
+    /// After a jump: newer pages are left to load below, from `loaded_below_to` (channelHasMoreBelow,
+    /// channelLoadedBelowTo); others' arrivals wait for the pages that reach them.
+    pub has_more_below: bool,
+    pub loaded_below_to: String,
+    pub loading_below: bool,
+    /// The message a jump went to, lit for 3 s (channelHighlightedMessage).
+    pub highlighted: Option<String>,
 }
 
 /// deletedReference: what's left of a reference once its message is deleted.
@@ -606,6 +613,8 @@ impl State {
                     }
                     match list.messages.iter().position(|m| m.id == message.id) {
                         Some(at) => list.messages[at] = message,
+                        // Past a jump's pages, a message waits for the pages that reach it (#137).
+                        None if list.has_more_below => {}
                         None => list.messages.push(message),
                     }
                 }

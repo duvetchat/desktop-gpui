@@ -1,0 +1,315 @@
+//! PinnedMessages (the pane bar's pin button and its list, the last pinned first, each with Jump and, for whoever
+//! can pin, ×) and MessagePreview, the card a pin, a search result and a thread's message share: the message
+//! smaller, its text clamped to six lines with Show more, its media in 320 × 240.
+use gpui::{
+    AnyElement, App, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px, relative,
+};
+
+use crate::chat::embeds::Place;
+use crate::chat::markdown::Names;
+use crate::chat::model::{GatewayMessage, flags, kind};
+use crate::i18n::t;
+use crate::model::Space;
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, avatar::avatar};
+
+pub struct PinsPanel {
+    pub room: String,
+    pub at: Point<Pixels>,
+    pub loading: bool,
+    pub failure: Option<String>,
+    pub list: Vec<GatewayMessage>,
+}
+
+/// formatShortDateTime: the date in the locale's short form, then the time.
+pub fn short_date_time(iso: &str) -> String {
+    match crate::i18n::parse_rfc3339(iso) {
+        Some(secs) => {
+            let d = crate::i18n::local_date(secs);
+            let (y, m, day) = d;
+            let date = if crate::i18n::locale().starts_with("en") { format!("{m}/{day}/{:02}", y % 100) } else { crate::i18n::format_date_numeric(&crate::i18n::locale(), d) };
+            format!("{date}, {}", crate::chat::groups::clock_time(iso))
+        }
+        None => String::new(),
+    }
+}
+
+/// Whether a text likely passes six lines at the preview's width (about 52 characters a line): the clamp's Show more.
+pub fn clamps(text: &str) -> bool {
+    text.split('\n').map(|l| l.chars().count().div_ceil(52).max(1)).sum::<usize>() > 6
+}
+
+/// MessagePreview: avatar, name, tag and date, then what the message holds, smaller.
+#[allow(clippy::too_many_arguments)]
+pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+    let (author, av, is_bot) = crate::chat::view::author_of(m, space);
+    let color = space.and_then(|s| crate::chat::members::space_members(s, &store(cx).read(cx).state).into_iter().find(|x| Some(&x.user_id) == m.author_id.as_ref())).and_then(|x| crate::chat::members::name_color(&x));
+    let place = Place { room: None, message: &m.id, compact: true, entity, seen };
+    let mut body = div().flex().flex_col().flex_1().min_w_0();
+    body = body.child(
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color.unwrap_or(th.c.ink)).child(author.clone()))
+            .when(is_bot, |d| d.child(div().flex_none().px(px(4.)).py(px(3.)).rounded(px(4.)).bg(th.c.accent).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_accent).child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") })))
+            .child(div().flex_none().text_size(px(11.)).text_color(th.c.ink2).child(short_date_time(&m.created_at))),
+    );
+    let text = m.content.clone().unwrap_or_default();
+    let f = m.flags.unwrap_or(0);
+    if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+    } else if f & flags::IS_COMPONENTS_V2 != 0 {
+        body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
+    } else {
+        if !text.is_empty() {
+            let long = clamps(&text);
+            body = body.child(
+                div()
+                    .font_family(faces::CONTENT)
+                    .text_size(px(14.))
+                    .line_height(relative(1.43))
+                    .text_color(th.c.ink)
+                    .when(long && !expanded, |d| d.max_h(px(14. * 1.43 * 6.)).overflow_hidden())
+                    .child(crate::chat::markdown::render_at(&text, names, 14., th.c.ink, th))
+                    .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
+            );
+            if long {
+                let (e, id) = (entity.clone(), m.id.clone());
+                body = body.child(
+                    div()
+                        .id(SharedString::from(format!("more-{}", m.id)))
+                        .mt(px(2.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(th.c.ink2)
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .on_click(move |_, _, cx| {
+                            let _ = e.update(cx, |this, cx| {
+                                if !this.expanded_previews.remove(&id) {
+                                    this.expanded_previews.insert(id.clone());
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .child(t(if expanded { "chat_message_show_less" } else { "chat_message_show_more" })),
+                );
+            }
+        }
+        for (i, e) in m.embeds.iter().flatten().enumerate() {
+            body = body.children(crate::chat::embeds::embed_card(e, &format!("pe{i}"), &place, th, cx));
+        }
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+        if let Some(list) = m.components.as_ref().filter(|l| !l.is_empty()) {
+            body = body.child(crate::chat::embeds::components(list, &place, th, cx));
+        }
+    }
+    if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
+        body = body.child(crate::chat::view::reactions_row(reactions, &m.id, room, entity, th, cx));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::reference_line(r, th)))
+        .child(div().flex().items_start().gap(px(10.)).child(div().mt(px(2.)).flex_none().child(avatar(SharedString::from(format!("pv-av-{}", m.id)), av, &author, 32.))).child(body))
+        .into_any_element()
+}
+
+impl AppView {
+    /// Opens a room's pins below the button, and loads them.
+    pub(crate) fn open_pins(&mut self, room: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.pins_panel.as_ref().is_some_and(|p| p.room == room) {
+            self.pins_panel = None;
+            cx.notify();
+            return;
+        }
+        self.pins_panel = Some(PinsPanel { room: room.to_string(), at, loading: true, failure: None, list: vec![] });
+        self.load_pins(cx);
+    }
+
+    pub(crate) fn load_pins(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.pins_panel.as_mut() else { return };
+        p.loading = true;
+        p.failure = None;
+        let room = p.room.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = format!("/api/rooms/{room}/pins");
+            let got = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(p) = this.pins_panel.as_mut().filter(|p| p.room == room) else { return };
+                p.loading = false;
+                match got.and_then(|v| Ok(serde_json::from_value::<Vec<GatewayMessage>>(v)?)) {
+                    Ok(list) => p.list = list,
+                    Err(e) => p.failure = Some(crate::api::api_error(&e, &t("chat_pins_load_failed"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn unpin(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
+        let path = format!("/api/rooms/{room}/pins/{id}");
+        if let Some(p) = self.pins_panel.as_mut() {
+            p.list.retain(|m| m.id != id);
+        }
+        cx.notify();
+        cx.background_spawn(async move {
+            if let Err(e) = crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS) {
+                log::warn!("{}", crate::api::api_error(&e, &t("chat_unpin_failed")));
+            }
+        })
+        .detach();
+    }
+
+    /// The pins list, under its button (side bottom, align end, 8 px off), the room's chat behind it.
+    pub(crate) fn pins_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.pins_panel.as_ref()?;
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let room = p.room.clone();
+        let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
+        let can_pin = space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(s, r, crate::permissions::flag::PIN_MESSAGES))).unwrap_or(false);
+        let names = Names {
+            users: space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+            rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+            emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            hits: vec![],
+        };
+        let entity = cx.entity().downgrade();
+        let seen = crate::chat::embeds::Seen::of(self);
+        let mut list = div().id("pins-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
+        if let Some(f) = &p.failure {
+            list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
+        } else if p.list.is_empty() {
+            let words = if p.loading { t("chat_pins_loading") } else { crate::i18n::tv("chat_pins_empty", &[("place", "room".into())]) };
+            list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(words));
+        }
+        for m in &p.list {
+            let hover = th.c.hover;
+            let (r1, r2, id1, id2) = (room.clone(), room.clone(), m.id.clone(), m.id.clone());
+            let group = SharedString::from(format!("pin-{}", m.id));
+            list = list.child(
+                div()
+                    .id(group.clone())
+                    .group(group.clone())
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .p(px(8.))
+                    .rounded(px(12.))
+                    .hover(move |s| s.bg(hover))
+                    .child(preview(m, space.as_ref(), &room, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .invisible()
+                            .group_hover(group.clone(), |s| s.visible())
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("jump-{}", m.id)))
+                                    .h(px(22.))
+                                    .px(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(radius::CHIP)
+                                    .bg(th.c.card)
+                                    .shadow(th.shadow.raised.clone())
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(th.c.accent_text)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.pins_panel = None;
+                                        let (r, id) = (r1.clone(), id1.clone());
+                                        store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
+                                        cx.notify();
+                                    }))
+                                    .child(t("chat_pins_jump")),
+                            )
+                            .when(can_pin, |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("unpin-{}", m.id)))
+                                        .size(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(radius::CHIP)
+                                        .bg(th.c.card)
+                                        .shadow(th.shadow.raised.clone())
+                                        .cursor_pointer()
+                                        .tooltip(ui::tooltip::tip(t("chat_unpin"), None))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.unpin(&r2, &id2, cx)))
+                                        .child(ui::lucide("x", 14., th.c.ink2)),
+                                )
+                            }),
+                    ),
+            );
+        }
+        let size = window.viewport_size();
+        let w = px(360.).min(size.width - px(20.));
+        let max_h = px(560.).min(size.height * 0.72);
+        let left = (p.at.x - w).max(px(10.));
+        let top = p.at.y + px(8.);
+        let count = p.list.len();
+        Some(
+            div()
+                .id("pins-panel")
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(w)
+                .max_h(max_h)
+                .occlude()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(20.))
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.pins_panel = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .pt(px(14.))
+                        .pb(px(6.))
+                        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("chat_pins_title")))
+                        .when(count > 0, |d| d.child(div().text_size(px(12.)).text_color(th.c.ink2).child(count.to_string()))),
+                )
+                .child(list)
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_texts_clamp() {
+        assert!(!clamps("short"));
+        assert!(clamps("a\nb\nc\nd\ne\nf\ng"));
+        assert!(clamps(&"word ".repeat(80)));
+    }
+}

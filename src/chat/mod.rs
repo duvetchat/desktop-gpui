@@ -3,12 +3,16 @@
 pub mod actions;
 pub mod attachments;
 pub mod composer;
+pub mod conversation;
 pub mod emoji_data;
 pub mod embeds;
 pub mod groups;
 pub mod markdown;
 pub mod members;
 pub mod picker;
+pub mod pins;
+pub mod search;
+pub mod thread;
 pub mod model;
 pub mod recent_emoji;
 pub mod view;

@@ -1,0 +1,721 @@
+//! MessageSearch: the search box of a pane's bar and the popover under it (its suggestions for the word being typed,
+//! then the results), with lib/search.ts' parseSearch and the API's search route.
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, AppContext, Bounds, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+};
+use serde_json::Value;
+
+use crate::chat::markdown::Names;
+use crate::chat::model::GatewayMessage;
+use crate::i18n::{t, tv};
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{radius, theme};
+use crate::ui::{self, avatar::avatar, text_input::{InputEvent, TextInput}};
+
+/// What has: takes.
+pub const SEARCH_HAS: [&str; 7] = ["link", "embed", "file", "image", "video", "sound", "sticker"];
+const FILTERS: [(&str, &str); 8] = [
+    ("from", "chat_search_filter_from"),
+    ("mentions", "chat_search_filter_mentions"),
+    ("in", "chat_search_filter_in"),
+    ("has", "chat_search_filter_has"),
+    ("pinned", "chat_search_filter_pinned"),
+    ("before", "chat_search_filter_before"),
+    ("after", "chat_search_filter_after"),
+    ("during", "chat_search_filter_during"),
+];
+
+/// A message search: each list's values are alternatives; different filters must all match.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Search {
+    pub query: String,
+    pub author_ids: Vec<String>,
+    pub mentions: Vec<String>,
+    pub room_ids: Vec<String>,
+    pub has: Vec<String>,
+    pub pinned: Option<bool>,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.*".contains(&b) { (b as char).to_string() } else if b == b' ' { "+".into() } else { format!("%{b:02X}") }).collect()
+}
+
+impl Search {
+    /// messageSearchParams: each list's values repeat its key.
+    pub fn params(&self, cursor: Option<&str>) -> String {
+        let mut p: Vec<String> = vec![];
+        if !self.query.is_empty() {
+            p.push(format!("query={}", enc(&self.query)));
+        }
+        p.extend(self.author_ids.iter().map(|id| format!("author_id={id}")));
+        p.extend(self.mentions.iter().map(|id| format!("mentions={id}")));
+        p.extend(self.room_ids.iter().map(|id| format!("room_id={id}")));
+        p.extend(self.has.iter().map(|v| format!("has={v}")));
+        if let Some(pinned) = self.pinned {
+            p.push(format!("pinned={pinned}"));
+        }
+        if let Some(b) = &self.before {
+            p.push(format!("before={}", enc(b)));
+        }
+        if let Some(a) = &self.after {
+            p.push(format!("after={}", enc(a)));
+        }
+        if let Some(c) = cursor {
+            p.push(format!("cursor={c}"));
+        }
+        p.join("&")
+    }
+}
+
+/// roomSlug: a room's name as in:'s value, without spaces.
+pub fn room_slug(name: &str) -> String {
+    name.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// isoDay: a local day as the search's dates are written.
+pub fn iso_day((y, m, d): (i32, u32, u32)) -> String {
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+pub fn today() -> (i32, u32, u32) {
+    crate::i18n::local_date((crate::common::now_ms() / 1000) as i64)
+}
+
+fn parse_day(v: &str) -> Option<(i32, u32, u32)> {
+    let mut it = v.split('-');
+    let (y, m, d) = (it.next()?, it.next()?, it.next()?);
+    if it.next().is_some() || y.len() != 4 || !(1..=2).contains(&m.len()) || !(1..=2).contains(&d.len()) {
+        return None;
+    }
+    let (y, m, d): (i32, u32, u32) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    let dim = [31, if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    (m >= 1 && m <= 12 && d >= 1 && d <= dim[m as usize - 1]).then_some((y, m, d))
+}
+
+/// A member as the search names them: their ID, their shown name and their account's name.
+#[derive(Clone, Debug)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub avatar: Option<String>,
+}
+
+/// parseSearch: the box's text as a search, or why it isn't one. Dates narrow each other: the latest start and the
+/// earliest end count; a day's bounds are its local midnights.
+pub fn parse_search(text: &str, members: &[Person], rooms: &[(String, String)], now: (i32, u32, u32), midnight: impl Fn((i32, u32, u32)) -> i64) -> Result<Search, String> {
+    let mut search = Search::default();
+    let mut words = vec![];
+    let (mut after, mut before): (Option<i64>, Option<i64>) = (None, None);
+    for part in text.split_whitespace() {
+        let lower = part.to_lowercase();
+        let Some((key, value)) = FILTERS.iter().find_map(|(k, _)| lower.strip_prefix(&format!("{k}:")).map(|v| (*k, v.to_string()))) else {
+            words.push(part.to_string());
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let original = &part[key.len() + 1..];
+        match key {
+            "from" | "mentions" => {
+                let m = members.iter().find(|u| u.username.to_lowercase() == value).or_else(|| members.iter().find(|u| u.name.to_lowercase() == value));
+                let Some(m) = m else { return Err(tv("chat_search_no_member", &[("name", original.to_string().into())])) };
+                if key == "from" { search.author_ids.push(m.id.clone()) } else { search.mentions.push(m.id.clone()) }
+            }
+            "in" => {
+                let Some(r) = rooms.iter().find(|r| room_slug(&r.1) == value) else { return Err(tv("chat_search_no_room", &[("name", original.to_string().into())])) };
+                search.room_ids.push(r.0.clone());
+            }
+            "has" => {
+                if !SEARCH_HAS.contains(&value.as_str()) {
+                    return Err(tv("chat_search_has_takes", &[("values", SEARCH_HAS.join(", ").into())]));
+                }
+                search.has.push(value);
+            }
+            "pinned" => match value.as_str() {
+                "true" => search.pinned = Some(true),
+                "false" => search.pinned = Some(false),
+                _ => return Err(t("chat_search_pinned_takes")),
+            },
+            _ => {
+                let Some(day) = parse_day(&value) else {
+                    return Err(tv("chat_search_date_takes", &[("filter", key.to_string().into()), ("example", iso_day(now).into())]));
+                };
+                let start = midnight(day);
+                let next = midnight_after(day, &midnight);
+                let (s, e) = match key {
+                    "before" => (None, Some(start)),
+                    "after" => (Some(next), None),
+                    _ => (Some(start), Some(next)),
+                };
+                if let Some(s) = s {
+                    after = Some(after.map_or(s, |a| a.max(s)));
+                }
+                if let Some(e) = e {
+                    before = Some(before.map_or(e, |b| b.min(e)));
+                }
+            }
+        }
+    }
+    search.after = after.map(crate::i18n::iso_utc);
+    search.before = before.map(crate::i18n::iso_utc);
+    search.query = words.join(" ");
+    Ok(search)
+}
+
+/// The next day's midnight (nextDay), through the calendar, whatever the day's length.
+fn midnight_after((y, m, d): (i32, u32, u32), midnight: &impl Fn((i32, u32, u32)) -> i64) -> i64 {
+    let dim = [31, if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let next = if d < dim[m as usize - 1] { (y, m, d + 1) } else if m < 12 { (y, m + 1, 1) } else { (y + 1, 1, 1) };
+    midnight(next)
+}
+
+/// A suggestion for the word the caret is in: what shows, its detail, what it puts in the word's place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    pub key: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub insert: String,
+    pub avatar: Option<Option<String>>,
+}
+
+/// The word the caret is in: where it starts, and its text up to the caret.
+pub fn token(text: &str, caret: usize) -> (usize, String) {
+    let before = &text[..caret.min(text.len())];
+    let start = before.rfind(char::is_whitespace).map(|i| i + before[i..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
+    (start, before[start..].to_string())
+}
+
+/// The suggestions for the word: the filters it starts, or a filter's values.
+pub fn suggestions(word: &str, members: &[Person], rooms: &[(String, String)], with_in: bool, today: &str) -> Vec<Suggestion> {
+    let Some((key, value)) = word.split_once(':').filter(|(k, v)| !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_') && !v.contains(char::is_whitespace)) else {
+        let typed = word.to_lowercase();
+        return FILTERS
+            .iter()
+            .filter(|(k, _)| (with_in || *k != "in") && k.starts_with(&typed))
+            .map(|(k, d)| Suggestion { key: k.to_string(), label: format!("{k}:"), detail: Some(tv(d, &[("date", today.to_string().into())])), insert: format!("{k}:"), avatar: None })
+            .collect();
+    };
+    let (key, value) = (key.to_lowercase(), value.to_lowercase());
+    match key.as_str() {
+        "from" | "mentions" => members
+            .iter()
+            .filter(|u| u.username.to_lowercase().starts_with(&value) || u.name.to_lowercase().starts_with(&value))
+            .take(8)
+            .map(|u| Suggestion { key: u.id.clone(), label: u.name.clone(), detail: (u.username != u.name).then(|| u.username.clone()), insert: format!("{key}:{} ", u.username), avatar: Some(u.avatar.clone()) })
+            .collect(),
+        "in" => rooms.iter().filter(|r| room_slug(&r.1).starts_with(&value)).take(8).map(|r| Suggestion { key: r.0.clone(), label: format!("#{}", r.1), detail: None, insert: format!("in:{} ", room_slug(&r.1)), avatar: None }).collect(),
+        "pinned" => ["true", "false"].iter().filter(|v| v.starts_with(&value)).map(|v| Suggestion { key: v.to_string(), label: v.to_string(), detail: None, insert: format!("pinned:{v} "), avatar: None }).collect(),
+        "has" => SEARCH_HAS.iter().filter(|v| v.starts_with(&value)).map(|v| Suggestion { key: v.to_string(), label: v.to_string(), detail: None, insert: format!("has:{v} "), avatar: None }).collect(),
+        "before" | "after" | "during" if today.starts_with(&value) => vec![Suggestion { key: today.to_string(), label: today.to_string(), detail: Some(t("chat_search_today")), insert: format!("{key}:{today} "), avatar: None }],
+        _ => vec![],
+    }
+}
+
+/// The search words a result marks: letters and digits, folded.
+pub fn hit_words(query: &str) -> Vec<String> {
+    query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.chars().map(crate::chat::markdown::fold_char).collect()).collect()
+}
+
+/// A pane's search box and what it found.
+pub struct SearchBox {
+    pub input: Entity<TextInput>,
+    pub space: String,
+    pub focused: bool,
+    /// Escape and Enter hide the suggestions until the next keystroke.
+    pub dismissed: bool,
+    pub selected: Option<usize>,
+    pub open: bool,
+    /// The results put away without being forgotten (a press outside, a jump).
+    pub hidden: bool,
+    pub loading: bool,
+    pub failure: Option<String>,
+    pub search: Option<Search>,
+    pub results: Vec<GatewayMessage>,
+    pub total: u64,
+    pub request: u64,
+    /// The box's bounds at the last frame, for the popover under it.
+    pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+fn people(space: &crate::model::Space, st: &crate::store::state::State) -> Vec<Person> {
+    crate::chat::members::space_members(space, st).into_iter().map(|m| Person { id: m.user_id, name: m.name, username: m.username, avatar: m.avatar }).collect()
+}
+
+fn text_rooms(space: &crate::model::Space) -> Vec<(String, String)> {
+    space.rooms.iter().filter(|r| r.kind == crate::model::ROOM_TEXT && crate::permissions::can_view_room(space, r)).map(|r| (r.id.clone(), r.name.clone())).collect()
+}
+
+impl AppView {
+    fn search_box(&mut self, leaf: &str, space: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut SearchBox {
+        if !self.searches.contains_key(leaf) {
+            let input = cx.new(|cx| {
+                let mut i = TextInput::new(cx, t("chat_search_placeholder"));
+                i.filter_marks = true;
+                i
+            });
+            let key = leaf.to_string();
+            cx.subscribe_in(&input, window, move |this, _, ev: &InputEvent, _, cx| {
+                let Some(b) = this.searches.get_mut(&key) else { return };
+                match ev {
+                    InputEvent::Changed => {
+                        b.dismissed = false;
+                        b.selected = None;
+                    }
+                    InputEvent::Focused => {
+                        b.focused = true;
+                        b.hidden = false;
+                    }
+                    InputEvent::Blurred => {
+                        b.focused = false;
+                        b.dismissed = false;
+                    }
+                    InputEvent::Submitted => {
+                        let picked = b.selected;
+                        let k = key.clone();
+                        if picked.is_some() {
+                            this.apply_search_suggestion(&k, picked, cx);
+                        } else {
+                            b.dismissed = true;
+                            this.run_search(&k, false, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+            self.searches.insert(
+                leaf.to_string(),
+                SearchBox { input, space: space.to_string(), focused: false, dismissed: false, selected: None, open: false, hidden: false, loading: false, failure: None, search: None, results: vec![], total: 0, request: 0, bounds: Rc::new(Cell::new(None)) },
+            );
+        }
+        let b = self.searches.get_mut(leaf).expect("just made");
+        b.space = space.to_string();
+        b
+    }
+
+    fn current_suggestions(&self, leaf: &str, cx: &gpui::App) -> Vec<Suggestion> {
+        let Some(b) = self.searches.get(leaf) else { return vec![] };
+        if !b.focused || b.dismissed {
+            return vec![];
+        }
+        let st = &store(cx).read(cx).state;
+        let Some(space) = st.space(&b.space) else { return vec![] };
+        let input = b.input.read(cx);
+        let (_, word) = token(input.text(), input.caret());
+        suggestions(&word, &people(space, st), &text_rooms(space), true, &iso_day(today()))
+    }
+
+    /// apply: the suggestion in place of the word the caret is in.
+    fn apply_search_suggestion(&mut self, leaf: &str, index: Option<usize>, cx: &mut Context<Self>) {
+        let list = self.current_suggestions(leaf, cx);
+        let Some(s) = list.get(index.unwrap_or(0)).cloned() else { return };
+        let Some(b) = self.searches.get_mut(leaf) else { return };
+        let input = b.input.clone();
+        let (text, caret) = { let i = input.read(cx); (i.text().to_string(), i.caret()) };
+        let (start, _) = token(&text, caret);
+        let rest_from = caret + text[caret..].find(char::is_whitespace).unwrap_or(text.len() - caret);
+        let mut rest = text[rest_from..].to_string();
+        if s.insert.ends_with(' ') && rest.starts_with(' ') {
+            rest.remove(0);
+        }
+        let next = format!("{}{}{}", &text[..start], s.insert, rest);
+        let at = start + s.insert.len();
+        b.selected = None;
+        input.update(cx, |i, cx| i.set_text_at(next, at, cx));
+        cx.notify();
+    }
+
+    /// run: the box's text read as a search, then a page of the Space's results (more: the next one).
+    fn run_search(&mut self, leaf: &str, more: bool, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        let Some(b) = self.searches.get_mut(leaf) else { return };
+        let Some(space) = st.space(&b.space).cloned() else { return };
+        if !more {
+            let text = b.input.read(cx).text().to_string();
+            if text.trim().is_empty() {
+                Self::close_search_box(b);
+                cx.notify();
+                return;
+            }
+            b.open = true;
+            b.hidden = false;
+            b.results.clear();
+            b.total = 0;
+            match parse_search(&text, &people(&space, &st), &text_rooms(&space), today(), |(y, m, d)| crate::i18n::local_midnight(y, m, d)) {
+                Ok(s) => b.search = Some(s),
+                Err(e) => {
+                    b.loading = false;
+                    b.failure = Some(e);
+                    b.search = None;
+                    b.request += 1;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let Some(search) = b.search.clone() else { return };
+        let cursor = if more { b.results.last().map(|m| m.id.clone()) } else { None };
+        b.request += 1;
+        let id = b.request;
+        b.loading = true;
+        b.failure = None;
+        cx.notify();
+        let path = format!("/api/spaces/{}/messages/search?{}", space.id, search.params(cursor.as_deref()));
+        let leaf = leaf.to_string();
+        cx.spawn(async move |this, cx| {
+            let got = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(b) = this.searches.get_mut(&leaf).filter(|b| b.request == id) else { return };
+                b.loading = false;
+                match got {
+                    Ok(v) => {
+                        b.total = v["total_results"].as_u64().unwrap_or(0);
+                        let page: Vec<GatewayMessage> = serde_json::from_value(v.get("messages").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+                        if more { b.results.extend(page) } else { b.results = page }
+                    }
+                    Err(e) => b.failure = Some(crate::api::api_error(&e, &t("chat_search_failed"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn close_search_box(b: &mut SearchBox) {
+        b.open = false;
+        b.hidden = false;
+        b.loading = false;
+        b.failure = None;
+        b.results.clear();
+        b.total = 0;
+        b.search = None;
+        b.request += 1;
+    }
+
+    /// The box in the pane's bar: 192 px, 256 while focused or open; in a narrow pane its icon until focused.
+    pub(crate) fn search_field(&mut self, leaf: &str, space: &str, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let b = self.search_box(leaf, space, window, cx);
+        let (input, focused, open, bounds) = (b.input.clone(), b.focused, b.open, b.bounds.clone());
+        let has_text = !input.read(cx).text().is_empty();
+        let width = if open { 256. } else if has_text { 192. } else if focused { if narrow { 176. } else { 256. } } else if narrow { 30. } else { 192. };
+        let n = self.current_suggestions(leaf, cx).len();
+        let (k1, k2) = (leaf.to_string(), leaf.to_string());
+        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        div()
+            .id(SharedString::from(format!("search-{leaf}")))
+            .relative()
+            .mx(px(4.))
+            .w(px(width))
+            .h(px(30.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .rounded(radius::TILE)
+            .bg(if focused { th.c.card } else { th.c.field })
+            .when(focused, |d| d.child(ui::ring(1., th.c.accent, radius::TILE)).child(ui::ring(4., th.c.accent_tint, radius::TILE).top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.))))
+            .child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                window.focus(&handle);
+                cx.stop_propagation();
+            })
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                let n = this.current_suggestions(&k1, cx).len();
+                let Some(b) = this.searches.get_mut(&k1) else { return };
+                match key {
+                    "down" | "up" if n > 0 => {
+                        b.selected = Some(match (b.selected, key) {
+                            (None, "down") => 0,
+                            (None, _) => n - 1,
+                            (Some(i), "down") => (i + 1) % n,
+                            (Some(i), _) => (i + n - 1) % n,
+                        });
+                        cx.stop_propagation();
+                    }
+                    "tab" if n > 0 => {
+                        let pick = b.selected;
+                        this.apply_search_suggestion(&k1, Some(pick.unwrap_or(0)), cx);
+                        cx.stop_propagation();
+                    }
+                    "escape" => {
+                        if n > 0 {
+                            b.dismissed = true;
+                        } else {
+                            Self::close_search_box(b);
+                            window.blur();
+                        }
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }))
+            .child(div().absolute().left(px(8.)).child(ui::lucide("search", 14., th.c.ink2)))
+            .child(div().pl(px(32.)).pr(px(28.)).w_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(input))
+            .when(has_text, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("search-clear-{k2}")))
+                        .absolute()
+                        .right(px(6.))
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(b) = this.searches.get_mut(&k2) {
+                                let input = b.input.clone();
+                                Self::close_search_box(b);
+                                input.update(cx, |i, cx| i.set_text("", cx));
+                                gpui::Focusable::focus_handle(input.read(cx), cx).focus(window);
+                            }
+                            cx.notify();
+                        }))
+                        .child(ui::lucide("x", 14., th.c.ink2)),
+                )
+            })
+            .tooltip(ui::tooltip::tip(t("chat_search_label"), None))
+            .when(n == usize::MAX, |d| d)
+            .into_any_element()
+    }
+
+    /// The popovers under the boxes: suggestions, then the results.
+    pub(crate) fn search_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let leaves: Vec<String> = self.searches.keys().cloned().collect();
+        leaves.into_iter().filter_map(|leaf| self.search_view(&leaf, window, cx)).collect()
+    }
+
+    fn search_view(&mut self, leaf: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let suggestions = self.current_suggestions(leaf, cx);
+        let b = self.searches.get(leaf)?;
+        let showing = b.open && !b.hidden;
+        if suggestions.is_empty() && !showing {
+            return None;
+        }
+        let bounds = b.bounds.get()?;
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let space = st.space(&b.space).cloned();
+        let entity = cx.entity().downgrade();
+        let seen = crate::chat::embeds::Seen::of(self);
+        let mut panel = div()
+            .id(SharedString::from(format!("search-panel-{leaf}")))
+            .absolute()
+            .occlude()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(18.))
+            .bg(th.c.bg)
+            .child(div().absolute().inset_0().rounded(px(18.)).bg(th.c.glass))
+            .shadow(th.shadow.float.clone());
+        if !suggestions.is_empty() {
+            let mut list = div().flex_none().flex().flex_col().gap(px(2.)).p(px(6.)).when(showing, |d| d.border_b_1().border_color(th.c.line));
+            for (i, s) in suggestions.iter().enumerate() {
+                let lit = b.selected == Some(i);
+                let hover = th.c.hover;
+                let k = leaf.to_string();
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("ssug-{leaf}-{i}")))
+                        .min_h(px(32.))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(radius::TILE)
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .when(lit, |d| d.bg(th.c.accent_tint))
+                        .when(!lit, |d| d.hover(move |st| st.bg(hover)))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.apply_search_suggestion(&k, Some(i), cx)))
+                        .children(s.avatar.clone().map(|a| avatar(SharedString::from(format!("ssug-av-{}", s.key)), a, &s.label, 22.)))
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(s.label.clone()))
+                        .children(s.detail.clone().map(|d| div().truncate().text_color(th.c.ink2).child(d))),
+                );
+            }
+            panel = panel.child(list);
+        }
+        if showing {
+            let head = if b.failure.is_some() && b.search.is_none() {
+                t("chat_search_title")
+            } else if b.failure.is_some() {
+                t("chat_search_title")
+            } else if b.loading && b.results.is_empty() {
+                t("chat_search_searching")
+            } else {
+                let over = b.total >= 1000;
+                tv(if over { "chat_search_results_over" } else { "chat_search_results" }, &[("count", b.total.min(1000).into())])
+            };
+            let k = leaf.to_string();
+            panel = panel.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(10.))
+                    .pr(px(8.))
+                    .pb(px(4.))
+                    .pl(px(14.))
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(head))
+                    .child(ui::icon_button(SharedString::from(format!("search-close-{leaf}")), "x", ui::Size::Sm, false, false, {
+                        let e = entity.clone();
+                        move |_, _, cx| {
+                            let _ = e.update(cx, |this, cx| {
+                                if let Some(b) = this.searches.get_mut(&k) {
+                                    Self::close_search_box(b);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }, cx)),
+            );
+            let names = Names {
+                users: space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+                rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+                emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+                hits: b.search.as_ref().map(|s| hit_words(&s.query)).unwrap_or_default(),
+            };
+            let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
+            if let Some(f) = &b.failure {
+                results = results.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
+            } else if !b.loading && b.results.is_empty() {
+                results = results.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(t("chat_search_no_results")));
+            }
+            for m in &b.results {
+                let room_id = m.room_id.clone().unwrap_or_default();
+                let room_name = space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room_id)).map(|r| r.name.clone()).unwrap_or_else(|| t("chat_search_room_unknown"));
+                let hover = th.c.hover;
+                let (k, r, id) = (leaf.to_string(), room_id.clone(), m.id.clone());
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("sres-{}", m.id)))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .p(px(8.))
+                        .rounded(px(12.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // The results are over the chat the message is in: they step aside for it.
+                            if let Some(b) = this.searches.get_mut(&k) {
+                                b.hidden = true;
+                            }
+                            let (r, id) = (r.clone(), id.clone());
+                            store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
+                            cx.notify();
+                        }))
+                        .child(div().flex().items_center().gap(px(2.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(ui::lucide("hash", 12., th.c.ink2)).child(room_name))
+                        .child(crate::chat::pins::preview(m, space.as_ref(), &room_id, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx)),
+                );
+            }
+            if b.failure.is_none() && !b.results.is_empty() && (b.results.len() as u64) < b.total {
+                let k = leaf.to_string();
+                let hover = th.c.hover;
+                results = results.child(
+                    div()
+                        .id(SharedString::from(format!("search-more-{leaf}")))
+                        .flex_none()
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .text_center()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(th.c.accent_text)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .when(b.loading, |d| d.opacity(0.45))
+                        .on_click(cx.listener(move |this, _, _, cx| this.run_search(&k, true, cx)))
+                        .child(t(if b.loading { "chat_search_loading" } else { "chat_search_more" })),
+                );
+            }
+            panel = panel.child(results);
+        }
+        // Under the box, its end there, 8 px off, kept inside the window.
+        let size = window.viewport_size();
+        let w = px(420.).min(size.width - px(20.));
+        let left = (bounds.right() - w).max(px(10.));
+        let top = bounds.bottom() + px(8.);
+        let k = leaf.to_string();
+        Some(
+            panel
+                .left(left)
+                .top(top)
+                .w(w)
+                .max_h(px(560.).min(size.height * 0.72))
+                .on_mouse_down_out(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    if let Some(b) = this.searches.get_mut(&k) {
+                        if b.bounds.get().is_some_and(|bb| bb.contains(&ev.position)) {
+                            return;
+                        }
+                        b.hidden = true;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members() -> Vec<Person> {
+        vec![Person { id: "b".into(), name: "Bob".into(), username: "bob".into(), avatar: None }]
+    }
+
+    #[test]
+    fn searches_parse_as_the_source_reads_them() {
+        let rooms = vec![("r".into(), "Release Notes".into())];
+        let mid = |(y, m, d): (i32, u32, u32)| crate::i18n::local_midnight(y, m, d) - crate::i18n::local_midnight(y, m, d) + i64::from(d) * 86400 + i64::from(m) * 100_000_000 + i64::from(y) * 10;
+        let s = parse_search("hello from:Bob in:release-notes has:image world", &members(), &rooms, (2026, 11, 29), mid).unwrap();
+        assert_eq!(s.query, "hello world");
+        assert_eq!(s.author_ids, vec!["b"]);
+        assert_eq!(s.room_ids, vec!["r"]);
+        assert_eq!(s.has, vec!["image"]);
+        assert!(parse_search("from:nobody", &members(), &rooms, (2026, 11, 29), mid).is_err());
+        assert!(parse_search("has:gif", &members(), &rooms, (2026, 11, 29), mid).is_err());
+        assert!(parse_search("before:2026-02-30", &members(), &rooms, (2026, 11, 29), mid).is_err());
+        let real = |(y, m, d): (i32, u32, u32)| crate::i18n::local_midnight(y, m, d);
+        let d = parse_search("during:2026-11-01 after:2026-10-01", &members(), &rooms, (2026, 11, 29), real).unwrap();
+        assert_eq!(d.after, Some(crate::i18n::iso_utc(real((2026, 11, 1)))));
+        assert_eq!(d.before, Some(crate::i18n::iso_utc(real((2026, 11, 2)))));
+        assert!(d.params(None).contains("after=2026-1"));
+    }
+
+    #[test]
+    fn suggestions_follow_the_word() {
+        assert_eq!(token("hi fr", 5), (3, "fr".into()));
+        let s = suggestions("fr", &members(), &[], true, "2026-11-29");
+        assert_eq!(s[0].insert, "from:");
+        let s = suggestions("from:b", &members(), &[], true, "2026-11-29");
+        assert_eq!(s[0].insert, "from:bob ");
+        assert_eq!(suggestions("during:20", &[], &[], true, "2026-11-29")[0].insert, "during:2026-11-29 ");
+        assert_eq!(crate::i18n::iso_utc(0), "1970-01-01T00:00:00.000Z");
+    }
+}

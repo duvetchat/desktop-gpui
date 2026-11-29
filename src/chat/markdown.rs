@@ -21,6 +21,8 @@ pub const MENTION: u16 = 64;
 pub const ROOM: u16 = 128;
 pub const UNKNOWN: u16 = 256;
 pub const LINK: u16 = 512;
+/// A search's word in a result (::highlight(search-hit)).
+pub const HIT: u16 = 1024;
 
 /// A piece of inline text and its style; `atomic` pieces (code, mentions, links) aren't read for markers again.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,8 @@ pub struct Names {
     pub users: HashMap<String, String>,
     pub rooms: HashMap<String, String>,
     pub emojis: HashMap<String, String>,
+    /// A search's words, folded, which a result's text marks where they start a word.
+    pub hits: Vec<String>,
 }
 
 fn is_word(c: char) -> bool {
@@ -211,6 +215,82 @@ fn bare_link_end(s: &str) -> usize {
 
 /// The inline reading of a line: code, escapes, markdown links, bare links, emphasis, then mentions.
 pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
+    let segs = inline_raw(line, names);
+    if names.hits.is_empty() { segs } else { mark_hits(segs, &names.hits) }
+}
+
+/// fold: a character lower-cased and stripped of its accents, one for one, as the API's search_fold.
+pub fn fold_char(c: char) -> char {
+    use unicode_normalization::UnicodeNormalization;
+    let base = c.nfd().next().unwrap_or(c);
+    let mut lower = base.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) => l,
+        _ => c,
+    }
+}
+
+/// The search's words where they start a word, through its end (a one-letter word only alone), as HIT.
+pub fn mark_hits(segs: Vec<Seg>, hits: &[String]) -> Vec<Seg> {
+    let alnum = |c: char| c.is_alphanumeric();
+    let mut out = vec![];
+    for seg in segs {
+        if seg.style & (CODE | MENTION | ROOM) != 0 {
+            out.push(seg);
+            continue;
+        }
+        let chars: Vec<(usize, char)> = seg.text.char_indices().collect();
+        let folded: Vec<char> = chars.iter().map(|(_, c)| fold_char(*c)).collect();
+        let mut marks: Vec<(usize, usize)> = vec![];
+        let mut k = 0;
+        while k < chars.len() {
+            let starts_word = alnum(folded[k]) && (k == 0 || !alnum(folded[k - 1]));
+            let mut hit_end = None;
+            if starts_word {
+                for w in hits {
+                    let wc: Vec<char> = w.chars().collect();
+                    if folded[k..].starts_with(&wc) {
+                        let mut e = k + wc.len();
+                        if wc.len() > 1 {
+                            while e < chars.len() && alnum(folded[e]) {
+                                e += 1;
+                            }
+                        } else if e < chars.len() && alnum(folded[e]) {
+                            continue;
+                        }
+                        hit_end = Some(hit_end.map_or(e, |h: usize| h.max(e)));
+                    }
+                }
+            }
+            match hit_end {
+                Some(e) => {
+                    marks.push((k, e));
+                    k = e;
+                }
+                None => k += 1,
+            }
+        }
+        if marks.is_empty() {
+            out.push(seg);
+            continue;
+        }
+        let byte = |i: usize| chars.get(i).map(|c| c.0).unwrap_or(seg.text.len());
+        let mut at = 0;
+        for (a, b) in marks {
+            if a > at {
+                out.push(Seg { text: seg.text[byte(at)..byte(a)].to_string(), ..seg.clone() });
+            }
+            out.push(Seg { text: seg.text[byte(a)..byte(b)].to_string(), style: seg.style | HIT, ..seg.clone() });
+            at = b;
+        }
+        if at < chars.len() {
+            out.push(Seg { text: seg.text[byte(at)..].to_string(), ..seg.clone() });
+        }
+    }
+    out
+}
+
+fn inline_raw(line: &str, names: &Names) -> Vec<Seg> {
     let mut segs: Vec<Seg> = vec![];
     let mut buf = String::new();
     let chars: Vec<(usize, char)> = line.char_indices().collect();
@@ -353,6 +433,10 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         }
         if s.style & LINK != 0 {
             color = th.c.accent_text;
+        }
+        if s.style & HIT != 0 {
+            background = Some(th.c.mark);
+            color = th.c.ink;
         }
         if s.style & SPOILER != 0 {
             background = Some(crate::theme::mix_alpha(th.c.ink2, 0.3));
@@ -547,6 +631,14 @@ mod tests {
 
     fn flat(segs: &[Seg]) -> Vec<(String, u16)> {
         segs.iter().map(|s| (s.text.clone(), s.style)).collect()
+    }
+
+    #[test]
+    fn search_hits_mark_word_starts() {
+        let n = Names { hits: vec!["gate".into(), "a".into()], ..Default::default() };
+        let segs = inline("Live from the Gateway: a gatekeeper, not agate", &n);
+        let hits: Vec<String> = segs.iter().filter(|s| s.style & HIT != 0).map(|s| s.text.clone()).collect();
+        assert_eq!(hits, vec!["Gateway", "a", "gatekeeper"]);
     }
 
     #[test]

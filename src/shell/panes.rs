@@ -297,24 +297,26 @@ impl AppView {
         let roomy = pane_width >= crate::chat::members::MEMBERS_COLUMN_MIN_PANE;
         let column_open = roomy && self.layout.members_column.rooms;
         let mut chat_actions = div().flex_none().flex().items_center().gap(px(2.));
+        // A conversation's actions, as ConversationView hands them to the bar; a group's members column where it fits.
+        let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
+        let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
+        if let Some(c) = conv.as_ref() {
+            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, window, cx));
+        }
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
-                .child(ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)))
-                .child(
-                    div()
-                        .mx(px(4.))
-                        .w(px(192.))
-                        .h(px(30.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .pl(px(8.))
-                        .rounded(radius::TILE)
-                        .bg(th.c.field)
-                        .child(ui::lucide("search", 14., th.c.ink2))
-                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("chat_search_placeholder"))),
-                )
+                .child({
+                    let room_id = room.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+                    let open = self.pins_panel.as_ref().is_some_and(|p| p.room == room_id);
+                    let entity = cx.entity().downgrade();
+                    ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, open, false, move |ev, _, cx| {
+                        let at = ev.position();
+                        let _ = entity.update(cx, |this, cx| this.open_pins(&room_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
+                    }, cx)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
+                })
+                .child(self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx))
                 .child(self.members_button(space, column_open, cx));
         }
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
@@ -359,7 +361,10 @@ impl AppView {
                 }
                 None => self.room_start(&r.name, None, &th),
             },
-            (Some(tab), None) if tab.is_conversation() => div().flex_1().into_any_element(),
+            (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
+                Some(c) => self.conversation_body(c, conv_column, cx),
+                None => div().flex_1().into_any_element(),
+            },
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
             _ => self.empty_pane(&st, &th, cx),
         };
