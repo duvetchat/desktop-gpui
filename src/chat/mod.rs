@@ -15,5 +15,6 @@ pub mod pins;
 pub mod search;
 pub mod thread;
 pub mod model;
+pub mod reactors;
 pub mod recent_emoji;
 pub mod view;

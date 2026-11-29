@@ -125,6 +125,8 @@ pub struct AppView {
     /// The picture shown whole, and the focus its keys take.
     pub(crate) preview: Option<crate::chat::image_preview::Preview>,
     pub(crate) preview_focus: gpui::FocusHandle,
+    /// Who reacted to a message, while its dialog is open.
+    pub(crate) reactors: Option<crate::chat::reactors::Reactors>,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -201,6 +203,7 @@ impl AppView {
             call_menu: None,
             preview: None,
             preview_focus: cx.focus_handle(),
+            reactors: None,
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();
@@ -560,6 +563,7 @@ impl Render for AppView {
             .children(self.pins_view(window, cx))
             .children(self.search_views(window, cx))
             .children(self.thread_view(window, cx))
+            .children(self.reactors_view(window, cx))
             .children(self.preview_view(window, cx))
             .children(self.plus_menu_view(cx))
             .children(self.confirm_view(window, cx))

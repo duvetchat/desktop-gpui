@@ -783,6 +783,13 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
         row = row.child(
             div()
                 .id(SharedString::from(format!("react-{message}-{key}")))
+                .on_mouse_down(gpui::MouseButton::Right, {
+                    let (e, room, message, key) = (entity.clone(), room.to_string(), message.to_string(), key.clone());
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = e.update(cx, |this, cx| this.show_reactors(&room, &message, Some(key.clone()), cx));
+                    }
+                })
                 .h(px(26.))
                 .flex()
                 .items_center()
@@ -805,14 +812,17 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
 }
 
 /// toggleReaction: the user's own reaction added or taken back; the gateway's event updates the list.
-pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut Context<AppView>) {
-    let target = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
-    let path = format!("/api/rooms/{room}/messages/{message}/reactions/{}", crate::chat::view::encode(&target));
+/// toggleReaction: takes back the user's reaction with that emoji (by its key: a custom emoji's ID, else the Unicode
+/// emoji), or adds it with its name and ID in the body (addRoomReaction). A failure is only logged.
+pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut gpui::App) {
+    let key = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
+    let base = format!("/api/rooms/{room}/messages/{message}/reactions");
+    let body = serde_json::json!({ "emoji_name": emoji, "emoji_id": emoji_id });
     cx.background_spawn(async move {
         let res = if mine {
-            crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS)
+            crate::api::request("DELETE", &format!("{base}/{}", crate::chat::view::encode(&key)), None, crate::api::ANSWER_MS)
         } else {
-            crate::api::request("PUT", &path, None, crate::api::ANSWER_MS)
+            crate::api::request("PUT", &base, Some(&body), crate::api::ANSWER_MS)
         };
         if let Err(e) = res {
             log::warn!("[reactions] {e}");

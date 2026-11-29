@@ -65,34 +65,21 @@ pub fn quick_react(room: &str, m: &GatewayMessage, emoji: &str, cx: &mut App) {
     if !mine {
         emoji_used(emoji);
     }
-    let target = crate::chat::view::encode(emoji);
-    let path = format!("/api/rooms/{room}/messages/{}/reactions/{target}", m.id);
-    cx.background_spawn(async move {
-        let res = crate::api::request(if mine { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS);
-        if let Err(e) = res {
-            log::warn!("[reactions] {e}");
-        }
-    })
-    .detach();
+    crate::chat::view::toggle_reaction(room, &m.id, emoji, None, mine, cx);
 }
 
-/// toggleReaction from a picker: a custom emoji (`<:id:>`) by its ID, any other by itself.
+/// toggleReaction from a picker: a custom emoji (`<:id:>`) by its ID and name, any other by itself.
 pub fn react(room: &str, m: &GatewayMessage, code: &str, cx: &mut App) {
-    let me = store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+    let st = &store(cx).read(cx).state;
+    let me = st.me().map(str::to_string).unwrap_or_default();
     let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).map(str::to_string);
+    let name = match &custom {
+        Some(id) => crate::chat::emoji_data::custom_emojis(st).into_iter().find(|e| &e.id == id).map(|e| e.name).unwrap_or_default(),
+        None => code.to_string(),
+    };
     let key = custom.clone().unwrap_or_else(|| code.to_string());
     let mine = m.reactions.as_ref().is_some_and(|rs| rs.iter().any(|r| r.key() == key && r.users.iter().any(|u| *u == me)));
-    let target = match &custom {
-        Some(id) => id.clone(),
-        None => crate::chat::view::encode(code),
-    };
-    let path = format!("/api/rooms/{room}/messages/{}/reactions/{target}", m.id);
-    cx.background_spawn(async move {
-        if let Err(e) = crate::api::request(if mine { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS) {
-            log::warn!("[reactions] {e}");
-        }
-    })
-    .detach();
+    crate::chat::view::toggle_reaction(room, &m.id, &name, custom.as_deref(), mine, cx);
 }
 
 /// The hover bar, over a flat row's top right corner.
@@ -463,7 +450,8 @@ impl AppView {
             let (s, r, msg) = (space.clone(), room.clone(), m.clone());
             items.push(menu::menu_item("msg-link", Some("link"), t("chat_copy_link"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_link(&s, &r, &msg, cx)), cx));
             if m.reactions.as_ref().is_some_and(|r| !r.is_empty()) {
-                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, |_, _, _| {}, cx));
+                let (r, id) = (room.clone(), m.id.clone());
+                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, cx.listener(move |this, _, _, cx| this.show_reactors(&r, &id, None, cx)), cx));
             }
             if editable(&m, mine) {
                 let (r, msg) = (room.clone(), m.clone());
