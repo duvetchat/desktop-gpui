@@ -38,11 +38,19 @@ pub struct Place<'a> {
 pub struct Seen {
     pub revealed: HashSet<String>,
     pub waits: std::collections::HashMap<String, Waits>,
+    /// The select open (its message and key), and what each preview's select chose.
+    pub open_select: Option<(String, String)>,
+    pub select_shown: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Seen {
     pub fn of(view: &AppView) -> Seen {
-        Seen { revealed: view.revealed.clone(), waits: view.component_waits.clone() }
+        Seen {
+            revealed: view.revealed.clone(),
+            waits: view.component_waits.clone(),
+            open_select: view.component_select.as_ref().map(|s| (s.message.clone(), s.key.clone())),
+            select_shown: view.select_shown.clone(),
+        }
     }
 }
 
@@ -304,7 +312,11 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
             .when(c["divider"].as_bool() != Some(false), |d| d.child(div().h(px(1.)).w_full().bg(th.c.line)))
             .into_any_element(),
         component::BUTTON => button(c, key, place, waits, th),
-        component::STRING_SELECT | component::USER_SELECT | component::ROLE_SELECT | component::MENTIONABLE_SELECT | component::ROOM_SELECT => select(c, th),
+        component::STRING_SELECT | component::USER_SELECT | component::ROLE_SELECT | component::MENTIONABLE_SELECT | component::ROOM_SELECT => {
+            let waiting = c["custom_id"].as_str().is_some_and(|id| waits.pending.contains(id));
+            let open = place.seen.open_select.as_ref().is_some_and(|(m, k)| m == place.message && k == key);
+            crate::chat::component_select::field(c, key, place.room, place.message, place.entity, waiting, place.seen.select_shown.get(&format!("{}:{key}", place.message)), open, th, cx)
+        }
         _ => div().into_any_element(),
     }
 }
@@ -392,34 +404,6 @@ fn button(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme) -> Any
         });
     }
     b.into_any_element()
-}
-
-/// ComponentSelect's closed field: its placeholder, or the defaults it shows.
-fn select(c: &Value, th: &Theme) -> AnyElement {
-    let picked: Vec<String> = c["options"].as_array().map(|o| o.iter().filter(|o| o["default"].as_bool() == Some(true)).filter_map(|o| o["label"].as_str().map(str::to_string)).collect()).unwrap_or_default();
-    let text = if picked.is_empty() { c["placeholder"].as_str().map(str::to_string).unwrap_or_else(|| t("chat_select_placeholder")) } else { picked.join(", ") };
-    let disabled = c["disabled"].as_bool() == Some(true);
-    div()
-        .w_full()
-        .max_w(px(400.))
-        .min_h(px(38.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(6.))
-        .rounded(radius::CONTROL)
-        .bg(th.c.card)
-        // shadow-duvet-well is an inset shadow, which GPUI doesn't draw: its edge, as a hairline.
-        .border_1()
-        .border_color(th.c.line)
-        .text_size(px(13.))
-        .text_color(if picked.is_empty() { th.c.ink2 } else { th.c.ink })
-        .when(disabled, |d| d.opacity(0.45))
-        .child(div().truncate().child(text))
-        .child(ui::lucide("chevron-down", 16., th.c.ink2))
-        .into_any_element()
 }
 
 fn thumbnail(c: &Value, key: &str, place: &Place, _th: &Theme, cx: &App) -> AnyElement {
