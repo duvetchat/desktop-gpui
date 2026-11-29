@@ -439,3 +439,31 @@ pub fn chat_file_size(bytes: u64) -> String {
     let size = format!("{:.1}", bytes as f64 / 1_048_576.).replace('.', &decimal_mark().to_string());
     tv("format_size_mb", &[("size", Arg::Text(size))])
 }
+
+/// The UTC instant of a local day's midnight (new Date(y, m - 1, d)), in seconds.
+pub fn local_midnight(y: i32, m: u32, d: u32) -> i64 {
+    // SAFETY: mktime reads and normalizes the broken-down time in `tm`, which lives on this stack frame.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = y - 1900;
+    tm.tm_mon = m as i32 - 1;
+    tm.tm_mday = d as i32;
+    tm.tm_isdst = -1;
+    unsafe { libc::mktime(&mut tm) as i64 }
+}
+
+/// An instant as Date.toISOString writes it: `2026-11-29T05:00:00.000Z`.
+pub fn iso_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    // The civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}

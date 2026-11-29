@@ -44,10 +44,10 @@ pub fn clamps(text: &str) -> bool {
 
 /// MessagePreview: avatar, name, tag and date, then what the message holds, smaller.
 #[allow(clippy::too_many_arguments)]
-pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let (author, av, is_bot) = crate::chat::view::author_of(m, space);
     let color = space.and_then(|s| crate::chat::members::space_members(s, &store(cx).read(cx).state).into_iter().find(|x| Some(&x.user_id) == m.author_id.as_ref())).and_then(|x| crate::chat::members::name_color(&x));
-    let place = Place { room: None, message: &m.id, compact: true, entity };
+    let place = Place { room: None, message: &m.id, compact: true, entity, seen };
     let mut body = div().flex().flex_col().flex_1().min_w_0();
     body = body.child(
         div()
@@ -179,8 +179,10 @@ impl AppView {
             users: space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            hits: vec![],
         };
         let entity = cx.entity().downgrade();
+        let seen = crate::chat::embeds::Seen::of(self);
         let mut list = div().id("pins-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
         if let Some(f) = &p.failure {
             list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
@@ -203,7 +205,7 @@ impl AppView {
                     .p(px(8.))
                     .rounded(px(12.))
                     .hover(move |s| s.bg(hover))
-                    .child(preview(m, space.as_ref(), &room, &names, self.expanded_previews.contains(&m.id), &entity, &th, cx))
+                    .child(preview(m, space.as_ref(), &room, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx))
                     .child(
                         div()
                             .absolute()

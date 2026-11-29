@@ -310,21 +310,7 @@ impl AppView {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
                 })
-                .child(
-                    div()
-                        .mx(px(4.))
-                        .w(px(192.))
-                        .h(px(30.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .pl(px(8.))
-                        .rounded(radius::TILE)
-                        .bg(th.c.field)
-                        .child(ui::lucide("search", 14., th.c.ink2))
-                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("chat_search_placeholder"))),
-                )
+                .child(self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx))
                 .child(self.members_button(space, column_open, cx));
         }
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(

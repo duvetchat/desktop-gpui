@@ -29,6 +29,21 @@ pub struct Place<'a> {
     pub message: &'a str,
     pub compact: bool,
     pub entity: &'a WeakEntity<AppView>,
+    /// What the view holds for it, read once by the caller: AppView can't be read while it renders.
+    pub seen: &'a Seen,
+}
+
+/// The spoilers a click revealed and the components waiting on a bot, as the view holds them.
+#[derive(Clone, Default)]
+pub struct Seen {
+    pub revealed: HashSet<String>,
+    pub waits: std::collections::HashMap<String, Waits>,
+}
+
+impl Seen {
+    pub fn of(view: &AppView) -> Seen {
+        Seen { revealed: view.revealed.clone(), waits: view.component_waits.clone() }
+    }
 }
 
 mod component {
@@ -104,12 +119,12 @@ fn open(url: String) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) 
     move |_, _, cx| cx.open_url(&url)
 }
 
-fn waits_of(place: &Place, cx: &App) -> Waits {
-    place.entity.upgrade().and_then(|e| e.read(cx).component_waits.get(place.message).cloned()).unwrap_or_default()
+fn waits_of(place: &Place, _: &App) -> Waits {
+    place.seen.waits.get(place.message).cloned().unwrap_or_default()
 }
 
-fn revealed(place: &Place, key: &str, cx: &App) -> bool {
-    place.entity.upgrade().is_some_and(|e| e.read(cx).revealed.contains(&format!("{}:{key}", place.message)))
+fn revealed(place: &Place, key: &str, _: &App) -> bool {
+    place.seen.revealed.contains(&format!("{}:{key}", place.message))
 }
 
 /// SpoilerCover: the scrim over a spoiler until a click reveals it.
@@ -548,7 +563,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
 
     // The linked page's own card, drawn as a message's components.
     if let Some(list) = card["components"].as_array().filter(|l| !l.is_empty()) {
-        let sub = Place { room: None, message: place.message, compact, entity: place.entity };
+        let sub = Place { room: None, message: place.message, compact, entity: place.entity, seen: place.seen };
         let _ = key;
         return Some(div().w_full().max_w(px(432.)).child(components(list, &sub, th, cx)).into_any_element());
     }

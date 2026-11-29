@@ -116,6 +116,8 @@ pub struct AppView {
     /// The pins list that's open, and the previews whose text shows whole (Show more).
     pub(crate) pins_panel: Option<crate::chat::pins::PinsPanel>,
     pub(crate) expanded_previews: std::collections::HashSet<String>,
+    /// Each pane's search box and what it found, by the pane's leaf.
+    pub(crate) searches: HashMap<String, crate::chat::search::SearchBox>,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -187,6 +189,7 @@ impl AppView {
             box_error: HashMap::new(),
             pins_panel: None,
             expanded_previews: std::collections::HashSet::new(),
+            searches: HashMap::new(),
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();
@@ -544,6 +547,7 @@ impl Render for AppView {
             .children(self.message_menu_view(cx))
             .children(self.picker_view(window, cx))
             .children(self.pins_view(window, cx))
+            .children(self.search_views(window, cx))
             .children(self.plus_menu_view(cx))
             .children(self.confirm_view(window, cx))
             .into_any_element()

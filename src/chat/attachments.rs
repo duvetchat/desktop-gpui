@@ -46,8 +46,8 @@ fn src_of(a: &Attachment) -> String {
     format!("{}{}", crate::common::host_url(), a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id)))
 }
 
-fn revealed(place: &Place, id: &str, cx: &App) -> bool {
-    place.entity.upgrade().is_some_and(|e| e.read(cx).revealed.contains(&format!("{}:att-{id}", place.message)))
+fn revealed(place: &Place, id: &str, _: &App) -> bool {
+    place.seen.revealed.contains(&format!("{}:att-{id}", place.message))
 }
 
 fn cover(place: &Place, id: &str, round: gpui::Pixels) -> AnyElement {

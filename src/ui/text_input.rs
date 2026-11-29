@@ -61,6 +61,8 @@ pub struct TextInput {
     disabled: bool,
     max_len: Option<usize>,
     was_focused: bool,
+    /// The message search's box: each `key:value` filter as a label on the secondary fill, its key in ink2.
+    pub filter_marks: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -81,6 +83,7 @@ impl TextInput {
             disabled: false,
             max_len: None,
             was_focused: false,
+            filter_marks: false,
         }
     }
 
@@ -92,6 +95,20 @@ impl TextInput {
         self.content = text.into();
         let end = self.content.len();
         self.selected_range = end..end;
+        cx.emit(InputEvent::Changed);
+        cx.notify();
+    }
+
+    /// Where the caret is, in bytes of the text.
+    pub fn caret(&self) -> usize {
+        self.cursor_offset()
+    }
+
+    /// Sets the text with the caret at `caret` (a suggestion put in place of a word).
+    pub fn set_text_at(&mut self, text: impl Into<SharedString>, caret: usize, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let at = caret.min(self.content.len());
+        self.selected_range = at..at;
         cx.emit(InputEvent::Changed);
         cx.notify();
     }
@@ -472,6 +489,39 @@ impl EntityInputHandler for TextInput {
     }
 }
 
+/// FILTER_KEY: a search's `from:`, `in:`, `has:`… and their values as labels, the rest as it is.
+pub fn filter_runs(text: &str, base: &TextRun, key_ink: gpui::Hsla, fill: gpui::Hsla) -> Vec<TextRun> {
+    const KEYS: [&str; 8] = ["from:", "mentions:", "in:", "has:", "pinned:", "before:", "after:", "during:"];
+    let mut runs = vec![];
+    let mut push = |len: usize, color: gpui::Hsla, bg: Option<gpui::Hsla>| {
+        if len > 0 {
+            runs.push(TextRun { len, color, background_color: bg, ..base.clone() });
+        }
+    };
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let ws = rest.find(|c: char| !c.is_whitespace()).unwrap_or(rest.len());
+        push(ws, base.color, None);
+        at += ws;
+        let word = &text[at..];
+        let len = word.find(char::is_whitespace).unwrap_or(word.len());
+        if len == 0 {
+            break;
+        }
+        let lower = word[..len].to_lowercase();
+        match KEYS.iter().find(|k| lower.starts_with(*k)) {
+            Some(k) => {
+                push(k.len(), key_ink, Some(fill));
+                push(len - k.len(), base.color, Some(fill));
+            }
+            None => push(len, base.color, None),
+        }
+        at += len;
+    }
+    runs
+}
+
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -548,7 +598,9 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = marked.filter(|_| !input.content.is_empty()) {
+        let runs = if input.filter_marks && !input.content.is_empty() && marked.is_none() {
+            filter_runs(&display_text, &run, palette.ink2, palette.secondary_fill)
+        } else if let Some(marked_range) = marked.filter(|_| !input.content.is_empty()) {
             vec![
                 TextRun { len: marked_range.start, ..run.clone() },
                 TextRun {

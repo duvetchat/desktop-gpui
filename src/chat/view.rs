@@ -230,6 +230,7 @@ impl AppView {
             users: crate::chat::members::space_members(&space, &st).into_iter().map(|m| (m.user_id, m.name)).collect(),
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            hits: vec![],
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
@@ -276,6 +277,7 @@ impl AppView {
             }
         }
         let rows = Rc::new(rows);
+        let seen = Rc::new(crate::chat::embeds::Seen::of(self));
         let space_name = space.name.clone();
         let space_id = space.id.clone();
         let room_name_s = room_name.to_string();
@@ -287,7 +289,7 @@ impl AppView {
             }
             let i = ix - usize::from(with_intro);
             match rows.get(i) {
-                Some(row) => message_row(row, &room, &space_id, &md_names, &entity, &th, cx),
+                Some(row) => message_row(row, &room, &space_id, &md_names, &seen, &entity, &th, cx),
                 None => div().h(px(20.)).into_any_element(),
             }
         })
@@ -463,7 +465,7 @@ fn skeleton(th: &Theme) -> impl IntoElement {
     d
 }
 
-fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
     if let Some(n) = row.divider {
@@ -623,7 +625,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
         );
     }
     let content = m.content.clone().unwrap_or_default();
-    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity };
+    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
     let flags = m.flags.unwrap_or(0);
     if let Some((input, saving)) = row.editing.as_ref() {
         let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
