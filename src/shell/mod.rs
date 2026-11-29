@@ -113,6 +113,9 @@ pub struct AppView {
     pub(crate) plus_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     /// Why a room's box refused to send (a form over 32 MiB), under its draft's files.
     pub(crate) box_error: HashMap<String, String>,
+    /// The pins list that's open, and the previews whose text shows whole (Show more).
+    pub(crate) pins_panel: Option<crate::chat::pins::PinsPanel>,
+    pub(crate) expanded_previews: std::collections::HashSet<String>,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -182,6 +185,8 @@ impl AppView {
             picker: None,
             plus_menu: None,
             box_error: HashMap::new(),
+            pins_panel: None,
+            expanded_previews: std::collections::HashSet::new(),
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();
@@ -538,6 +543,7 @@ impl Render for AppView {
             .children(self.switcher_view(window, cx))
             .children(self.message_menu_view(cx))
             .children(self.picker_view(window, cx))
+            .children(self.pins_view(window, cx))
             .children(self.plus_menu_view(cx))
             .children(self.confirm_view(window, cx))
             .into_any_element()

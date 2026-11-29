@@ -9,6 +9,7 @@ pub mod groups;
 pub mod markdown;
 pub mod members;
 pub mod picker;
+pub mod pins;
 pub mod model;
 pub mod recent_emoji;
 pub mod view;

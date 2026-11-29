@@ -86,6 +86,15 @@ impl Store {
     }
 
     /// The page before the oldest message loaded, once at a time.
+    /// The room's newest page again, keeping what's being sent (loadPresent).
+    pub fn reload_room(&mut self, room: &str, cx: &mut Context<Self>) {
+        if let Some(list) = self.state.room_messages.get_mut(room) {
+            list.failed = true;
+            list.loading = false;
+        }
+        self.load_room(room, cx);
+    }
+
     pub fn load_older(&mut self, room: &str, cx: &mut Context<Self>) {
         let Some(list) = self.state.room_messages.get_mut(room) else { return };
         if list.loading || !list.has_more {
@@ -115,6 +124,109 @@ impl Store {
         .detach();
     }
 
+    /// jumpToMessage: the message, the page before it and the page after it in place of the room's list, the message
+    /// lit for 3 s; newer pages load as the list reaches its end.
+    pub fn jump_to(&mut self, room: &str, message: &str, cx: &mut Context<Self>) {
+        if let Some(list) = self.state.room_messages.get_mut(room) {
+            // A message the list already has, with nothing left below, is only lit.
+            if !list.has_more_below && list.messages.iter().any(|m| m.id == message) {
+                list.highlighted = Some(message.to_string());
+                cx.notify();
+                self.unlight_later(room, message, cx);
+                return;
+            }
+        }
+        let (room, message) = (room.to_string(), message.to_string());
+        cx.spawn(async move |this, cx| {
+            let (r, m) = (room.clone(), message.clone());
+            let got = cx
+                .background_spawn(async move {
+                    let anchor: GatewayMessage = serde_json::from_value(api::request("GET", &format!("/api/rooms/{r}/messages/{m}"), None, 10_000)?)?;
+                    let above = page(&format!("/api/rooms/{r}/messages?count={PAGE}&before={}", anchor.id))?;
+                    let below = page(&format!("/api/rooms/{r}/messages?count={PAGE}&after={}&order=asc", anchor.id))?;
+                    anyhow::Ok((anchor, above, below))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match got {
+                    Ok((anchor, above, below)) => {
+                        let list = this.state.room_messages.entry(room.clone()).or_default();
+                        list.has_more = above.len() >= PAGE;
+                        list.has_more_below = below.len() >= PAGE;
+                        list.loaded_below_to = below.last().map(|m| m.id.clone()).unwrap_or_else(|| anchor.id.clone());
+                        let mut combined: Vec<GatewayMessage> = vec![];
+                        for m in above.into_iter().chain(std::iter::once(anchor)).chain(below) {
+                            if !combined.iter().any(|x| x.id == m.id) {
+                                combined.push(m);
+                            }
+                        }
+                        // The messages still being sent stay.
+                        combined.extend(list.messages.drain(..).filter(|m| m.is_pending()));
+                        list.messages = combined;
+                        list.loading = false;
+                        list.failed = false;
+                        list.highlighted = Some(message.clone());
+                        this.unlight_later(&room, &message, cx);
+                    }
+                    Err(e) => log::warn!("[messages] jump in {room}: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn unlight_later(&mut self, room: &str, message: &str, cx: &mut Context<Self>) {
+        let (room, message) = (room.to_string(), message.to_string());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(list) = this.state.room_messages.get_mut(&room) {
+                    if list.highlighted.as_deref() == Some(message.as_str()) {
+                        list.highlighted = None;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The next page below a jump's, from the newest message its pages loaded (loadedBelowTo); a failed one is asked
+    /// again 2 s later, never taken for the end.
+    pub fn load_newer(&mut self, room: &str, cx: &mut Context<Self>) {
+        let Some(list) = self.state.room_messages.get_mut(room) else { return };
+        if !list.has_more_below || list.loading_below || list.loaded_below_to.is_empty() {
+            return;
+        }
+        list.loading_below = true;
+        let from = list.loaded_below_to.clone();
+        let room = room.to_string();
+        cx.spawn(async move |this, cx| {
+            let path = format!("/api/rooms/{room}/messages?count={PAGE}&after={from}&order=asc");
+            let got = cx.background_spawn(async move { page(&path) }).await;
+            let failed = got.is_err();
+            if failed {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let Some(list) = this.state.room_messages.get_mut(&room) else { return };
+                list.loading_below = false;
+                if let Ok(msgs) = got {
+                    list.has_more_below = msgs.len() >= PAGE;
+                    if let Some(last) = msgs.last() {
+                        list.loaded_below_to = last.id.clone();
+                    }
+                    let at = list.messages.iter().position(|m| m.is_pending()).unwrap_or(list.messages.len());
+                    let fresh: Vec<GatewayMessage> = msgs.into_iter().filter(|m| !list.messages.iter().any(|x| x.id == m.id)).collect();
+                    list.messages.splice(at..at, fresh);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// handleSendMessage: the pending copy at the list's end, then the API's answer in its place. A failure leaves the
     /// copy with Retry and Dismiss (failedNonces).
     /// sendMessage: a pending copy under its nonce until the API's answer replaces it, then the request, JSON or, with
@@ -125,6 +237,16 @@ impl Store {
     }
 
     fn send_room_with(&mut self, room: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {
+        // withPresent: a message sent from a jump's pages takes the list to the room's newest page.
+        if self.state.room_messages.get(room).is_some_and(|l| l.has_more_below) {
+            if let Some(list) = self.state.room_messages.get_mut(room) {
+                list.messages.retain(|m| m.is_pending());
+                list.has_more = true;
+                list.has_more_below = false;
+                list.loaded_below_to.clear();
+            }
+            self.reload_room(room, cx);
+        }
         let me = self.state.current_user.clone();
         let reference = out.reply_to.as_ref().map(|(id, _)| ReferencedMessage { kind: Some(0), message_id: Some(id.clone()), room_id: Some(room.to_string()), ..Default::default() });
         let now = utc_now();

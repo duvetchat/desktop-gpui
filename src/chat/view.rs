@@ -24,7 +24,10 @@ use crate::ui::{self, avatar::avatar, message_box::{MenuKey, MessageBox, Message
 pub struct RoomView {
     pub list: ListState,
     first: Option<String>,
+    last: Option<String>,
     count: usize,
+    /// The jump the list last scrolled to.
+    scrolled_to: Option<String>,
     pub input: Entity<MessageBox>,
     /// The message the box replies to, and whether the reply mentions its author (the reply bar's @).
     pub reply: Option<(String, bool)>,
@@ -46,12 +49,14 @@ struct Row {
     failed: bool,
     is_bot: bool,
     hovered: bool,
+    /// The message a jump went to, lit for 3 s.
+    highlighted: bool,
     /// The editor's box when this message is being edited, and whether it's saving.
     editing: Option<(Entity<crate::ui::text_input::TextInput>, bool)>,
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
-fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, Option<String>, bool) {
+pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, Option<String>, bool) {
     if let Some(w) = m.webhook_author.as_ref() {
         let name = w.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let av = w.get("avatar").and_then(|v| v.as_str()).and_then(|a| avatar_url(Some(a)));
@@ -126,7 +131,7 @@ impl AppView {
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None, suggest: None, files: vec![] });
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![] });
         }
         self.room_views.get_mut(room).expect("just made")
     }
@@ -168,11 +173,13 @@ impl AppView {
                     failed: m.is_pending() && failed_nonces.contains(&m.id),
                     is_bot,
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
+                    highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
                     editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| (e.input.clone(), e.saving)),
                 }
             })
             .collect();
         let has_more = room_list.has_more;
+        let more_below = room_list.has_more_below;
         let loading = room_list.loading;
         let failed = room_list.failed;
         // The chat's start shows above its oldest message once there's nothing older.
@@ -182,19 +189,34 @@ impl AppView {
         let count = rows.len() + usize::from(with_intro) + 1;
         let view = self.room_view(room_id, window, cx);
         let first = rows.first().map(|r| r.message.id.clone());
-        if view.count != count || view.first != first {
+        let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
+        if view.count != count || view.first != first || view.last != last {
             if view.count == 0 || count == 0 {
                 view.list.reset(count);
-            } else if view.first != first && count > view.count {
+            } else if view.first != first && view.last == last && count > view.count {
                 // An older page came in above.
                 view.list.splice(0..0, count - view.count);
-            } else if count > view.count {
-                view.list.splice(view.count..view.count, count - view.count);
+            } else if view.first == first && count > view.count {
+                // Messages came, or a newer page, below.
+                view.list.splice(view.count - 1..view.count - 1, count - view.count);
+            } else if view.first == first && view.last == last && count < view.count {
+                view.list.reset(count);
             } else {
+                // A jump's pages took the list's place.
                 view.list.reset(count);
             }
             view.count = count;
             view.first = first;
+            view.last = last;
+        }
+        // scrollIntoView of a jump's message, once per jump.
+        if let Some(h) = room_list.highlighted.clone() {
+            if view.scrolled_to.as_deref() != Some(h.as_str()) {
+                if let Some(i) = rows.iter().position(|r| r.message.id == h) {
+                    view.list.scroll_to_reveal_item(i + usize::from(with_intro));
+                    view.scrolled_to = Some(h);
+                }
+            }
         }
         let list_state = view.list.clone();
         let input = view.input.clone();
@@ -229,7 +251,12 @@ impl AppView {
                     let room = room.clone();
                     store(cx).update(cx, |s, cx| s.load_older(&room, cx));
                 }
-                if focused && ev.visible_range.end >= ev.count {
+                if ev.visible_range.end + 2 >= ev.count && more_below {
+                    let room = room.clone();
+                    store(cx).update(cx, |s, cx| s.load_newer(&room, cx));
+                }
+                // A list with pages left below acks nothing.
+                if focused && ev.visible_range.end >= ev.count && !more_below {
                     if let Some(id) = newest.clone() {
                         let room = room.clone();
                         let _ = entity.update(cx, |_, cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
@@ -240,7 +267,7 @@ impl AppView {
         // A room on screen at its bottom is read: its newest message is acked as it comes. A bottom-aligned list that
         // nobody scrolled follows its end (its logical top is past its last item).
         let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
-        if focused && (rows.len() <= 8 || following) {
+        if focused && (rows.len() <= 8 || following) && !more_below {
             if let Some(id) = newest.clone() {
                 if st.unread_rooms.contains(room_id) || st.mention_counts.contains_key(room_id) {
                     let room = room.clone();
@@ -481,15 +508,57 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
             kind::PIN_NOTICE => tv("chat_pin_notice", &[("name", row.author.clone().into()), ("place", "room".into())]),
             _ => String::new(),
         };
-        let text: String = crate::i18n::rich(&line).into_iter().map(|p| match p {
-            crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
-        }).collect();
+        // Its name, the pinned message (a jump to it) and the pins list (it opens), each a piece of the line.
+        let mut pieces = div().flex().flex_wrap().justify_center().items_baseline();
+        for p in crate::i18n::rich(&line) {
+            pieces = match p {
+                crate::i18n::Piece::Plain(s) => pieces.child(s.replace(' ', "\u{a0}")),
+                crate::i18n::Piece::Tag(tag, s) if tag == "message" => {
+                    let target = m.referenced_message.as_ref().and_then(|r| r.message_id.clone());
+                    let r = room.to_string();
+                    pieces.child(
+                        div()
+                            .id(SharedString::from(format!("pinned-{}", m.id)))
+                            .text_color(th.c.ink)
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(|st| st.underline())
+                            .on_click(move |_, _, cx| {
+                                if let Some(id) = target.clone() {
+                                    let r = r.clone();
+                                    store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
+                                }
+                            })
+                            .child(s.replace(' ', "\u{a0}")),
+                    )
+                }
+                crate::i18n::Piece::Tag(tag, s) if tag == "pins" => {
+                    let (r, e) = (room.to_string(), entity.clone());
+                    pieces.child(
+                        div()
+                            .id(SharedString::from(format!("pinslink-{}", m.id)))
+                            .text_color(th.c.accent_text)
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(|st| st.underline())
+                            .on_click(move |ev, _, cx| {
+                                let at = ev.position();
+                                let _ = e.update(cx, |this, cx| this.open_pins(&r, gpui::point(at.x + px(180.), at.y), cx));
+                            })
+                            .child(s.replace(' ', "\u{a0}")),
+                    )
+                }
+                crate::i18n::Piece::Tag(_, s) => pieces.child(div().text_color(th.c.ink).font_weight(FontWeight::MEDIUM).child(s.replace(' ', "\u{a0}"))),
+            };
+        }
         return col
             .child(
                 div()
                     .my(px(12.))
                     .px(px(40.))
                     .py(px(4.))
+                    .rounded(px(12.))
+                    .when(row.highlighted, |d| d.bg(th.c.accent_tint))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -498,7 +567,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
                     .line_height(relative(1.3))
                     .text_color(th.c.ink2)
                     .child(ui::lucide("pin", 14., th.c.ink2))
-                    .child(text)
+                    .child(pieces)
                     .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))),
             )
             .into_any_element();
@@ -598,6 +667,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
         .py(px(3.))
         .when(row.shape.first, |d| d.mt(px(12.)).pt(px(6.)))
         .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
+        .when(row.highlighted && !row.failed, |d| d.bg(th.c.accent_tint))
         .when(!row.failed, |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
         .on_hover({
@@ -646,7 +716,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
 }
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
-fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyElement {
+pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyElement {
     let deleted = r.created_at.is_none();
     let text = if deleted { t("chat_quote_deleted") } else { r.content.clone().unwrap_or_default().lines().next().unwrap_or("").to_string() };
     let name = r.author_name.clone().map(|n| if r.mention_author == Some(true) { format!("@{n}") } else { n });
@@ -693,7 +763,7 @@ fn deferred_response(m: &GatewayMessage, author: &str, th: &Theme) -> AnyElement
 }
 
 /// MessageReactions: each reaction's chip, lit when it's the user's own; a click adds or takes back theirs.
-fn reactions_row(reactions: &[MessageReaction], message: &str, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let me = store(cx).read(cx).state.me().map(str::to_string);
     let mut row = div().flex().flex_wrap().gap(px(4.));
     for r in reactions {

@@ -174,7 +174,8 @@ fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, th
 
 /// The pictures' grid: two side by side, three as one large and two small, more in two columns of squares.
 fn tiles(list: &[&Attachment], place: &Place, th: &Theme, cx: &App) -> AnyElement {
-    let w = 360f32;
+    // The grid is max-w-full: in a preview it takes what the card leaves (a 360 px list, its padding, the avatar).
+    let w = if place.compact { 286f32 } else { 360f32 };
     let gap = 3f32;
     let tile = |a: &Attachment, tw: f32, th_: f32, cx: &App| {
         let hidden = is_spoiler(&a.filename) && !revealed(place, &a.id, cx);
@@ -282,6 +283,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
     if atts.is_empty() {
         return None;
     }
+    let (max_w, max_h) = if place.compact { (320., 240.) } else { (360., 380.) };
     let pictures: Vec<&Attachment> = atts.iter().copied().filter(|a| a.content_type.starts_with("image/") && !a.pending && a.deleted_at.is_none()).collect();
     let tiled = if pictures.len() >= 2 { pictures } else { vec![] };
     let mut col = div().flex().flex_col().gap(px(4.)).max_w_full();
@@ -295,8 +297,8 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         let name = display_name(&a.filename);
         let hidden = is_spoiler(&a.filename) && !revealed(place, &a.id, cx);
         if a.deleted_at.is_some() {
-            let w = a.width.map(|w| w.min(360)).unwrap_or(200) as f32;
-            let h = a.height.map(|h| h.min(380)).unwrap_or(48) as f32;
+            let w = (a.width.map(f64::from).unwrap_or(200.)).min(max_w) as f32;
+            let h = (a.height.map(f64::from).unwrap_or(48.)).min(max_h) as f32;
             col = col.child(
                 div()
                     .w(px(w))
@@ -316,7 +318,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .child(div().text_size(px(12.)).child(t("chat_attachment_deleted"))),
             );
         } else if a.content_type.starts_with("image/") {
-            let (w, h) = box_of(a, 360., 380.);
+            let (w, h) = box_of(a, max_w, max_h);
             col = col.child(
                 div()
                     .relative()
@@ -330,7 +332,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("video/") {
-            let (w, h) = box_of(a, 360., 380.);
+            let (w, h) = box_of(a, max_w, max_h);
             let src = src_of(a);
             col = col.child(
                 div()

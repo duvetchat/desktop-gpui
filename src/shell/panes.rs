@@ -299,7 +299,17 @@ impl AppView {
         let mut chat_actions = div().flex_none().flex().items_center().gap(px(2.));
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
-                .child(ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)))
+                .child({
+                    let room_id = room.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+                    let open = self.pins_panel.as_ref().is_some_and(|p| p.room == room_id);
+                    let entity = cx.entity().downgrade();
+                    ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, open, false, move |ev, _, cx| {
+                        let at = ev.position();
+                        let _ = entity.update(cx, |this, cx| this.open_pins(&room_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
+                    }, cx)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
+                })
                 .child(
                     div()
                         .mx(px(4.))
