@@ -6,6 +6,7 @@ mod friends;
 mod now;
 pub mod pane;
 mod panes;
+pub mod new_chat;
 pub mod prompt;
 pub mod status_menu;
 pub mod prefs;
@@ -137,6 +138,7 @@ pub struct AppView {
     pub(crate) status_menu: Option<crate::shell::status_menu::StatusMenuOpen>,
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
+    pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
     /// The sidebar's History button, as it was last drawn: the call history opens under it.
     pub(crate) calls_trigger: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The status menu's trigger, the profile row, as it was last drawn.
@@ -231,6 +233,7 @@ impl AppView {
             status_menu: None,
             calls_popover: None,
             members_popover: None,
+            new_chat: None,
             calls_trigger: Default::default(),
             status_trigger: Default::default(),
             toasts: vec![],
@@ -606,6 +609,7 @@ impl Render for AppView {
             .children(self.status_menu_view(window, cx))
             .children(self.member_menu_view(window, cx))
             .children(self.ban_view(window, cx))
+            .children(self.new_chat_view(window, cx))
             .children(self.flags_view(window, cx))
             .children(self.prompt_view(window, cx))
             .children(self.toasts_view(window, cx))

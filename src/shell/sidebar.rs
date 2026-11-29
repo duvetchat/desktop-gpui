@@ -200,7 +200,7 @@ impl AppView {
                     .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
                     .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
             })
-            .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, |_, _, _| {}, cx))
+            .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, cx.listener(|this, _, _, cx| this.open_new_chat(cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_chat"), None)))
             .when(docked, |d| d.child(ui::icon_button(
                 "hide-sidebar",
                 "panel-left",
