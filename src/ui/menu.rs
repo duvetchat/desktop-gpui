@@ -26,7 +26,9 @@ pub fn menu_panel(
                 .max_w(px(320.))
                 .p(px(6.))
                 .rounded(radius::PANEL)
-                .bg(th.c.glass_strong)
+                // No backdrop blur in GPUI: the glass lies over the page's colour, as blurred content reads.
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
                 .shadow(th.shadow.float.clone())
                 .child(super::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
                 .on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))

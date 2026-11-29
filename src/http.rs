@@ -69,3 +69,19 @@ impl HttpClient for UreqClient {
         Box::pin(async move { rx.recv().await.map_err(anyhow::Error::from)? })
     }
 }
+
+#[cfg(test)]
+mod probe {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn fetches_https() {
+        let c = UreqClient::new();
+        let req = Request::get("https://static.klipy.com/ii/d7aec6f6f171607374b2065c836f92f4/1e/52/4DWGCnbv.gif").body(AsyncBody::empty()).unwrap();
+        let res = smol::block_on(c.send(req));
+        match res {
+            Ok(r) => println!("status {}", r.status()),
+            Err(e) => println!("error {e:#}"),
+        }
+    }
+}

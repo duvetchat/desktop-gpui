@@ -7,7 +7,8 @@ use gpui::{
 
 use crate::chat::emoji_data::{self, CustomEmoji};
 use crate::chat::members::Member;
-use crate::i18n::{Piece, rich, tv};
+use crate::i18n::{Piece, rich, t, tv};
+use crate::store::store;
 use crate::shell::AppView;
 use crate::theme::{Theme, faces, radius};
 use crate::ui::{self, avatar::avatar, message_box::MessageBox};
@@ -202,15 +203,27 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
 }
 
 /// The field: +, the text, the pickers' button, then the microphone while the box is empty, or send.
-pub fn field(input: &Entity<MessageBox>, room: &str, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
-    let button = |id: &'static str, glyph: &'static str, th: &Theme| {
+pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_open: bool, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+    let button = |id: &'static str, glyph: &'static str, label: String, th: &Theme| {
         let hover = th.c.hover;
-        div().id(id).my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer().hover(move |s| s.bg(hover)).child(ui::lucide(glyph, 18., th.c.ink2))
+        div()
+            .id(id)
+            .my(px(4.))
+            .size(px(34.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(12.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(ui::lucide(glyph, 18., th.c.ink2))
+            .tooltip(ui::tooltip::tip(label, None))
     };
     let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-    let empty = input.read(cx).text().trim().is_empty();
+    let empty = input.read(cx).text().trim().is_empty() && !has_files;
     let last: AnyElement = if empty {
-        button("voice-note", "mic", th).into_any_element()
+        button("voice-note", "mic", t("chat_recording_start"), th).into_any_element()
     } else {
         let room = room.to_string();
         div()
@@ -231,8 +244,29 @@ pub fn field(input: &Entity<MessageBox>, room: &str, focused: bool, th: &Theme, 
             })
             .on_click(cx.listener(move |this, _, _, cx| this.send_from_box(&room, cx)))
             .child(ui::lucide("arrow-up", 18., th.c.on_accent))
+            .tooltip(ui::tooltip::tip(t("chat_send"), None))
             .into_any_element()
     };
+    let (r1, r2) = (room.to_string(), room.to_string());
+    let smile = button("emoji", "smile-plus", t("chat_picker_all"), th)
+        .when(picker_open, |d| d.bg(th.c.accent_tint))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+            if this.picker.is_some() {
+                this.close_picker(window, cx);
+                return;
+            }
+            // side top, align end, 10 px off: the panel's bottom right over the button's top right.
+            let at = ev.position();
+            this.open_picker(crate::chat::picker::Target::Box(r1.clone()), crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(17.), at.y - px(27.)), window, cx);
+        }));
+    let plus = button("attach", "plus", t("chat_add_menu"), th)
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+            let at = ev.position();
+            this.plus_menu = Some((r2.clone(), gpui::point(at.x - px(17.), at.y - px(27.))));
+            cx.notify();
+        }));
     div()
         .relative()
         .min_h(px(42.))
@@ -244,11 +278,145 @@ pub fn field(input: &Entity<MessageBox>, room: &str, focused: bool, th: &Theme, 
         .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
         .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
-        .child(button("attach", "plus", th))
+        .child(plus)
         .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
-        .child(button("emoji", "smile-plus", th))
+        .child(smile)
         .child(last)
         .into_any_element()
+}
+
+/// The draft's files over the box: each one's name, size, spoiler switch and ×.
+pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
+    if files.is_empty() {
+        return None;
+    }
+    let mut row = div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pb(px(8.));
+    for (i, f) in files.iter().enumerate() {
+        let name = crate::chat::attachments::display_name(&f.name);
+        let spoiler = crate::chat::attachments::is_spoiler(&f.name);
+        let (r1, r2) = (room.to_string(), room.to_string());
+        let small = |id: String, glyph: &'static str, lit: bool, th: &Theme| {
+            let hover = th.c.hover;
+            div()
+                .id(SharedString::from(id))
+                .size(px(24.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(lit, |d| d.bg(th.c.accent_tint))
+                .when(!lit, |d| d.hover(move |s| s.bg(hover)))
+                .child(ui::lucide(glyph, 14., if lit { th.c.accent_text } else { th.c.ink2 }))
+        };
+        row = row.child(
+            div()
+                .h(px(32.))
+                .max_w(px(240.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(10.))
+                .pr(px(4.))
+                .rounded(px(12.))
+                .bg(th.c.card)
+                .shadow(th.shadow.raised.clone())
+                .child(div().truncate().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone()))
+                .child(div().flex_none().text_size(px(11.)).text_color(th.c.ink2).child(crate::i18n::chat_file_size(f.bytes.len() as u64)))
+                .child(
+                    small(format!("spoil-{room}-{i}"), if spoiler { "eye-off" } else { "eye" }, spoiler, th)
+                        .tooltip(ui::tooltip::tip(t(if spoiler { "chat_file_spoiler_remove" } else { "chat_file_spoiler_mark" }), None))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // toggleSpoiler: the file again, its name with or without SPOILER_.
+                            if let Some(f) = this.room_views.get_mut(&r1).and_then(|v| v.files.get_mut(i)) {
+                                let shown = crate::chat::attachments::display_name(&f.name);
+                                f.name = if crate::chat::attachments::is_spoiler(&f.name) { shown } else { format!("SPOILER_{shown}") };
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    small(format!("unfile-{room}-{i}"), "x", false, th)
+                        .tooltip(ui::tooltip::tip(tv("chat_file_remove", &[("name", name.into())]), None))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(v) = this.room_views.get_mut(&r2) {
+                                if i < v.files.len() {
+                                    v.files.remove(i);
+                                }
+                            }
+                            this.box_error.remove(&r2);
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+    Some(row.into_any_element())
+}
+
+impl AppView {
+    /// The + menu: Attach files, Sticker while a Space has some, GIF.
+    pub(crate) fn plus_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (room, at) = self.plus_menu.clone()?;
+        let has_stickers = store(cx).read(cx).state.stickers.values().any(|l| !l.is_empty());
+        let mut items = vec![];
+        let r = room.clone();
+        items.push(ui::menu::menu_item("plus-files", Some("paperclip"), t("chat_add_files"), None, false, false, cx.listener(move |this, _, _, cx| {
+            this.plus_menu = None;
+            this.attach_files(&r, cx);
+        }), cx));
+        if has_stickers {
+            let r = room.clone();
+            items.push(ui::menu::menu_item("plus-sticker", Some("sticker"), t("chat_add_sticker"), None, false, false, cx.listener(move |this, _, window, cx| {
+                this.plus_menu = None;
+                this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Sticker, gpui::point(at.x + px(372.), at.y), window, cx);
+            }), cx));
+        }
+        let r = room.clone();
+        items.push(ui::menu::menu_item("plus-gif", Some("image-play"), t("chat_add_gif"), None, false, false, cx.listener(move |this, _, window, cx| {
+            this.plus_menu = None;
+            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Gif, gpui::point(at.x + px(372.), at.y), window, cx);
+        }), cx));
+        let entity = cx.entity().downgrade();
+        Some(
+            ui::menu::menu_panel(at, gpui::Corner::BottomLeft, items, move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.plus_menu = None;
+                    cx.notify();
+                });
+            }, cx)
+            .into_any_element(),
+        )
+    }
+
+    /// The file dialog's files go into the room's draft, after those it has.
+    pub(crate) fn attach_files(&mut self, room: &str, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        let room = room.to_string();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let files: Vec<crate::store::messages::DraftFile> = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .into_iter()
+                        .filter_map(|p| {
+                            let bytes = std::fs::read(&p).ok()?;
+                            let name = p.file_name()?.to_string_lossy().to_string();
+                            Some(crate::store::messages::DraftFile { content_type: crate::store::messages::content_type_of(&name), name, bytes })
+                        })
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(v) = this.room_views.get_mut(&room) {
+                    v.files.extend(files);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

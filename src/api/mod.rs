@@ -129,3 +129,57 @@ pub fn get<T: DeserializeOwned>(path: &str) -> anyhow::Result<T> {
 pub fn post(path: &str, body: Option<&Value>) -> anyhow::Result<Value> {
     request("POST", path, body, ANSWER_MS)
 }
+
+/// A part of a multipart form: a text field, or a file with its name and type.
+#[derive(Clone, Debug)]
+pub enum Part {
+    Text(String, String),
+    File { name: String, filename: String, content_type: String, bytes: Vec<u8> },
+}
+
+/// The form's body and its boundary, as a browser's FormData writes it (CRLF line breaks).
+pub fn form_body(parts: &[Part]) -> (String, Vec<u8>) {
+    let boundary = format!("----duvet{}", crate::common::now_ms());
+    let mut body = Vec::new();
+    for p in parts {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        match p {
+            Part::Text(name, value) => {
+                body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes());
+                body.extend_from_slice(value.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes());
+            }
+            Part::File { name, filename, content_type, bytes } => {
+                let safe = filename.replace(['"', '\r', '\n'], "_");
+                body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"{safe}\"\r\nContent-Type: {content_type}\r\n\r\n").as_bytes());
+                body.extend_from_slice(bytes);
+            }
+        }
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (boundary, body)
+}
+
+/// formBytes: what a form sends, to refuse one over the API's 32 MiB before anything goes.
+pub const FORM_LIMIT: usize = 32 * 1024 * 1024;
+
+/// A multipart request (an upload), blocking, with the session and the 401 renewal `request` has. Its answer time is
+/// the upload's: 60 s a file plus 2 s per 256 KiB.
+pub fn send_form(method: &str, path: &str, parts: &[Part]) -> anyhow::Result<Value> {
+    let (boundary, body) = form_body(parts);
+    let files = parts.iter().filter(|p| matches!(p, Part::File { .. })).count().max(1) as u64;
+    let ms = 60_000 * files + 2_000 * (body.len() as u64 / (256 * 1024));
+    let url = format!("{}{}", host_url(), path);
+    let send = || with_session(agent(ms).request(method, &url)).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&body);
+    let sent_with = Storage::shared().get("duvet_session_token");
+    match send() {
+        Err(ureq::Error::Status(401, _)) if sent_with.is_some() => {
+            let current = Storage::shared().get("duvet_session_token");
+            if current.is_none() || current == sent_with {
+                crate::session::refresh_session().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            }
+            read(send())
+        }
+        other => read(other),
+    }
+}

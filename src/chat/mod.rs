@@ -8,6 +8,7 @@ pub mod embeds;
 pub mod groups;
 pub mod markdown;
 pub mod members;
+pub mod picker;
 pub mod model;
 pub mod recent_emoji;
 pub mod view;

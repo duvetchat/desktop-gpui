@@ -72,6 +72,25 @@ pub fn quick_react(room: &str, m: &GatewayMessage, emoji: &str, cx: &mut App) {
     .detach();
 }
 
+/// toggleReaction from a picker: a custom emoji (`<:id:>`) by its ID, any other by itself.
+pub fn react(room: &str, m: &GatewayMessage, code: &str, cx: &mut App) {
+    let me = store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+    let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).map(str::to_string);
+    let key = custom.clone().unwrap_or_else(|| code.to_string());
+    let mine = m.reactions.as_ref().is_some_and(|rs| rs.iter().any(|r| r.key() == key && r.users.iter().any(|u| *u == me)));
+    let target = match &custom {
+        Some(id) => id.clone(),
+        None => crate::chat::view::encode(code),
+    };
+    let path = format!("/api/rooms/{room}/messages/{}/reactions/{target}", m.id);
+    cx.background_spawn(async move {
+        if let Err(e) = crate::api::request(if mine { "DELETE" } else { "PUT" }, &path, None, crate::api::ANSWER_MS) {
+            log::warn!("[reactions] {e}");
+        }
+    })
+    .detach();
+}
+
 /// The hover bar, over a flat row's top right corner.
 pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div()
@@ -106,7 +125,15 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, view: 
     }
     bar = bar.child(div().mx(px(3.)).h(px(18.)).w(px(1.)).bg(th.c.line));
     let reply = (view.clone(), room.to_string(), m.id.clone());
-    bar = bar.child(ui::icon_button(SharedString::from(format!("react-add-{}", m.id)), "smile-plus", Size::Sm, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_reaction_add"), None)));
+    let add = (view.clone(), room.to_string(), m.id.clone());
+    bar = bar.child(
+        ui::icon_button(SharedString::from(format!("react-add-{}", m.id)), "smile-plus", Size::Sm, false, false, move |ev, window, cx| {
+            let (view, room, id) = add.clone();
+            let at = ev.position();
+            let _ = view.update(cx, |this, cx| this.open_picker(crate::chat::picker::Target::Reaction { room, message: id }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx));
+        }, cx)
+        .tooltip(ui::tooltip::tip(t("chat_reaction_add"), None)),
+    );
     bar = bar.child(
         ui::icon_button(SharedString::from(format!("reply-{}", m.id)), "reply", Size::Sm, false, false, move |_, window, cx| {
             let (view, room, id) = reply.clone();

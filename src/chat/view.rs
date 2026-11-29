@@ -30,6 +30,8 @@ pub struct RoomView {
     pub reply: Option<(String, bool)>,
     /// What the box suggests for the text before its caret.
     pub suggest: Option<crate::chat::composer::Suggest>,
+    /// The files the next message takes (the draft's files).
+    pub files: Vec<crate::store::messages::DraftFile>,
 }
 
 /// What a row needs, read once a frame.
@@ -124,7 +126,7 @@ impl AppView {
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None, suggest: None });
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None, suggest: None, files: vec![] });
         }
         self.room_views.get_mut(room).expect("just made")
     }
@@ -198,6 +200,9 @@ impl AppView {
         let input = view.input.clone();
         let reply = view.reply.clone();
         let suggest = view.suggest.clone();
+        let draft_files = view.files.clone();
+        let has_files = !draft_files.is_empty();
+        let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(room_id.to_string()));
         // The names a message's mentions show: the Space's members, every room the user can view, every custom emoji.
         let md_names = Rc::new(crate::chat::markdown::Names {
             users: crate::chat::members::space_members(&space, &st).into_iter().map(|m| (m.user_id, m.name)).collect(),
@@ -320,7 +325,9 @@ impl AppView {
                     .pb(px(14.))
                     .children(typing_line)
                     .children(reply_bar)
-                    .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, room_id, focused_ring, &th, cx))),
+                    .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
+                    .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
+                    .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx))),
             )
             .into_any_element()
     }
@@ -799,13 +806,30 @@ impl AppView {
         let Some(view) = self.room_views.get_mut(room) else { return };
         let input = view.input.clone();
         let text = input.read(cx).text().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && view.files.is_empty() {
             return;
         }
+        // formBytes: a form over the API's 32 MiB is refused before anything is sent; the box keeps it all.
+        let files = std::mem::take(&mut view.files);
+        let parts: Vec<crate::api::Part> = std::iter::once(crate::api::Part::Text("content".into(), text.clone()))
+            .chain(files.iter().map(|f| crate::api::Part::File { name: "files".into(), filename: f.name.clone(), content_type: f.content_type.clone(), bytes: vec![] }))
+            .collect();
+        let size = crate::api::form_body(&parts).1.len() + files.iter().map(|f| f.bytes.len()).sum::<usize>();
+        if !files.is_empty() && size > crate::api::FORM_LIMIT {
+            let over = size - crate::api::FORM_LIMIT;
+            view.files = files;
+            let what = if view.files.len() == 1 { "file" } else { "other" };
+            self.box_error.insert(room.to_string(), tv("error_too_large", &[("what", what.into()), ("size", crate::i18n::chat_file_size(size as u64).into()), ("over", crate::i18n::chat_file_size(over as u64).into()), ("limit", "32 MB".into())]));
+            cx.notify();
+            return;
+        }
+        self.box_error.remove(room);
+        let view = self.room_views.get_mut(room).expect("read above");
         let reply = view.reply.take();
         input.update(cx, |i, cx| i.set_text("", cx));
         let room = room.to_string();
-        store(cx).update(cx, |s, cx| s.send_room_message(&room, text, reply, cx));
+        store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: text, reply_to: reply, files, ..Default::default() }, cx));
+        cx.notify();
     }
 
     /// checkAutocomplete: what the room's box suggests for the text before its caret, from the room's Space.
