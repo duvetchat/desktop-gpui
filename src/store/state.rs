@@ -24,6 +24,18 @@ pub enum Effect {
     MentionCounts,
 }
 
+/// Someone typing, or recording a voice note, in a chat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Typer {
+    pub user_id: String,
+    pub name: String,
+    pub recording: bool,
+    pub at: u128,
+}
+
+/// TYPING_TIMEOUT: how long a notice shows, as nothing ends one but the person's message.
+pub const TYPING_TIMEOUT_MS: u128 = 5000;
+
 /// A room's loaded messages, oldest first, and how its pages stand.
 #[derive(Debug, Default, Clone)]
 pub struct RoomList {
@@ -94,6 +106,8 @@ pub struct State {
     pub room_messages: BTreeMap<String, RoomList>,
     /// activeTextRoomId: the text room on screen, whose new messages aren't unread.
     pub active_text_room: Option<String>,
+    /// typingUsers: who said they're typing or recording in each chat, and when (ms).
+    pub typing: BTreeMap<String, Vec<Typer>>,
     pub friends_ready: bool,
     pub all_spaces_ready: bool,
     expected_spaces: Option<HashSet<String>>,
@@ -555,6 +569,17 @@ impl State {
                 let user = s(data, "user_id").unwrap_or_default();
                 self.activities.insert(user, data.get("activities").cloned().unwrap_or(Value::Array(vec![])));
             }
+            "TYPING" | "RECORDING" | "DM_TYPING" | "DM_RECORDING" => {
+                let key = if kind.starts_with("DM_") { "conversation_id" } else { "room_id" };
+                let (Some(chat), Some(user)) = (data.get(key).and_then(Value::as_str), data.get("user_id").and_then(Value::as_str)) else { return fx };
+                if Some(user) == self.me() {
+                    return fx;
+                }
+                let name = data.get("alias").and_then(Value::as_str).filter(|a| !a.is_empty()).or_else(|| data.get("username").and_then(Value::as_str)).unwrap_or("").to_string();
+                let list = self.typing.entry(chat.to_string()).or_default();
+                list.retain(|t| t.user_id != user);
+                list.push(Typer { user_id: user.to_string(), name, recording: kind.ends_with("RECORDING"), at: crate::common::now_ms() });
+            }
             "MESSAGE_CREATE" => {
                 let Ok(message) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
                 let Some(room) = message.room_id.clone() else { return fx };
@@ -562,6 +587,10 @@ impl State {
                     self.unread_rooms.insert(room.clone());
                 }
                 self.last_msg_rooms.insert(room.clone(), message.id.clone());
+                // Their message ends their notice.
+                if let Some(list) = self.typing.get_mut(&room) {
+                    list.retain(|t| Some(t.user_id.as_str()) != message.author_id.as_deref());
+                }
                 if let Some(list) = self.room_messages.get_mut(&room) {
                     if message.is_ephemeral() {
                         return fx;

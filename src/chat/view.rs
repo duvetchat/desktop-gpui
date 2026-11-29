@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    AnimationExt, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, list, prelude::*, px,
     relative,
 };
@@ -75,6 +75,20 @@ impl AppView {
             let input = cx.new(|cx| TextInput::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
             let room_id = room.to_string();
             cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, _, cx| {
+                // noteOwnTyping: a notice at most every 3 s in each chat (lib/typing.ts' noticeDue).
+                if let InputEvent::Changed = ev {
+                    if !input.read(cx).text().is_empty() {
+                        let due = this.sent_notices.get(&room_id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(3000));
+                        if due {
+                            this.sent_notices.insert(room_id.clone(), std::time::Instant::now());
+                            let path = format!("/api/rooms/{room_id}/typing");
+                            cx.background_spawn(async move {
+                                let _ = crate::api::request("POST", &path, None, crate::api::ANSWER_MS);
+                            })
+                            .detach();
+                        }
+                    }
+                }
                 if let InputEvent::Submitted = ev {
                     let text = input.read(cx).text().trim().to_string();
                     if text.is_empty() {
@@ -139,7 +153,9 @@ impl AppView {
         let failed = room_list.failed;
         // The chat's start shows above its oldest message once there's nothing older.
         let with_intro = !has_more && !failed;
-        let count = rows.len() + usize::from(with_intro);
+        // The list's last row is the 20 px it leaves under its newest message (its pb-4 and the message's mb-1), where the
+        // typing line sits without covering a message.
+        let count = rows.len() + usize::from(with_intro) + 1;
         let view = self.room_view(room_id, window, cx);
         let first = rows.first().map(|r| r.message.id.clone());
         if view.count != count || view.first != first {
@@ -201,7 +217,7 @@ impl AppView {
             let i = ix - usize::from(with_intro);
             match rows.get(i) {
                 Some(row) => message_row(row, &room, &space_id, &entity, &th, cx),
-                None => div().into_any_element(),
+                None => div().h(px(20.)).into_any_element(),
             }
         })
         .flex_1()
@@ -231,7 +247,25 @@ impl AppView {
             let (name, _, _) = author_of(row, Some(&space));
             Some(reply_bar(room_id, &name, mention, &th, cx))
         });
+        // The box takes the focus as its room comes on screen (takeFocus).
+        if focused && self.focused_room.as_deref() != Some(room_id) {
+            self.focused_room = Some(room_id.to_string());
+            let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+            window.focus(&handle);
+        }
         let focused_ring = input.read(cx).is_focused(window);
+        // Who's typing here now, the user aside, each for 5 s after their notice; the next to end redraws.
+        let now = crate::common::now_ms();
+        let typers: Vec<crate::store::state::Typer> = st.typing.get(room_id).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
+        if let Some(next) = typers.iter().map(|t| t.at + crate::store::state::TYPING_TIMEOUT_MS).min() {
+            let wait = std::time::Duration::from_millis((next.saturating_sub(now)) as u64 + 20);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         div()
             .size_full()
             .min_h_0()
@@ -240,14 +274,80 @@ impl AppView {
             .child(body)
             .child(
                 div()
+                    .relative()
                     .flex_none()
                     .px(px(28.))
                     .pb(px(14.))
+                    .children(typing_line)
                     .children(reply_bar)
                     .child(composer(&input, focused_ring, &th, cx)),
             )
             .into_any_element()
     }
+}
+
+/// GhostMark: the Duvet ghost, small, its eyes open.
+fn ghost_mark(size: f32, th: &Theme) -> AnyElement {
+    let light = th.mode == crate::theme::Mode::Light;
+    let body = crate::auth::mascot::GHOST_BODY;
+    let (shadow, side, face) = if light { ("#d3dfff", "#dcd6ff", "#ffffff") } else { ("#1c1d28", "#c9cbe0", "#f7f6f3") };
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="20 20 64 72"><defs><clipPath id="g"><path d="{body}"/></clipPath></defs><path d="{body}" fill="{shadow}" transform="translate(3.5 4)"/><path d="{body}" fill="{side}"/><g clip-path="url(#g)"><path d="{body}" fill="{face}" transform="translate(-3.2 -2.6)"/></g><ellipse cx="42" cy="50" rx="4.4" ry="6" fill="#7a6ad8"/><ellipse cx="59" cy="50" rx="4.4" ry="6" fill="#7a6ad8"/></svg>"##,
+        w = size * 64. / 72. * 2.,
+        h = size * 2.
+    );
+    crate::ui::svg_image::svg_image(&svg).w(px(size * 64. / 72.)).h(px(size)).into_any_element()
+}
+
+/// TypingIndicator: a small glass pill over the list's bottom: the ghost, its violet dots, then who's typing.
+fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement {
+    let typing: Vec<&crate::store::state::Typer> = typers.iter().filter(|t| !t.recording).collect();
+    let voice: Vec<&crate::store::state::Typer> = typers.iter().filter(|t| t.recording).collect();
+    let named = |list: &[&crate::store::state::Typer]| {
+        let names: Vec<String> = list.iter().take(2).map(|t| t.name.clone()).collect();
+        (list.len(), if names.len() == 2 { format!("{} and {}", names[0], names[1]) } else { names.join("") })
+    };
+    let phrase = |key: &str, list: &[&crate::store::state::Typer]| {
+        let (count, names) = named(list);
+        tv(key, &[("count", count.into()), ("names", names.into())])
+    };
+    let sentence = match (typing.is_empty(), voice.is_empty()) {
+        (false, false) => tv("chat_typing_and_recording", &[("typing", phrase("chat_typing", &typing).into()), ("recording", phrase("chat_recording", &voice).into())]),
+        (false, true) => tv("chat_typing_still", &[("typing", phrase("chat_typing", &typing).into())]),
+        _ => phrase("chat_recording", &voice),
+    };
+    let ink = th.c.chosen_ink;
+    let dot = move |i: usize| {
+        div().size(px(6.)).rounded_full().bg(ink).with_animation(
+            SharedString::from(format!("ghost-dot-{i}")),
+            gpui::Animation::new(std::time::Duration::from_millis(1200)).repeat(),
+            move |d, t| {
+                // ghost-dot: at its brightest a quarter of the loop in, each dot a third of the loop after the one before.
+                let phase = (t + 1.0 - i as f32 / 3.) % 1.0;
+                let o = if phase < 0.25 { 0.35 + 0.65 * phase / 0.25 } else if phase < 0.5 { 1. - 0.65 * (phase - 0.25) / 0.25 } else { 0.35 };
+                d.opacity(o)
+            },
+        )
+    };
+    div()
+        .absolute()
+        .top(px(-22.))
+        .left(px(28.))
+        .h(px(20.))
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(6.))
+        .pr(px(8.))
+        .rounded_full()
+        .bg(th.c.glass)
+        .text_size(px(12.))
+        .text_color(th.c.ink2)
+        .child(ghost_mark(20., th))
+        .when(!typing.is_empty(), |d| d.child(div().mr(px(2.)).flex().items_center().gap(px(4.)).child(dot(0)).child(dot(1)).child(dot(2))))
+        .child(div().min_w_0().truncate().child(sentence))
+        .into_any_element()
 }
 
 /// ChatIntro: the chat's start, centred: its face, its name, its line.

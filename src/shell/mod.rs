@@ -103,6 +103,10 @@ pub struct AppView {
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
     pub(crate) editing: Option<crate::chat::actions::Editing>,
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
+    /// sentNotices: when the user's typing notice last went to each chat.
+    pub(crate) sent_notices: HashMap<String, std::time::Instant>,
+    /// The room whose box last took the focus as it came on screen.
+    pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
@@ -164,6 +168,8 @@ impl AppView {
             message_menu: None,
             editing: None,
             confirm: None,
+            sent_notices: HashMap::new(),
+            focused_room: None,
             focus: {
                 let f = cx.focus_handle();
                 f.focus(window);
