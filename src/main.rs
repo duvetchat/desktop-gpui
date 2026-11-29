@@ -20,6 +20,7 @@ mod store;
 mod http;
 mod i18n;
 mod i18n_units;
+mod licenses;
 mod storage;
 mod theme;
 mod ui;

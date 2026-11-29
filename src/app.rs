@@ -84,6 +84,11 @@ impl Router {
                 let p = cx.new(|cx| crate::shell::AppView::new(window, cx));
                 open(p, window, cx)
             }
+            // Go back takes the window to the page that opened the licenses (sign in, when they were the first).
+            Route::Licenses => {
+                let p = cx.new(|_| crate::licenses::LicensesPage::new(Route::SignIn));
+                open(p, window, cx)
+            }
             other => {
                 let p = cx.new(|_| Pending(other.clone()));
                 open(p, window, cx)
@@ -92,7 +97,13 @@ impl Router {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = Self::page_for(&route, window, cx);
+        self.page = if route == Route::Licenses {
+            let back = self.route.clone();
+            let p = cx.new(|_| crate::licenses::LicensesPage::new(back));
+            open(p, window, cx)
+        } else {
+            Self::page_for(&route, window, cx)
+        };
         self.route = route;
         cx.notify();
     }

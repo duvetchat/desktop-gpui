@@ -169,6 +169,8 @@ pub struct AppView {
     pub(crate) settings: Option<crate::settings::Settings>,
     /// ImageCropModal, over Settings.
     pub(crate) crop: Option<crate::settings::image_crop::ImageCrop>,
+    /// The notices open in Settings → Licenses.
+    pub(crate) licenses_open: std::collections::HashSet<String>,
     /// The section Settings opens on: the one viewed last.
     pub(crate) settings_section: crate::settings::Section,
     last_room_by_space: HashMap<String, String>,
@@ -270,6 +272,7 @@ impl AppView {
             chats_expanded: false,
             settings: None,
             crop: None,
+            licenses_open: Default::default(),
             settings_section: crate::settings::Section::Account,
             last_room_by_space: HashMap::new(),
             friends_tab: FriendsTab::Friends,
