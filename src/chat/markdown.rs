@@ -303,6 +303,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         text.push_str(&s.text);
         let code = s.style & CODE != 0;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
+        font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![faces::EMOJI.to_string()]));
         font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
         font.style = if s.style & ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal };
         let mut color = ink;
