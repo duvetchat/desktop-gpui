@@ -17,6 +17,8 @@ pub enum Effect {
     FetchConversationsFor(String),
     /// A Space's first page of members (loadSpaceMembers).
     LoadSpaceMembers(String),
+    /// A role change for a member whose page hasn't come: it waits for it (withMemberRole).
+    WaitMemberRole { space: String, member: String, role: String, has: bool },
     /// A Space's emojis and stickers, for one joined after READY (loadSpaceAssets).
     LoadSpaceAssets(String),
     /// The lists a new session asks for (askForLists), once READY has come.
@@ -464,6 +466,8 @@ impl State {
                     } else if !has {
                         held.retain(|r| r != &role);
                     }
+                } else if let Some(sp) = self.spaces.iter().find(|x| x.roles.iter().any(|r| r.id == role)) {
+                    fx.push(Effect::WaitMemberRole { space: sp.id.clone(), member, role, has });
                 }
             }
             "SPACE_MEMBER_ADD" => {

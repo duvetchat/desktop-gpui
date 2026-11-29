@@ -1,5 +1,6 @@
 //! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
 //! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
+pub mod member_pages;
 pub mod messages;
 pub mod state;
 
@@ -39,6 +40,8 @@ pub struct Store {
     pub retry_data: std::collections::HashMap<String, (String, crate::store::messages::Outgoing)>,
     /// The Spaces whose first page of members this session loaded.
     members_loaded: std::collections::HashSet<String>,
+    /// The Spaces' pagers of members (stores/member-pages.svelte.ts).
+    pub pages: member_pages::MemberPages,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -64,6 +67,7 @@ impl Store {
             failed_nonces: Default::default(),
             retry_data: Default::default(),
             members_loaded: Default::default(),
+            pages: Default::default(),
         }
     }
 
@@ -209,6 +213,7 @@ impl Store {
                 for fx in effects {
                     self.run(fx, cx);
                 }
+                self.after_event(&kind, &data);
                 self.refresh_identify();
                 if kind == "STORAGE_TRANSFER_UPDATE" {
                     cx.emit(StoreEvent::Transfer(data.clone()));
@@ -226,8 +231,28 @@ impl Store {
         for fx in effects {
             self.run(fx, cx);
         }
+        self.after_event(kind, data);
         cx.emit(StoreEvent::Gateway(kind.to_string()));
         cx.notify();
+    }
+
+    /// What an event does to the member pagers: a new session forgets them all, a Space left its own, and a member
+    /// joining means more to load (forgetMemberPages, memberJoined).
+    fn after_event(&mut self, kind: &str, data: &Value) {
+        match kind {
+            "READY" => self.forget_member_pages(None),
+            "SPACE_DELETE" => {
+                if let Some(id) = data.get("id").and_then(Value::as_str) {
+                    self.forget_member_pages(Some(id));
+                }
+            }
+            "SPACE_MEMBER_ADD" => {
+                if let Some(space) = data.get("space_id").and_then(Value::as_str) {
+                    self.member_joined(space);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn run(&mut self, fx: Effect, cx: &mut Context<Self>) {
@@ -373,6 +398,7 @@ impl Store {
                 })
                 .detach();
             }
+            Effect::WaitMemberRole { space, member, role, has } => self.wait_for_member_role(&space, &member, &role, has),
             Effect::LoadSpaceMembers(space) => {
                 cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
                     let sp = space.clone();
@@ -418,6 +444,7 @@ impl Store {
     }
 
     pub fn add_members(&mut self, space: &str, rows: Vec<Value>) {
+        let mut waited = vec![];
         let Some(sp) = self.state.spaces.iter_mut().find(|s| s.id == space) else { return };
         for row in rows {
             let member: crate::model::GatewayMember = serde_json::from_value(row.clone()).unwrap_or_default();
@@ -433,10 +460,16 @@ impl Store {
             if let Some(roles) = row.get("roles").and_then(|r| serde_json::from_value::<Vec<String>>(r.clone()).ok()) {
                 sp.member_roles.insert(member.user_id.clone(), roles);
             }
+            let (member_id, user_id) = (member.id.clone(), member.user_id.clone());
             match sp.members.iter_mut().find(|m| m.id == member.id || m.user_id == member.user_id) {
                 Some(m) => *m = member,
                 None => sp.members.push(member),
             }
+            waited.push((member_id, user_id));
+        }
+        // The role changes that waited for these members (withWaitingRoles).
+        for (member, user) in waited {
+            self.apply_waiting_roles(space, &member, &user);
         }
     }
 }
