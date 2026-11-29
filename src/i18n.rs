@@ -411,3 +411,31 @@ mod tests {
         assert!(tables().len() >= 17);
     }
 }
+
+/// The locale's decimal mark, as Intl.NumberFormat writes it: a comma for most of Europe and Latin America.
+fn decimal_mark() -> char {
+    let l = locale();
+    let lang = l.split(['-', '_']).next().unwrap_or("en");
+    if matches!(lang, "en" | "ja" | "ko" | "zh" | "he" | "th") { '.' } else { ',' }
+}
+
+/// formatFileSize: bytes whole, KB with one decimal, MB with two, in the locale's words.
+pub fn format_file_size(bytes: u64) -> String {
+    let fixed = |n: f64, d: usize| format!("{n:.d$}").replace('.', &decimal_mark().to_string());
+    if bytes < 1024 {
+        tv("format_size_bytes", &[("size", Arg::Text(bytes.to_string()))])
+    } else if bytes < 1024 * 1024 {
+        tv("format_size_kb", &[("size", Arg::Text(fixed(bytes as f64 / 1024., 1)))])
+    } else {
+        tv("format_size_mb", &[("size", Arg::Text(fixed(bytes as f64 / 1_048_576., 2)))])
+    }
+}
+
+/// chatFileSize: as formatFileSize up to a megabyte, then megabytes with one decimal (2.5 MB), as the chat writes it.
+pub fn chat_file_size(bytes: u64) -> String {
+    if bytes < 1024 * 1024 {
+        return format_file_size(bytes);
+    }
+    let size = format!("{:.1}", bytes as f64 / 1_048_576.).replace('.', &decimal_mark().to_string());
+    tv("format_size_mb", &[("size", Arg::Text(size))])
+}

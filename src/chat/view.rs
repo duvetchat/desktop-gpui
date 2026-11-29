@@ -17,7 +17,7 @@ use crate::i18n::{t, tv};
 use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
-use crate::theme::{Theme, faces, radius, theme};
+use crate::theme::{Theme, faces, theme};
 use crate::ui::{self, avatar::avatar, text_input::{InputEvent, TextInput}};
 
 /// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
@@ -195,8 +195,10 @@ impl AppView {
                 }
             });
         }
-        // A room on screen at its bottom is read: its newest message is acked as it comes.
-        if focused && rows.len() <= 8 {
+        // A room on screen at its bottom is read: its newest message is acked as it comes. A bottom-aligned list that
+        // nobody scrolled follows its end (its logical top is past its last item).
+        let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
+        if focused && (rows.len() <= 8 || following) {
             if let Some(id) = newest.clone() {
                 if st.unread_rooms.contains(room_id) || st.mention_counts.contains_key(room_id) {
                     let room = room.clone();
@@ -489,14 +491,17 @@ fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppVie
                 .child(div().min_w_0().truncate().text_color(th.c.ink).child(row.author.clone()))
                 .when(row.is_bot, |d| {
                     d.child(
+                        // AuthorTag: the accent's pill, 9 px bold.
                         div()
+                            .flex_none()
                             .px(px(4.))
-                            .rounded(px(5.))
-                            .bg(th.c.secondary_fill)
-                            .text_size(px(9.5))
-                            .line_height(px(14.))
+                            .py(px(3.))
+                            .rounded(px(4.))
+                            .bg(th.c.accent)
+                            .text_size(px(9.))
+                            .line_height(px(9.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(th.c.ink2)
+                            .text_color(th.c.on_accent)
                             .child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }),
                     )
                 })
@@ -504,24 +509,36 @@ fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppVie
         );
     }
     let content = m.content.clone().unwrap_or_default();
+    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity };
+    let flags = m.flags.unwrap_or(0);
     if let Some((input, saving)) = row.editing.as_ref() {
         let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
         body = body.child(crate::chat::actions::editor(&e, entity, th, cx));
-    } else if !content.is_empty() {
-        body = body.child(
-            div()
-                .max_w(px(760.))
-                .font_family(faces::CONTENT)
-                .text_size(px(16.))
-                .line_height(relative(1.25))
-                .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                .child(crate::chat::markdown::render(&content, th))
-                .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
-        );
-    }
-    if let Some(atts) = m.attachments.as_ref().filter(|a| !a.is_empty()) {
-        for a in atts {
-            body = body.child(attachment_card(a, th));
+    } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+    } else if flags & crate::chat::model::flags::LOADING != 0 {
+        body = body.child(deferred_response(m, &row.author, th));
+    } else if flags & crate::chat::model::flags::IS_COMPONENTS_V2 != 0 {
+        body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
+    } else {
+        if !content.is_empty() {
+            body = body.child(
+                div()
+                    .max_w(px(760.))
+                    .font_family(faces::CONTENT)
+                    .text_size(px(16.))
+                    .line_height(relative(1.25))
+                    .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                    .child(crate::chat::markdown::render(&content, th))
+                    .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
+            );
+        }
+        for (i, e) in m.embeds.iter().flatten().enumerate() {
+            body = body.children(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
+        }
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+        if let Some(list) = m.components.as_ref().filter(|l| !l.is_empty()) {
+            body = body.child(crate::chat::embeds::components(list, &place, th, cx));
         }
     }
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
@@ -602,20 +619,31 @@ fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyE
         .into_any_element()
 }
 
-/// A file of the message as a card: its name and size (MessageAttachments' file row; pictures come with the media).
-fn attachment_card(a: &crate::chat::model::Attachment, th: &Theme) -> AnyElement {
-    let size = if a.size_bytes >= 1_048_576 { format!("{:.1} MB", a.size_bytes as f64 / 1_048_576.) } else { format!("{:.1} KB", a.size_bytes as f64 / 1024.) };
+/// DeferredResponse: a bot's deferred answer, thinking for its 15 minutes, then said to have not responded.
+fn deferred_response(m: &GatewayMessage, author: &str, th: &Theme) -> AnyElement {
+    let age = crate::i18n::parse_rfc3339(&m.created_at).map(|s| crate::common::now_ms() as i64 / 1000 - s).unwrap_or(0);
+    if age > 15 * 60 {
+        return div().flex().items_center().gap(px(6.)).text_size(px(14.)).text_color(th.c.danger).child(ui::lucide("circle-alert", 16., th.c.danger)).child(t("chat_interaction_no_response")).into_any_element();
+    }
+    let dots = (0..3).map(|i| {
+        div().size(px(4.)).rounded_full().bg(th.c.ink2).with_animation(
+            SharedString::from(format!("think-{}-{i}", m.id)),
+            gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+            move |d, delta| {
+                let phase = (delta - i as f32 * 0.143).rem_euclid(1.);
+                let up = if phase < 0.3 { (phase / 0.3 * std::f32::consts::PI).sin() } else { 0. };
+                d.mt(px(-3. * up))
+            },
+        )
+    });
     div()
-        .max_w(px(400.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .p(px(10.))
-        .rounded(radius::CARD)
-        .bg(th.c.card)
-        .shadow(th.shadow.raised.clone())
-        .child(ui::lucide("file-text", 20., th.c.ink2))
-        .child(div().min_w_0().flex().flex_col().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.accent_text).child(a.filename.clone())).child(div().text_size(px(11.5)).text_color(th.c.ink2).child(size)))
+        .gap(px(6.))
+        .text_size(px(14.))
+        .text_color(th.c.ink2)
+        .child(tv("chat_bot_thinking", &[("name", author.to_string().into())]))
+        .child(div().flex().items_center().gap(px(3.)).children(dots))
         .into_any_element()
 }
 

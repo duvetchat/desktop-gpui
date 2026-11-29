@@ -105,6 +105,9 @@ pub struct AppView {
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     /// sentNotices: when the user's typing notice last went to each chat.
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
+    /// The components of each message waiting on a bot, and the spoilers a click revealed.
+    pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
+    pub(crate) revealed: std::collections::HashSet<String>,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
@@ -169,6 +172,8 @@ impl AppView {
             editing: None,
             confirm: None,
             sent_notices: HashMap::new(),
+            component_waits: HashMap::new(),
+            revealed: std::collections::HashSet::new(),
             focused_room: None,
             focus: {
                 let f = cx.focus_handle();
