@@ -1200,7 +1200,7 @@ impl AppView {
             let view = cx.entity().downgrade();
             let o = owner.clone();
             out.push(
-                ui::sheet::sheet(ui::sheet::SheetParts { title: p.filename.clone().into(), description: Some(t("media_text_preview_description").into()), body, foot: vec![], width: 520. }, move |_, cx| {
+                ui::sheet::sheet(ui::sheet::SheetParts { title: p.filename.clone().into(), description: Some(t("media_text_preview_description").into()), body, foot: vec![], width: 520., lead: None, close_outside: true }, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if let Some(f) = this.files_of(&o) {
                             f.text_preview = None;
@@ -1249,7 +1249,7 @@ impl AppView {
                     .into_any_element(),
                 delete.into_any_element(),
             ];
-            out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: tv("storage_bucket_files_title", &[("count", r.files.into())]).into(), description: None, body, foot, width: 448. }, close, window, cx).into_any_element());
+            out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: tv("storage_bucket_files_title", &[("count", r.files.into())]).into(), description: None, body, foot, width: 448., lead: None, close_outside: true }, close, window, cx).into_any_element());
         }
         out
     }

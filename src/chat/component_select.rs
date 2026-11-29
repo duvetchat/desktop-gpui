@@ -127,6 +127,8 @@ pub struct OpenSelect {
     pub opened_with: Vec<String>,
     pub query: Entity<TextInput>,
     pub field: Bounds<Pixels>,
+    /// A modal's select: the field its choice goes to, in place of an interaction.
+    pub modal_field: Option<String>,
 }
 
 /// A choice's mark: its emoji, a member's avatar, a role's dot, a room's icon.
@@ -149,8 +151,9 @@ pub fn choice_icon(ch: &Choice, size: f32, th: &Theme) -> Option<AnyElement> {
 
 impl AppView {
     /// The select's own place: a preview keeps what it chose, a room's list only what's open.
-    pub(crate) fn open_component_select(&mut self, room: Option<String>, message: String, key: String, component: Value, field: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.select_shown.get(&format!("{message}:{key}")).cloned().unwrap_or_else(|| defaults(&component));
+    pub(crate) fn open_component_select(&mut self, room: Option<String>, message: String, key: String, component: Value, field: Bounds<Pixels>, modal: Option<(String, Vec<String>)>, window: &mut Window, cx: &mut Context<Self>) {
+        let (modal_field, start) = modal.unzip();
+        let shown = start.or_else(|| self.select_shown.get(&format!("{message}:{key}")).cloned()).unwrap_or_else(|| defaults(&component));
         let query = cx.new(|cx| TextInput::new(cx, t("chat_select_search")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let space = room.as_ref().and_then(|r| crate::store::store(cx).read(cx).state.spaces.iter().find(|s| s.rooms.iter().any(|x| &x.id == r)).map(|s| s.id.clone()));
@@ -158,7 +161,7 @@ impl AppView {
         if component["type"].as_u64().unwrap_or(STRING_SELECT) != STRING_SELECT {
             window.focus(&gpui::Focusable::focus_handle(query.read(cx), cx));
         }
-        self.component_select = Some(OpenSelect { room, space, message, key, component, opened_with: shown.clone(), chosen: shown, query, field });
+        self.component_select = Some(OpenSelect { room, space, message, key, component, opened_with: shown.clone(), chosen: shown, query, field, modal_field });
         cx.notify();
     }
 
@@ -174,6 +177,11 @@ impl AppView {
     }
 
     fn submit_select(&mut self, s: &OpenSelect, cx: &mut Context<Self>) {
+        // A modal's select only sets its field (selectOf's onSubmit).
+        if let Some(id) = &s.modal_field {
+            self.set_modal_value(id, crate::chat::interaction_modal::ModalValue::Many(values(&s.chosen)), cx);
+            return;
+        }
         match (&s.room, s.component["custom_id"].as_str()) {
             (Some(room), Some(id)) => {
                 let kind = s.component["type"].as_u64().unwrap_or(STRING_SELECT);
@@ -327,6 +335,17 @@ impl AppView {
 /// The closed field: what's chosen (or its placeholder), the dots while its interaction waits, else the chevron.
 #[allow(clippy::too_many_arguments)]
 pub fn field(c: &Value, key: &str, room: Option<&str>, message: &str, entity: &gpui::WeakEntity<AppView>, waiting: bool, shown: Option<&Vec<String>>, open: bool, th: &Theme, cx: &App) -> AnyElement {
+    field_inner(c, key, room, message, entity, waiting, shown, open, None, th, cx)
+}
+
+/// A modal's select: what's chosen in its field, which a choice sets.
+#[allow(clippy::too_many_arguments)]
+pub fn field_for_modal(c: &Value, key: &str, room: &str, field_id: &str, entity: &gpui::WeakEntity<AppView>, shown: &Vec<String>, open: bool, th: &Theme, cx: &App) -> AnyElement {
+    field_inner(c, key, Some(room), "modal", entity, false, Some(shown), open, Some((field_id.to_string(), shown.clone())), th, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field_inner(c: &Value, key: &str, room: Option<&str>, message: &str, entity: &gpui::WeakEntity<AppView>, waiting: bool, shown: Option<&Vec<String>>, open: bool, modal: Option<(String, Vec<String>)>, th: &Theme, cx: &App) -> AnyElement {
     let st = &crate::store::store(cx).read(cx).state;
     let space = room.and_then(|r| st.spaces.iter().find(|s| s.rooms.iter().any(|x| x.id == r)));
     let all = choices(c, space, st);
@@ -379,7 +398,7 @@ pub fn field(c: &Value, key: &str, room: Option<&str>, message: &str, entity: &g
                 if this.component_select.as_ref().is_some_and(|s| s.message == message && s.key == key) {
                     this.close_component_select(cx);
                 } else {
-                    this.open_component_select(room.clone(), message.clone(), key.clone(), component.clone(), field, window, cx);
+                    this.open_component_select(room.clone(), message.clone(), key.clone(), component.clone(), field, modal.clone(), window, cx);
                 }
             });
         })

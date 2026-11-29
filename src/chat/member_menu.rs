@@ -551,6 +551,8 @@ impl AppView {
                     body: vec![flags.into_any_element(), badges.into_any_element()],
                     foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), save.into_any_element()],
                     width: 384.,
+                    lead: None,
+                    close_outside: true,
                 },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {

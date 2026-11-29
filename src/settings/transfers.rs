@@ -935,7 +935,7 @@ impl AppView {
                 foot.push(go.into_any_element());
             }
             let title = tv("storage_move_title", &[("count", d.files.len().into())]);
-            out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: title.into(), description: Some(from.into()), body, foot, width: 448. }, close, window, cx).into_any_element());
+            out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: title.into(), description: Some(from.into()), body, foot, width: 448., lead: None, close_outside: true }, close, window, cx).into_any_element());
             if d.target_open {
                 let current = d.target.clone();
                 let items = targets
@@ -996,7 +996,7 @@ impl AppView {
             }
             let view = cx.entity().downgrade();
             out.push(
-                ui::sheet::sheet(ui::sheet::SheetParts { title: t("storage_transfer_failures_title").into(), description: Some(description.into()), body: vec![list.into_any_element()], foot: vec![], width: 512. }, move |_, cx| {
+                ui::sheet::sheet(ui::sheet::SheetParts { title: t("storage_transfer_failures_title").into(), description: Some(description.into()), body: vec![list.into_any_element()], foot: vec![], width: 512., lead: None, close_outside: true }, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.transfers.failures = None;
                         cx.notify();

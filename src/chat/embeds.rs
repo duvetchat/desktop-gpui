@@ -752,6 +752,18 @@ fn short_date_time(iso: &str) -> Option<String> {
     Some(format!("{date}, {}", crate::chat::groups::clock_time(iso)))
 }
 
+/// The name and avatar of a room message's author, as a modal it opens heads with them (authorLabel).
+pub fn message_author(room: &str, message: &str, cx: &gpui::App) -> (String, Option<String>) {
+    let st = &crate::store::store(cx).read(cx).state;
+    let author = st.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == message)).map(|m| m.author());
+    let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room));
+    let user = author.and_then(|a| space.and_then(|s| s.users.iter().find(|u| u.id == a)));
+    match user {
+        Some(u) => (u.alias.clone().unwrap_or_else(|| u.username.clone()), crate::common::avatar_url(u.avatar.as_deref())),
+        None => (t("shell_unknown_person"), None),
+    }
+}
+
 impl AppView {
     /// interact: sends a component's interaction, its custom ID pending until the bot's first response or 3 s.
     pub(crate) fn interact(&mut self, room: &str, message: &str, custom_id: &str, kind: u64, values: Option<Vec<String>>, cx: &mut gpui::Context<Self>) {
@@ -768,9 +780,15 @@ impl AppView {
         }
         let body = json!({ "type": 3, "room_id": room, "message_id": message, "data": data });
         let (message, custom_id) = (message.to_string(), custom_id.to_string());
+        let room = room.to_string();
         cx.spawn(async move |this, cx| {
             let res = cx.background_executor().spawn(async move { crate::api::post("/api/interactions", Some(&body)) }).await;
             let _ = this.update(cx, |this, cx| {
+                // A modal it answers with opens, from the message's bot.
+                if let Ok(answer) = &res {
+                    let from = crate::chat::embeds::message_author(&room, &message, cx);
+                    this.modal_answer(answer, &room, Some(&message), from, cx);
+                }
                 let w = this.component_waits.entry(message).or_default();
                 w.pending.remove(&custom_id);
                 if let Err(e) = res {

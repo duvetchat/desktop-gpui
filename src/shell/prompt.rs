@@ -67,6 +67,8 @@ impl AppView {
                     body: vec![field.into_any_element()],
                     foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), ok.into_any_element()],
                     width: 400.,
+                    lead: None,
+                    close_outside: true,
                 },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.cancel_prompt(cx));

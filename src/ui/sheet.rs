@@ -15,6 +15,10 @@ pub struct SheetParts {
     pub body: Vec<AnyElement>,
     pub foot: Vec<AnyElement>,
     pub width: f32,
+    /// What comes before the title (InteractionModal's bot avatar).
+    pub lead: Option<AnyElement>,
+    /// Whether a click on the scrim closes it: a form whose entries would be lost doesn't (interactOutsideBehavior).
+    pub close_outside: bool,
 }
 
 pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> impl IntoElement {
@@ -49,6 +53,7 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .children(parts.lead)
                 .child(
                     div()
                         .min_w_0()
@@ -86,7 +91,7 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
                     close_key(w, cx);
                 }
             })
-            .on_click(move |_, w, cx| close_scrim(w, cx))
+            .when(parts.close_outside, |d| d.on_click(move |_, w, cx| close_scrim(w, cx)))
             .child(card),
     )
     .with_priority(900)

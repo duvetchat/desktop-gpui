@@ -115,6 +115,9 @@ pub struct AppView {
     /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
     pub(crate) component_select: Option<crate::chat::component_select::OpenSelect>,
     pub(crate) select_shown: HashMap<String, Vec<String>>,
+    /// The modal a bot opened (InteractionModal), and whether its first field takes the focus at its next draw.
+    pub(crate) interaction_modal: Option<crate::chat::interaction_modal::OpenedModal>,
+    pub(crate) modal_focus_first: bool,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -240,6 +243,8 @@ impl AppView {
             component_waits: HashMap::new(),
             component_select: None,
             select_shown: HashMap::new(),
+            interaction_modal: None,
+            modal_focus_first: false,
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,
@@ -644,6 +649,7 @@ impl Render for AppView {
             .children(self.calls_view(window, cx))
             .children(self.status_menu_view(window, cx))
             .children(self.member_menu_view(window, cx))
+            .children(self.interaction_modal_view(window, cx))
             .children(self.component_select_view(window, cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))

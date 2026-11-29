@@ -630,7 +630,7 @@ impl AppView {
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(
-                ui::sheet::SheetParts { title: c.title.clone().unwrap_or_else(|| t("dialog_confirm_title")).into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400. },
+                ui::sheet::SheetParts { title: c.title.clone().unwrap_or_else(|| t("dialog_confirm_title")).into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400., lead: None, close_outside: true },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if this.confirm.as_ref().is_some_and(|c| !c.busy) {

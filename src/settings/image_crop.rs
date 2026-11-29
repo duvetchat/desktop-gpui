@@ -535,7 +535,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         let sheet = ui::sheet::sheet(
-            ui::sheet::SheetParts { title: c.title.clone().into(), description: None, body, foot, width: 520. },
+            ui::sheet::SheetParts { title: c.title.clone().into(), description: None, body, foot, width: 520., lead: None, close_outside: true },
             move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.crop = None;

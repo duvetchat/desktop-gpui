@@ -145,7 +145,7 @@ impl AppView {
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(
-                ui::sheet::SheetParts { title: t("people_invite_title").into(), description: Some(format!("#{}", inv.room_name).into()), body, foot: vec![], width: 460. },
+                ui::sheet::SheetParts { title: t("people_invite_title").into(), description: Some(format!("#{}", inv.room_name).into()), body, foot: vec![], width: 460., lead: None, close_outside: true },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.invite = None;

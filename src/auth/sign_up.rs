@@ -304,6 +304,8 @@ impl Render for SignUp {
                     body: vec![sheet_text(t("auth_terms_text"), cx).into_any_element()],
                     foot: vec![],
                     width: 520.,
+                    lead: None,
+                    close_outside: true,
                 },
                 move |_, cx| {
                     close
