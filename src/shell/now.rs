@@ -1,0 +1,435 @@
+//! NowSection.svelte and lib/now.ts: what's going on now, between the sidebar's rows and its foot. What asks the user
+//! something (a call to join, a friend request, a team invite), the voice rooms with people in them, and the online
+//! friends. Nothing when there's none. Its folds are kept in `duvet.nav.now.v1`.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use gpui::{
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
+};
+
+use crate::api::friends as friends_api;
+use crate::common::avatar_url;
+use crate::i18n::{t, tv};
+use crate::model::ROOM_VOICE;
+use crate::permissions::{flag, has_permission, shown_rooms};
+use crate::shell::pane::OpenHow;
+use crate::shell::sidebar::{chevron, space_icon, status_dot};
+use crate::shell::AppView;
+use crate::store::state::State;
+use crate::theme::{Theme, theme};
+use crate::ui::{self, Size, avatar::avatar};
+
+pub const NOW_PREFS_KEY: &str = "duvet.nav.now.v1";
+/// The busiest voice rooms shown before "N more rooms".
+pub const NOW_ROOMS: usize = 3;
+/// The faces a room's or a call's row shows before "+N".
+pub const NOW_ROOM_FACES: usize = 4;
+/// The online friends' faces before "+N".
+pub const NOW_FRIENDS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NowPrefs {
+    pub rooms_folded: bool,
+    pub friends_folded: bool,
+    pub all_rooms: bool,
+}
+
+pub fn load_now_prefs() -> NowPrefs {
+    crate::storage::Storage::shared().get(NOW_PREFS_KEY).and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
+}
+
+pub fn save_now_prefs(p: &NowPrefs) {
+    if let Ok(s) = serde_json::to_string(p) {
+        crate::storage::Storage::shared().set(NOW_PREFS_KEY, &s);
+    }
+}
+
+/// busiestRooms: the rooms with people in them, the busiest first; rooms as busy keep their order.
+pub fn busiest<R: Clone>(rooms: &[(R, usize)]) -> Vec<(R, usize)> {
+    let mut v: Vec<(usize, R, usize)> = rooms.iter().enumerate().filter(|(_, (_, n))| *n > 0).map(|(i, (r, n))| (i, r.clone(), *n)).collect();
+    v.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    v.into_iter().map(|(_, r, n)| (r, n)).collect()
+}
+
+/// capFaces: the first `max`, and how many more.
+pub fn cap_faces<T: Clone>(items: &[T], max: usize) -> (Vec<T>, usize) {
+    let faces: Vec<T> = items.iter().take(max).cloned().collect();
+    let more = items.len() - faces.len();
+    (faces, more)
+}
+
+/// fitFaces: all when they fit `slots`, else one place fewer, for the "+N".
+pub fn fit_faces<T: Clone>(items: &[T], slots: usize) -> (Vec<T>, usize) {
+    cap_faces(items, if items.len() <= slots { slots } else { slots.saturating_sub(1) })
+}
+
+/// callName: a group's name, or the other person's in a direct message.
+pub fn call_name(st: &State, conversation_id: &str) -> String {
+    let Some(conv) = st.conversations.iter().find(|c| c.id == conversation_id) else { return t("shell_call_untitled") };
+    if conv.kind == 2 {
+        return conv.name.clone().unwrap_or_else(|| t("shell_group_call_untitled"));
+    }
+    conv.members
+        .iter()
+        .find(|m| Some(m.user_id.as_str()) != st.me())
+        .map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()))
+        .unwrap_or_else(|| t("shell_call_untitled"))
+}
+
+/// FaceStack: overlapping faces ringed in what's behind them, then "+N".
+fn face_stack(id: &str, faces: &[(String, Option<String>, String)], more: usize, size: f32, th: &Theme) -> Div {
+    let mut stack = div().flex().items_center();
+    for (i, (uid, src, name)) in faces.iter().enumerate() {
+        stack = stack.child(
+            div()
+                .relative()
+                .when(i > 0, |d| d.ml(px(-6.)))
+                .rounded_full()
+                .child(avatar(SharedString::from(format!("{id}-{uid}")), src.clone(), name, size))
+                .child(ui::ring(2., th.c.sb_ring, px(size / 2.))),
+        );
+    }
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .when(!faces.is_empty(), |d| d.child(stack))
+        .when(more > 0, |d| d.child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(format!("+{more}"))))
+}
+
+fn card(th: &Theme) -> Div {
+    div().flex().items_center().gap(px(4.)).p(px(6.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone())
+}
+
+fn card_text(name: String, note: String, th: &Theme) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .flex_1()
+        .flex_col()
+        .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(name))
+        .child(div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(note))
+}
+
+impl AppView {
+    pub(super) fn now_section(&mut self, st: &State, cx: &mut Context<Self>) -> Option<Div> {
+        let th = theme(cx).clone();
+        let me = st.me().map(str::to_string);
+        // Calls going on that the column offers to join: not one in the conversation the focused pane shows.
+        let open_conv = self.active_tab().filter(|t| t.is_conversation()).map(|t| t.channel_id.clone());
+        let calls: Vec<String> = st.conversations_with_calls.iter().filter(|id| Some(*id) != open_conv.as_ref()).cloned().collect();
+        let requests = if self.show_friends { vec![] } else { st.pending.clone() };
+        let invites = st.team_invites.clone();
+        // The voice rooms of the user's Spaces with people in them, those they can join.
+        let mut rooms: Vec<((String, String), usize)> = vec![];
+        for sp in &st.spaces {
+            for r in shown_rooms(sp) {
+                if r.kind != ROOM_VOICE || !has_permission(sp, r, flag::JOIN_VOICE) {
+                    continue;
+                }
+                let n = sp.voice_states.iter().filter(|v| v.room_id == r.id).count();
+                rooms.push(((sp.id.clone(), r.id.clone()), n));
+            }
+        }
+        let live = busiest(&rooms);
+        let online: Vec<(String, Option<String>, String, u8, bool)> = st
+            .friends
+            .iter()
+            .filter_map(|f| {
+                let u = f.other(me.as_deref());
+                let status = st.status_of(&u.id);
+                (status != 0).then(|| (u.id.clone(), avatar_url(u.avatar.as_deref()), u.alias.clone().unwrap_or(u.username.clone()), status, st.mobile_only(&u.id)))
+            })
+            .collect();
+        let asks = calls.len() + requests.len() + invites.len();
+        if asks == 0 && live.is_empty() && online.is_empty() {
+            return None;
+        }
+        let mut body = div().id("now").min_h_0().flex().flex_col().overflow_y_scroll().px(px(8.)).pb(px(8.));
+        if asks > 0 {
+            let mut list = div().flex().flex_col().gap(px(6.)).px(px(2.)).pt(px(8.));
+            for id in &calls {
+                let name = call_name(st, id);
+                let open = id.clone();
+                let hover = th.c.sb_hover;
+                list = list.child(
+                    card(&th)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("now-call-{id}")))
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .p(px(2.))
+                                .rounded(px(10.))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&open, OpenHow::Here, cx)))
+                                .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(crate::theme::mix_alpha(th.c.alive, 0.14)).child(ui::lucide("phone", 16., th.c.alive_text)))
+                                .child(card_text(name, t("shell_now_call_going_on"), &th)),
+                        )
+                        .child(ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx)),
+                );
+            }
+            for req in &requests {
+                let other = req.other(me.as_deref());
+                let name = other.alias.clone().unwrap_or(other.username.clone());
+                let busy = self.answering.contains(&req.id);
+                let (yes, no) = (req.id.clone(), req.id.clone());
+                list = list.child(
+                    card(&th)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .p(px(2.))
+                                .child(avatar(SharedString::from(format!("now-req-{}", req.id)), avatar_url(other.avatar.as_deref()), &name, 32.))
+                                .child(card_text(name.clone(), t("shell_now_wants_friends"), &th)),
+                        )
+                        .child(ui::icon_button(SharedString::from(format!("now-accept-{}", req.id)), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&yes, true, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
+                        .child(ui::icon_button(SharedString::from(format!("now-decline-{}", req.id)), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&no, false, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
+                );
+            }
+            for inv in &invites {
+                let id = inv.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let team = inv.get("team_name").and_then(Value::as_str).unwrap_or("").to_string();
+                let by = inv.get("invited_by_username").and_then(Value::as_str).unwrap_or("").to_string();
+                let busy = self.answering.contains(&id);
+                let (yes, no) = (id.clone(), id.clone());
+                list = list.child(
+                    card(&th)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .p(px(2.))
+                                .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
+                                .child(card_text(team, tv("shell_now_team_invite", &[("name", by.into())]), &th)),
+                        )
+                        .child(ui::icon_button(SharedString::from(format!("now-accept-{id}")), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&yes, true, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
+                        .child(ui::icon_button(SharedString::from(format!("now-decline-{id}")), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&no, false, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
+                );
+            }
+            body = body.child(list);
+        }
+        let prefs = self.now_prefs;
+        if !live.is_empty() {
+            body = body.child(self.group_heading("now-rooms", t("shell_now_in_voice"), live.len(), prefs.rooms_folded, |p| p.rooms_folded = !p.rooms_folded, &th, cx));
+            if !prefs.rooms_folded {
+                let shown: Vec<_> = if prefs.all_rooms { live.clone() } else { live.iter().take(NOW_ROOMS).cloned().collect() };
+                for ((space_id, room_id), _) in &shown {
+                    let Some(sp) = st.space(space_id) else { continue };
+                    let Some(room) = sp.rooms.iter().find(|r| &r.id == room_id) else { continue };
+                    let people: Vec<(String, Option<String>, String)> = sp
+                        .voice_states
+                        .iter()
+                        .filter(|v| &v.room_id == room_id)
+                        .map(|v| {
+                            let u = sp.users.iter().find(|u| u.id == v.user_id);
+                            (v.user_id.clone(), u.and_then(|u| avatar_url(u.avatar.as_deref())), u.map(|u| u.username.clone()).unwrap_or_default())
+                        })
+                        .collect();
+                    let (faces, more) = cap_faces(&people, NOW_ROOM_FACES);
+                    let (s, r) = (space_id.clone(), room_id.clone());
+                    let hover = th.c.sb_hover;
+                    body = body.child(
+                        div()
+                            .id(SharedString::from(format!("now-room-{room_id}")))
+                            .h(px(34.))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .pl(px(6.))
+                            .pr(px(8.))
+                            .rounded(px(10.))
+                            .cursor_pointer()
+                            .hover(move |st| st.bg(hover))
+                            .tooltip(ui::tooltip::tip(tv("shell_now_room_in_space", &[("room", room.name.clone().into()), ("space", sp.name.clone().into())]), None))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_room(&s, &r, OpenHow::Here, cx)))
+                            .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 22., &th))
+                            .child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.alive))
+                            .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
+                            .child(face_stack(&format!("now-room-{room_id}"), &faces, more, 18., &th)),
+                    );
+                }
+                let more_rooms = live.len().saturating_sub(NOW_ROOMS);
+                if more_rooms > 0 {
+                    let ink = th.c.ink;
+                    body = body.child(
+                        div()
+                            .id("now-more-rooms")
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .pl(px(11.))
+                            .pr(px(10.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(th.c.ink2)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(ink))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.now_prefs.all_rooms = !this.now_prefs.all_rooms;
+                                save_now_prefs(&this.now_prefs);
+                                cx.notify();
+                            }))
+                            .child(ui::lucide(if prefs.all_rooms { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2))
+                            .child(if prefs.all_rooms { t("shell_now_busiest_only") } else { tv("shell_now_more_rooms", &[("count", more_rooms.into())]) }),
+                    );
+                }
+            }
+        }
+        if !online.is_empty() {
+            body = body.child(self.group_heading("now-friends", t("shell_now_online_friends"), online.len(), prefs.friends_folded, |p| p.friends_folded = !p.friends_folded, &th, cx));
+            if !prefs.friends_folded {
+                let (faces, more) = fit_faces(&online, NOW_FRIENDS);
+                let mut row = div().px(px(8.)).pt(px(4.)).pb(px(2.)).flex().flex_wrap().items_center();
+                for (i, (uid, src, name, status, mobile)) in faces.iter().enumerate() {
+                    let tip = format!("{name} · {}", if *status == 2 { t("people_presence_dnd") } else { t("people_presence_online") });
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("now-friend-{uid}")))
+                            .relative()
+                            .flex_none()
+                            .when(i > 0, |d| d.ml(px(-8.)))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .tooltip(ui::tooltip::tip(tip, None))
+                            .child(avatar(SharedString::from(format!("now-face-{uid}")), src.clone(), name, 26.))
+                            .child(ui::ring(2., th.c.sb_ring, px(13.)))
+                            .child(status_dot(*status, *mobile, 9., 2., th.c.sb_ring, &th).absolute().right(px(-1.)).bottom(px(-1.))),
+                    );
+                }
+                if more > 0 {
+                    row = row.child(
+                        div()
+                            .id("now-more-friends")
+                            .ml(px(6.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.c.ink2)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.show_friends_view(cx)))
+                            .child(format!("+{more}")),
+                    );
+                }
+                body = body.child(row);
+            }
+        }
+        Some(div().flex_none().max_h(relative(0.5)).flex().flex_col().border_t_1().border_color(th.c.sb_edge).child(body))
+    }
+
+    /// A group's heading, the sidebar's section head as a button that folds the group to it and its count.
+    #[allow(clippy::too_many_arguments)]
+    fn group_heading(&mut self, id: &'static str, title: String, count: usize, folded: bool, toggle: fn(&mut NowPrefs), th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let ink = th.c.ink;
+        div()
+            .id(id)
+            .h(px(30.))
+            .w_full()
+            .flex()
+            .items_end()
+            .gap(px(6.))
+            .px(px(10.))
+            .pb(px(2.))
+            .rounded(px(8.))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(th.c.ink2)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(ink))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                toggle(&mut this.now_prefs);
+                save_now_prefs(&this.now_prefs);
+                cx.notify();
+            }))
+            .child(div().min_w_0().truncate().child(title))
+            .when(folded, |d| d.child(count.to_string()))
+            .child(div().flex_1())
+            .child(div().mb(px(1.)).child(chevron(!folded, th)))
+            .into_any_element()
+    }
+
+    /// answerRequest: accepted or declined once; a second click while it goes does nothing.
+    fn answer_request(&mut self, id: &str, accept: bool, cx: &mut Context<Self>) {
+        if !self.answering.insert(id.to_string()) {
+            return;
+        }
+        cx.notify();
+        let rid = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn({
+                    let rid = rid.clone();
+                    async move { if accept { friends_api::accept_friend_request(&rid).map(|_| ()) } else { friends_api::delete_friend_request(&rid) } }
+                })
+                .await;
+            if let Err(e) = done {
+                log::warn!("{}", crate::api::api_error(&e, &t(if accept { "shell_now_accept_request_failed" } else { "shell_now_decline_request_failed" })));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.answering.remove(&rid);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// answerTeamInvite: it goes from the pending ones once the API takes the answer.
+    fn answer_invite(&mut self, id: &str, accept: bool, cx: &mut Context<Self>) {
+        if !self.answering.insert(id.to_string()) {
+            return;
+        }
+        cx.notify();
+        let iid = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn({
+                let iid = iid.clone();
+                async move { friends_api::answer_team_invite(&iid, accept) }
+            })
+            .await;
+            let ok = done.is_ok();
+            if let Err(e) = done {
+                log::warn!("{}", crate::api::api_error(&e, &t(if accept { "shell_now_accept_invite_failed" } else { "shell_now_decline_invite_failed" })));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.answering.remove(&iid);
+                if ok {
+                    crate::store::store(cx).update(cx, |s, cx| {
+                        s.state.team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(iid.as_str()));
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busiest_first_and_faces_capped() {
+        let rooms = vec![("a", 1), ("b", 3), ("c", 0), ("d", 3)];
+        assert_eq!(busiest(&rooms).iter().map(|r| r.0).collect::<Vec<_>>(), ["b", "d", "a"]);
+        assert_eq!(fit_faces(&[1, 2, 3], 3), (vec![1, 2, 3], 0));
+        assert_eq!(fit_faces(&[1, 2, 3, 4], 3), (vec![1, 2], 2));
+    }
+}

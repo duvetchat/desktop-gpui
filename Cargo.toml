@@ -24,6 +24,7 @@ fastrand = "2"
 gpui_http_client = "0.2.2"
 futures = "0.3"
 libc = "0.2"
+unicode-normalization = "0.1"
 qrcode = { version = "0.14", default-features = false }
 
 [profile.dev]
