@@ -68,10 +68,7 @@ pub fn group_shapes(oldest_first: &[GatewayMessage], unread_from: Option<usize>)
 
 /// The hour and minute of a moment on this device.
 fn local_clock(secs: i64) -> (u32, u32) {
-    let t = secs as libc::time_t;
-    // SAFETY: localtime_r writes into `tm`, on this frame.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    let tm = crate::local_time::local_tm(secs);
     (tm.tm_hour as u32, tm.tm_min as u32)
 }
 
