@@ -1,0 +1,273 @@
+//! ChatInput's suggestions and its field: `@` a member, `#` a room, `:` an emoji, each at a word's start, ten at most,
+//! over the box; Up and Down move through them, Enter or Tab picks, Escape closes.
+use gpui::{
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, WeakEntity, div, img, prelude::FluentBuilder, px, relative,
+};
+
+use crate::chat::emoji_data::{self, CustomEmoji};
+use crate::chat::members::Member;
+use crate::i18n::{Piece, rich, tv};
+use crate::shell::AppView;
+use crate::theme::{Theme, faces, radius};
+use crate::ui::{self, avatar::avatar, message_box::MessageBox};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Member { id: String, name: String, username: String, avatar: Option<String>, banner: Option<String>, offline: bool },
+    Room { id: String, name: String, voice: bool },
+    Emoji { text: String, name: String, attachment: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggest {
+    pub trigger: char,
+    /// Where the query, its trigger included, starts in the raw text.
+    pub start: usize,
+    pub query: String,
+    pub items: Vec<Item>,
+    pub selected: usize,
+}
+
+/// The query a trigger starts at the end of `before`, at a word's start: the trigger's offset and the query.
+pub fn query_at(before: &str, trigger: char, ok: impl Fn(char) -> bool) -> Option<(usize, String)> {
+    let mut q_start = before.len();
+    for (i, c) in before.char_indices().rev() {
+        if ok(c) {
+            q_start = i;
+        } else {
+            break;
+        }
+    }
+    let t = before[..q_start].chars().next_back()?;
+    if t != trigger {
+        return None;
+    }
+    let t_at = q_start - t.len_utf8();
+    let prev = before[..t_at].chars().next_back();
+    if prev.is_some_and(|p| !p.is_whitespace()) {
+        return None;
+    }
+    Some((t_at, before[q_start..].to_string()))
+}
+
+/// What the box suggests for the text before its caret (checkAutocomplete), in the source's order: a mention, a room,
+/// an emoji with two letters or more.
+pub fn compute(before: &str, members: &[Member], rooms: &[(String, String, bool)], emojis: &[CustomEmoji], space: Option<&str>) -> Option<Suggest> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    if !members.is_empty() {
+        if let Some((start, query)) = query_at(before, '@', word) {
+            let q = query.to_lowercase();
+            let items: Vec<Item> = members
+                .iter()
+                .filter(|m| m.username.to_lowercase().starts_with(&q) || m.name.to_lowercase().starts_with(&q))
+                .take(10)
+                .map(|m| Item::Member { id: m.user_id.clone(), name: m.name.clone(), username: m.username.clone(), avatar: m.avatar.clone(), banner: m.banner.clone(), offline: m.status == 0 })
+                .collect();
+            return Some(Suggest { trigger: '@', start, query, items, selected: 0 });
+        }
+    }
+    if !rooms.is_empty() {
+        if let Some((start, query)) = query_at(before, '#', |c| word(c) || c == '-') {
+            let q = query.to_lowercase();
+            let mut named: Vec<&(String, String, bool)> = rooms.iter().collect();
+            named.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            let starts: Vec<&&(String, String, bool)> = named.iter().filter(|r| r.1.to_lowercase().starts_with(&q)).collect();
+            let contains = named.iter().filter(|r| !r.1.to_lowercase().starts_with(&q) && r.1.to_lowercase().contains(&q));
+            let items = starts.into_iter().chain(contains).take(10).map(|r| Item::Room { id: r.0.clone(), name: r.1.clone(), voice: r.2 }).collect();
+            return Some(Suggest { trigger: '#', start, query, items, selected: 0 });
+        }
+    }
+    if let Some((start, query)) = query_at(before, ':', |c| c.is_ascii_alphanumeric() || c == '_') {
+        if query.chars().count() >= 2 {
+            let custom = emoji_data::custom_suggestions(&query, emojis, space)
+                .into_iter()
+                .map(|e| Item::Emoji { text: format!("<:{}:>", e.id), name: e.name, attachment: Some(e.attachment_id) });
+            let standard = emoji_data::search(&query).into_iter().map(|e| Item::Emoji { text: e.emoji.clone(), name: e.name.clone(), attachment: None });
+            let items: Vec<Item> = custom.chain(standard).take(10).collect();
+            return Some(Suggest { trigger: ':', start, query, items, selected: 0 });
+        }
+    }
+    None
+}
+
+/// What a pick puts in place of its query: a mention and a room with a space after them, an emoji as it is.
+pub fn insertion(item: &Item) -> String {
+    match item {
+        Item::Member { id, .. } => format!("<@{id}> "),
+        Item::Room { id, .. } => format!("<#{id}> "),
+        Item::Emoji { text, .. } => text.clone(),
+    }
+}
+
+/// The menu over the box.
+pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> Option<AnyElement> {
+    if s.items.is_empty() {
+        return None;
+    }
+    let key = match s.trigger {
+        '@' => "chat_members_matching",
+        '#' => "chat_rooms_matching",
+        _ => "chat_emoji_matching",
+    };
+    let mut head = div().px(px(8.)).pt(px(6.)).pb(px(6.)).flex().flex_wrap().text_size(px(10.5)).line_height(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2);
+    for p in rich(&tv(key, &[("query", s.query.clone().into())])) {
+        head = match p {
+            Piece::Plain(t) => head.child(t.to_uppercase().replace(' ', "\u{a0}")),
+            Piece::Tag(_, t) => head.child(div().font_weight(FontWeight::BOLD).child(t.to_uppercase())),
+        };
+    }
+    let mut list = div()
+        .id(SharedString::from(format!("suggest-{room}")))
+        .absolute()
+        .bottom(relative(1.))
+        .mb(px(6.))
+        .left_0()
+        .w(px(320.))
+        .max_w_full()
+        .max_h(px(300.))
+        .overflow_y_scroll()
+        .p(px(6.))
+        .rounded(radius::PANEL)
+        .bg(th.c.bg)
+        .border_1()
+        .border_color(th.c.line)
+        .child(head);
+    for (i, item) in s.items.iter().enumerate() {
+        let lit = i == s.selected;
+        let (r1, r2, e1, e2) = (room.to_string(), room.to_string(), entity.clone(), entity.clone());
+        let mut row = div()
+            .id(SharedString::from(format!("suggest-{room}-{i}")))
+            .relative()
+            .h(px(34.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .rounded(radius::TILE)
+            .cursor_pointer()
+            .when(lit, |d| d.bg(th.c.accent_tint))
+            .on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    let _ = e1.update(cx, |this, cx| {
+                        if let Some(s) = this.room_views.get_mut(&r1).and_then(|v| v.suggest.as_mut()) {
+                            if s.selected != i {
+                                s.selected = i;
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+            })
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                let _ = e2.update(cx, |this, cx| this.pick_suggestion(&r2, Some(i), cx));
+            });
+        row = match item {
+            Item::Member { name, username, avatar: a, banner, offline, .. } => {
+                let row = row.overflow_hidden().children(banner.clone().map(|b| {
+                    // MemberBanner: the member's banner behind the row, faint.
+                    div().absolute().inset_0().opacity(if *offline { 0.25 } else { 0.4 }).overflow_hidden().child(img(SharedString::from(b)).size_full().object_fit(ObjectFit::Cover))
+                }));
+                row.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(avatar(SharedString::from(format!("sg-av-{name}")), a.clone(), name, 22.))
+                        .child(div().ml(px(8.)).truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(name.clone()))
+                        .when(username != name, |d| d.child(div().ml_auto().flex_none().text_size(px(12.)).text_color(if banner.is_some() { th.c.ink } else { th.c.ink2 }).child(format!("@{username}")))),
+                )
+            }
+            Item::Room { name, voice, .. } => row
+                .child(ui::lucide(if *voice { "volume-2" } else { "hash" }, 16., th.c.ink2))
+                .child(div().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(name.clone())),
+            Item::Emoji { text, name, attachment } => {
+                let glyph: AnyElement = match attachment {
+                    Some(att) => img(SharedString::from(format!("{}/attachments/{att}", crate::common::host_url()))).size(px(22.)).flex_none().object_fit(ObjectFit::Contain).into_any_element(),
+                    None => div().w(px(22.)).flex_none().font_family(faces::EMOJI).text_size(px(20.)).line_height(px(22.)).child(text.clone()).into_any_element(),
+                };
+                row.child(glyph).child(div().truncate().font_family(faces::MONO).text_size(px(12.5)).text_color(th.c.ink).child(format!(":{}:", name.replace(' ', "_"))))
+            }
+        };
+        list = list.child(row);
+    }
+    let _ = cx;
+    Some(list.into_any_element())
+}
+
+/// The field: +, the text, the pickers' button, then the microphone while the box is empty, or send.
+pub fn field(input: &Entity<MessageBox>, room: &str, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+    let button = |id: &'static str, glyph: &'static str, th: &Theme| {
+        let hover = th.c.hover;
+        div().id(id).my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer().hover(move |s| s.bg(hover)).child(ui::lucide(glyph, 18., th.c.ink2))
+    };
+    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+    let empty = input.read(cx).text().trim().is_empty();
+    let last: AnyElement = if empty {
+        button("voice-note", "mic", th).into_any_element()
+    } else {
+        let room = room.to_string();
+        div()
+            .id("send")
+            .my(px(4.))
+            .size(px(34.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(th.c.accent)
+            .shadow(th.shadow.control.clone())
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.send_from_box(&room, cx)))
+            .child(ui::lucide("arrow-up", 18., th.c.on_accent))
+            .into_any_element()
+    };
+    div()
+        .relative()
+        .min_h(px(42.))
+        .flex()
+        .items_end()
+        .px(px(4.))
+        .rounded(px(16.))
+        .bg(th.c.card)
+        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
+        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+        .child(button("attach", "plus", th))
+        .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
+        .child(button("emoji", "smile-plus", th))
+        .child(last)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triggers_start_only_at_a_words_start() {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        assert_eq!(query_at("hi @bo", '@', word), Some((3, "bo".into())));
+        assert_eq!(query_at("@", '@', word), Some((0, "".into())));
+        assert_eq!(query_at("mail@bo", '@', word), None);
+        assert_eq!(query_at("at 10:30", ':', |c| c.is_ascii_alphanumeric()), None);
+        assert_eq!(query_at("so :fi", ':', |c| c.is_ascii_alphanumeric() || c == '_'), Some((3, "fi".into())));
+        let s = compute("so :joy", &[], &[], &[], None).unwrap();
+        assert!(matches!(&s.items[0], Item::Emoji { text, .. } if text == "😂"));
+        assert!(compute("so :j", &[], &[], &[], None).is_none());
+        let rooms = vec![("r1".into(), "releases".into(), false), ("r2".into(), "general".into(), false), ("r3".into(), "pre-release".into(), false)];
+        let s = compute("see #rel", &[], &rooms, &[], None).unwrap();
+        assert_eq!(s.items.iter().map(|i| match i { Item::Room { name, .. } => name.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["releases", "pre-release"]);
+    }
+}

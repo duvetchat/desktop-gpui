@@ -25,6 +25,9 @@ pub const MEMBER_FACES: usize = 4;
 pub struct Member {
     pub user_id: String,
     pub name: String,
+    /// The account's own name (raw_username), and its banner.
+    pub username: String,
+    pub banner: Option<String>,
     pub avatar: Option<String>,
     pub status: u8,
     pub mobile: bool,
@@ -45,6 +48,8 @@ pub fn space_members(space: &Space, st: &State) -> Vec<Member> {
             Some(Member {
                 user_id: u.id.clone(),
                 name: m.alias.clone().or_else(|| u.alias.clone()).unwrap_or_else(|| u.username.clone()),
+                username: u.username.clone(),
+                banner: avatar_url(u.banner.as_deref()),
                 avatar: avatar_url(u.avatar.as_deref()),
                 status: st.member_status(&u.id, &space.id, u.is_bot),
                 mobile: st.mobile_only(&u.id),

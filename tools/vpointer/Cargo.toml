@@ -3,10 +3,13 @@ name = "vpointer"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Clicks in a wlroots compositor through a virtual pointer, for tools/shot.sh"
+description = "Clicks and types in a wlroots compositor through a virtual pointer and keyboard, for tools/shot.sh"
 
 [workspace]
 
 [dependencies]
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+xkbcommon = "0.8"
+memfd = "0.6"

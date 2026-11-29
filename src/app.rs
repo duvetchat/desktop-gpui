@@ -118,6 +118,7 @@ impl Render for Pending {
 
 pub fn init(cx: &mut App) {
     crate::ui::text_input::bind_keys(cx);
+    crate::ui::message_box::bind_keys(cx);
     crate::shell::bind_keys(cx);
 }
 
