@@ -177,7 +177,7 @@ impl AppView {
         let Some(sp) = self.space_of(space, cx) else { return };
         let Some(r) = sp.rooms.iter().find(|r| r.id == room).cloned() else { return };
         let kind = if r.kind == ROOM_CATEGORY { "category" } else { "room" };
-        let query = cx.new(|cx| TextInput::new(cx, t("settings_search")));
+        let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let name = cx.new(|cx| {
             let mut i = TextInput::new(cx, tv("room_name_placeholder", &[("kind", kind.into())]));
@@ -484,7 +484,7 @@ impl AppView {
                                 .px(px(14.))
                                 .py(px(8.))
                                 .when(i > 0, |d| d.border_t_1().border_color(th.c.line))
-                                .child(div().min_w_0().flex_1().child(div().text_size(px(13.5)).line_height(relative(1.3)).font_weight(FontWeight::MEDIUM).child(t(name))).child(div().mt(px(2.)).text_size(px(12.)).text_color(th.c.ink2).child(t(description))))
+                                .child(div().min_w_0().flex_1().child(div().text_size(px(13.5)).line_height(relative(1.3)).font_weight(FontWeight::MEDIUM).child(t(name))).child(div().mt(px(2.)).text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(t(description))))
                                 .child(div().flex_none().flex().items_center().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track).child(deny).child(inherit).child(allow)),
                         );
                     }
