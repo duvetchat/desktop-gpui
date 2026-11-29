@@ -72,12 +72,50 @@ pub fn change_email(token: &str, email: &str) -> anyhow::Result<()> {
         .map_err(|e| reason(e, &t("error_email_change_failed")))
 }
 
-/// logout: best effort with the API, then the session is forgotten whatever it answered.
-pub fn log_out() {
-    if let Err(err) = request("POST", "/api/auth/logout", None, ANSWER_MS) {
+/// sendVerificationEmail: a new link to verify the account's email.
+pub fn send_verification_email() -> anyhow::Result<()> {
+    request("POST", "/api/auth/verify/send", None, SLOW_ANSWER_MS).map(|_| ()).map_err(|e| reason(e, &t("error_verification_email_not_sent")))
+}
+
+/// sendResetPasswordEmail: a link to set a new password, to the account's email.
+pub fn send_reset_password_email() -> anyhow::Result<()> {
+    request("POST", "/api/auth/reset-password/send", None, SLOW_ANSWER_MS).map(|_| ()).map_err(|e| reason(e, &t("error_reset_password_email_not_sent")))
+}
+
+/// sendChangeEmail: a link to the new address, which changes the account's email once opened.
+pub fn send_change_email(email: &str) -> anyhow::Result<()> {
+    request("POST", "/api/auth/change-email/send", Some(&json!({"email": email})), SLOW_ANSWER_MS).map(|_| ()).map_err(|e| reason(e, &t("error_email_change_not_sent")))
+}
+
+/// Who an account is, as the multi-account list keeps it (profileOf).
+pub struct AccountProfile {
+    pub id: String,
+    pub username: String,
+    pub alias: Option<String>,
+    pub avatar: Option<String>,
+}
+
+/// logInForAccount: an account's session for the multi-account list, its tokens and who they are, without replacing
+/// the one in use.
+pub fn log_in_for_account(email: &str, password: &str) -> anyhow::Result<(String, Option<String>, AccountProfile)> {
+    let data = request("POST", "/api/auth/login", Some(&json!({"email": email, "password": password})), ANSWER_MS)
+        .map_err(|e| reason(e, &t("error_sign_in_failed")))?;
+    let Some(token) = data.get("token").and_then(Value::as_str).map(str::to_string) else {
+        return Err(anyhow::anyhow!(t("error_sign_in_failed")));
+    };
+    let session_token = data.get("session_token").and_then(Value::as_str).map(str::to_string);
+    let user = super::get_as("/api/users/@me", &token).map_err(|e| reason(e, &t("error_sign_in_failed")))?;
+    let text = |k: &str| user.get(k).and_then(Value::as_str).map(str::to_string);
+    let (Some(id), Some(username)) = (text("id"), text("username")) else {
+        return Err(anyhow::anyhow!(t("error_sign_in_failed")));
+    };
+    Ok((token, session_token, AccountProfile { id, username, alias: text("alias"), avatar: text("avatar") }))
+}
+
+/// logout for a session the window has already let go of: the API hears of it with the tokens it had.
+pub fn log_out_with(token: Option<String>, refresh: Option<String>) {
+    let Some(token) = token else { return };
+    if let Err(err) = super::post_as("/api/auth/logout", &token, refresh.as_deref()) {
         eprintln!("logout: {err}");
     }
-    let store = Storage::shared();
-    store.remove("duvet_session_token");
-    store.remove("duvet_refresh_token");
 }

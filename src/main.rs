@@ -1,4 +1,5 @@
 //! Duvet's desktop client in GPUI: a port of duvetchat/desktop-electrobun (see PLAN.md for the pinned commit).
+mod accounts;
 mod activity;
 mod api;
 mod app;
@@ -13,6 +14,7 @@ mod gateway;
 mod model;
 mod permissions;
 mod session;
+mod settings;
 mod shell;
 mod store;
 mod http;

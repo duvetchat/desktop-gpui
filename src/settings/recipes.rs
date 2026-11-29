@@ -1,0 +1,173 @@
+//! settings/recipes.ts, SettingsGroup.svelte and SettingsRow.svelte: the pieces every settings page is made of.
+use gpui::{AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Stateful, Styled, div, prelude::FluentBuilder, px, relative};
+
+use crate::theme::{radius, theme};
+use crate::ui;
+
+/// navItemClass: a side panel's item, at rest, picked, or dangerous (the way out).
+pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) -> Stateful<gpui::Div> {
+    let th = theme(cx);
+    let (sb_hover, danger_tint) = (th.c.sb_hover, crate::theme::mix_alpha(th.c.danger, 0.1));
+    div()
+        .id(id)
+        .h(px(40.))
+        .w_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(10.))
+        .rounded(radius::TILE)
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(danger, |d| d.text_color(th.c.danger).hover(move |s| s.bg(danger_tint)))
+        .when(!danger && picked, |d| d.bg(th.c.accent_tint).text_color(th.c.ink))
+        .when(!danger && !picked, |d| d.text_color(th.c.ink).hover(move |s| s.bg(sb_hover)))
+}
+
+/// countBadgeClass("md"): the accent's round badge, its figures bold.
+pub fn count_badge(count: usize, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    crate::shell::sidebar::chip(count.to_string(), th.c.accent, th.c.on_accent)
+}
+
+/// GROUP_TITLE.
+pub fn group_title(text: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div().px(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.into().to_uppercase())
+}
+
+/// NOTE: a note under a card, or a section's opening line.
+pub fn note(text: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div().px(px(8.)).text_size(px(13.)).line_height(relative(1.5)).text_color(th.c.ink2).child(text.into())
+}
+
+/// CARD: what a group's rows sit in.
+pub fn card(cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div().bg(th.c.card).shadow(th.shadow.raised.clone()).overflow_hidden().rounded(radius::CARD)
+}
+
+/// SettingsGroup: its title (and a button of its own at its right), a card of rows split by hairlines, and a note
+/// under it. `plain` cards hold the caller's own inside, padded.
+pub fn group(title: Option<String>, note_text: Option<String>, plain: bool, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let th = theme(cx);
+    let mut inside = card(cx);
+    if plain {
+        inside = inside.p(px(20.)).children(rows);
+    } else {
+        for (i, row) in rows.into_iter().enumerate() {
+            inside = inside.child(div().when(i > 0, |d| d.border_t_1().border_color(th.c.line)).child(row));
+        }
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .when_some(title, |d, title| d.child(div().min_h(px(24.)).flex().items_center().child(group_title(title, cx))))
+        .child(inside)
+        .when_some(note_text, |d, n| d.child(note(n, cx)))
+        .into_any_element()
+}
+
+/// ROW_TILE: a row's 34 px tile, the secondary fill under the accent's glyph.
+pub fn row_tile(icon: &str, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div().size(px(34.)).flex_none().rounded(radius::TILE).bg(th.c.secondary_fill).flex().items_center().justify_center().child(ui::lucide(icon, 18., th.c.accent_text))
+}
+
+/// SettingsRow: an optional tile, a label with a line under it, and its control at the right; `stacked` puts the
+/// control under the words.
+pub fn row(icon: Option<&str>, label: impl Into<gpui::SharedString>, line: Option<String>, stacked: bool, controls: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let th = theme(cx);
+    let words = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .children(icon.map(|i| row_tile(i, cx)))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(div().text_size(px(14.5)).line_height(relative(1.35)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(label.into()))
+                .children(line.map(|l| div().mt(px(4.)).text_size(px(13.)).line_height(relative(1.45)).text_color(th.c.ink2).child(l))),
+        );
+    let mut r = div().min_h(px(60.)).flex().px(px(16.)).py(px(12.));
+    r = if stacked { r.flex_col().justify_center().gap(px(10.)) } else { r.items_center().gap(px(16.)) };
+    r.child(words)
+        .when(!controls.is_empty(), |d| d.child(div().flex_none().flex().items_center().gap(px(8.)).when(stacked, |d| d.w_full()).children(controls)))
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Warn,
+    Good,
+    Danger,
+}
+
+/// calloutClass: a line that needs seeing, tinted by what it says; its ink for the caller's icon.
+pub fn callout(tone: Tone, cx: &App) -> (gpui::Div, Hsla) {
+    let th = theme(cx);
+    let (bg, ink) = match tone {
+        Tone::Info => (th.c.secondary_fill, th.c.ink),
+        Tone::Warn => (crate::theme::mix_alpha(th.c.warn, 0.1), th.c.warn),
+        Tone::Good => (crate::theme::mix_alpha(th.c.alive, 0.1), th.c.alive_text),
+        Tone::Danger => (crate::theme::mix_alpha(th.c.danger, 0.1), th.c.danger),
+    };
+    (div().flex().gap(px(12.)).rounded(radius::ROW).px(px(14.)).py(px(12.)).text_size(px(13.5)).line_height(relative(1.5)).bg(bg).text_color(ink), ink)
+}
+
+/// TAG: a tag on a row (Current, Admin), whole on one line.
+pub fn tag(text: impl Into<gpui::SharedString>, bg: Hsla, ink: Hsla) -> gpui::Div {
+    div().flex_none().rounded(px(6.)).px(px(8.)).py(px(4.)).text_size(px(11.)).line_height(px(11.)).font_weight(FontWeight::SEMIBOLD).bg(bg).text_color(ink).child(text.into())
+}
+
+/// LABEL: a field's label in a form.
+pub fn label(text: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div().mb(px(8.)).text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(text.into())
+}
+
+/// ACTION_BAR: a bar over the page's foot while something waits (unsaved changes, files picked).
+pub fn action_bar(cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    div()
+        .mx(px(32.))
+        .mb(px(16.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.))
+        .rounded(radius::CARD)
+        .py(px(12.))
+        .pr(px(12.))
+        .pl(px(20.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .bg(th.c.card)
+        .shadow(th.shadow.lifted.clone())
+}
+
+/// iconButtonClass with `danger`: the ink at rest, the destructive colour on its hover.
+pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> Stateful<gpui::Div> {
+    let th = theme(cx);
+    let tint = crate::theme::mix_alpha(th.c.danger, 0.15);
+    div()
+        .id(id)
+        .group("danger-icon")
+        .size(px(30.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::TILE)
+        .cursor_pointer()
+        .hover(move |s| s.bg(tint))
+        .child(ui::lucide(icon, 16., th.c.ink))
+}
