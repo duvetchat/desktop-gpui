@@ -22,7 +22,7 @@ const HELLO_ON_DARK: &str = include_str!("../../assets/brand/mascot/dark/hello.s
 
 /// TabIcon: # for a text room, the speaker for a voice one, the other member's face for a DM, the group's mark for a
 /// group; with `space`, a room's mark is its Space's icon.
-fn tab_icon(tab: &Tab, size: f32, with_space: bool, st: &State, th: &Theme) -> AnyElement {
+pub(crate) fn icon_of(tab: &Tab, size: f32, with_space: bool, st: &State, th: &Theme) -> AnyElement {
     if tab.is_conversation() {
         let conv = st.conversations.iter().find(|c| c.id == tab.channel_id);
         let other = conv.and_then(|c| pane::other_member(c, st.me()));
@@ -47,7 +47,7 @@ fn tab_icon(tab: &Tab, size: f32, with_space: bool, st: &State, th: &Theme) -> A
 }
 
 /// The news of a tab (tabNews), without the quiet places' (the shown sets).
-fn tab_news(tab: &Tab, st: &State) -> (bool, u64) {
+pub(crate) fn news_of(tab: &Tab, st: &State) -> (bool, u64) {
     let quiet = if tab.is_conversation() {
         crate::shell::conversation_quiet(&st.notification_levels, &tab.channel_id)
     } else {
@@ -106,21 +106,15 @@ impl AppView {
             .pr(px(10.))
             .bg(th.c.bg)
             .text_color(th.c.ink)
-            .border_l_1()
-            .border_color(th.c.line)
-            .when(!self.nav_docked, |d| {
-                d.child(ui::icon_button(
-                    "show-sidebar",
-                    "panel-left",
-                    Size::Md,
-                    false,
-                    false,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav_docked = true;
-                        cx.notify();
-                    }),
-                    cx,
-                ))
+            .when(self.nav_docked(), |d| d.border_l_1().border_color(th.c.line))
+            // Folded, the strip is the whole title line, and leads with the button that shows the sidebar again.
+            .when(!self.nav_docked(), |d| {
+                d.when(self.layout.spaces_column == "fixed", |d| {
+                    d.child(
+                        ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
+                            .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&tv("keys_ctrl_shift_with", &[("key", "S".into())])))),
+                    )
+                })
             })
             .child(bar)
             .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
@@ -130,7 +124,7 @@ impl AppView {
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
     /// on the active tab, or on another while it's pointed at.
     fn strip_tab(&mut self, tab: &Tab, is_active: bool, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let (news, mentions) = tab_news(tab, st);
+        let (news, mentions) = news_of(tab, st);
         let unread = !is_active && news;
         let title = pane::tab_title(tab, &st.conversations, st.me());
         let tip = pane::tab_tooltip(tab, &title, &st.spaces, None);
@@ -169,7 +163,7 @@ impl AppView {
         d.tooltip(ui::tooltip::tip(tip, None))
             .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tabs(std::slice::from_ref(&middle_id), cx)))
-            .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(tab_icon(tab, 12., true, st, th)))
+            .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, 12., true, st, th)))
             .child(
                 div()
                     .min_w_0()
@@ -218,7 +212,7 @@ impl AppView {
                     }))
                     .child(
                         div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
-                            Some(t) => tab_icon(t, 12., true, st, th),
+                            Some(t) => icon_of(t, 12., true, st, th),
                             None => ui::lucide("search", 14., th.c.ink2).into_any_element(),
                         }),
                     )
@@ -270,7 +264,7 @@ impl AppView {
                 .items_center()
                 .gap(px(10.))
                 .when(split && !focused, |d| d.opacity(0.55))
-                .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(tab_icon(tab, 24., true, &st, &th)))
+                .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, 24., true, &st, &th)))
                 .child(
                     div()
                         .min_w_0()

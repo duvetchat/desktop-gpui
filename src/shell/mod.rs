@@ -1,6 +1,7 @@
 //! routes/app/+page.svelte: the app's shell. Until the first READY (and its lists) it shows "Connecting…"; then one
 //! grid, whose top row is the window's title line, shared by the sidebar's header and the tab strip: the sidebar takes
 //! the first column top to bottom, the chat the rest.
+mod edge;
 mod friends;
 mod now;
 pub mod pane;
@@ -94,7 +95,12 @@ pub struct AppView {
     pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) switcher: Option<switcher::Switcher>,
     focus: gpui::FocusHandle,
-    pub(crate) nav_docked: bool,
+    pub(crate) layout: edge::LayoutPrefs,
+    /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
+    pub(crate) nav_revealed: bool,
+    nav_hide_turn: u64,
+    /// A drag of the sidebar's edge: where it started and the width then.
+    resizing: Option<(f32, f32)>,
     pub(crate) chats_expanded: bool,
     pub(crate) settings_open: bool,
     last_room_by_space: HashMap<String, String>,
@@ -148,7 +154,10 @@ impl AppView {
                 f.focus(window);
                 f
             },
-            nav_docked: true,
+            layout: edge::load_layout_prefs(),
+            nav_revealed: false,
+            nav_hide_turn: 0,
+            resizing: None,
             chats_expanded: false,
             settings_open: false,
             last_room_by_space: HashMap::new(),
@@ -376,7 +385,8 @@ impl Render for AppView {
             return self.connecting(cx).into_any_element();
         }
         let th = theme(cx).clone();
-        let width = if self.nav_docked { self.sidebar_prefs.width } else { 0. };
+        let docked = self.nav_docked();
+        let width = self.sidebar_prefs.width;
         let main = div()
             .min_w_0()
             .min_h_0()
@@ -388,6 +398,8 @@ impl Render for AppView {
             .border_color(th.c.line)
             .overflow_hidden()
             .child(if self.show_friends { self.friends_view(window, cx).into_any_element() } else { self.pane_view(&self.root.clone(), window, cx) });
+        // One main column, placed by whichever layout is on.
+        let main = std::cell::Cell::new(Some(main));
         div()
             .size_full()
             .flex()
@@ -407,18 +419,112 @@ impl Render for AppView {
             }))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.nav_docked = !this.nav_docked;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .when(self.resizing.is_some(), |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((x, w)) = this.resizing {
+                    this.sidebar_prefs.width = prefs::clamp_sidebar(w + f32::from(ev.position.x) - x);
+                    cx.notify();
+                }
             }))
-            .when(self.nav_docked, |d| d.child(div().w(px(width)).h_full().flex_none().relative().child(self.sidebar(cx))))
-            .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).child(main))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.resizing.take().is_some() {
+                    prefs::save_sidebar(&this.sidebar_prefs);
+                    cx.notify();
+                }
+            }))
+            .when(docked, |d| {
+                let accent_tint = th.c.accent_tint;
+                let dragging = self.resizing.is_some();
+                d.child(
+                    div().relative().w(px(width)).h_full().flex_none().child(self.sidebar(cx)).child(
+                        // The sidebar's right edge resizes it.
+                        div()
+                            .id("sidebar-resize")
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right(px(-3.))
+                            .w(px(6.))
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .when(dragging, |d| d.bg(accent_tint))
+                            .hover(move |s| s.bg(accent_tint))
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                                this.resizing = Some((f32::from(ev.position.x), this.sidebar_prefs.width));
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).children(main.take()))
+            })
+            .when(!docked, |d| {
+                let st = store(cx).read(cx).state.clone();
+                let edge = div()
+                    .id("edge-wrap")
+                    .relative()
+                    .h_full()
+                    .flex_none()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.reveal_nav(cx);
+                        }
+                    }))
+                    .child(self.space_edge(&st, cx));
+                let overlay = self.nav_revealed.then(|| {
+                    div()
+                        .id("nav-overlay")
+                        .occlude()
+                        .absolute()
+                        .top_0()
+                        .left(px(60.))
+                        .h_full()
+                        .w(px(width))
+                        .rounded_r(px(18.))
+                        .overflow_hidden()
+                        .shadow(th.shadow.float.clone())
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.reveal_nav(cx);
+                            } else {
+                                this.schedule_nav_hide(cx);
+                            }
+                        }))
+                        .child(self.sidebar(cx))
+                });
+                d.flex_col()
+                    .child(self.title_strip(cx))
+                    .child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()).children(overlay))
+            })
             .children(self.switcher_view(window, cx))
             .into_any_element()
     }
 }
 
 impl AppView {
+    fn reveal_nav(&mut self, cx: &mut Context<Self>) {
+        self.nav_hide_turn += 1;
+        if !self.nav_revealed {
+            self.nav_revealed = true;
+            cx.notify();
+        }
+    }
+
+    /// scheduleNavHide: the folded sidebar goes 350 ms after the pointer leaves, unless it comes back meanwhile.
+    fn schedule_nav_hide(&mut self, cx: &mut Context<Self>) {
+        self.nav_hide_turn += 1;
+        let turn = self.nav_hide_turn;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.nav_hide_turn == turn && this.pane_menu.is_none() && this.switcher.is_none() {
+                    this.nav_revealed = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous of the focused pane's tabs, going round.
     fn step_tab(&mut self, step: i32, cx: &mut Context<Self>) {
         let Some(leaf) = pane::find_leaf(&self.root, &self.focused) else { return };
