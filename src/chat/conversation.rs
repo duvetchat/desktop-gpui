@@ -16,7 +16,7 @@ use crate::ui::{self, menu};
 
 impl AppView {
     /// The conversation's actions, as ConversationView hands them to the pane's bar.
-    pub(crate) fn conversation_actions(&mut self, conv: &Conversation, leaf: &str, column_open: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn conversation_actions(&mut self, conv: &Conversation, leaf: &str, column_open: bool, roomy: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let busy = false;
@@ -76,7 +76,10 @@ impl AppView {
             );
         }
         let members = crate::chat::members::conversation_members(conv, &st);
-        row = row.child(self.members_button_of(members, column_open, conv.kind == 2, cx));
+        // A group's column where the pane has room for one; a DM's members, or a narrow pane's, in the popover.
+        let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
+        let column = (conv.kind == 2 && roomy).then_some(true);
+        row = row.child(self.members_button_of(members, column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, None, cx));
         row = row.child(ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)));
         row = row.child(self.search_field(leaf, "", false, window, cx));
         if let Some(at) = call_open {
@@ -131,7 +134,7 @@ impl AppView {
         let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(unavailable);
         if conv.kind == 2 && column_open {
             let members = crate::chat::members::conversation_members(conv, &st);
-            body = body.child(self.members_column_of(members, None, cx));
+            body = body.child(self.members_column_of(members, None, None, cx));
         }
         body.into_any_element()
     }

@@ -21,6 +21,8 @@ pub struct ProfileOpen {
     pub at: Point<Pixels>,
     /// The card's side of its anchor: right of it (a message's author), or left (the members column).
     pub right: bool,
+    /// Below its anchor instead, its left edge at the anchor's (a friend's row: side bottom).
+    pub below: bool,
     pub show_permissions: bool,
     /// The friend button's request: idle, loading, sent, error.
     pub request: &'static str,
@@ -88,6 +90,30 @@ pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::St
             });
         }
     }
+    // A friend, or someone a request is with: their user as the friends list has it.
+    let me_id = st.me().map(str::to_string);
+    let listed = st
+        .friends
+        .iter()
+        .map(|f| f.other(me_id.as_deref()))
+        .chain(st.pending.iter().map(|r| r.other(me_id.as_deref())))
+        .chain(st.sent.iter().map(|r| r.other(me_id.as_deref())))
+        .find(|u| u.id == user);
+    if let Some(u) = listed {
+        return Some(Person {
+            id: u.id.clone(),
+            name: u.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| u.username.clone()),
+            username: u.username.clone(),
+            avatar: crate::common::avatar_url(u.avatar.as_deref()),
+            banner: crate::common::avatar_url(u.banner.as_deref()),
+            bio: u.custom.clone(),
+            badges: u.badges,
+            status: st.status_of(&u.id),
+            mobile: st.mobile_only(&u.id),
+            bot: u.is_bot,
+            ..Default::default()
+        });
+    }
     let me = st.current_user.as_ref().filter(|u| u.id == user)?;
     Some(Person {
         id: me.id.clone(),
@@ -126,7 +152,17 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, show_permissions: false, request: "idle", height: Default::default() });
+            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default() });
+        }
+        cx.notify();
+    }
+
+    /// A profile below what opened it (a friend's row), its left edge at `at`.
+    pub(crate) fn open_profile_below(&mut self, user: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.profile.as_ref().is_some_and(|p| p.user == user) {
+            self.profile = None;
+        } else {
+            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default() });
         }
         cx.notify();
     }
@@ -231,7 +267,18 @@ impl AppView {
         }
         if !p.bio.trim().is_empty() {
             let names = space.as_ref().map(|s| crate::chat::view::chip_names(s.rooms.first().map(|r| r.id.as_str()).unwrap_or(""), &st)).unwrap_or_default();
-            let md = crate::chat::markdown::Names { users: names.users, rooms: Default::default(), emojis: names.emojis, hits: vec![] };
+            // A bio's links open (LinkDrawing); its mentions and rooms take no click.
+            let md = crate::chat::markdown::Names {
+                users: names.users,
+                rooms: Default::default(),
+                emojis: names.emojis,
+                hits: vec![],
+                on_click: Some(std::rc::Rc::new(|target: &crate::chat::markdown::Target, _: gpui::Point<gpui::Pixels>, _: &mut Window, cx: &mut gpui::App| {
+                    if let crate::chat::markdown::Target::Link(url) = target {
+                        cx.open_url(url);
+                    }
+                })),
+            };
             sunk = sunk
                 .child(separator())
                 .child(overline(t("people_profile_about")))
@@ -386,11 +433,20 @@ impl AppView {
         };
         let vp = window.viewport_size();
         let w = 320.;
-        let left = if open.right { f32::from(open.at.x) + 10. } else { f32::from(open.at.x) - 10. - w };
+        let left = if open.below {
+            f32::from(open.at.x)
+        } else if open.right {
+            f32::from(open.at.x) + 10.
+        } else {
+            f32::from(open.at.x) - 10. - w
+        };
         let left = left.max(10.).min(f32::from(vp.width) - w - 10.);
         // bits-ui's collision avoidance: the card keeps 10 px inside the window, by the height it was last drawn at.
         let height = open.height.clone();
-        let top = (f32::from(open.at.y)).min(f32::from(vp.height) - height.get() - 10.).max(10.);
+        // Until it's been drawn once, a card's height is taken as a typical one (620 px), so its first frame already sits
+        // inside the window.
+        let drawn = if height.get() > 0. { height.get() } else { 620. };
+        let top = (f32::from(open.at.y)).min(f32::from(vp.height) - drawn - 10.).max(10.);
         Some(
             div()
                 .id("profile")

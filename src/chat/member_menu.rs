@@ -1,0 +1,612 @@
+//! MemberMenu, lib/member-menu.ts and lib/member-actions.ts: a person's menu, the same in every list of people (the
+//! members column, a message's author on a right-click of their picture or under their name in the message's menu).
+//! What it offers is worked out as the API allows it: an item the user can't use isn't there. Its groups, a line
+//! before each one shown after another: who they are to the user (Profile, Mention, Message, Call), the friendship,
+//! what's theirs or the user's own (Roles, Change display name), what removes them (Kick, Ban), Copy user ID, and Duvet
+//! staff's editor. UserFlagsSheet is that editor.
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gpui::{AnyElement, AppContext, ClipboardItem, InteractiveElement, SharedString, StatefulInteractiveElement, Context, Corner, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px};
+
+use crate::chat::moderation::{ModerationTarget, moderation_of};
+use crate::i18n::{t, tv};
+use crate::model::{GatewayRole, Space};
+use crate::permissions::{can_manage_role_at, flag, has_space_permission};
+use crate::shell::AppView;
+use crate::store::{state::State, store};
+use crate::theme::theme;
+use crate::ui::{self, Size, Variant, menu, toast::Kind};
+
+/// FLAG_STAFF: Duvet staff, who edit others' flags and badges.
+pub const FLAG_STAFF: i64 = 1 << 0;
+
+/// Whom a member's menu is about, as its list knows them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuPerson {
+    pub id: String,
+    /// Their member ID in the Space, which a role and a kick go by; None where the list doesn't know it.
+    pub member_id: Option<String>,
+    /// Their name as the list shows it.
+    pub name: String,
+    pub is_bot: bool,
+    /// Their flags and badges, where the list has their user (a Space's).
+    pub flags: Option<(i64, i64)>,
+}
+
+/// Where the user stands with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ties {
+    pub friend: bool,
+    pub asked_me: bool,
+    pub asked_them: bool,
+    pub dm: bool,
+    pub shared: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FriendItem {
+    Add,
+    Accept,
+    Remove,
+}
+
+/// What a member's menu offers, besides Copy user ID, which it always has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Items {
+    pub profile: bool,
+    pub mention: bool,
+    pub message: bool,
+    pub call: bool,
+    pub friend: Option<FriendItem>,
+    /// The roles the user may give them or take, the highest first, and whether they hold each.
+    pub roles: Vec<(GatewayRole, bool)>,
+    pub display_name: bool,
+    pub moderation: Option<(ModerationTarget, bool, bool)>,
+    pub staff: bool,
+}
+
+/// personOf: a member of a list as its menu takes them. The gateway's own row for the user carries their user ID as
+/// its member ID until a page of the Space's members brings theirs: no member ID, then.
+pub fn person_of(user: &str, member_id: Option<&str>, name: &str, is_bot: bool, space: Option<&Space>) -> MenuPerson {
+    let flags = space.and_then(|s| s.users.iter().find(|u| u.id == user)).map(|u| (u.flags, u.badges));
+    MenuPerson {
+        id: user.to_string(),
+        member_id: space.and(member_id).filter(|m| *m != user).map(str::to_string),
+        name: name.to_string(),
+        is_bot,
+        flags,
+    }
+}
+
+/// tiesOf: where the user (`me`) stands with `user`, from the friends, the requests each way and the conversations.
+pub fn ties_of(user: &str, me: &str, st: &State) -> Ties {
+    Ties {
+        friend: st.friends.iter().any(|f| (f.sender_id == me && f.recipient_id == user) || (f.sender_id == user && f.recipient_id == me)),
+        asked_me: st.pending.iter().any(|r| r.sender_id == user),
+        asked_them: st.sent.iter().any(|r| r.recipient_id == user),
+        dm: st.conversations.iter().any(|c| c.kind == 1 && c.members.iter().any(|m| m.user_id == user)),
+        shared: st.conversations.iter().any(|c| c.members.iter().any(|m| m.user_id == user)),
+    }
+}
+
+/// canChatWith: someone else, a person, with whom the user has a direct conversation or can start one (a friend).
+pub fn can_chat_with(me: Option<&str>, person: &MenuPerson, ties: Ties) -> bool {
+    me.is_some_and(|me| me != person.id) && !person.is_bot && (ties.dm || ties.friend)
+}
+
+/// memberMenuItems.
+pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, profile: bool, mention: bool) -> Items {
+    let me_id = me.map(|m| m.0);
+    let own = me_id == Some(person.id.as_str());
+    let other = me_id.is_some() && !own;
+    let human = other && !person.is_bot;
+    let chats = can_chat_with(me_id, person, ties);
+    let roles = match space {
+        Some(sp) if person.member_id.is_some() && has_space_permission(sp, flag::MANAGE_ROLES) => {
+            let held: HashSet<&String> = sp.member_roles.get(&person.id).map(|v| v.iter().collect()).unwrap_or_default();
+            let mut list: Vec<(GatewayRole, bool)> = sp.roles.iter().filter(|r| r.id != sp.id && can_manage_role_at(sp, r.position)).map(|r| (r.clone(), held.contains(&r.id))).collect();
+            list.sort_by(|a, b| b.0.position.cmp(&a.0.position));
+            list
+        }
+        _ => vec![],
+    };
+    Items {
+        profile,
+        mention,
+        message: chats,
+        call: chats && !busy,
+        friend: if !human {
+            None
+        } else if ties.friend {
+            Some(FriendItem::Remove)
+        } else if ties.asked_me {
+            Some(FriendItem::Accept)
+        } else if ties.asked_them {
+            None
+        } else {
+            Some(FriendItem::Add)
+        },
+        roles,
+        display_name: own,
+        moderation: if other { space.and_then(|sp| moderation_of(sp, &person.id, person.member_id.as_deref(), &person.name)) } else { None },
+        staff: me.is_some_and(|m| m.1) && person.flags.is_some(),
+    }
+}
+
+/// A member's menu, open: whom it's about and where it is, and the state its Roles submenu keeps.
+pub struct MemberMenuState {
+    pub person: MenuPerson,
+    pub space: Option<String>,
+    /// The text room whose box Mention writes in.
+    pub room: Option<String>,
+    /// Where Profile opens their card, and on which side of it.
+    pub profile_at: Point<Pixels>,
+    pub profile_right: bool,
+    pub roles_open: bool,
+    /// What a role's tick was turned to, shown until the Space has it or the API refuses it.
+    pub wanted: HashMap<String, bool>,
+    pub changing: HashSet<String>,
+}
+
+impl MemberMenuState {
+    pub fn new(person: MenuPerson, space: Option<String>, room: Option<String>, profile_at: Point<Pixels>, profile_right: bool) -> Self {
+        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, wanted: HashMap::new(), changing: HashSet::new() }
+    }
+}
+
+/// Which open menu a member's items are in: their own (a right-click), or the author's submenu of a message's menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    Own,
+    Author,
+}
+
+/// UserFlagsSheet's target and its switches.
+pub struct FlagsEdit {
+    pub user: String,
+    pub flags: i64,
+    pub badges: i64,
+    pub saving: bool,
+}
+
+impl AppView {
+    pub(crate) fn open_member_menu(&mut self, state: MemberMenuState, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.message_menu = None;
+        self.member_menu = Some((state, at));
+        cx.notify();
+    }
+
+    fn member_state(&mut self, holder: Holder) -> Option<&mut MemberMenuState> {
+        match holder {
+            Holder::Own => self.member_menu.as_mut().map(|(s, _)| s),
+            Holder::Author => self.message_menu.as_mut().and_then(|m| m.author.as_mut()),
+        }
+    }
+
+    fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.member_menu = None;
+        self.message_menu = None;
+        cx.notify();
+    }
+
+    /// setRole: gives or takes the role, its tick turned at once, the menu left open for the next.
+    fn set_member_role(&mut self, holder: Holder, role: GatewayRole, on: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.member_state(holder) else { return };
+        let (Some(space), Some(member)) = (s.space.clone(), s.person.member_id.clone()) else { return };
+        if s.changing.contains(&role.id) {
+            return;
+        }
+        s.wanted.insert(role.id.clone(), on);
+        s.changing.insert(role.id.clone());
+        let name = s.person.name.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = format!("/api/spaces/{space}/members/{member}/roles/{}", role.id);
+            let res = cx.background_spawn(async move { crate::api::request(if on { "PUT" } else { "DELETE" }, &path, None, crate::api::ANSWER_MS) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(s) = this.member_state(holder) {
+                    s.changing.remove(&role.id);
+                    if res.is_err() {
+                        s.wanted.remove(&role.id);
+                    }
+                }
+                if let Err(e) = res {
+                    let fallback = tv(if on { "people_role_give_failed" } else { "people_role_take_failed" }, &[("name", name.into()), ("role", role.name.clone().into())]);
+                    this.toast(crate::api::api_error(&e, &fallback), Kind::Error, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn add_friend(&mut self, user: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { crate::api::friends::send_friend_request(&user) }).await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(_) => this.toast(t("people_friend_request_sent"), Kind::Success, cx),
+                Err(e) => this.toast(crate::api::api_error(&e, &t("people_friend_request_failed")), Kind::Error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// acceptFriend: the request they sent, as the Friends view accepts it; the accept's event brings the friendship.
+    fn accept_friend(&mut self, user: &str, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        let Some(request) = st.pending.iter().find(|r| r.sender_id == user).map(|r| r.id.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { crate::api::friends::accept_friend_request(&request) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    this.toast(crate::api::api_error(&e, &t("people_friend_accept_failed")), Kind::Error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// removeFriend: asks first; a refusal shows in the confirmation.
+    fn ask_remove_friend(&mut self, user: String, name: String, cx: &mut Context<Self>) {
+        let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || crate::api::friends::remove_friend(&user).map(|_| None).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback"))));
+        self.confirm_action(tv("people_friend_remove_confirm", &[("name", name.into())]), t("people_remove_action"), t("people_remove_busy"), run, cx);
+    }
+
+    /// changeDisplayName: asked for, starting from the user's alias; an empty or unchanged name changes nothing.
+    fn change_display_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        let Some(me) = st.current_user.clone() else { return };
+        let alias = me.alias.clone().unwrap_or_default();
+        let answer: crate::shell::prompt::Answer = Rc::new(move |_, name, cx| {
+            let Some(name) = name.filter(|n| *n != alias) else { return };
+            cx.spawn(async move |this, cx| {
+                let body = serde_json::json!({ "alias": name });
+                let res = cx.background_spawn(async move { crate::api::request("PATCH", "/api/users/@me", Some(&body), crate::api::ANSWER_MS) }).await;
+                let _ = this.update(cx, |this, cx| match res {
+                    // applyOwnProfile: the name saved shows at once, as the USER_UPDATE that follows would show it.
+                    Ok(saved) => store(cx).update(cx, |s, cx| {
+                        s.state.apply("USER_UPDATE", &saved);
+                        cx.notify();
+                    }),
+                    Err(e) => this.toast(crate::api::api_error(&e, &t("people_display_name_failed")), Kind::Error, cx),
+                });
+            })
+            .detach();
+        });
+        self.prompt_dialog(t("people_display_name_prompt"), me.username.clone(), me.alias.clone().unwrap_or_default(), answer, window, cx);
+    }
+
+    /// Mention: their mention at the end of the room's box, which takes the focus.
+    fn mention_in_room(&mut self, room: &str, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.room_views.get(room) else { return };
+        let input = view.input.clone();
+        input.update(cx, |b, cx| {
+            let raw = b.text().to_string();
+            let lead = if raw.is_empty() || raw.ends_with(char::is_whitespace) { "" } else { " " };
+            b.insert_at_end(&format!("{lead}<@{user}> "), cx);
+        });
+        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        window.focus(&handle);
+    }
+
+    /// The items of a member's menu (MemberMenu), for the menu that holds them.
+    pub(crate) fn member_items(&mut self, holder: Holder, left: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(s) = self.member_state(holder) else { return vec![] };
+        let (person, space_id, room, profile_at, profile_right, roles_open) = (s.person.clone(), s.space.clone(), s.room.clone(), s.profile_at, s.profile_right, s.roles_open);
+        let wanted = s.wanted.clone();
+        let st = store(cx).read(cx).state.clone();
+        let space = space_id.as_ref().and_then(|id| st.space(id)).cloned();
+        let me = st.current_user.as_ref().map(|u| (u.id.clone(), u.flags & FLAG_STAFF != 0));
+        let ties = me.as_ref().map(|(id, _)| ties_of(&person.id, id, &st)).unwrap_or_default();
+        // A profile beside them only for a member the Space has loaded; Mention only into a text room's box.
+        let profile = space.as_ref().is_none_or(|sp| sp.users.iter().any(|u| u.id == person.id));
+        let items = member_menu_items(me.as_ref().map(|(id, staff)| (id.as_str(), *staff)), &person, space.as_ref(), ties, false, profile, room.is_some());
+        let e = cx.entity().downgrade();
+        let mut groups: Vec<Vec<AnyElement>> = (0..6).map(|_| vec![]).collect();
+        // Hovering any other item closes the Roles submenu.
+        let close_sub = |e: &gpui::WeakEntity<AppView>| {
+            let e = e.clone();
+            move |on: &bool, _: &mut Window, cx: &mut gpui::App| {
+                if *on {
+                    let _ = e.update(cx, |this, cx| {
+                        if let Some(s) = this.member_state(holder).filter(|s| s.roles_open) {
+                            s.roles_open = false;
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+        };
+        let item = |id: &str, icon: &str, label: String, danger: bool, run: Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)>, cx: &mut Context<AppView>| -> AnyElement {
+            let e2 = e.clone();
+            let hover = close_sub(&e);
+            div()
+                .w_full()
+                .child(menu::menu_item(SharedString::from(format!("mm-{id}")), Some(icon), label, None, danger, false, move |_, window, cx| {
+                    let run = run.clone();
+                    let _ = e2.update(cx, |this, cx| run(this, window, cx));
+                }, cx))
+                .id(SharedString::from(format!("mmh-{id}")))
+                .on_hover(hover)
+                .into_any_element()
+        };
+        if items.profile {
+            let user = person.id.clone();
+            let sp = space_id.clone();
+            groups[0].push(item("profile", "user", t("people_menu_profile"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.open_profile(&user, sp.clone(), profile_at, profile_right, cx);
+            }), cx));
+        }
+        if let (true, Some(room)) = (items.mention, room.clone()) {
+            let user = person.id.clone();
+            groups[0].push(item("mention", "at-sign", t("people_menu_mention"), false, Rc::new(move |this, window, cx| {
+                this.close_menus(cx);
+                // What opens elsewhere closes the members popover first (onOpenElsewhere), as Mention's focus does.
+                this.members_popover = None;
+                this.mention_in_room(&room, &user, window, cx);
+            }), cx));
+        }
+        if items.message {
+            let user = person.id.clone();
+            groups[0].push(item("message", "message-circle", t("people_menu_message"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.members_popover = None;
+                this.open_friend_dm(&user, crate::shell::pane::OpenHow::Here, cx);
+            }), cx));
+        }
+        if items.call {
+            let user = person.id.clone();
+            groups[0].push(item("call", "phone", t("people_menu_call"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.members_popover = None;
+                this.open_friend_dm(&user, crate::shell::pane::OpenHow::Here, cx);
+                let conv = store(cx).read(cx).state.conversations.iter().find(|c| c.kind == 1 && c.members.iter().any(|m| m.user_id == user)).map(|c| c.id.clone());
+                if let Some(conv) = conv {
+                    this.start_conversation_call(&conv, false, cx);
+                }
+            }), cx));
+        }
+        match items.friend {
+            Some(FriendItem::Add) => {
+                let user = person.id.clone();
+                groups[1].push(item("add-friend", "user-plus", t("people_menu_add_friend"), false, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    this.add_friend(user.clone(), cx);
+                }), cx));
+            }
+            Some(FriendItem::Accept) => {
+                let user = person.id.clone();
+                groups[1].push(item("accept-friend", "user-check", t("people_menu_accept_friend"), false, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    this.accept_friend(&user, cx);
+                }), cx));
+            }
+            Some(FriendItem::Remove) => {
+                let (user, name) = (person.id.clone(), person.name.clone());
+                groups[1].push(item("remove-friend", "user-x", t("people_menu_remove_friend"), false, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    this.ask_remove_friend(user.clone(), name.clone(), cx);
+                }), cx));
+            }
+            None => {}
+        }
+        if !items.roles.is_empty() {
+            let mut panel = vec![];
+            for (role, held) in &items.roles {
+                let on = wanted.get(&role.id).copied().unwrap_or(*held);
+                let (e2, role2) = (e.clone(), role.clone());
+                panel.push(menu::check_item(SharedString::from(format!("mm-role-{}", role.id)), None, role.name.clone(), on, move |_, _, cx| {
+                    let role = role2.clone();
+                    let _ = e2.update(cx, |this, cx| this.set_member_role(holder, role, !on, cx));
+                }, cx));
+            }
+            let e2 = e.clone();
+            groups[2].push(menu::sub_trigger(SharedString::from("mm-roles"), Some("shield"), t("people_menu_roles"), roles_open, left, panel, move |_, cx| {
+                let _ = e2.update(cx, |this, cx| {
+                    if let Some(s) = this.member_state(holder).filter(|s| !s.roles_open) {
+                        s.roles_open = true;
+                        cx.notify();
+                    }
+                });
+            }, cx));
+        }
+        if items.display_name {
+            groups[2].push(item("display-name", "pencil", t("people_menu_display_name"), false, Rc::new(move |this, window, cx| {
+                this.close_menus(cx);
+                this.change_display_name(window, cx);
+            }), cx));
+        }
+        if let Some((target, kick, ban)) = items.moderation.clone() {
+            if kick {
+                let target = target.clone();
+                groups[3].push(item("kick", "user-minus", tv("people_kick_member", &[("name", person.name.clone().into())]), true, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    this.kick_from_space(target.clone(), cx);
+                }), cx));
+            }
+            if ban {
+                groups[3].push(item("ban", "ban", tv("people_ban_member", &[("name", person.name.clone().into())]), true, Rc::new(move |this, window, cx| {
+                    this.close_menus(cx);
+                    this.ask_ban(target.clone(), window, cx);
+                }), cx));
+            }
+        }
+        let user = person.id.clone();
+        groups[4].push(item("copy-id", "copy", t("people_menu_copy_id"), false, Rc::new(move |this, _, cx| {
+            this.close_menus(cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(user.clone()));
+        }), cx));
+        if let (true, Some((flags, badges))) = (items.staff, person.flags) {
+            let user = person.id.clone();
+            groups[5].push(item("flags", "badge-check", t("people_menu_edit_flags"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.flags_edit = Some(FlagsEdit { user: user.clone(), flags, badges, saving: false });
+                cx.notify();
+            }), cx));
+        }
+        let _ = window;
+        let mut out = vec![];
+        for group in groups.into_iter().filter(|g| !g.is_empty()) {
+            if !out.is_empty() {
+                out.push(menu::menu_separator(cx));
+            }
+            out.extend(group);
+        }
+        out
+    }
+
+    /// A member's own menu, from a right-click: at the pointer.
+    pub(crate) fn member_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.member_menu.as_ref()?.1;
+        // A context menu flips to the pointer's left where the right has no room for it, and so does its Roles submenu.
+        let width = f32::from(window.viewport_size().width);
+        let flip = f32::from(at.x) + 224. + 10. > width;
+        let left = flip || f32::from(at.x) + 224. + 232. > width;
+        let items = self.member_items(Holder::Own, left, window, cx);
+        Some(
+            menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, items, {
+                let e = cx.entity().downgrade();
+                move |_, cx| {
+                    let _ = e.update(cx, |this, cx| {
+                        this.member_menu = None;
+                        cx.notify();
+                    });
+                }
+            }, cx)
+            .into_any_element(),
+        )
+    }
+
+    fn save_flags(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.flags_edit.as_mut() else { return };
+        if f.saving {
+            return;
+        }
+        f.saving = true;
+        let (user, flags, badges) = (f.user.clone(), f.flags, f.badges);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = format!("/api/internal/users/{user}/flags-badges");
+            let body = serde_json::json!({ "flags": flags, "badges": badges });
+            let res = cx.background_spawn(async move { crate::api::request("PATCH", &path, Some(&body), crate::api::ANSWER_MS) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(_) => this.flags_edit = None,
+                    Err(e) => {
+                        if let Some(f) = this.flags_edit.as_mut() {
+                            f.saving = false;
+                        }
+                        this.toast(crate::api::api_error(&e, &t("people_flags_failed")), Kind::Error, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// UserFlagsSheet: their flags and badges as checkboxes, saved together.
+    pub(crate) fn flags_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.flags_edit.as_ref()?;
+        let th = theme(cx).clone();
+        let row = |id: &str, label: String, on: bool, cx: &mut Context<Self>, toggle: Rc<dyn Fn(&mut FlagsEdit)>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(14.))
+                .child(ui::checkbox(SharedString::from(id.to_string()), on, cx).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(f) = this.flags_edit.as_mut() {
+                        toggle(f);
+                    }
+                    cx.notify();
+                })))
+                .child(label)
+                .into_any_element()
+        };
+        let legend = |s: String| div().mb(px(8.)).text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.c.ink2).child(s);
+        let flags = div().flex().flex_col().gap(px(8.)).child(legend(t("people_flags_flags"))).child(row("flag-staff", t("shell_flag_staff"), f.flags & FLAG_STAFF != 0, cx, Rc::new(|f| f.flags ^= FLAG_STAFF)));
+        let badges = div().flex().flex_col().gap(px(8.)).child(legend(t("people_flags_badges"))).child(row("badge-silly", t("shell_badge_silly"), f.badges & 1 != 0, cx, Rc::new(|f| f.badges ^= 1)));
+        let saving = f.saving;
+        let cancel = ui::button("flags-cancel", t("dialog_cancel"), Variant::Quiet, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| {
+            this.flags_edit = None;
+            cx.notify();
+        }));
+        let save = ui::button("flags-save", if saving { t("dialog_saving") } else { t("dialog_save") }, Variant::Primary, Size::Md, saving, cx).on_click(cx.listener(|this, _, _, cx| this.save_flags(cx)));
+        let view = cx.entity().downgrade();
+        Some(
+            ui::sheet::sheet(
+                ui::sheet::SheetParts {
+                    title: t("people_flags_title").into(),
+                    description: Some(tv("people_flags_user", &[("id", f.user.clone().into())]).into()),
+                    body: vec![flags.into_any_element(), badges.into_any_element()],
+                    foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), save.into_any_element()],
+                    width: 384.,
+                },
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.flags_edit = None;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn person(id: &str, bot: bool) -> MenuPerson {
+        MenuPerson { id: id.into(), member_id: Some(format!("m-{id}")), name: id.into(), is_bot: bot, flags: Some((0, 0)) }
+    }
+
+    #[test]
+    fn someone_elses_menu_offers_a_chat_only_to_a_friend_or_a_dm() {
+        let p = person("bob", false);
+        let stranger = member_menu_items(Some(("me", false)), &p, None, Ties::default(), false, true, false);
+        assert!(!stranger.message && !stranger.call);
+        assert_eq!(stranger.friend, Some(FriendItem::Add));
+        let friend = member_menu_items(Some(("me", false)), &p, None, Ties { friend: true, ..Ties::default() }, false, true, false);
+        assert!(friend.message && friend.call);
+        assert_eq!(friend.friend, Some(FriendItem::Remove));
+        let busy = member_menu_items(Some(("me", false)), &p, None, Ties { dm: true, ..Ties::default() }, true, true, false);
+        assert!(busy.message && !busy.call);
+    }
+
+    #[test]
+    fn a_request_either_way_changes_the_friend_item() {
+        let p = person("bob", false);
+        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_me: true, ..Ties::default() }, false, true, false).friend, Some(FriendItem::Accept));
+        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_them: true, ..Ties::default() }, false, true, false).friend, None);
+    }
+
+    #[test]
+    fn a_bot_takes_no_friendship_nor_call_and_ones_own_row_the_display_name() {
+        let bot = member_menu_items(Some(("me", false)), &person("helper", true), None, Ties { friend: true, ..Ties::default() }, false, true, false);
+        assert!(bot.friend.is_none() && !bot.call && !bot.message);
+        let own = member_menu_items(Some(("me", false)), &person("me", false), None, Ties::default(), false, true, false);
+        assert!(own.display_name && own.friend.is_none() && own.moderation.is_none());
+    }
+
+    #[test]
+    fn staff_edit_only_whom_the_list_has_flags_for() {
+        let mut p = person("bob", false);
+        assert!(member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, true, false).staff);
+        p.flags = None;
+        assert!(!member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, true, false).staff);
+        assert!(!member_menu_items(Some(("me", false)), &person("bob", false), None, Ties::default(), false, true, false).staff);
+    }
+
+    #[test]
+    fn the_users_own_gateway_row_has_no_member_id() {
+        let p = person_of("me", Some("me"), "Me", false, None);
+        assert_eq!(p.member_id, None);
+    }
+}

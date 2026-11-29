@@ -364,6 +364,50 @@ pub fn format_date_numeric(locale: &str, (y, m, d): (i32, u32, u32)) -> String {
     }
 }
 
+/// formatDate(at, { weekday: "short" }): the day's short name (0 Sunday) in the app's language.
+pub fn weekday_short(locale: &str, day: u32) -> String {
+    let lang = locale.split(['-', '_']).next().unwrap_or("en");
+    let names: [&str; 7] = match lang {
+        "es" => ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+        "pt" => ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."],
+        "fr" => ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
+        "de" => ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+        "it" => ["dom", "lun", "mar", "mer", "gio", "ven", "sab"],
+        "ru" => ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
+        "uk" => ["нд", "пн", "вт", "ср", "чт", "пт", "сб"],
+        "fi" => ["su", "ma", "ti", "ke", "to", "pe", "la"],
+        "ja" | "zh" => ["日", "月", "火", "水", "木", "金", "土"],
+        "ko" => ["일", "월", "화", "수", "목", "금", "토"],
+        _ => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    };
+    let mut name = names[(day % 7) as usize].to_string();
+    if lang == "zh" {
+        name = format!("周{}", ["日", "一", "二", "三", "四", "五", "六"][(day % 7) as usize]);
+    }
+    name
+}
+
+/// formatDate(at, { day: "numeric", month: "numeric", year?: "2-digit" }): a short date, with the year when asked.
+pub fn format_short_date(locale: &str, (y, m, d): (i32, u32, u32), year: bool) -> String {
+    let yy = (y % 100).abs();
+    match (locale, year) {
+        ("en-GB" | "fr" | "pt-BR", false) => format!("{d:02}/{m:02}"),
+        ("en-GB" | "fr" | "pt-BR", true) => format!("{d:02}/{m:02}/{yy:02}"),
+        ("es" | "es-ES" | "it" | "vi", false) => format!("{d}/{m}"),
+        ("es" | "es-ES" | "it" | "vi", true) => format!("{d}/{m}/{yy:02}"),
+        ("de" | "fi", false) => format!("{d}.{m}."),
+        ("de" | "fi", true) => format!("{d}.{m}.{yy:02}"),
+        ("ru" | "uk", false) => format!("{d:02}.{m:02}"),
+        ("ru" | "uk", true) => format!("{d:02}.{m:02}.{yy:02}"),
+        ("ja" | "zh-CN" | "zh-TW", false) => format!("{m}/{d}"),
+        ("ja" | "zh-CN" | "zh-TW", true) => format!("{yy:02}/{m}/{d}"),
+        ("ko", false) => format!("{m}. {d}."),
+        ("ko", true) => format!("{yy:02}. {m}. {d}."),
+        (_, false) => format!("{m}/{d}"),
+        (_, true) => format!("{m}/{d}/{yy:02}"),
+    }
+}
+
 /// formatDate(new Date(iso)): None when the time doesn't read.
 pub fn format_date(iso: &str) -> Option<String> {
     parse_rfc3339(iso).map(|s| format_date_numeric(&locale(), local_date(s)))

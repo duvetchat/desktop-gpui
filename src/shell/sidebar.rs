@@ -191,7 +191,15 @@ impl AppView {
             .pr(px(8.))
             .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
             .child(div().h_full().flex_1())
-            .child(ui::icon_button("calls", "history", Size::Md, false, false, |_, _, _| {}, cx))
+            .child({
+                // Call history: its popover opens under the button (side bottom, align start).
+                let b = self.calls_trigger.clone();
+                let open = self.calls_popover.is_some();
+                div()
+                    .relative()
+                    .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
+                    .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
+            })
             .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, |_, _, _| {}, cx))
             .when(docked, |d| d.child(ui::icon_button(
                 "hide-sidebar",
@@ -679,6 +687,15 @@ impl AppView {
                     .rounded(px(12.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .relative()
+                    .child({
+                        let b = self.status_trigger.clone();
+                        gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let trigger = this.status_trigger.clone();
+                        this.toggle_status_menu(&trigger, cx);
+                    }))
                     .child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th))
                     .child(
                         div()

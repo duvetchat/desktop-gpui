@@ -66,10 +66,16 @@ if (process.env.REF_EVAL) {
 	await Bun.sleep(1500);
 }
 // REF_CLICKS: real mouse input after the script, as vpointer gives the port: "x,y" a left click, "r:x,y" a right one,
-// "wait:ms" a pause, space-separated. A popover that opens on a pointer press ignores a script's synthetic events.
+// "m:x,y" a move (a hover), "wait:ms" a pause, space-separated. A popover that opens on a pointer press ignores a script's synthetic events.
 for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) {
 	if (step.startsWith("wait:")) {
 		await Bun.sleep(Number(step.slice(5)));
+		continue;
+	}
+	if (step.startsWith("m:")) {
+		const [mx, my] = step.slice(2).split(",").map(Number);
+		await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });
+		await Bun.sleep(400);
 		continue;
 	}
 	const right = step.startsWith("r:");
@@ -84,4 +90,8 @@ const shot = await send("Page.captureScreenshot", { format: "png" });
 await Bun.write(out, Buffer.from(shot.data, "base64"));
 ws.close();
 chrome.kill();
+// Each run's profile is ~125 MB: it goes once Chrome has let go of it.
+await new Promise((r) => chrome.once("exit", r));
+const { rmSync } = await import("node:fs");
+rmSync(profile, { recursive: true, force: true });
 console.log(out);

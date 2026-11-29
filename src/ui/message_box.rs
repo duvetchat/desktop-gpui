@@ -328,6 +328,12 @@ impl MessageBox {
     }
 
     /// Inserts text at the caret, over the selection, as one undo step (an emoji from the picker).
+    /// addAtEnd: `text` after the box's text, the caret after it (a member's Mention, a quote).
+    pub fn insert_at_end(&mut self, text: &str, cx: &mut Context<Self>) {
+        let end = self.content.len();
+        self.replace_range(end..end, text, cx);
+    }
+
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         let r = self.selected_range.clone();
         self.replace_range(r, text, cx);

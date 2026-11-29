@@ -320,21 +320,36 @@ impl AppView {
                         .child(div().truncate().child(text))
                         .into_any_element()
                 });
+                let (dm_user, profile_user) = (user_id.clone(), user_id.clone());
                 row = row
-                    .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th))
-                    .child(card_icon_button(SharedString::from(format!("message-{fid}")), "message-square", false, &th).tooltip(ui_tooltip(t("people_friends_message"))))
+                    .child(
+                        // PersonButton: their profile opens below them (side bottom).
+                        div()
+                            .id(SharedString::from(format!("friend-person-{fid}")))
+                            .min_w_0()
+                            .flex_1()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                let at = ev.position();
+                                this.open_profile_below(&profile_user, gpui::point(at.x - px(40.), at.y + px(24.)), cx);
+                            }))
+                            .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th)),
+                    )
+                    .child(
+                        card_icon_button(SharedString::from(format!("message-{fid}")), "message-square", false, &th)
+                            .tooltip(ui_tooltip(t("people_friends_message")))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_friend_dm(&dm_user, crate::shell::pane::OpenHow::Here, cx))),
+                    )
                     .child(
                         card_icon_button(SharedString::from(format!("unfriend-{fid}")), "user-x", true, &th)
                             .tooltip(ui_tooltip(t("people_friends_remove")))
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // Removing a friend can't be undone from here: it asks first.
                                 let id = user_id.clone();
-                                let _ = &name;
-                                cx.background_spawn(async move {
-                                    if let Err(e) = friends_api::remove_friend(&id) {
-                                        log::warn!("remove friend: {e}");
-                                    }
-                                })
-                                .detach();
+                                let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
+                                    friends_api::remove_friend(&id).map(|_| None).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback")))
+                                });
+                                this.confirm_action(tv("people_friend_remove_confirm", &[("name", name.clone().into())]), t("people_remove_action"), t("people_remove_busy"), run, cx);
                             })),
                     );
                 ul = ul.child(row);
@@ -365,7 +380,20 @@ impl AppView {
                     .rounded(radius::CARD)
                     .bg(th.c.card)
                     .shadow(th.shadow.raised.clone())
-                    .child(person(&req.id, &other, None, false, None, 12., &th))
+                    .child({
+                        // Its card offers to accept the request, as the row's button does: below the person.
+                        let uid = other.id.clone();
+                        div()
+                            .id(SharedString::from(format!("pending-person-{}", req.id)))
+                            .min_w_0()
+                            .flex_1()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                let at = ev.position();
+                                this.open_profile_below(&uid, gpui::point(at.x - px(40.), at.y + px(24.)), cx);
+                            }))
+                            .child(person(&req.id, &other, None, false, None, 12., &th))
+                    })
                     .children(crate::i18n::format_date(&req.created_at).map(|d| div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(d)))
                     .child(
                         div()

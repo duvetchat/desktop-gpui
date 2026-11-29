@@ -6,6 +6,8 @@ mod friends;
 mod now;
 pub mod pane;
 mod panes;
+pub mod prompt;
+pub mod status_menu;
 pub mod prefs;
 pub mod sidebar;
 mod switcher;
@@ -129,6 +131,16 @@ pub struct AppView {
     pub(crate) reactors: Option<crate::chat::reactors::Reactors>,
     pub(crate) profile: Option<crate::chat::profile::ProfileOpen>,
     pub(crate) ban_ask: Option<crate::chat::moderation::BanAsk>,
+    pub(crate) member_menu: Option<(crate::chat::member_menu::MemberMenuState, gpui::Point<gpui::Pixels>)>,
+    pub(crate) flags_edit: Option<crate::chat::member_menu::FlagsEdit>,
+    pub(crate) prompt: Option<crate::shell::prompt::Prompt>,
+    pub(crate) status_menu: Option<crate::shell::status_menu::StatusMenuOpen>,
+    pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
+    pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
+    /// The sidebar's History button, as it was last drawn: the call history opens under it.
+    pub(crate) calls_trigger: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The status menu's trigger, the profile row, as it was last drawn.
+    pub(crate) status_trigger: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(crate) toasts: Vec<crate::ui::toast::Toast>,
     pub(crate) next_toast: u64,
     /// Each Space's commands, kept 5 minutes (None while on their way), and the focus of a command without fields.
@@ -213,6 +225,14 @@ impl AppView {
             reactors: None,
             profile: None,
             ban_ask: None,
+            member_menu: None,
+            flags_edit: None,
+            prompt: None,
+            status_menu: None,
+            calls_popover: None,
+            members_popover: None,
+            calls_trigger: Default::default(),
+            status_trigger: Default::default(),
             toasts: vec![],
             next_toast: 0,
             space_commands: HashMap::new(),
@@ -571,7 +591,7 @@ impl Render for AppView {
                     .child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()).children(overlay))
             })
             .children(self.switcher_view(window, cx))
-            .children(self.message_menu_view(cx))
+            .children(self.message_menu_view(window, cx))
             .children(self.picker_view(window, cx))
             .children(self.pins_view(window, cx))
             .children(self.search_views(window, cx))
@@ -581,7 +601,13 @@ impl Render for AppView {
             .children(self.preview_view(window, cx))
             .children(self.plus_menu_view(cx))
             .children(self.confirm_view(window, cx))
+            .children(self.members_popover_view(window, cx))
+            .children(self.calls_view(window, cx))
+            .children(self.status_menu_view(window, cx))
+            .children(self.member_menu_view(window, cx))
             .children(self.ban_view(window, cx))
+            .children(self.flags_view(window, cx))
+            .children(self.prompt_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }
