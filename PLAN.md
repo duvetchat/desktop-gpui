@@ -95,14 +95,14 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MediaButton.svelte
 - [ ] src/mainview/src/lib/components/MediaControls.svelte
 - [ ] src/mainview/src/lib/components/MediaPanel.svelte
-- [ ] src/mainview/src/lib/components/MemberBanner.svelte
-- [ ] src/mainview/src/lib/components/MemberList.svelte
+- [x] src/mainview/src/lib/components/MemberBanner.svelte (the members list's rows; the suggestions' and commands' rows to come)
+- [x] src/mainview/src/lib/components/MemberList.svelte (the user's own typing on their row comes with the message box's notices)
 - [x] src/mainview/src/lib/components/MemberMenu.svelte (Share history and Verify security number wait for phase 8)
 - [ ] src/mainview/src/lib/components/MemberPagesStatus.svelte
 - [ ] src/mainview/src/lib/components/MemberProfileCard.svelte
 - [x] src/mainview/src/lib/components/MemberProfilePopover.svelte (Remove from group waits for phase 8: a group's members change through MLS commits)
 - [x] src/mainview/src/lib/components/MembersButton.svelte
-- [ ] src/mainview/src/lib/components/MembersColumn.svelte
+- [x] src/mainview/src/lib/components/MembersColumn.svelte
 - [x] src/mainview/src/lib/components/MembersPanel.svelte
 - [ ] src/mainview/src/lib/components/MentionNotices.svelte
 - [x] src/mainview/src/lib/components/MentionProfile.svelte
