@@ -118,6 +118,9 @@ pub enum CropTarget {
     /// A new emoji's or sticker's image, in a Space's settings.
     Emoji,
     Sticker,
+    /// A webhook's avatar: the one being made, or the one being edited.
+    WebhookNew,
+    WebhookEdit,
 }
 
 pub struct Picked {
@@ -243,6 +246,7 @@ impl AppView {
             CropTarget::SpaceBanner => (t("space_overview_banner_crop"), 5. / 2., false, (600, 240)),
             CropTarget::Emoji => (t("space_emoji_crop"), 1., false, (128, 128)),
             CropTarget::Sticker => (t("space_sticker_crop"), 1., false, (320, 320)),
+            CropTarget::WebhookNew | CropTarget::WebhookEdit => (t("room_webhook_avatar_change"), 1., false, (256, 256)),
         };
         self.crop = Some(ImageCrop {
             target,
@@ -313,6 +317,15 @@ impl AppView {
                                         f.icon = Some(staged);
                                     } else {
                                         f.banner = Some(staged);
+                                    }
+                                }
+                            }
+                            CropTarget::WebhookNew | CropTarget::WebhookEdit => {
+                                if let Some(f) = this.hooks_form(crate::space_settings::webhooks::Holder::Space) {
+                                    if target == CropTarget::WebhookNew {
+                                        f.new_avatar = Some(staged);
+                                    } else if let Some((_, _, a)) = f.editing.as_mut() {
+                                        *a = Some(staged);
                                     }
                                 }
                             }

@@ -8,6 +8,7 @@ pub mod invites;
 pub mod members;
 pub mod overview;
 pub mod roles;
+pub mod webhooks;
 
 use std::rc::Rc;
 
@@ -140,6 +141,7 @@ pub struct SpaceSettings {
     pub bans: bans::BansForm,
     pub emojis: emojis::ItemsForm,
     pub stickers: emojis::ItemsForm,
+    pub webhooks: webhooks::WebhooksForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<SpaceSection>,
 }
@@ -157,9 +159,10 @@ impl AppView {
         let overview = overview::OverviewForm::new(&space, cx);
         let roles = roles::RolesForm::new(cx);
         let members = members::MembersForm::new(cx);
+        let webhooks = webhooks::WebhooksForm::new(cx);
         let (emojis, stickers) = (emojis::ItemsForm::new(emojis::ItemKind::Emoji, cx), emojis::ItemsForm::new(emojis::ItemKind::Sticker, cx));
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), emojis, stickers, loaded: None });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), emojis, stickers, webhooks, loaded: None });
         cx.notify();
     }
 
@@ -189,6 +192,10 @@ impl AppView {
             match active {
                 SpaceSection::Invites => self.load_space_invites(&space.id, cx),
                 SpaceSection::Bans => self.load_space_bans(&space.id, true, cx),
+                SpaceSection::Webhooks => {
+                    let rooms = webhooks::webhook_rooms(&space).into_iter().map(|r| r.id).collect();
+                    self.load_webhooks(webhooks::Holder::Space, &space.id, rooms, cx);
+                }
                 SpaceSection::Emojis => self.load_items(&space.id, emojis::ItemKind::Emoji, cx),
                 SpaceSection::Stickers => self.load_items(&space.id, emojis::ItemKind::Sticker, cx),
                 _ => {}
@@ -244,6 +251,12 @@ impl AppView {
             SpaceSection::Members => self.members_section(&space, window, cx),
             SpaceSection::Invites => self.invites_section(&space, cx),
             SpaceSection::Bans => self.bans_section(&space, cx),
+            SpaceSection::Webhooks => {
+                let rooms = webhooks::webhook_rooms(&space);
+                // Webhooks.svelte's own column: its parts 20 px apart, where the page's sections are 28.
+                let parts = self.webhooks_view(webhooks::Holder::Space, &space, &rooms, window, cx);
+                vec![div().flex().flex_col().gap(px(20.)).children(parts).into_any_element()]
+            }
             SpaceSection::Emojis => self.items_section(&space, emojis::ItemKind::Emoji, window, cx),
             SpaceSection::Stickers => self.items_section(&space, emojis::ItemKind::Sticker, window, cx),
             _ => vec![],
@@ -261,12 +274,12 @@ impl AppView {
                 content,
                 bars: vec![],
                 close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_space_settings(cx)),
-                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none() && s.members.open.is_none())),
+                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open && s.roles.picker.is_none() && s.members.open.is_none() && !s.webhooks.room_open)),
             },
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).children(self.members_menus(&space, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).children(self.role_color_picker(window, cx)).children(self.members_menus(&space, cx)).children(self.webhook_room_menu(webhooks::Holder::Space, &webhooks::webhook_rooms(&space), cx)).into_any_element())
     }
 }
 
