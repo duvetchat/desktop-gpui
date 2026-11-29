@@ -1,0 +1,30 @@
+[package]
+name = "duvet-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+gpui = "0.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+ureq = { version = "2", features = ["json"] }
+dirs = "5"
+unicode-segmentation = "1"
+smol = "2"
+rust-embed = "8"
+env_logger = "0.11"
+log = "0.4"
+resvg = "0.45"
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }

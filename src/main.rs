@@ -1,0 +1,54 @@
+//! Duvet's desktop client in GPUI: a port of duvetchat/desktop-electrobun (see PLAN.md for the pinned commit).
+mod api;
+mod app;
+mod assets;
+mod auth;
+mod auth_form;
+mod common;
+mod fonts;
+mod i18n;
+mod storage;
+mod theme;
+mod ui;
+
+use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
+
+use theme::{Mode, Theme};
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
+        fonts::load(cx);
+        // Dark until the window says what the system's appearance is (theme::apply, as it opens).
+        cx.set_global(Theme::new(Mode::Dark));
+        app::init(cx);
+        // The window's first place (desktop#421): 70% × 75% of the display, between 1100×700 and 1440×920, centred.
+        let display = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1440.), px(900.)));
+        let w = (f32::from(display.width) * 0.7).clamp(1100., 1440.).min(f32::from(display.width));
+        let h = (f32::from(display.height) * 0.75).clamp(700., 920.).min(f32::from(display.height));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(940.), px(600.))),
+                app_id: Some("com.duvet.desktop".into()),
+                ..Default::default()
+            },
+            |window, cx| {
+                theme::apply(window, cx);
+                window
+                    .observe_window_appearance(|window, cx| {
+                        theme::apply(window, cx);
+                        window.refresh();
+                    })
+                    .detach();
+                cx.new(|cx| app::Router::new(window, cx))
+            },
+        );
+        if let Err(err) = opened {
+            eprintln!("window: {err:#}");
+            cx.quit();
+        }
+        cx.activate(true);
+    });
+}
