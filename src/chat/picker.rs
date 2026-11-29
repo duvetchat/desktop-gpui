@@ -1,0 +1,679 @@
+//! The pickers behind the message box's smile (EmojiPicker, GifPicker, StickerPicker, under ui/Segmented's tabs) and
+//! a message's Add reaction (the emoji picker alone): 372 × 440 glass panels over the window.
+use gpui::{
+    AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Point,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
+};
+use serde_json::Value;
+
+use crate::chat::emoji_data::{self, CATEGORIES, CustomEmoji};
+use crate::i18n::{t, tv};
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, text_input::{InputEvent, TextInput}};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// The room's message box: an emoji goes into its text, a GIF and a sticker send at once.
+    Box(String),
+    /// A message's reaction.
+    Reaction { room: String, message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Emoji,
+    Gif,
+    Sticker,
+}
+
+/// One of KLIPY's GIFs: the one a pick sends, the smaller one the grid shows, and its title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gif {
+    pub url: String,
+    pub preview: String,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Gifs {
+    pub loading: bool,
+    pub error: Option<&'static str>,
+    pub list: Vec<Gif>,
+    pub request: u64,
+}
+
+pub struct Picker {
+    pub target: Target,
+    pub tab: Tab,
+    pub search: Entity<TextInput>,
+    pub category: usize,
+    /// Where it opens: the button's corner, its own bottom right there.
+    pub at: Point<Pixels>,
+    pub gifs: Gifs,
+    /// The recent emoji, ranked as the picker opens: the order holds while it's open.
+    pub recent: Vec<String>,
+}
+
+/// The GIF picker asks KLIPY with the app's key, as the source and the mobile app do.
+const KLIPY_KEY: &str = "wrQpsWVVgJF6SQwLGINJ4D8uEJsya3rB0gmmwKF3SgN5SdkGZH3z6r2L0z2JJqUF";
+const PER_PAGE: u32 = 20;
+
+/// gifsUrl: KLIPY's trending GIFs while the query is blank, else its search.
+pub fn gifs_url(query: &str) -> String {
+    let q = query.trim();
+    if q.is_empty() {
+        format!("https://api.klipy.com/api/v1/{KLIPY_KEY}/gifs/trending?per_page={PER_PAGE}")
+    } else {
+        let enc: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        format!("https://api.klipy.com/api/v1/{KLIPY_KEY}/gifs/search?q={enc}&per_page={PER_PAGE}")
+    }
+}
+
+/// parseGifs: each item's medium GIF to send (else its large one) and its small one to show (else extra-small, else
+/// medium); ads and items without both are left out, as a URL with whitespace is.
+pub fn parse_gifs(json: &Value) -> Vec<Gif> {
+    let gif_of = |file: &Value, size: &str| -> Option<(String, Option<f32>, Option<f32>)> {
+        let g = &file[size]["gif"];
+        let url = crate::chat::embeds::web_url(g["url"].as_str())?;
+        if url.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let dim = |v: &Value| v.as_f64().filter(|d| d.is_finite() && *d > 0.).map(|d| d as f32);
+        Some((url, dim(&g["width"]), dim(&g["height"])))
+    };
+    json["data"]["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"].as_str() == Some("gif"))
+        .filter_map(|item| {
+            let file = &item["file"];
+            let sent = gif_of(file, "md").or_else(|| gif_of(file, "hd"))?;
+            let preview = gif_of(file, "sm").or_else(|| gif_of(file, "xs")).or_else(|| gif_of(file, "md"))?;
+            Some(Gif { url: sent.0, preview: preview.0, width: preview.1, height: preview.2, description: item["title"].as_str().unwrap_or("").to_string() })
+        })
+        .collect()
+}
+
+/// pickerGroups: each Space with items, the current one first, then the pinned, then the gateway's order; each
+/// group's items by name.
+pub fn groups<T: Clone>(spaces: &[crate::model::Space], pinned: &[String], current: Option<&str>, items: impl Fn(&str) -> Vec<T>, name: impl Fn(&T) -> String) -> Vec<(crate::model::Space, Vec<T>)> {
+    let mut ids: Vec<String> = vec![];
+    for id in current.map(str::to_string).into_iter().chain(pinned.iter().cloned()).chain(spaces.iter().map(|s| s.id.clone())) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids.into_iter()
+        .filter_map(|id| {
+            let space = spaces.iter().find(|s| s.id == id)?.clone();
+            let mut list = items(&id);
+            if list.is_empty() {
+                return None;
+            }
+            list.sort_by(|a, b| name(a).to_lowercase().cmp(&name(b).to_lowercase()));
+            Some((space, list))
+        })
+        .collect()
+}
+
+/// A Space's stickers, as the lists give them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sticker {
+    pub id: String,
+    pub name: String,
+    pub attachment_id: String,
+}
+
+fn stickers_of(st: &crate::store::state::State, space: &str) -> Vec<Sticker> {
+    st.stickers
+        .get(space)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some(Sticker { id: s["id"].as_str()?.into(), name: s["name"].as_str().unwrap_or("").into(), attachment_id: s["attachment_id"].as_str()?.into() }))
+        .collect()
+}
+
+fn attachment_src(id: &str) -> String {
+    format!("{}/attachments/{id}", crate::common::host_url())
+}
+
+/// A grid cell: the emoji, 22 px, which a click picks.
+fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Window, &mut App) + 'static, th: &Theme) -> AnyElement {
+    let hover = th.c.hover;
+    div()
+        .id(SharedString::from(id))
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::TILE)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, window, cx| on_pick(window, cx))
+        .child(glyph)
+        .tooltip(ui::tooltip::tip(title, None))
+        .into_any_element()
+}
+
+fn emoji_glyph(code: &str, custom: Option<&CustomEmoji>) -> AnyElement {
+    match custom {
+        Some(ce) => img(SharedString::from(attachment_src(&ce.attachment_id))).size(px(22.)).object_fit(ObjectFit::Contain).into_any_element(),
+        None => div().font_family(faces::EMOJI).text_size(px(22.)).line_height(px(22.)).child(code.to_string()).into_any_element(),
+    }
+}
+
+fn grid(cells: Vec<AnyElement>, cols: usize, gap: f32) -> AnyElement {
+    let mut col = div().flex().flex_col().gap(px(gap));
+    let mut it = cells.into_iter().peekable();
+    while it.peek().is_some() {
+        let mut row = div().flex().gap(px(gap));
+        let mut n = 0;
+        for c in it.by_ref().take(cols) {
+            row = row.child(div().flex_1().min_w_0().child(c));
+            n += 1;
+        }
+        for _ in n..cols {
+            row = row.child(div().flex_1());
+        }
+        col = col.child(row);
+    }
+    col.into_any_element()
+}
+
+fn overline(text: String, th: &Theme) -> AnyElement {
+    div().px(px(4.)).pt(px(12.)).pb(px(6.)).truncate().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.to_uppercase()).into_any_element()
+}
+
+/// PickerSearch: the sunk field at the panel's top.
+fn search_field(input: &Entity<TextInput>, th: &Theme) -> AnyElement {
+    div()
+        .mx(px(12.))
+        .mt(px(12.))
+        .mb(px(8.))
+        .h(px(34.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .rounded(radius::CONTROL)
+        .bg(th.c.field)
+        .child(ui::lucide("search", 14., th.c.ink2))
+        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(th.c.ink).child(input.clone()))
+        .into_any_element()
+}
+
+fn panel(th: &Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("picker-panel")
+        .occlude()
+        .relative()
+        .w(px(372.))
+        .h(px(440.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(20.))
+        // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads.
+        .bg(th.c.bg)
+        .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+        .shadow(th.shadow.float.clone())
+        .text_color(th.c.ink)
+}
+
+impl AppView {
+    /// Opens the picker for the box or a reaction, at a button's corner.
+    pub(crate) fn open_picker(&mut self, target: Target, tab: Tab, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = match tab {
+            Tab::Emoji => t("media_emoji_search"),
+            Tab::Gif => t("media_gif_search"),
+            Tab::Sticker => t("media_sticker_search"),
+        };
+        let search = cx.new(|cx| TextInput::new(cx, placeholder));
+        cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
+            if let InputEvent::Changed = ev {
+                if this.picker.as_ref().is_some_and(|p| p.tab == Tab::Gif) {
+                    // handleInput: KLIPY is asked half a second after the last key.
+                    let q = input.read(cx).text().to_string();
+                    let id = this.picker.as_mut().map(|p| {
+                        p.gifs.request += 1;
+                        p.gifs.request
+                    });
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.picker.as_ref().map(|p| p.gifs.request) == id {
+                                this.load_gifs(q, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        gpui::Focusable::focus_handle(search.read(cx), cx).focus(window);
+        self.picker = Some(Picker { target, tab, search, category: 0, at, gifs: Gifs::default(), recent: crate::chat::recent_emoji::recent_emoji() });
+        if tab == Tab::Gif {
+            self.load_gifs(String::new(), cx);
+        }
+        cx.notify();
+    }
+
+    fn switch_picker_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.picker.as_ref() else { return };
+        if p.tab == tab {
+            return;
+        }
+        let (target, at) = (p.target.clone(), p.at);
+        self.open_picker(target, tab, at, window, cx);
+    }
+
+    pub(crate) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.picker.take() {
+            if let Target::Box(room) = &p.target {
+                if let Some(v) = self.room_views.get(room) {
+                    gpui::Focusable::focus_handle(v.input.read(cx), cx).focus(window);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// loadGifs: KLIPY's answer, 10 s at most; an answer a newer request replaced shows nothing.
+    fn load_gifs(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(p) = self.picker.as_mut() else { return };
+        p.gifs.request += 1;
+        let id = p.gifs.request;
+        p.gifs.loading = true;
+        p.gifs.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let url = gifs_url(&query);
+            let got = cx
+                .background_executor()
+                .spawn(async move {
+                    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+                    match agent.get(&url).call() {
+                        Ok(res) => res.into_json::<Value>().map_err(|_| "media_gif_load_failed"),
+                        Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::Io && t.to_string().contains("timed out") => Err("media_gif_timeout"),
+                        Err(_) => Err("media_gif_load_failed"),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(p) = this.picker.as_mut().filter(|p| p.gifs.request == id) else { return };
+                p.gifs.loading = false;
+                match got {
+                    Ok(json) => p.gifs.list = parse_gifs(&json),
+                    Err(e) => p.gifs.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// An emoji's pick: a use of it, then into the box at its caret, or a reaction.
+    fn pick_emoji(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        crate::chat::recent_emoji::emoji_used(&code);
+        let Some(p) = self.picker.as_ref() else { return };
+        match p.target.clone() {
+            Target::Box(room) => {
+                if let Some(v) = self.room_views.get(&room) {
+                    let input = v.input.clone();
+                    input.update(cx, |i, cx| i.insert(&code, cx));
+                }
+            }
+            Target::Reaction { room, message } => {
+                let m = store(cx).read(cx).state.room_messages.get(&room).and_then(|l| l.messages.iter().find(|m| m.id == message).cloned());
+                if let Some(m) = m {
+                    crate::chat::actions::react(&room, &m, &code, cx);
+                }
+            }
+        }
+        self.close_picker(window, cx);
+    }
+
+    fn pick_gif(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Target::Box(room)) = self.picker.as_ref().map(|p| p.target.clone()) {
+            let reply = self.room_views.get_mut(&room).and_then(|v| v.reply.take());
+            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: url, reply_to: reply, ..Default::default() }, cx));
+        }
+        self.close_picker(window, cx);
+    }
+
+    fn pick_sticker(&mut self, attachment: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Target::Box(room)) = self.picker.as_ref().map(|p| p.target.clone()) {
+            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { sticker: Some(attachment), ..Default::default() }, cx));
+        }
+        self.close_picker(window, cx);
+    }
+
+    /// The open picker, over the window.
+    pub(crate) fn picker_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.picker.as_ref()?;
+        let (tab_now, target, at) = (p.tab, p.target.clone(), p.at);
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let current = match &target {
+            Target::Box(room) | Target::Reaction { room, .. } => st.spaces.iter().find(|s| s.rooms.iter().any(|r| &r.id == room)).map(|s| s.id.clone()),
+        };
+        let pinned: Vec<String> = self.pins.spaces.clone();
+        let customs = emoji_data::custom_emojis(&st);
+        let emoji_groups = groups(&st.spaces, &pinned, current.as_deref(), |id| customs.iter().filter(|e| e.space_id == id).cloned().collect(), |e: &CustomEmoji| e.name.clone());
+        let sticker_groups = groups(&st.spaces, &pinned, current.as_deref(), |id| stickers_of(&st, id), |s: &Sticker| s.name.clone());
+        let for_box = matches!(target, Target::Box(_));
+        let body = match tab_now {
+            Tab::Emoji => self.emoji_panel(&emoji_groups, &th, cx),
+            Tab::Gif => self.gif_panel(&th, cx),
+            Tab::Sticker => self.sticker_panel(&sticker_groups, &th, cx),
+        };
+        let mut col = div().flex().flex_col().gap(px(8.));
+        if for_box {
+            // ui/Segmented's sm tabs: Emoji, GIFs, and Stickers while a Space has some.
+            let mut tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs"))];
+            if !sticker_groups.is_empty() {
+                tabs.push((Tab::Sticker, t("chat_picker_stickers")));
+            }
+            let mut track = div().relative().flex().w(px(372.)).p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+            for (tab, label) in tabs {
+                let chosen = tab == tab_now;
+                let hover_ink = th.c.ink;
+                track = track.child(
+                    div()
+                        .id(SharedString::from(format!("picker-tab-{label}")))
+                        .flex_1()
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if chosen { th.c.ink } else { th.c.ink2 })
+                        .cursor_pointer()
+                        .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
+                        .when(!chosen, |d| d.hover(move |s| s.text_color(hover_ink)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.switch_picker_tab(tab, window, cx)))
+                        .child(label),
+                );
+            }
+            col = col.child(track);
+        }
+        col = col.child(body);
+        // Over the window at the button's corner, its bottom right there, kept 10 px inside the window (Popover's
+        // collisionPadding). An absolute layer of the root, not a deferred one: GPUI draws no image in a deferred layer.
+        let size = window.viewport_size();
+        let (w, h) = (px(372.), px(if for_box { 440. + 30. + 8. } else { 440. }));
+        let left = (at.x - w).max(px(10.)).min(size.width - w - px(10.));
+        let top = (at.y - h).max(px(10.)).min(size.height - h - px(10.));
+        Some(
+            div()
+                .id("picker")
+                .absolute()
+                .left(left)
+                .top(top)
+                .occlude()
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_picker(window, cx)))
+                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                    if ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.close_picker(window, cx);
+                    }
+                }))
+                .child(col)
+                .into_any_element(),
+        )
+    }
+
+    fn emoji_panel(&mut self, emoji_groups: &[(crate::model::Space, Vec<CustomEmoji>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.picker.as_ref().expect("open");
+        let query = p.search.read(cx).text().trim().to_lowercase();
+        let custom_by_id: std::collections::HashMap<String, CustomEmoji> = emoji_groups.iter().flat_map(|(_, l)| l.iter().map(|e| (e.id.clone(), e.clone()))).collect();
+        // recentToShow: a custom emoji only while a group holds it.
+        let recent: Vec<String> = p
+            .recent
+            .iter()
+            .filter(|c| match c.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")) {
+                Some(id) => custom_by_id.contains_key(id),
+                None => true,
+            })
+            .take(crate::chat::recent_emoji::RECENT_SHOWN)
+            .cloned()
+            .collect();
+        let recent_tabs = usize::from(!recent.is_empty());
+        let category_offset = recent_tabs + emoji_groups.len();
+        let active = p.category;
+        let entity = cx.entity().downgrade();
+        let pick = |code: String, _: &mut Context<Self>| {
+            let e = entity.clone();
+            move |_: &(), w: &mut Window, a: &mut App| {
+                let _ = e.update(a, |this, cx| this.pick_emoji(code.clone(), w, cx));
+            }
+        };
+        let mut panel = panel(th).child(search_field(&p.search, th));
+        let mut cells: Vec<AnyElement> = vec![];
+        let heading;
+        if !query.is_empty() {
+            for ce in emoji_groups.iter().flat_map(|(_, l)| l.iter()).filter(|ce| ce.name.to_lowercase().contains(&query)) {
+                let code = format!("<:{}:>", ce.id);
+                let f = pick(code.clone(), cx);
+                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
+            }
+            for e in emoji_data::search(&query) {
+                let f = pick(e.emoji.clone(), cx);
+                cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+            }
+            heading = if cells.is_empty() { None } else { Some(t("media_search_results")) };
+        } else {
+            // The tabs: Recently used, each Space's, then the dataset's categories.
+            let mut tabs = div().flex_none().flex().items_center().gap(px(2.)).px(px(10.)).pb(px(6.)).border_b_1().border_color(th.c.line).overflow_hidden();
+            let tab = |id: String, i: usize, glyph: AnyElement, title: String, cx: &mut Context<Self>| {
+                let chosen = active == i;
+                let hover = th.c.hover;
+                div()
+                    .id(SharedString::from(id))
+                    .h(px(28.))
+                    .w(px(30.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(chosen, |d| d.bg(th.c.accent_tint))
+                    .when(!chosen, |d| d.opacity(0.7).hover(move |s| s.bg(hover).opacity(1.)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(p) = this.picker.as_mut() {
+                            p.category = i;
+                            cx.notify();
+                        }
+                    }))
+                    .child(glyph)
+                    .tooltip(ui::tooltip::tip(title, None))
+            };
+            if recent_tabs > 0 {
+                tabs = tabs.child(tab("pk-tab-recent".into(), 0, ui::lucide("clock", 17., th.c.ink).into_any_element(), t("media_emoji_recent"), cx));
+            }
+            for (i, (space, _)) in emoji_groups.iter().enumerate() {
+                let icon = crate::shell::sidebar::space_icon(space.icon.as_deref().and_then(|ic| crate::common::avatar_url(Some(ic))), &space.name, 18., th);
+                tabs = tabs.child(tab(format!("pk-tab-{}", space.id), i + recent_tabs, icon, space.name.clone(), cx));
+            }
+            for (i, (label, icon)) in CATEGORIES.iter().enumerate() {
+                let glyph = div().font_family(faces::EMOJI).text_size(px(18.)).line_height(px(18.)).child(icon.to_string()).into_any_element();
+                tabs = tabs.child(tab(format!("pk-tab-{label}"), i + category_offset, glyph, t(label), cx));
+            }
+            panel = panel.child(tabs);
+            if recent_tabs > 0 && active == 0 {
+                heading = Some(t("media_emoji_recent"));
+                for code in &recent {
+                    let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).and_then(|id| custom_by_id.get(id));
+                    let title = custom.map(|c| format!(":{}:", c.name)).or_else(|| emoji_data::all().find(|e| &e.emoji == code).map(|e| e.name.clone())).unwrap_or_else(|| code.clone());
+                    let f = pick(code.clone(), cx);
+                    cells.push(cell(format!("pk-r-{code}"), emoji_glyph(code, custom), title, move |w, a| f(&(), w, a), th));
+                }
+            } else if let Some((space, items)) = active.checked_sub(recent_tabs).and_then(|i| emoji_groups.get(i)) {
+                heading = Some(space.name.clone());
+                for ce in items {
+                    let code = format!("<:{}:>", ce.id);
+                    let f = pick(code.clone(), cx);
+                    cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
+                }
+            } else {
+                let i = active.saturating_sub(category_offset).min(CATEGORIES.len() - 1);
+                heading = Some(t(CATEGORIES[i].0));
+                for e in &emoji_data::categories()[i] {
+                    let f = pick(e.emoji.clone(), cx);
+                    cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+                }
+            }
+        }
+        let mut body = div().id("picker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
+        if !query.is_empty() && cells.is_empty() {
+            body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
+        } else {
+            body = body.children(heading.map(|h| overline(h, th))).child(grid(cells, 8, 2.));
+        }
+        panel.child(body).into_any_element()
+    }
+
+    fn gif_panel(&mut self, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.picker.as_ref().expect("open");
+        let gifs = p.gifs.clone();
+        let mut body = div().id("gif-grid").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pt(px(2.)).pb(px(10.));
+        if gifs.loading && gifs.list.is_empty() {
+            body = body.child(div().size_full().flex().items_center().justify_center().child(ui::spinner("gif-spin", 24., th.c.line, th.c.ink2)));
+        } else if let Some(err) = gifs.error {
+            body = body.child(
+                div()
+                    .mt(px(24.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_size(px(13.))
+                    .text_color(th.c.danger)
+                    .child(t(err))
+                    .child(div().mt(px(12.)).child(ui::button("gif-retry", t("media_gif_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| {
+                        let q = this.picker.as_ref().map(|p| p.search.read(cx).text().to_string()).unwrap_or_default();
+                        this.load_gifs(q, cx);
+                    })))),
+            );
+        } else if gifs.list.is_empty() {
+            body = body.child(div().mt(px(24.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(t("media_gif_empty")));
+        } else {
+            // columns-2: two columns, each GIF in the shorter one, as CSS columns balance them.
+            let (mut left, mut right) = (div().flex_1().flex().flex_col().gap(px(6.)), div().flex_1().flex().flex_col().gap(px(6.)));
+            let (mut lh, mut rh) = (0f32, 0f32);
+            let col_w = (372. - 20. - 6.) / 2.;
+            for (i, g) in gifs.list.iter().enumerate() {
+                let h = match (g.width, g.height) {
+                    (Some(w), Some(h)) => col_w * h / w,
+                    _ => col_w,
+                };
+                let url = g.url.clone();
+                let accent = th.c.accent;
+                let tile = div()
+                    .id(SharedString::from(format!("gif-{i}")))
+                    .relative()
+                    .w(px(col_w))
+                    .h(px(h))
+                    .rounded(px(12.))
+                    .bg(th.c.secondary_fill)
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .hover(move |s| s.border_2().border_color(accent))
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick_gif(url.clone(), window, cx)))
+                    .child(img(SharedString::from(g.preview.clone())).w(px(col_w)).h(px(h)).rounded(px(12.)).object_fit(ObjectFit::Cover));
+                if lh <= rh {
+                    left = left.child(tile);
+                    lh += h + 6.;
+                } else {
+                    right = right.child(tile);
+                    rh += h + 6.;
+                }
+            }
+            body = body
+                .child(div().flex().gap(px(6.)).child(left).child(right))
+                .child(div().pt(px(10.)).pb(px(2.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(t("media_gif_attribution")));
+        }
+        panel(th)
+            .child(div().flex_none().px(px(16.)).pt(px(14.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("media_gif_picker")))
+            .child(search_field(&p.search, th))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn sticker_panel(&mut self, sticker_groups: &[(crate::model::Space, Vec<Sticker>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.picker.as_ref().expect("open");
+        let query = p.search.read(cx).text().trim().to_lowercase();
+        let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
+        let filtered: Vec<(crate::model::Space, Vec<Sticker>)> = sticker_groups
+            .iter()
+            .map(|(s, l)| (s.clone(), l.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))
+            .filter(|(_, l)| !l.is_empty())
+            .collect();
+        if sticker_groups.is_empty() {
+            body = body.child(div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.)).text_color(th.c.ink2).child(ui::lucide("sticker", 32., th.c.ink2)).child(div().text_size(px(12.)).child(t("media_sticker_empty"))));
+        } else if filtered.is_empty() {
+            body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
+        } else {
+            for (space, items) in filtered {
+                let icon = crate::shell::sidebar::space_icon(space.icon.as_deref().and_then(|ic| crate::common::avatar_url(Some(ic))), &space.name, 16., th);
+                body = body.child(
+                    div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(12.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(icon).child(div().truncate().child(space.name.to_uppercase())),
+                );
+                let hover = th.c.hover;
+                let cells: Vec<AnyElement> = items
+                    .into_iter()
+                    .map(|s| {
+                        let att = s.attachment_id.clone();
+                        div()
+                            .id(SharedString::from(format!("stk-{}", s.id)))
+                            .h(px(112.))
+                            .p(px(6.))
+                            .rounded(px(12.))
+                            .cursor_pointer()
+                            .hover(move |st| st.bg(hover))
+                            .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(att.clone(), window, cx)))
+                            .child(img(SharedString::from(attachment_src(&s.attachment_id))).size_full().object_fit(ObjectFit::Contain))
+                            .tooltip(ui::tooltip::tip(s.name.clone(), None))
+                            .into_any_element()
+                    })
+                    .collect();
+                body = body.child(grid(cells, 3, 4.));
+            }
+        }
+        panel(th).child(search_field(&p.search, th)).child(body).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gifs_parse_as_the_source_reads_them() {
+        let json = json!({"data": {"data": [
+            {"type": "gif", "title": "Cat", "file": {"md": {"gif": {"url": "https://k.example/md.gif"}}, "sm": {"gif": {"url": "https://k.example/sm.gif", "width": 100, "height": 50}}}},
+            {"type": "ad", "file": {}},
+            {"type": "gif", "file": {"hd": {"gif": {"url": "https://k.example/hd.gif"}}, "xs": {"gif": {"url": "https://k.example/xs.gif"}}}},
+            {"type": "gif", "file": {"hd": {"gif": {"url": "https://k.example/hd2.gif"}}}},
+            {"type": "gif", "file": {"md": {"gif": {"url": "javascript:x"}}}},
+        ]}});
+        let gifs = parse_gifs(&json);
+        assert_eq!(gifs.len(), 2);
+        assert_eq!(gifs[0].preview, "https://k.example/sm.gif");
+        assert_eq!(gifs[0].height, Some(50.));
+        assert_eq!(gifs[1].url, "https://k.example/hd.gif");
+        assert!(gifs_url("cat dog").ends_with("search?q=cat%20dog&per_page=20"));
+    }
+}

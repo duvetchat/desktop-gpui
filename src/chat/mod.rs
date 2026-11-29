@@ -1,9 +1,14 @@
 //! The chat: messages (lib/types), their groups (lib/message-groups.ts), the room lists the store keeps
 //! (channelMessages), and the views that draw them (MessageList, Chat, ChatInput).
 pub mod actions;
+pub mod attachments;
+pub mod composer;
+pub mod emoji_data;
+pub mod embeds;
 pub mod groups;
 pub mod markdown;
 pub mod members;
+pub mod picker;
 pub mod model;
 pub mod recent_emoji;
 pub mod view;

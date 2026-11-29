@@ -17,17 +17,21 @@ use crate::i18n::{t, tv};
 use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
-use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, avatar::avatar, text_input::{InputEvent, TextInput}};
+use crate::theme::{Theme, faces, theme};
+use crate::ui::{self, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
 
 /// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
 pub struct RoomView {
     pub list: ListState,
     first: Option<String>,
     count: usize,
-    pub input: Entity<TextInput>,
+    pub input: Entity<MessageBox>,
     /// The message the box replies to, and whether the reply mentions its author (the reply bar's @).
     pub reply: Option<(String, bool)>,
+    /// What the box suggests for the text before its caret.
+    pub suggest: Option<crate::chat::composer::Suggest>,
+    /// The files the next message takes (the draft's files).
+    pub files: Vec<crate::store::messages::DraftFile>,
 }
 
 /// What a row needs, read once a frame.
@@ -43,7 +47,7 @@ struct Row {
     is_bot: bool,
     hovered: bool,
     /// The editor's box when this message is being edited, and whether it's saving.
-    editing: Option<(Entity<TextInput>, bool)>,
+    editing: Option<(Entity<crate::ui::text_input::TextInput>, bool)>,
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -72,11 +76,11 @@ impl AppView {
         if !self.room_views.contains_key(room) {
             let st = &store(cx).read(cx).state;
             let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
-            let input = cx.new(|cx| TextInput::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
+            let input = cx.new(|cx| MessageBox::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
             let room_id = room.to_string();
-            cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, _, cx| {
-                // noteOwnTyping: a notice at most every 3 s in each chat (lib/typing.ts' noticeDue).
-                if let InputEvent::Changed = ev {
+            cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, window, cx| match ev {
+                MessageBoxEvent::Changed => {
+                    // noteOwnTyping: a notice at most every 3 s in each chat (lib/typing.ts' noticeDue).
                     if !input.read(cx).text().is_empty() {
                         let due = this.sent_notices.get(&room_id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(3000));
                         if due {
@@ -88,21 +92,41 @@ impl AppView {
                             .detach();
                         }
                     }
+                    this.refresh_suggestion(&room_id, cx);
                 }
-                if let InputEvent::Submitted = ev {
-                    let text = input.read(cx).text().trim().to_string();
-                    if text.is_empty() {
-                        return;
+                MessageBoxEvent::Submitted => this.send_from_box(&room_id, cx),
+                MessageBoxEvent::MenuKey(key) => match key {
+                    MenuKey::Up | MenuKey::Down => {
+                        if let Some(s) = this.room_views.get_mut(&room_id).and_then(|v| v.suggest.as_mut()) {
+                            let n = s.items.len().max(1);
+                            s.selected = if *key == MenuKey::Up { (s.selected + n - 1) % n } else { (s.selected + 1) % n };
+                            cx.notify();
+                        }
                     }
-                    let reply = this.room_views.get_mut(&room_id).and_then(|v| v.reply.take());
-                    input.update(cx, |i, cx| i.set_text("", cx));
-                    let room = room_id.clone();
-                    store(cx).update(cx, |s, cx| s.send_room_message(&room, text, reply, cx));
+                    MenuKey::Pick => this.pick_suggestion(&room_id, None, cx),
+                    MenuKey::Close => this.close_suggestion(&room_id, cx),
+                },
+                MessageBoxEvent::EditLast => {
+                    // Arrow Up in the empty box edits the user's last message there.
+                    let st = &store(cx).read(cx).state;
+                    let me = st.me().map(str::to_string);
+                    let last = st.room_messages.get(&room_id).and_then(|l| l.messages.iter().rev().find(|m| Some(m.author()) == me && !m.is_pending() && !m.is_notice() && m.kind == kind::DEFAULT).cloned());
+                    if let Some(m) = last {
+                        this.start_edit(&room_id, &m, window, cx);
+                    }
                 }
+                MessageBoxEvent::Escape => {
+                    if let Some(v) = this.room_views.get_mut(&room_id) {
+                        if v.reply.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                }
+                MessageBoxEvent::Focused | MessageBoxEvent::Blurred => {}
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None });
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None, suggest: None, files: vec![] });
         }
         self.room_views.get_mut(room).expect("just made")
     }
@@ -175,6 +199,24 @@ impl AppView {
         let list_state = view.list.clone();
         let input = view.input.clone();
         let reply = view.reply.clone();
+        let suggest = view.suggest.clone();
+        let draft_files = view.files.clone();
+        let has_files = !draft_files.is_empty();
+        let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(room_id.to_string()));
+        // The names a message's mentions show: the Space's members, every room the user can view, every custom emoji.
+        let md_names = Rc::new(crate::chat::markdown::Names {
+            users: crate::chat::members::space_members(&space, &st).into_iter().map(|m| (m.user_id, m.name)).collect(),
+            rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+            emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+        });
+        // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
+        let names = crate::ui::message_box::ChipNames {
+            users: md_names.users.clone(),
+            rooms: md_names.rooms.clone(),
+            emojis: md_names.emojis.clone(),
+            unknown_room: t("chat_room_unknown"),
+        };
+        input.update(cx, |i, cx| i.set_names(names, cx));
         let entity = cx.entity().downgrade();
         let room = room_id.to_string();
         let newest = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
@@ -195,8 +237,10 @@ impl AppView {
                 }
             });
         }
-        // A room on screen at its bottom is read: its newest message is acked as it comes.
-        if focused && rows.len() <= 8 {
+        // A room on screen at its bottom is read: its newest message is acked as it comes. A bottom-aligned list that
+        // nobody scrolled follows its end (its logical top is past its last item).
+        let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
+        if focused && (rows.len() <= 8 || following) {
             if let Some(id) = newest.clone() {
                 if st.unread_rooms.contains(room_id) || st.mention_counts.contains_key(room_id) {
                     let room = room.clone();
@@ -216,7 +260,7 @@ impl AppView {
             }
             let i = ix - usize::from(with_intro);
             match rows.get(i) {
-                Some(row) => message_row(row, &room, &space_id, &entity, &th, cx),
+                Some(row) => message_row(row, &room, &space_id, &md_names, &entity, &th, cx),
                 None => div().h(px(20.)).into_any_element(),
             }
         })
@@ -266,6 +310,7 @@ impl AppView {
             .detach();
         }
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
+        let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         div()
             .size_full()
             .min_h_0()
@@ -280,7 +325,9 @@ impl AppView {
                     .pb(px(14.))
                     .children(typing_line)
                     .children(reply_bar)
-                    .child(composer(&input, focused_ring, &th, cx)),
+                    .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
+                    .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
+                    .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx))),
             )
             .into_any_element()
     }
@@ -389,7 +436,7 @@ fn skeleton(th: &Theme) -> impl IntoElement {
     d
 }
 
-fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
     if let Some(n) = row.divider {
@@ -489,14 +536,17 @@ fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppVie
                 .child(div().min_w_0().truncate().text_color(th.c.ink).child(row.author.clone()))
                 .when(row.is_bot, |d| {
                     d.child(
+                        // AuthorTag: the accent's pill, 9 px bold.
                         div()
+                            .flex_none()
                             .px(px(4.))
-                            .rounded(px(5.))
-                            .bg(th.c.secondary_fill)
-                            .text_size(px(9.5))
-                            .line_height(px(14.))
+                            .py(px(3.))
+                            .rounded(px(4.))
+                            .bg(th.c.accent)
+                            .text_size(px(9.))
+                            .line_height(px(9.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(th.c.ink2)
+                            .text_color(th.c.on_accent)
                             .child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }),
                     )
                 })
@@ -504,24 +554,36 @@ fn message_row(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppVie
         );
     }
     let content = m.content.clone().unwrap_or_default();
+    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity };
+    let flags = m.flags.unwrap_or(0);
     if let Some((input, saving)) = row.editing.as_ref() {
         let e = crate::chat::actions::Editing { room: room.to_string(), id: m.id.clone(), input: input.clone(), saving: *saving };
         body = body.child(crate::chat::actions::editor(&e, entity, th, cx));
-    } else if !content.is_empty() {
-        body = body.child(
-            div()
-                .max_w(px(760.))
-                .font_family(faces::CONTENT)
-                .text_size(px(16.))
-                .line_height(relative(1.25))
-                .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                .child(crate::chat::markdown::render(&content, th))
-                .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
-        );
-    }
-    if let Some(atts) = m.attachments.as_ref().filter(|a| !a.is_empty()) {
-        for a in atts {
-            body = body.child(attachment_card(a, th));
+    } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+    } else if flags & crate::chat::model::flags::LOADING != 0 {
+        body = body.child(deferred_response(m, &row.author, th));
+    } else if flags & crate::chat::model::flags::IS_COMPONENTS_V2 != 0 {
+        body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
+    } else {
+        if !content.is_empty() {
+            body = body.child(
+                div()
+                    .max_w(px(760.))
+                    .font_family(faces::CONTENT)
+                    .text_size(px(16.))
+                    .line_height(relative(1.25))
+                    .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                    .child(crate::chat::markdown::render_with(&content, names, th))
+                    .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
+            );
+        }
+        for (i, e) in m.embeds.iter().flatten().enumerate() {
+            body = body.children(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
+        }
+        body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
+        if let Some(list) = m.components.as_ref().filter(|l| !l.is_empty()) {
+            body = body.child(crate::chat::embeds::components(list, &place, th, cx));
         }
     }
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
@@ -602,20 +664,31 @@ fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyE
         .into_any_element()
 }
 
-/// A file of the message as a card: its name and size (MessageAttachments' file row; pictures come with the media).
-fn attachment_card(a: &crate::chat::model::Attachment, th: &Theme) -> AnyElement {
-    let size = if a.size_bytes >= 1_048_576 { format!("{:.1} MB", a.size_bytes as f64 / 1_048_576.) } else { format!("{:.1} KB", a.size_bytes as f64 / 1024.) };
+/// DeferredResponse: a bot's deferred answer, thinking for its 15 minutes, then said to have not responded.
+fn deferred_response(m: &GatewayMessage, author: &str, th: &Theme) -> AnyElement {
+    let age = crate::i18n::parse_rfc3339(&m.created_at).map(|s| crate::common::now_ms() as i64 / 1000 - s).unwrap_or(0);
+    if age > 15 * 60 {
+        return div().flex().items_center().gap(px(6.)).text_size(px(14.)).text_color(th.c.danger).child(ui::lucide("circle-alert", 16., th.c.danger)).child(t("chat_interaction_no_response")).into_any_element();
+    }
+    let dots = (0..3).map(|i| {
+        div().size(px(4.)).rounded_full().bg(th.c.ink2).with_animation(
+            SharedString::from(format!("think-{}-{i}", m.id)),
+            gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+            move |d, delta| {
+                let phase = (delta - i as f32 * 0.143).rem_euclid(1.);
+                let up = if phase < 0.3 { (phase / 0.3 * std::f32::consts::PI).sin() } else { 0. };
+                d.mt(px(-3. * up))
+            },
+        )
+    });
     div()
-        .max_w(px(400.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .p(px(10.))
-        .rounded(radius::CARD)
-        .bg(th.c.card)
-        .shadow(th.shadow.raised.clone())
-        .child(ui::lucide("file-text", 20., th.c.ink2))
-        .child(div().min_w_0().flex().flex_col().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.accent_text).child(a.filename.clone())).child(div().text_size(px(11.5)).text_color(th.c.ink2).child(size)))
+        .gap(px(6.))
+        .text_size(px(14.))
+        .text_color(th.c.ink2)
+        .child(tv("chat_bot_thinking", &[("name", author.to_string().into())]))
+        .child(div().flex().items_center().gap(px(3.)).children(dots))
         .into_any_element()
 }
 
@@ -726,26 +799,88 @@ fn reply_bar(room: &str, name: &str, mention: bool, th: &Theme, cx: &mut Context
 
 /// The message box: the card's fill in a hairline, the accent's line and its 4 px tint while focused; Attach, the box,
 /// Emoji and the microphone.
-fn composer(input: &Entity<TextInput>, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
-    let button = |id: &'static str, glyph: &'static str, th: &Theme| {
-        let hover = th.c.hover;
-        div().id(id).my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer().hover(move |s| s.bg(hover)).child(ui::lucide(glyph, 18., th.c.ink2))
-    };
-    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-    div()
-        .relative()
-        .min_h(px(42.))
-        .flex()
-        .items_end()
-        .px(px(4.))
-        .rounded(px(16.))
-        .bg(th.c.card)
-        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
-        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
-        .child(button("attach", "plus", th))
-        .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
-        .child(button("emoji", "smile-plus", th))
-        .child(button("voice-note", "mic", th))
-        .into_any_element()
+
+impl AppView {
+    /// sendMessage: the box's text, trimmed, with the reply it has; the box empties at once.
+    pub(crate) fn send_from_box(&mut self, room: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.room_views.get_mut(room) else { return };
+        let input = view.input.clone();
+        let text = input.read(cx).text().trim().to_string();
+        if text.is_empty() && view.files.is_empty() {
+            return;
+        }
+        // formBytes: a form over the API's 32 MiB is refused before anything is sent; the box keeps it all.
+        let files = std::mem::take(&mut view.files);
+        let parts: Vec<crate::api::Part> = std::iter::once(crate::api::Part::Text("content".into(), text.clone()))
+            .chain(files.iter().map(|f| crate::api::Part::File { name: "files".into(), filename: f.name.clone(), content_type: f.content_type.clone(), bytes: vec![] }))
+            .collect();
+        let size = crate::api::form_body(&parts).1.len() + files.iter().map(|f| f.bytes.len()).sum::<usize>();
+        if !files.is_empty() && size > crate::api::FORM_LIMIT {
+            let over = size - crate::api::FORM_LIMIT;
+            view.files = files;
+            let what = if view.files.len() == 1 { "file" } else { "other" };
+            self.box_error.insert(room.to_string(), tv("error_too_large", &[("what", what.into()), ("size", crate::i18n::chat_file_size(size as u64).into()), ("over", crate::i18n::chat_file_size(over as u64).into()), ("limit", "32 MB".into())]));
+            cx.notify();
+            return;
+        }
+        self.box_error.remove(room);
+        let view = self.room_views.get_mut(room).expect("read above");
+        let reply = view.reply.take();
+        input.update(cx, |i, cx| i.set_text("", cx));
+        let room = room.to_string();
+        store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: text, reply_to: reply, files, ..Default::default() }, cx));
+        cx.notify();
+    }
+
+    /// checkAutocomplete: what the room's box suggests for the text before its caret, from the room's Space.
+    pub(crate) fn refresh_suggestion(&mut self, room: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.room_views.get(room) else { return };
+        let before = view.input.read(cx).before_caret().to_string();
+        let st = &store(cx).read(cx).state;
+        let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
+        let (members, rooms) = match space.as_ref() {
+            Some(sp) => (
+                crate::chat::members::space_members(sp, st),
+                crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone(), r.kind == 2)).collect::<Vec<_>>(),
+            ),
+            None => (vec![], vec![]),
+        };
+        let emojis = crate::chat::emoji_data::custom_emojis(st);
+        let next = crate::chat::composer::compute(&before, &members, &rooms, &emojis, space.as_ref().map(|s| s.id.as_str()));
+        let view = self.room_views.get_mut(room).expect("read above");
+        let keep = view.suggest.as_ref().zip(next.as_ref()).filter(|(a, b)| a.trigger == b.trigger && a.items == b.items).map(|(a, _)| a.selected);
+        let open = next.as_ref().is_some_and(|s| !s.items.is_empty());
+        view.suggest = next.map(|mut s| {
+            s.selected = keep.unwrap_or(0);
+            s
+        });
+        view.input.update(cx, |i, _| i.menu_open = open);
+        cx.notify();
+    }
+
+    pub(crate) fn close_suggestion(&mut self, room: &str, cx: &mut Context<Self>) {
+        if let Some(v) = self.room_views.get_mut(room) {
+            v.suggest = None;
+            v.input.update(cx, |i, _| i.menu_open = false);
+            cx.notify();
+        }
+    }
+
+    /// insertMentionSuggestion, insertRoomSuggestion, insertSuggestion: the pick in place of its query, the caret
+    /// after it; an emoji's pick counts as a use of it.
+    pub(crate) fn pick_suggestion(&mut self, room: &str, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(view) = self.room_views.get_mut(room) else { return };
+        let Some(s) = view.suggest.take() else { return };
+        let Some(item) = s.items.get(index.unwrap_or(s.selected)).cloned() else { return };
+        if let crate::chat::composer::Item::Emoji { text, .. } = &item {
+            crate::chat::recent_emoji::emoji_used(text);
+        }
+        let input = view.input.clone();
+        let caret = input.read(cx).caret();
+        input.update(cx, |i, cx| {
+            i.menu_open = false;
+            i.replace_range(s.start..caret, &crate::chat::composer::insertion(&item), cx);
+        });
+        cx.notify();
+    }
 }

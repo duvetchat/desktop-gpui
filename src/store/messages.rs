@@ -117,38 +117,77 @@ impl Store {
 
     /// handleSendMessage: the pending copy at the list's end, then the API's answer in its place. A failure leaves the
     /// copy with Retry and Dismiss (failedNonces).
-    pub fn send_room_message(&mut self, room: &str, content: String, reply_to: Option<(String, bool)>, cx: &mut Context<Self>) {
+    /// sendMessage: a pending copy under its nonce until the API's answer replaces it, then the request, JSON or, with
+    /// files, a form. A send that fails keeps its copy, with Retry and Dismiss, and what it took for the Retry.
+    pub fn send_room_message(&mut self, room: &str, out: Outgoing, cx: &mut Context<Self>) {
         let nonce = new_nonce();
+        self.send_room_with(room, nonce, out, cx);
+    }
+
+    fn send_room_with(&mut self, room: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {
         let me = self.state.current_user.clone();
-        let reference = reply_to.as_ref().map(|(id, _)| ReferencedMessage { kind: Some(0), message_id: Some(id.clone()), room_id: Some(room.to_string()), ..Default::default() });
+        let reference = out.reply_to.as_ref().map(|(id, _)| ReferencedMessage { kind: Some(0), message_id: Some(id.clone()), room_id: Some(room.to_string()), ..Default::default() });
         let now = utc_now();
+        let attachments = (!out.files.is_empty()).then(|| {
+            out.files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| crate::chat::model::Attachment { id: format!("{nonce}-{i}"), filename: f.name.clone(), content_type: f.content_type.clone(), size_bytes: f.bytes.len() as u64, pending: true, ..Default::default() })
+                .collect()
+        });
         let pending = GatewayMessage {
             id: nonce.clone(),
             nonce: Some(nonce.clone()),
             room_id: Some(room.to_string()),
             author_id: me.as_ref().map(|u| u.id.clone()),
             user: me,
-            content: Some(content.clone()),
+            content: Some(out.content.clone()),
             created_at: now.clone(),
             updated_at: now,
             referenced_message: reference,
+            sticker_attachment_id: out.sticker.clone(),
+            attachments,
             ..Default::default()
         };
-        self.state.room_messages.entry(room.to_string()).or_default().messages.push(pending);
+        let list = &mut self.state.room_messages.entry(room.to_string()).or_default().messages;
+        list.retain(|m| m.id != nonce);
+        list.push(pending);
         self.failed_nonces.remove(&nonce);
+        self.retry_data.insert(nonce.clone(), (room.to_string(), out.clone()));
         cx.notify();
-        let mut body = json!({ "content": content, "nonce": nonce });
-        if let Some((id, mention)) = reply_to {
-            body["message_reference"] = json!({ "type": 0, "message_id": id });
-            body["allowed_mentions"] = json!({ "replied_user": mention });
-        }
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
             let path = format!("/api/rooms/{room}/messages");
-            let got = cx.background_spawn(async move { api::request("POST", &path, Some(&body), ANSWER_MS) }).await;
+            let n = nonce.clone();
+            let got = cx
+                .background_spawn(async move {
+                    if out.files.is_empty() {
+                        let mut body = json!({ "content": out.content, "nonce": n });
+                        if let Some((id, mention)) = &out.reply_to {
+                            body["message_reference"] = json!({ "type": 0, "message_id": id });
+                            body["allowed_mentions"] = json!({ "replied_user": mention });
+                        }
+                        if let Some(sticker) = &out.sticker {
+                            body["sticker_attachment_id"] = json!(sticker);
+                        }
+                        api::request("POST", &path, Some(&body), ANSWER_MS)
+                    } else {
+                        let mut parts = vec![api::Part::Text("content".into(), out.content.clone()), api::Part::Text("nonce".into(), n)];
+                        if let Some((id, mention)) = &out.reply_to {
+                            parts.push(api::Part::Text("message_reference".into(), json!({ "type": 0, "message_id": id }).to_string()));
+                            parts.push(api::Part::Text("allowed_mentions".into(), json!({ "replied_user": mention }).to_string()));
+                        }
+                        for f in &out.files {
+                            parts.push(api::Part::File { name: "files".into(), filename: f.name.clone(), content_type: f.content_type.clone(), bytes: f.bytes.clone() });
+                        }
+                        api::send_form("POST", &path, &parts)
+                    }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 match got.and_then(|v| Ok(serde_json::from_value::<GatewayMessage>(v)?)) {
                     Ok(sent) => {
+                        this.retry_data.remove(&nonce);
                         if let Some(list) = this.state.room_messages.get_mut(&room) {
                             if let Some(at) = list.messages.iter().position(|m| m.id == nonce) {
                                 if list.messages.iter().any(|m| m.id == sent.id) {
@@ -176,15 +215,21 @@ impl Store {
             list.messages.retain(|m| m.id != nonce);
         }
         self.failed_nonces.remove(nonce);
+        self.retry_data.remove(nonce);
         cx.notify();
     }
 
-    /// A failed send's Retry: the same text again, under a new nonce.
+    /// A failed send's Retry: its nonce again with the same text, files, reply and sticker, so the API answers with
+    /// the message a first send that did go through posted (Message nonces).
     pub fn retry_failed(&mut self, room: &str, nonce: &str, cx: &mut Context<Self>) {
-        let Some(m) = self.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == nonce)).cloned() else { return };
-        self.dismiss_failed(room, nonce, cx);
-        let reply = m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true));
-        self.send_room_message(room, m.content.unwrap_or_default(), reply, cx);
+        let out = match self.retry_data.get(nonce) {
+            Some((_, out)) => out.clone(),
+            None => {
+                let Some(m) = self.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == nonce)).cloned() else { return };
+                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker: m.sticker_attachment_id, files: vec![] }
+            }
+        };
+        self.send_room_with(room, nonce.to_string(), out, cx);
     }
 
     /// ackRoom: the room read up to `message_id`; the unread mark and its mentions go now, the request at most every 3 s.
@@ -262,4 +307,50 @@ mod tests {
         assert_eq!(&n[14..15], "7");
         assert!(crate::i18n::parse_rfc3339(&utc_now()).is_some());
     }
+}
+
+/// A file of a message being written: its name, type and bytes (a File).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftFile {
+    pub name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What a send takes: the text, the reply and its @, a sticker, the files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outgoing {
+    pub content: String,
+    pub reply_to: Option<(String, bool)>,
+    pub sticker: Option<String>,
+    pub files: Vec<DraftFile>,
+}
+
+/// A file's type as a browser gives a File one: by its name's extension.
+pub fn content_type_of(name: &str) -> String {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "json" => "application/json",
+        "txt" | "log" | "md" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        _ => "application/octet-stream",
+    }
+    .to_string()
 }

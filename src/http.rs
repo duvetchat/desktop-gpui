@@ -69,3 +69,4 @@ impl HttpClient for UreqClient {
         Box::pin(async move { rx.recv().await.map_err(anyhow::Error::from)? })
     }
 }
+

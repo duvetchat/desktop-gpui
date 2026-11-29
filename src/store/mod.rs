@@ -1,6 +1,6 @@
 //! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
 //! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
-mod messages;
+pub mod messages;
 pub mod state;
 
 use std::time::{Duration, Instant};
@@ -33,6 +33,8 @@ pub struct Store {
     pub connection: u64,
     /// failedNonces: the sends that failed, whose copies show Retry and Dismiss.
     pub failed_nonces: std::collections::HashSet<String>,
+    /// What each send took, by its nonce, for a Retry (retryData): kept while it may be asked again.
+    pub retry_data: std::collections::HashMap<String, (String, crate::store::messages::Outgoing)>,
     /// The Spaces whose first page of members this session loaded.
     members_loaded: std::collections::HashSet<String>,
 }
@@ -58,6 +60,7 @@ impl Store {
             silence_before_last: Duration::ZERO,
             connection: 0,
             failed_nonces: Default::default(),
+            retry_data: Default::default(),
             members_loaded: Default::default(),
         }
     }

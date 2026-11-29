@@ -481,6 +481,12 @@ pub fn render(content: &str, th: &Theme) -> AnyElement {
 }
 
 pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
+    render_at(content, names, 16., th.c.ink, th)
+}
+
+/// The same text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
+/// headings and subtext sized from it in em, as the source's CSS has them.
+pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
     let mut col: Div = div().flex().flex_col();
     for b in blocks(content) {
         col = col.child(match b {
@@ -498,15 +504,16 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
                 .child(code)
                 .into_any_element(),
             Block::Heading(level, text) => {
-                let size = match level {
-                    1 => 24.,
-                    2 => 20.,
-                    _ => 16.8,
-                };
-                div().text_size(px(size)).line_height(relative(1.2)).child(styled(&inline(&text, names), size, FontWeight::BOLD, th.c.ink, th)).into_any_element()
+                let size = base
+                    * match level {
+                        1 => 1.5,
+                        2 => 1.25,
+                        _ => 1.05,
+                    };
+                div().text_size(px(size)).line_height(relative(1.2)).child(styled(&inline(&text, names), size, FontWeight::BOLD, ink, th)).into_any_element()
             }
-            Block::Subtext(text) => div().text_size(px(12.)).child(styled(&inline(&text, names), 12., FontWeight::NORMAL, th.c.ink2, th)).into_any_element(),
-            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(10.4)).child(styled(&inline(&text, names), 16., FontWeight::NORMAL, th.c.ink, th)).into_any_element(),
+            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(styled(&inline(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, th)).into_any_element(),
+            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(styled(&inline(&text, names), base, FontWeight::NORMAL, ink, th)).into_any_element(),
             Block::List(ordered, items) => {
                 let mut l = div().my(px(4.)).flex().flex_col();
                 for (n, (indent, item)) in items.iter().enumerate() {
@@ -517,16 +524,16 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
                             .gap(px(8.))
                             .pl(px(8. + *indent as f32 * 8.))
                             .child(div().flex_none().min_w(px(14.)).child(mark))
-                            .child(div().min_w_0().flex_1().child(styled(&inline(item, names), 16., FontWeight::NORMAL, th.c.ink, th))),
+                            .child(div().min_w_0().flex_1().child(styled(&inline(item, names), base, FontWeight::NORMAL, ink, th))),
                     );
                 }
                 l.into_any_element()
             }
             Block::Line(text) => {
                 if text.is_empty() {
-                    div().h(px(20.)).into_any_element()
+                    div().h(px(base * 1.25)).into_any_element()
                 } else {
-                    div().child(styled(&inline(&text, names), 16., FontWeight::NORMAL, th.c.ink, th)).into_any_element()
+                    div().child(styled(&inline(&text, names), base, FontWeight::NORMAL, ink, th)).into_any_element()
                 }
             }
         });

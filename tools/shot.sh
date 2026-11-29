@@ -20,14 +20,23 @@ sway -c "$run/config" > "$run/sway.log" 2>&1 &
 sway_pid=$!
 for i in $(seq 100); do sock=$(ls "$run"/wayland-* 2>/dev/null | grep -v lock | head -1 || true); [ -n "$sock" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=$(basename "$sock")
-env DISPLAY= VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json "${envs[@]}" "$here/target/debug/duvet-desktop" "${args[@]}" > "$out.log" 2>&1 &
-app=$!
-sleep "$wait"
-# SHOT_CLICKS="x,y wait:ms move:x,y …": clicks through a virtual pointer (tools/vpointer) before the capture.
+# SHOT_CLICKS="x,y wait:ms move:x,y type:text key:name …": clicks and keys through a virtual pointer and keyboard
+# (tools/vpointer). It starts before the app, so the app's window gets the seat's keyboard as it maps, and waits
+# `seconds` before its first step.
+clicker=
 if [ -n "${SHOT_CLICKS:-}" ]; then
   [ -x "$here/tools/vpointer/target/release/vpointer" ] || (cd "$here/tools/vpointer" && cargo build --release -q)
   # shellcheck disable=SC2086
-  "$here/tools/vpointer/target/release/vpointer" 1440 900 $SHOT_CLICKS || echo "vpointer failed"
+  "$here/tools/vpointer/target/release/vpointer" 1440 900 "wait:$((wait * 1000))" $SHOT_CLICKS &
+  clicker=$!
+  sleep 0.5
+fi
+env DISPLAY= VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json "${envs[@]}" "$here/target/debug/duvet-desktop" "${args[@]}" > "$out.log" 2>&1 &
+app=$!
+if [ -n "$clicker" ]; then
+  wait "$clicker" || echo "vpointer failed"
+else
+  sleep "$wait"
 fi
 grim "$out" || echo "grim failed"
 kill $app $sway_pid 2>/dev/null || true

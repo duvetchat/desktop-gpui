@@ -33,6 +33,10 @@ pub struct Attachment {
     pub height: Option<u32>,
     pub created_at: String,
     pub url: Option<String>,
+    pub deleted_at: Option<String>,
+    /// A file of a message still being sent, which the client draws until the API's answer.
+    #[serde(skip)]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
