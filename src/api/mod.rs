@@ -1,6 +1,8 @@
 //! The API client (lib/api/api.ts): requests to the host `common.rs` picks, with the session's token, a 20 s limit
 //! without an answer (requestLimits.answerMs), and the API's `{error}` as the failure's text.
 pub mod auth;
+pub mod friends;
+pub mod lists;
 
 use std::time::Duration;
 
@@ -66,6 +68,7 @@ fn agent(ms: u64) -> ureq::Agent {
 
 fn with_session(mut req: ureq::Request) -> ureq::Request {
     let store = Storage::shared();
+    req = req.set("X-Duvet-Client", &crate::common::duvet_client());
     if let Some(token) = store.get("duvet_session_token") {
         req = req.set("Authorization", &format!("Bearer {token}"));
     }
@@ -95,15 +98,28 @@ fn read(result: Result<ureq::Response, ureq::Error>) -> anyhow::Result<Value> {
     }
 }
 
-/// A request to the API, blocking: callers run it on the background executor.
+/// A request to the API, blocking: callers run it on the background executor. A 401 for the tokens it went with
+/// is asked again once with renewed ones (or with those a renewal already brought), as coreFetch does.
 pub fn request(method: &str, path: &str, body: Option<&Value>, ms: u64) -> anyhow::Result<Value> {
     let url = format!("{}{}", host_url(), path);
-    let req = with_session(agent(ms).request(method, &url));
-    let result = match body {
-        Some(b) => req.send_json(b.clone()),
-        None => req.call(),
+    let send = || {
+        let req = with_session(agent(ms).request(method, &url));
+        match body {
+            Some(b) => req.send_json(b.clone()),
+            None => req.call(),
+        }
     };
-    read(result)
+    let sent_with = Storage::shared().get("duvet_session_token");
+    match send() {
+        Err(ureq::Error::Status(401, _)) if sent_with.is_some() && path != "/api/auth/login" && !path.starts_with("/api/auth/refresh") => {
+            let current = Storage::shared().get("duvet_session_token");
+            if current.is_none() || current == sent_with {
+                crate::session::refresh_session().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            }
+            read(send())
+        }
+        other => read(other),
+    }
 }
 
 pub fn get<T: DeserializeOwned>(path: &str) -> anyhow::Result<T> {

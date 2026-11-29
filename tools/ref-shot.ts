@@ -1,0 +1,72 @@
+// Screenshots of the source app (its web build at the pinned commit, served at REF_URL) signed in as a local stack's
+// user, through Chrome's DevTools protocol: `bun tools/ref-shot.ts <out.png> [user] [path] [dark|light] [wait ms]`.
+// The page gets the session as the source's logIn leaves it in localStorage, then loads `path` (`/app.html`).
+import { spawn } from "node:child_process";
+
+const [out, user = "alice", path = "/app.html", theme = "dark", waitMs = "6000"] = process.argv.slice(2);
+if (!out) throw new Error("usage: ref-shot.ts <out.png> [user] [path] [dark|light] [wait ms]");
+const REF = process.env.REF_URL ?? "http://localhost:5173";
+const API = process.env.API_URL ?? "http://127.0.0.1:28150";
+
+const login = await fetch(`${API}/api/auth/login`, {
+	method: "POST",
+	headers: { "Content-Type": "application/json", "X-Duvet-Client": "web/1.2.2", "X-Forwarded-For": "10.7.0.2" },
+	body: JSON.stringify({ email: `${user}@harness.test`, password: "harness-password-1" }),
+}).then((r) => r.json());
+
+const port = 9300 + Math.floor(Math.random() * 500);
+const profile = `/tmp/claude-1000/chrome-${port}`;
+const chrome = spawn("google-chrome", [
+	"--headless=new", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+	"--window-size=1440,900", ...(theme === "dark" ? ["--force-dark-mode"] : []), "about:blank",
+], { stdio: "ignore" });
+
+async function target(): Promise<string> {
+	for (let i = 0; i < 50; i++) {
+		try {
+			const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
+			const page = list.find((t) => t.type === "page");
+			if (page) return page.webSocketDebuggerUrl;
+		} catch {}
+		await Bun.sleep(200);
+	}
+	throw new Error("Chrome didn't start");
+}
+const ws = new WebSocket(await target());
+await new Promise((r) => (ws.onopen = r));
+let nextId = 1;
+const waiting = new Map<number, (v: any) => void>();
+ws.onmessage = (e) => {
+	const m = JSON.parse(String(e.data));
+	if (m.id && waiting.has(m.id)) waiting.get(m.id)!(m.result ?? m.error);
+};
+const send = (method: string, params: object = {}) =>
+	new Promise<any>((resolve) => {
+		const id = nextId++;
+		waiting.set(id, resolve);
+		ws.send(JSON.stringify({ id, method, params }));
+	});
+
+await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+await send("Page.navigate", { url: `${REF}/sign-in.html` });
+await Bun.sleep(1500);
+const store = {
+	duvet_session_token: login.token,
+	duvet_refresh_token: login.session_token,
+	duvet_session_refreshed_at: String(Date.now()),
+	"duvet.theme.v1": theme,
+	...(process.env.REF_STORAGE ? JSON.parse(process.env.REF_STORAGE) : {}),
+};
+await send("Runtime.evaluate", { expression: `(${(s: Record<string, string>) => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }})(${JSON.stringify(store)})` });
+await send("Page.navigate", { url: `${REF}${path}` });
+await Bun.sleep(Number(waitMs));
+if (process.env.REF_EVAL) {
+	await send("Runtime.evaluate", { expression: process.env.REF_EVAL, awaitPromise: true });
+	await Bun.sleep(1500);
+}
+const shot = await send("Page.captureScreenshot", { format: "png" });
+await Bun.write(out, Buffer.from(shot.data, "base64"));
+ws.close();
+chrome.kill();
+console.log(out);

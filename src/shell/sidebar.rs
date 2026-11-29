@@ -1,0 +1,781 @@
+//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Call history, New chat, Hide sidebar); the
+//! search field that opens the quick switcher; Chats (Friends, then the chats); Spaces, each a tree of its rooms under
+//! its row (pinned ones first, then those with news, then the quiet ones under their own row); and at its foot the
+//! profile row and the All · Chats · Spaces switch.
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Transformation, div, prelude::*, px, relative, svg,
+};
+
+use crate::assets::icon;
+use crate::common::avatar_url;
+use crate::i18n::{t, tv};
+use crate::model::{Conversation, GatewayRoom, ROOM_CATEGORY, ROOM_TEXT, ROOM_VOICE, Space};
+use crate::permissions::{flag, has_permission, shown_rooms};
+use crate::shell::prefs::{Filter, LATEST_CHATS, SpaceRow, chip_count, group_spaces, monogram, space_list_rows};
+use crate::shell::{AppView, Place};
+use crate::store::state::State;
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, Size, avatar::avatar, svg_image::svg_image};
+
+/// A count badge (countBadgeClass): 18 px round, bold figures.
+pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
+    div().h(px(18.)).min_w(px(18.)).px(px(6.)).flex().flex_none().items_center().justify_center().rounded_full().bg(bg).text_color(ink).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(text)
+}
+
+pub fn chevron(open: bool, th: &Theme) -> impl IntoElement {
+    svg().path(icon("chevron-down")).size(px(12.)).flex_none().text_color(th.c.ink2).with_transformation(Transformation::rotate(gpui::radians(if open { 0. } else { -std::f32::consts::FRAC_PI_2 })))
+}
+
+/// SpaceIcon: the picture, or the name's first letter in the serif on the secondary fill; a rounded square.
+pub fn space_icon(src: Option<String>, name: &str, size: f32, th: &Theme) -> AnyElement {
+    let mut d = div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .rounded(px((size * 0.27).round()))
+        .bg(th.c.secondary_fill)
+        .text_color(th.c.ink)
+        .font_family(faces::SERIF)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px((size * 0.46).round()))
+        .line_height(relative(1.))
+        .child(monogram(name));
+    if let Some(src) = src {
+        d = d.child(gpui::img(SharedString::from(src)).absolute().inset_0().size(px(size)).object_fit(gpui::ObjectFit::Cover));
+    }
+    d.into_any_element()
+}
+
+/// Avatar (ui/Avatar.svelte): the picture with the presence dot at its lower right, ringed in `ring_color`.
+pub fn with_presence(inner: AnyElement, size: f32, status: Option<u8>, mobile_only: bool, ring_color: gpui::Hsla, th: &Theme) -> AnyElement {
+    let dot = (size * 0.3).round().max(8.);
+    let mut d = div().relative().size(px(size)).flex_none().child(inner);
+    if let Some(st) = status {
+        let fill = match st {
+            1 => th.c.alive,
+            2 => th.c.danger,
+            _ => ring_color,
+        };
+        if mobile_only && st != 0 {
+            d = d.child(phone_mark(dot, fill, ring_color, st == 2).absolute().right(px(-1.)).bottom(px(-1.)));
+        } else {
+            let mut presence = div().absolute().right(px(-1.)).bottom(px(-1.)).size(px(dot)).rounded_full().bg(fill).child(ui::ring(2., ring_color, px(dot / 2.)));
+            if st == 0 {
+                presence = presence.border_2().border_color(th.c.ink2);
+            }
+            if st == 2 {
+                presence = presence.child(div().absolute().left(relative(0.24)).right(relative(0.24)).top(px(dot / 2. - 1.)).h(px(2.)).rounded(px(1.)).bg(ring_color));
+            }
+            d = d.child(presence);
+        }
+    }
+    d.into_any_element()
+}
+
+/// StatusDot's phone (mobileOnly): the status's colour as a phone's screen, ringed; do not disturb crosses it.
+fn phone_mark(w: f32, fill: gpui::Hsla, ring_color: gpui::Hsla, dnd: bool) -> Div {
+    div().w(px(w)).h(px(w * 1.5)).rounded(px(w * 0.3)).bg(ring_color).p(px(2.)).child(
+        div().size_full().rounded(px(w * 0.25)).bg(fill).px(relative(0.18)).pt(relative(0.2)).pb(relative(0.45)).child(
+            div().size_full().rounded(px(1.)).bg(ring_color).flex().items_center().justify_center().when(dnd, |d| d.child(div().h(px(2.)).w(relative(0.625)).bg(fill))),
+        ),
+    )
+}
+
+/// StatusDot.svelte: the status as a dot of `width` with a `border` in `ring` (what's behind it), or, for someone only
+/// on their phone, the phone (2:3, its screen in the status's colour).
+pub fn status_dot(status: u8, mobile_only: bool, width: f32, border: f32, ring: gpui::Hsla, th: &Theme) -> Div {
+    let fill = match status {
+        1 => th.c.alive,
+        2 => th.c.danger,
+        _ => th.c.ink2,
+    };
+    if mobile_only {
+        return div().w(px(width)).h(px(width * 1.5)).rounded(px(width * 0.3)).border(px(border)).border_color(ring).bg(ring).child(
+            div().size_full().rounded(px(width * 0.25)).bg(fill).px(relative(0.18)).pt(relative(0.2)).pb(relative(0.45)).child(
+                div().size_full().rounded(px(1.)).bg(ring).flex().items_center().justify_center().when(status == 2, |d| d.child(div().h(px(2.)).w(relative(0.625)).bg(fill))),
+            ),
+        );
+    }
+    div().size(px(width)).rounded_full().border(px(border)).border_color(ring).bg(fill)
+}
+
+fn section_head(title: String, th: &Theme) -> Div {
+    div().h(px(30.)).flex().items_end().px(px(10.)).pb(px(2.)).text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(title)
+}
+
+/// spaceNews: mentions, whether a text room is unread, how many are in its voice rooms. A quiet room's marks don't
+/// count (the shown sets of lib/notification-marks.ts).
+pub struct News {
+    pub mentions: u64,
+    pub unread: bool,
+    pub in_voice: usize,
+}
+
+pub fn space_news(space: &Space, st: &State, quiet: &dyn Fn(&str) -> bool) -> News {
+    let mut n = News { mentions: 0, unread: false, in_voice: 0 };
+    for r in shown_rooms(space) {
+        if r.kind == ROOM_TEXT {
+            if quiet(&r.id) {
+                continue;
+            }
+            let m = st.mention_counts.get(&r.id).copied().unwrap_or(0);
+            n.mentions += m;
+            if st.unread_rooms.contains(&r.id) || m > 0 {
+                n.unread = true;
+            }
+        } else if r.kind == ROOM_VOICE {
+            n.in_voice += space.voice_states.iter().filter(|v| v.room_id == r.id).count();
+        }
+    }
+    n
+}
+
+/// firstTextRoom (lib/nav.ts): a Space's first text room in its column's order (roomColumn: the top level by position,
+/// then each category's rooms), which opening the Space lands on.
+pub fn first_text_room(space: &Space) -> Option<String> {
+    let rooms = shown_rooms(space);
+    let mut top: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.kind != ROOM_CATEGORY && r.parent_id.is_none()).copied().collect();
+    top.sort_by_key(|r| r.position);
+    let mut cats: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.kind == ROOM_CATEGORY).copied().collect();
+    cats.sort_by_key(|r| r.position);
+    let mut order = top;
+    for c in cats {
+        let mut inside: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.kind != ROOM_CATEGORY && r.parent_id.as_deref() == Some(c.id.as_str())).copied().collect();
+        inside.sort_by_key(|r| r.position);
+        order.extend(inside);
+    }
+    order.into_iter().find(|r| r.kind == ROOM_TEXT).map(|r| r.id.clone())
+}
+
+/// Kbd: a key, small, on the key fill.
+pub fn kbd(text: &str, th: &Theme) -> Div {
+    div().h(px(18.)).flex_none().flex().items_center().px(px(5.)).rounded(px(5.)).bg(th.c.kbd).text_color(th.c.ink2).text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child(text.to_string())
+}
+
+/// GroupMark: a group's mark, the users-round icon on the secondary fill, round.
+pub fn group_mark(size: f32, th: &Theme) -> AnyElement {
+    div().size(px(size)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users-round", (size * 0.5).round(), th.c.accent_text)).into_any_element()
+}
+
+/// conversationTitle (lib/pane.ts): a group's name, else the other member's alias or username.
+pub fn conversation_title(conv: &Conversation, me: Option<&str>) -> String {
+    if conv.kind == 2 {
+        return conv.name.clone().unwrap_or_else(|| t("shell_chat_group_untitled"));
+    }
+    let other = conv.members.iter().find(|m| Some(m.user_id.as_str()) != me);
+    other
+        .and_then(|o| o.user.alias.clone().or_else(|| Some(o.user.username.clone()).filter(|u| !u.is_empty())))
+        .unwrap_or_else(|| t("shell_chat_dm_untitled"))
+}
+
+impl AppView {
+    pub(super) fn sidebar(&mut self, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let filter = self.sidebar_prefs.filter;
+        let ink = th.c.ink;
+        let header = div()
+            .h(px(52.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(1.))
+            .pr(px(8.))
+            .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
+            .child(div().h_full().flex_1())
+            .child(ui::icon_button("calls", "history", Size::Md, false, false, |_, _, _| {}, cx))
+            .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, |_, _, _| {}, cx))
+            .child(ui::icon_button(
+                "hide-sidebar",
+                "panel-left",
+                Size::Md,
+                false,
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.nav_docked = false;
+                    cx.notify();
+                }),
+                cx,
+            ));
+        let search = div().flex_none().px(px(10.)).pb(px(8.)).child(
+            div()
+                .id("switcher")
+                .h(px(32.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pl(px(10.))
+                .pr(px(6.))
+                .rounded(px(10.))
+                .bg(th.c.sb_field)
+                .relative()
+                .child(ui::ring(0.5, th.c.sb_edge, px(10.)))
+                .text_color(th.c.ink2)
+                .text_size(px(13.))
+                .cursor_pointer()
+                .hover(move |s| s.text_color(ink))
+                .child(ui::lucide("search", 15., th.c.ink2))
+                .child(div().min_w_0().flex_1().truncate().child(t("shell_search_or_jump")))
+                .child(kbd(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" }, &th)),
+        );
+        let mut rows = div().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(12.));
+        if filter != Filter::Spaces {
+            rows = rows.child(self.chats_section(&st, filter, cx));
+        }
+        if filter != Filter::Chats {
+            rows = rows.child(self.spaces_section(&st, cx));
+        }
+        let foot = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(10.))
+            .pt(px(4.))
+            .pb(px(10.))
+            .border_t_1()
+            .border_color(th.c.sb_edge)
+            .child(self.profile_row(&st, cx))
+            .child(self.filter_switch(&st, cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .bg(th.c.sb_bg)
+            .text_color(th.c.ink)
+            .font_family(faces::SANS)
+            .child(header)
+            .child(search)
+            .child(div().id("sidebar-rows").min_h_0().flex_1().overflow_y_scroll().child(rows))
+            .child(foot)
+    }
+
+    fn chats_section(&mut self, st: &State, filter: Filter, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let friends_active = matches!(self.place, Place::Friends);
+        let requests = st.pending.len() as u64;
+        let mut sec = div().flex().flex_col();
+        if filter == Filter::All {
+            sec = sec.child(section_head(t("shell_chats"), &th));
+        }
+        let hover = th.c.sb_hover;
+        sec = sec.child(
+            div()
+                .id("friends-row")
+                .h(px(44.))
+                .w_full()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pl(px(8.))
+                .pr(px(10.))
+                .rounded(px(10.))
+                .text_size(px(13.5))
+                .font_weight(if requests > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .cursor_pointer()
+                .when(friends_active, |d| d.bg(th.c.accent_tint))
+                .when(!friends_active, |d| d.hover(move |s| s.bg(hover)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.place = Place::Friends;
+                    cx.notify();
+                }))
+                .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
+                .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
+                .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
+        );
+        sec.child(self.dm_list(st, filter == Filter::All, cx))
+    }
+
+    /// DMSidebar: the chats, the pinned first, then the others, the latest first; under All, the six latest.
+    fn dm_list(&mut self, st: &State, folded: bool, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let me = st.me().map(str::to_string);
+        let pins = self.pins.chats.clone();
+        let mut convs: Vec<&Conversation> = st.conversations.iter().collect();
+        convs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        let mut pinned: Vec<&Conversation> = convs.iter().filter(|c| pins.contains(&c.id)).copied().collect();
+        pinned.sort_by_key(|c| pins.iter().position(|p| p == &c.id));
+        let rest: Vec<&Conversation> = convs.iter().filter(|c| !pins.contains(&c.id)).copied().collect();
+        let ordered: Vec<&Conversation> = pinned.into_iter().chain(rest).collect();
+        let keep = |i: usize, c: &Conversation| i < LATEST_CHATS || pins.contains(&c.id);
+        let more = ordered.iter().enumerate().filter(|(i, c)| !keep(*i, c)).count();
+        let mut list = div().flex().flex_col();
+        for (i, conv) in ordered.iter().enumerate() {
+            if folded && !self.chats_expanded && !keep(i, conv) {
+                continue;
+            }
+            let other = if conv.kind == 1 { conv.members.iter().find(|m| Some(m.user_id.as_str()) != me.as_deref()) } else { None };
+            let title = conversation_title(conv, me.as_deref());
+            let quiet = crate::shell::conversation_quiet(&st.notification_levels, &conv.id);
+            let unread = !quiet && st.unread_conversations.contains(&conv.id);
+            let mentions = if quiet { 0 } else { st.mention_counts.get(&conv.id).copied().unwrap_or(0) };
+            let active = matches!(&self.place, Place::Conversation(id) if id == &conv.id);
+            let status = other.map(|o| st.status_of(&o.user_id));
+            let mobile = other.map(|o| st.mobile_only(&o.user_id)).unwrap_or(false);
+            let face: AnyElement = match other {
+                Some(o) => avatar(SharedString::from(format!("dm-{}", conv.id)), avatar_url(o.user.avatar.as_deref()), &title, 32.),
+                None => group_mark(32., &th),
+            };
+            let id = conv.id.clone();
+            let hover = th.c.sb_hover;
+            let subtitle = if conv.kind == 2 { tv("shell_group_members", &[("count", conv.members.len().into())]) } else { other.map(|o| format!("@{}", o.user.username)).unwrap_or_default() };
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("conv-{}", conv.id)))
+                    .h(px(50.))
+                    .w_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pl(px(8.))
+                    .pr(px(10.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(th.c.accent_tint))
+                    .when(!active, |d| d.hover(move |s| s.bg(hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.place = Place::Conversation(id.clone());
+                        cx.notify();
+                    }))
+                    .child(with_presence(face, 32., status, mobile, th.c.sb_ring, &th))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).text_color(th.c.ink).font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM }).child(title))
+                            .child(div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)),
+                    )
+                    .when(mentions > 0, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
+                    .when(mentions == 0 && unread, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(th.c.accent))),
+            );
+        }
+        if st.conversations.is_empty() {
+            list = list.child(div().px(px(10.)).py(px(8.)).text_color(th.c.ink2).text_size(px(13.)).child(t("shell_chats_empty")));
+        }
+        if folded && more > 0 {
+            let expanded = self.chats_expanded;
+            list = list.child(
+                div()
+                    .id("more-chats")
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(17.))
+                    .pr(px(10.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(th.c.ink2)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.chats_expanded = !this.chats_expanded;
+                        cx.notify();
+                    }))
+                    .child(ui::lucide(if expanded { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2))
+                    .child(if expanded { t("shell_show_fewer") } else { tv("shell_more_chats", &[("count", more.into())]) }),
+            );
+        }
+        list
+    }
+
+    fn spaces_section(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let ids: Vec<String> = st.spaces.iter().map(|s| s.id.clone()).collect();
+        let news_of = |id: &str| -> bool {
+            st.space(id)
+                .map(|sp| {
+                    let quiet = |room: &str| crate::shell::room_quiet(&st.notification_levels, &sp.id, sp.default_notifications, room);
+                    let n = space_news(sp, st, &quiet);
+                    n.unread || n.mentions > 0 || n.in_voice > 0
+                })
+                .unwrap_or(false)
+        };
+        let groups = group_spaces(&ids, &self.pins.spaces, news_of);
+        let open_space = self.selected_space_id();
+        let rows = space_list_rows(&groups, self.space_tree.quiet_open, open_space.as_deref());
+        let mut list = div().flex().flex_col();
+        for row in rows {
+            match row {
+                SpaceRow::Space(id) => {
+                    if let Some(sp) = st.space(&id) {
+                        list = list.child(self.space_row(sp, st, cx));
+                    }
+                }
+                SpaceRow::Quiet(n) => {
+                    let open = self.space_tree.quiet_open;
+                    let ink = th.c.ink;
+                    list = list.child(
+                        div()
+                            .id("quiet-spaces")
+                            .h(px(36.))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .px(px(10.))
+                            .rounded(px(10.))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.c.ink2)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(ink))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.space_tree.quiet_open = !open;
+                                this.save_tree(cx);
+                                cx.notify();
+                            }))
+                            .child(div().truncate().child(tv("shell_quiet_spaces", &[("count", n.into())])))
+                            .child(chevron(open, &th)),
+                    );
+                }
+            }
+        }
+        if st.spaces.is_empty() {
+            let hover = th.c.sb_hover;
+            list = list.child(
+                div()
+                    .id("join-space")
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(8.))
+                    .rounded(px(10.))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(th.c.ink2)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(div().size(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).border_1().border_dashed().border_color(th.c.line).child(ui::lucide("plus", 16., th.c.ink2)))
+                    .child(t("shell_join_or_create_space")),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(div().h(px(30.)).flex().items_end().justify_between().pr(px(4.)).pb(px(2.)).pl(px(10.)).child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces"))))
+            .child(list)
+    }
+
+    fn space_row(&mut self, sp: &Space, st: &State, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let quiet = |room: &str| crate::shell::room_quiet(&st.notification_levels, &sp.id, sp.default_notifications, room);
+        let news = space_news(sp, st, &quiet);
+        let open = self.space_tree.is_space_open(&sp.id);
+        let pinned = self.pins.spaces.contains(&sp.id);
+        let id = sp.id.clone();
+        let hover = th.c.sb_hover;
+        let row = div()
+            .id(SharedString::from(format!("space-{}", sp.id)))
+            .h(px(36.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .pl(px(6.))
+            .pr(px(40.))
+            .rounded(px(10.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            // The row itself is the fold's button; a double click also takes the user to the Space (openSpaceHere).
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                this.toggle_space(&id, cx);
+                if ev.click_count() >= 2 {
+                    this.open_space_here(&id, cx);
+                }
+            }))
+            .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 22., &th))
+            .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).line_height(relative(1.2)).font_weight(if news.unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(th.c.ink).child(sp.name.clone()))
+            .when(pinned, |d| d.child(ui::lucide("pin", 11., th.c.ink2)))
+            .when(news.in_voice > 0, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).text_size(px(11.5)).text_color(th.c.ink2).child(div().size(px(7.)).rounded_full().bg(th.c.alive)).child(news.in_voice.to_string())))
+            .when(news.mentions > 0, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
+            .when(news.mentions == 0 && news.unread && !open, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.ink)))
+            .child(chevron(open, &th));
+        let mut col = div().flex().flex_col().child(row);
+        if open {
+            col = col.child(self.room_tree(sp, st, cx));
+        }
+        col.into_any_element()
+    }
+
+    /// ChannelsSidebar: the Space's rooms in the column's order (roomColumn), the top level then each category's.
+    fn room_tree(&mut self, sp: &Space, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let rooms = shown_rooms(sp);
+        let is_cat = |id: &str| rooms.iter().any(|c| c.id == id && c.kind == ROOM_CATEGORY);
+        let mut top: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.kind != ROOM_CATEGORY && r.parent_id.as_deref().map(|p| !is_cat(p)).unwrap_or(true)).copied().collect();
+        top.sort_by_key(|r| r.position);
+        let mut cats: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.kind == ROOM_CATEGORY).copied().collect();
+        cats.sort_by_key(|r| r.position);
+        let mut tree = div().flex().flex_col().ml(px(9.)).mb(px(4.)).pb(px(4.)).pl(px(3.)).border_l_1().border_color(th.c.sb_edge);
+        if rooms.is_empty() {
+            tree = tree.child(div().px(px(12.)).py(px(6.)).text_color(th.c.ink2).text_size(px(13.)).child(t("shell_rooms_empty")));
+        }
+        for r in top {
+            tree = tree.child(self.room_row(sp, r, st, cx));
+        }
+        for c in cats {
+            let open = self.space_tree.is_category_open(&c.id);
+            let mut inside: Vec<&GatewayRoom> = rooms.iter().filter(|r| r.parent_id.as_deref() == Some(c.id.as_str()) && r.kind != ROOM_CATEGORY).copied().collect();
+            inside.sort_by_key(|r| r.position);
+            let mentions: u64 = inside.iter().filter(|r| r.kind == ROOM_TEXT).map(|r| st.mention_counts.get(&r.id).copied().unwrap_or(0)).sum();
+            let unread = inside.iter().any(|r| r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || st.mention_counts.get(&r.id).copied().unwrap_or(0) > 0));
+            let cid = c.id.clone();
+            let ink = th.c.ink;
+            tree = tree.child(
+                div()
+                    .id(SharedString::from(format!("cat-{}", c.id)))
+                    .h(px(36.))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .pl(px(12.))
+                    .pr(px(8.))
+                    .rounded(px(6.))
+                    .text_color(th.c.ink2)
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(ink))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let now = this.space_tree.is_category_open(&cid);
+                        this.space_tree.set_category_open(&cid, !now);
+                        this.save_tree(cx);
+                        cx.notify();
+                    }))
+                    .child(chevron(open, &th))
+                    .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
+                    .when(mentions > 0 && !open, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
+                    .when(mentions == 0 && unread && !open, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink))),
+            );
+            if open {
+                for r in inside {
+                    tree = tree.child(self.room_row(sp, r, st, cx));
+                }
+            }
+        }
+        tree
+    }
+
+    fn room_row(&mut self, sp: &Space, r: &GatewayRoom, st: &State, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let mentions = st.mention_counts.get(&r.id).copied().unwrap_or(0);
+        let unread = r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || mentions > 0);
+        let active = matches!(&self.place, Place::Room(_, id) if id == &r.id);
+        let can_join = r.kind != ROOM_VOICE || has_permission(sp, r, flag::JOIN_VOICE);
+        let voice: Vec<_> = sp.voice_states.iter().filter(|v| v.room_id == r.id).collect();
+        let ink = if unread || active { th.c.ink } else { th.c.ink2 };
+        let (space_id, room_id) = (sp.id.clone(), r.id.clone());
+        let hover = th.c.sb_hover;
+        let hover_ink = th.c.ink;
+        let mark = if r.kind == ROOM_VOICE { "volume-2" } else { "hash" };
+        let lit_voice = r.kind == ROOM_VOICE && !voice.is_empty();
+        let mark_ink = if lit_voice { th.c.alive_text } else { ink };
+        let mut row = div()
+            .id(SharedString::from(format!("room-{}", r.id)))
+            .h(px(36.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .rounded(radius::TILE)
+            .text_size(px(13.5))
+            .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .text_color(ink)
+            .when(active, |d| d.bg(th.c.accent_tint))
+            .when(!active, |d| d.hover(move |s| s.bg(hover).text_color(hover_ink)))
+            .when(!can_join, |d| d.opacity(0.5))
+            .when(can_join, |d| d.cursor_pointer())
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .when(!(unread || active || lit_voice), |d| d.opacity(0.75))
+                    .child(ui::lucide(mark, 15., mark_ink))
+                    .when(!can_join, |d| d.child(div().absolute().right(px(-8.)).bottom(px(-4.)).rounded_full().bg(th.c.sb_ring).child(ui::lucide("lock", 14., th.c.danger)))),
+            )
+            .child(div().min_w_0().flex_1().truncate().child(r.name.clone()));
+        if r.kind == ROOM_TEXT && mentions > 0 {
+            row = row.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent).ml(px(4.)));
+        } else if unread && !active && r.kind == ROOM_TEXT {
+            row = row.child(div().ml(px(4.)).size(px(6.)).flex_none().rounded_full().bg(th.c.ink));
+        } else if !voice.is_empty() {
+            row = row.child(div().ml(px(4.)).flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(tv("shell_in_voice", &[("count", voice.len().into())])));
+        }
+        if can_join {
+            row = row.on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &room_id, cx)));
+        }
+        let mut col = div().flex().flex_col().child(row);
+        if !voice.is_empty() {
+            let mut people = div().flex().flex_col().pb(px(2.)).pl(px(30.));
+            for v in voice {
+                let user = sp.users.iter().find(|u| u.id == v.user_id);
+                let name = user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person"));
+                let src = user.and_then(|u| avatar_url(u.avatar.as_deref()));
+                people = people.child(
+                    div()
+                        .h(px(26.))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .px(px(6.))
+                        .rounded(px(8.))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(th.c.ink2)
+                        .child(avatar(SharedString::from(format!("voice-{}-{}", r.id, v.user_id)), src, &name, 20.))
+                        .child(div().min_w_0().flex_1().truncate().child(name))
+                        .when(v.muted, |d| d.child(ui::lucide("mic-off", 12., th.c.ink2)))
+                        .when(v.deafened, |d| d.child(ui::lucide("headphone-off", 12., th.c.ink2))),
+                );
+            }
+            col = col.child(people);
+        }
+        col.into_any_element()
+    }
+
+    fn profile_row(&mut self, st: &State, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let Some(me) = st.current_user.clone() else { return div().into_any_element() };
+        let choice = if me.status == Some(2) { 2 } else { 1 };
+        let label = if choice == 2 { t("status_dnd") } else { t("status_online") };
+        let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 30.);
+        let hover = th.c.sb_hover;
+        div()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                div()
+                    .id("status-menu")
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
+                            .child(div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(label)),
+                    )
+                    .child(ui::lucide("chevrons-up-down", 14., th.c.ink2)),
+            )
+            .child(self.profile_controls(cx))
+            .into_any_element()
+    }
+
+    /// ProfileControls: the microphone and deafen, each with its chevron, and Settings.
+    fn profile_controls(&mut self, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let half = |id: &'static str, glyph: &'static str, th: &Theme| {
+            let hover = th.c.sb_hover;
+            div()
+                .w(px(40.))
+                .h(px(28.))
+                .flex()
+                .gap(px(1.))
+                .rounded(radius::TILE)
+                .overflow_hidden()
+                .child(div().id(id).flex_1().h_full().flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(hover)).child(svg().path(icon(glyph)).size(px(15.)).text_color(th.c.ink2)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{id}-pick")))
+                        .w(px(16.))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(ui::lucide("chevron-down", 11., th.c.ink2)),
+                )
+        };
+        div().flex_none().flex().items_center().gap(px(2.)).child(half("mic", "mic", &th)).child(half("deafen", "headphones", &th)).child(ui::icon_button(
+            "settings",
+            "settings",
+            Size::Md,
+            false,
+            false,
+            cx.listener(|this, _, _, cx| {
+                this.settings_open = true;
+                cx.notify();
+            }),
+            cx,
+        ))
+    }
+
+    /// The All · Chats · Spaces switch (ui/Segmented, align "start"), and the dot on a side not listed.
+    fn filter_switch(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let options = [(Filter::All, "shell_filter_all", "layers"), (Filter::Chats, "shell_chats", "message-circle"), (Filter::Spaces, "shell_spaces", "layout-grid")];
+        let picked = self.sidebar_prefs.filter;
+        let mut track = div().relative().flex().w_full().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+        for (value, label, glyph) in options {
+            let chosen = value == picked;
+            let ink = if chosen { th.c.ink } else { th.c.ink2 };
+            let hover_ink = th.c.ink;
+            track = track.child(
+                div()
+                    .id(SharedString::from(format!("filter-{label}")))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .pl(px(6.))
+                    .pr(px(4.))
+                    .rounded(px(8.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink)
+                    .cursor_pointer()
+                    .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
+                    .when(!chosen, |d| d.hover(move |s| s.text_color(hover_ink)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sidebar_prefs.filter = value;
+                        crate::shell::prefs::save_sidebar(&this.sidebar_prefs);
+                        cx.notify();
+                    }))
+                    .child(svg().path(icon(glyph)).size(px(14.)).flex_none().mr(px(5.)).text_color(ink))
+                    .child(div().flex_1().min_w_0().flex().justify_center().truncate().child(t(label))),
+            );
+        }
+        let unread_chats = !st.unread_conversations.is_empty();
+        let unread_rooms = !st.unread_rooms.is_empty();
+        let accent = th.c.accent;
+        let dot = move || div().absolute().top(px(6.)).size(px(5.)).rounded_full().bg(accent);
+        div()
+            .relative()
+            .child(track)
+            .when(picked == Filter::Spaces && unread_chats, |d| d.child(dot().left(relative(0.6666)).ml(px(-12.))))
+            .when(picked == Filter::Chats && unread_rooms, |d| d.child(dot().right(px(9.))))
+    }
+}

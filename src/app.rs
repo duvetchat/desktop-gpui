@@ -80,6 +80,10 @@ impl Router {
                 let p = cx.new(|cx| LinkPage::new(Kind::ChangeEmail, token, email, window, cx));
                 open(p, window, cx)
             }
+            Route::App => {
+                let p = cx.new(|cx| crate::shell::AppView::new(window, cx));
+                open(p, window, cx)
+            }
             other => {
                 let p = cx.new(|_| Pending(other.clone()));
                 open(p, window, cx)

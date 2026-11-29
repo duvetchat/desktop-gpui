@@ -1,11 +1,20 @@
 //! Duvet's desktop client in GPUI: a port of duvetchat/desktop-electrobun (see PLAN.md for the pinned commit).
+mod activity;
 mod api;
 mod app;
 mod assets;
 mod auth;
 mod auth_form;
 mod common;
+mod duvet_code;
 mod fonts;
+mod gateway;
+mod model;
+mod permissions;
+mod session;
+mod shell;
+mod store;
+mod http;
 mod i18n;
 mod storage;
 mod theme;
@@ -17,11 +26,12 @@ use theme::{Mode, Theme};
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    Application::new().with_assets(assets::Assets).run(|cx: &mut App| {
+    Application::new().with_assets(assets::Assets).with_http_client(http::UreqClient::new()).run(|cx: &mut App| {
         fonts::load(cx);
         // Dark until the window says what the system's appearance is (theme::apply, as it opens).
         cx.set_global(Theme::new(Mode::Dark));
         app::init(cx);
+        store::init(cx);
         // The window's first place (desktop#421): 70% × 75% of the display, between 1100×700 and 1440×920, centred.
         let display = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1440.), px(900.)));
         let w = (f32::from(display.width) * 0.7).clamp(1100., 1440.).min(f32::from(display.width));

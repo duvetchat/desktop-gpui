@@ -24,13 +24,7 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
     let close_key = on_close.clone();
     let close_scrim = on_close.clone();
     let close_button = on_close;
-    let mut shadow = th.shadow.float.clone();
-    shadow.push(gpui::BoxShadow {
-        color: th.c.glass_edge,
-        offset: gpui::point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(1.),
-    });
+    let shadow = th.shadow.float.clone();
     let card = div()
         .id("sheet")
         .occlude()
@@ -41,8 +35,10 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
         .gap(px(12.))
         .rounded(px(24.))
         .p(px(16.))
+        .relative()
         .bg(th.c.glass_strong)
         .shadow(shadow)
+        .child(crate::ui::ring(1., th.c.glass_edge, px(24.)))
         .text_color(th.c.ink)
         .font_family(faces::SANS)
         .on_click(|_, _, cx| cx.stop_propagation())

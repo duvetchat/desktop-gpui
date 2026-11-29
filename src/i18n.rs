@@ -305,6 +305,70 @@ pub fn rich(text: &str) -> Vec<Piece> {
     out
 }
 
+
+/// Seconds since the epoch of an RFC 3339 time (`2026-11-29T10:00:00.123Z`, or with an offset); None when it doesn't
+/// read, as `Date.parse` gives NaN.
+pub fn parse_rfc3339(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b't' && b[10] != b' ') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    let mut rest = &s[19..];
+    if let Some(r) = rest.strip_prefix('.') {
+        rest = r.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    let offset = match rest {
+        "Z" | "z" | "" => 0,
+        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) => {
+            let sign = if o.starts_with('-') { -1 } else { 1 };
+            sign * (o[1..3].parse::<i64>().ok()? * 3600 + o[4..6].parse::<i64>().ok()? * 60)
+        }
+        _ => return None,
+    };
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (yy, mm) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(days * 86400 + h * 3600 + mi * 60 + se - offset)
+}
+
+/// The local calendar date of a moment, as the system's time zone has it.
+pub fn local_date(secs: i64) -> (i32, u32, u32) {
+    let t = secs as libc::time_t;
+    // SAFETY: localtime_r writes the broken-down time into `tm`, which lives on this stack frame.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    (tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
+}
+
+/// formatDate with its default options: the date in numbers as `Intl.DateTimeFormat(locale)` writes it.
+pub fn format_date_numeric(locale: &str, (y, m, d): (i32, u32, u32)) -> String {
+    match locale {
+        "en" => format!("{m}/{d}/{y}"),
+        "en-GB" | "fr" | "pt-BR" => format!("{d:02}/{m:02}/{y}"),
+        "es" | "es-ES" | "it" | "vi" => format!("{d}/{m}/{y}"),
+        "de" | "fi" | "ru" | "uk" => match locale {
+            "de" | "fi" => format!("{d}.{m}.{y}"),
+            _ => format!("{d:02}.{m:02}.{y}"),
+        },
+        "ja" | "zh-CN" | "zh-TW" => format!("{y}/{m}/{d}"),
+        "ko" => format!("{y}. {m}. {d}."),
+        // Thai writes the Buddhist era's year.
+        "th" => format!("{d}/{m}/{}", y + 543),
+        _ => format!("{m}/{d}/{y}"),
+    }
+}
+
+/// formatDate(new Date(iso)): None when the time doesn't read.
+pub fn format_date(iso: &str) -> Option<String> {
+    parse_rfc3339(iso).map(|s| format_date_numeric(&locale(), local_date(s)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +393,16 @@ mod tests {
             rich("I agree to the <terms>Terms of use</terms>"),
             vec![Piece::Plain("I agree to the ".into()), Piece::Tag("terms".into(), "Terms of use".into())]
         );
+    }
+
+    #[test]
+    fn dates_read_and_write() {
+        assert_eq!(parse_rfc3339("1970-01-02T00:00:00Z"), Some(86400));
+        assert_eq!(parse_rfc3339("2026-11-29T10:00:00.123456+01:00"), Some(1795942800));
+        assert_eq!(parse_rfc3339("nope"), None);
+        assert_eq!(format_date_numeric("en", (2026, 11, 9)), "11/9/2026");
+        assert_eq!(format_date_numeric("de", (2026, 11, 9)), "9.11.2026");
+        assert_eq!(format_date_numeric("en-GB", (2026, 11, 9)), "09/11/2026");
     }
 
     #[test]
