@@ -1,0 +1,69 @@
+# Roadmap
+
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `4844d6f` (see [PLAN.md](PLAN.md)). Each part lands as a pull request with screenshots of the port beside the source.
+
+**Status:** ✅ done · 🚧 in a pull request · ⬜ to do
+
+## 1. Shell and sign-in
+
+- ✅ Window, design tokens, fonts, light and dark themes
+- ✅ Sign in, sign up, verify, forgot and change password, change email
+- ✅ Session, refresh, gateway socket, READY, stores
+
+## 2. Spaces column, tabs and panes
+
+- ✅ Spaces column: Chats, Spaces, folds, Quiet row, filter, pinned Spaces and chats
+- ✅ Tabs and split panes, the folded edge, the quick switcher
+- ✅ Now section, create room, invite people, room menus
+- ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
+- ⬜ Dragging rooms in the column
+- ⬜ The menu on a voice room's people
+
+## 3. Chat
+
+- ✅ Message list, markdown, embeds, link cards, attachments, reactions, replies, pins, search, threads
+- ✅ Custom emojis inline, at any size ([#59](https://github.com/duvetchat/desktop-gpui/pull/59))
+- ✅ Message box: chips, suggestions, pickers, files, drafts, commands
+- ✅ Select by word, paste pictures ([#63](https://github.com/duvetchat/desktop-gpui/pull/63))
+- ✅ Bots' buttons and v2 layouts
+- ✅ Bots' select menus ([#65](https://github.com/duvetchat/desktop-gpui/pull/65))
+- 🚧 Bots' modals, and "used" headers on their replies ([#67](https://github.com/duvetchat/desktop-gpui/pull/67))
+- ⬜ Code highlighting (Shiki's)
+- ⬜ The default right-click menu (copy, open and copy image or link)
+- ⬜ Voice notes: recording and playback; playing audio and video in the app
+
+## 4. People
+
+- ✅ Members list and column, profiles, member menu, kicks and bans
+- ✅ Status, friends, new DMs and groups, call history
+
+## 5. Settings
+
+- ✅ My account, profile, appearance, notifications, app and media, language
+- ✅ Attachments, S3 buckets, storage transfers, developer (teams, apps, bots), licenses
+- ✅ Space settings: overview, roles, members, invites, bans, emojis, stickers, webhooks, storage, attachments
+- ⬜ Audio, and voice and video (with phase 6)
+- ⬜ Devices (with end-to-end encryption)
+
+## 6. Voice and video
+
+- ⬜ Voice rooms over WebRTC: join, mute, deafen, noise suppression
+- ⬜ Cameras, screen sharing, the stream window and who's watching
+- ⬜ Calls: ring, accept, decline, the call card, across devices
+
+## 7. Notifications, updates, encryption
+
+- ✅ Notification levels per Space, room and chat
+- ⬜ Duvet's notices and the system's notifications
+- ⬜ Activities (rich presence, Spotify)
+- ⬜ Updates
+- ⬜ End-to-end encrypted conversations (the core, devices, backups, history); on this platform conversations say they aren't available yet, as the source's Linux app does
+
+## Found by using it
+
+Gaps reported or found along the way, each fixed in the pull request named:
+
+- ✅ Low-quality avatars and pictures ([#44](https://github.com/duvetchat/desktop-gpui/pull/44))
+- ✅ Animated avatars taking seconds to appear ([#59](https://github.com/duvetchat/desktop-gpui/pull/59))
+- ⬜ Shift+Home/End in one-line fields, Ctrl+Delete, Ctrl+Home/End in the message box
+- ⬜ Pasting a file copied in the file manager
