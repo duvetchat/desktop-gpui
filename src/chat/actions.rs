@@ -92,12 +92,29 @@ pub fn react(room: &str, m: &GatewayMessage, code: &str, cx: &mut App) {
     crate::chat::view::toggle_reaction(room, &m.id, &name, custom.as_deref(), mine, cx);
 }
 
-/// The hover bar, over a flat row's top right corner.
-pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
-    let mut bar = div()
-        .absolute()
-        .top(px(-16.))
-        .right(px(14.))
+/// Where the hover bar sits: over a flat row's top right corner, or beside a bubble (left of one's own), its middle level
+/// with the bubble's, with the time of a bubble that isn't its group's last.
+#[derive(Clone)]
+pub enum BarPlace {
+    Flat,
+    Beside { mine: bool, time: Option<String> },
+}
+
+/// The hover bar.
+#[allow(clippy::too_many_arguments)]
+pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+    let mut bar = div().absolute();
+    bar = match &place {
+        BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
+        BarPlace::Beside { mine: true, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).right(gpui::relative(1.)).mr(px(8.)).flex_row_reverse(),
+        BarPlace::Beside { mine: false, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).left(gpui::relative(1.)).ml(px(8.)),
+    };
+    if let BarPlace::Beside { time: Some(time), .. } = &place {
+        bar = bar
+            .child(div().px(px(6.)).text_size(px(11.)).line_height(px(11.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(time.clone()))
+            .child(div().mx(px(3.)).h(px(18.)).w(px(1.)).bg(th.c.line));
+    }
+    let mut bar = bar
         .flex()
         .items_center()
         .gap(px(1.))
