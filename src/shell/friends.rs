@@ -294,7 +294,7 @@ impl AppView {
                     .hover(move |s| s.bg(card_hover));
                 if let Some(banner) = u.banner.as_deref().and_then(|b| avatar_url(Some(b))) {
                     row = row.child(
-                        div().absolute().top(px(6.)).bottom(px(6.)).right(px(6.)).left(px(24.)).rounded(px(8.)).overflow_hidden().opacity(if status == 0 { 0.25 } else { 0.4 }).child(gpui::img(SharedString::from(banner)).size_full().object_fit(gpui::ObjectFit::Cover)),
+                        div().absolute().top(px(6.)).bottom(px(6.)).right(px(6.)).left(px(24.)).rounded(px(8.)).overflow_hidden().opacity(if status == 0 { 0.25 } else { 0.4 }).child(crate::ui::picture::picture(banner, 700., 64., gpui::ObjectFit::Cover).size_full()),
                     );
                 }
                 let activity = crate::activity::shown_now(st.activities.get(&u.id)).first().map(crate::activity::activity_line);

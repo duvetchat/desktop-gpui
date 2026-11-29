@@ -2,7 +2,7 @@
 //! over the box; Up and Down move through them, Enter or Tab picks, Escape closes.
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, WeakEntity, div, img, prelude::FluentBuilder, px, relative,
+    StatefulInteractiveElement, Styled, StyledImage, WeakEntity, div,  prelude::FluentBuilder, px, relative,
 };
 
 use crate::chat::emoji_data::{self, CustomEmoji};
@@ -170,7 +170,7 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
             Item::Member { name, username, avatar: a, banner, offline, .. } => {
                 let row = row.overflow_hidden().children(banner.clone().map(|b| {
                     // MemberBanner: the member's banner behind the row, faint.
-                    div().absolute().inset_0().opacity(if *offline { 0.25 } else { 0.4 }).overflow_hidden().child(img(SharedString::from(b)).size_full().object_fit(ObjectFit::Cover))
+                    div().absolute().inset_0().opacity(if *offline { 0.25 } else { 0.4 }).overflow_hidden().child(crate::ui::picture::picture(b, 560., 44., ObjectFit::Cover).size_full())
                 }));
                 row.child(
                     div()
@@ -190,7 +190,7 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
                 .child(div().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(name.clone())),
             Item::Emoji { text, name, attachment } => {
                 let glyph: AnyElement = match attachment {
-                    Some(att) => img(SharedString::from(format!("{}/attachments/{att}", crate::common::host_url()))).size(px(22.)).flex_none().object_fit(ObjectFit::Contain).into_any_element(),
+                    Some(att) => crate::ui::picture::picture(format!("{}/attachments/{att}", crate::common::host_url()), 22., 22., ObjectFit::Contain).size(px(22.)).flex_none().object_fit(ObjectFit::Contain).into_any_element(),
                     None => div().w(px(22.)).flex_none().font_family(faces::EMOJI).text_size(px(20.)).line_height(px(22.)).child(text.clone()).into_any_element(),
                 };
                 row.child(glyph).child(div().truncate().font_family(faces::MONO).text_size(px(12.5)).text_color(th.c.ink).child(format!(":{}:", name.replace(' ', "_"))))

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AppContext, Bounds, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, 
     prelude::FluentBuilder, px, relative,
 };
 use serde_json::{Value, json};
@@ -299,7 +299,7 @@ impl AppView {
         let base = div().id(SharedString::from(format!("ov-{kind}-slot"))).group(group.clone()).relative().w(px(w)).h(px(h)).flex_none().rounded(r).overflow_hidden().bg(th.c.secondary_fill);
         match (staged, saved) {
             (Some(Staged::Picture { preview, .. }), _) => base
-                .child(img(preview).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover))
+                .child(crate::ui::picture::picture_bytes(preview, w, h, ObjectFit::Cover).w(px(w)).h(px(h)))
                 .child(tools(cx, ("x", t("space_overview_image_discard"), Rc::new(move |this, _| set(this, None)))))
                 .into_any_element(),
             (Some(Staged::Remove), _) => base
@@ -335,7 +335,7 @@ impl AppView {
                 )
                 .into_any_element(),
             (None, Some(src)) => base
-                .child(img(SharedString::from(src)).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover))
+                .child(crate::ui::picture::picture(src, w, h, ObjectFit::Cover).w(px(w)).h(px(h)))
                 .child(tools(cx, ("trash-2", t("space_overview_image_remove"), Rc::new(move |this, _| set(this, Some(Staged::Remove))))))
                 .into_any_element(),
             (None, None) => {

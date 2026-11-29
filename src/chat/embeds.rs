@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use gpui::{
     AnimationExt, AnyElement, App, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, WeakEntity, div, img, prelude::FluentBuilder, px, relative, rgb, rgba,
+    StatefulInteractiveElement, Styled, WeakEntity, div,  prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use serde_json::{Value, json};
 
@@ -172,8 +172,8 @@ pub(crate) fn spoiler_cover(place: &Place, key: &str, round: gpui::Pixels) -> An
 }
 
 /// A picture of the card: its own corners, as GPUI clips an image only by its own radius.
-fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels) -> gpui::Img {
-    img(SharedString::from(src)).object_fit(fit_mode).rounded(round)
+fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, f32)) -> gpui::Img {
+    crate::ui::picture::picture(src, w, h, fit_mode).rounded(round)
 }
 
 /// A video's poster frame: the media's own frame with a play mark, opening the video where it lives. GPUI plays no
@@ -311,7 +311,7 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
 
 fn emoji(e: &Value, th: &Theme) -> Option<AnyElement> {
     if let Some(id) = e["id"].as_str().filter(|id| crate::common::is_uuid(id)) {
-        return Some(img(SharedString::from(format!("{}/emojis/{id}", crate::common::host_url()))).size(px(20.)).flex_none().object_fit(ObjectFit::Contain).into_any_element());
+        return Some(crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), 20., 20., ObjectFit::Contain).size(px(20.)).flex_none().into_any_element());
     }
     let name = e["name"].as_str()?;
     // renderEmoji's Twemoji, 1.375em of the button's 13 px.
@@ -431,7 +431,7 @@ fn thumbnail(c: &Value, key: &str, place: &Place, _th: &Theme, cx: &App) -> AnyE
         .flex_none()
         .size(px(side))
         .overflow_hidden()
-        .child(picture(media_src(media), ObjectFit::Cover, radius::CARD).size_full().when(hidden, |i| i.opacity(0.)))
+        .child(picture(media_src(media), ObjectFit::Cover, radius::CARD, (side, side)).size_full().when(hidden, |i| i.opacity(0.)))
         .when(hidden, |d| d.child(spoiler_cover(place, key, radius::CARD)))
         .into_any_element()
 }
@@ -496,7 +496,7 @@ fn gallery_item(item: &Value, key: &str, alone: bool, max_w: f64, max_h: f64, pl
             .size_full()
             .cursor_pointer()
             .on_click(preview_on(place, src.clone(), natural))
-            .child(picture(src, mode, radius::CARD).size_full().when(hidden, |i| i.opacity(0.)))
+            .child(picture(src, mode, radius::CARD, size.unwrap_or((max_w as f32, max_h as f32))).size_full().when(hidden, |i| i.opacity(0.)))
             .into_any_element()
     };
     div()
@@ -584,7 +584,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     }
     if kind == "sticker" {
         let src = image?;
-        return Some(picture(src, ObjectFit::Contain, px(0.)).size(px(136.)).into_any_element());
+        return Some(picture(src, ObjectFit::Contain, px(0.), (136., 136.)).size(px(136.)).into_any_element());
     }
     let (fit_w, fit_h) = if compact { (320., 240.) } else { (550., 350.) };
     let bare = !is_tiktok(&card)
@@ -609,7 +609,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .max_w_full()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
-                .child(picture(src, ObjectFit::Contain, radius::CARD).size_full())
+                .child(picture(src, ObjectFit::Contain, radius::CARD, (w, h)).size_full())
                 .into_any_element(),
         );
     }
@@ -668,7 +668,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .children(card["author"]["icon_url"].as_str().map(|icon| img(SharedString::from(icon.to_string())).size(px(16.)).rounded_full()))
+                    .children(card["author"]["icon_url"].as_str().map(|icon| crate::ui::picture::picture(icon.to_string(), 16., 16., ObjectFit::Cover).size(px(16.)).rounded_full()))
                     .child(name_el),
             );
         }
@@ -703,7 +703,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .px(px(14.))
                 .py(px(12.))
                 .child(text)
-                .children(thumb.clone().map(|src| div().size(px(64.)).flex_none().overflow_hidden().child(picture(src, ObjectFit::Cover, radius::ROW).size_full()))),
+                .children(thumb.clone().map(|src| div().size(px(64.)).flex_none().overflow_hidden().child(picture(src, ObjectFit::Cover, radius::ROW, (64., 64.)).size_full()))),
         );
     }
     let bottom_round = |d: Div| d.rounded_b(radius::CARD);
@@ -723,7 +723,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .overflow_hidden()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
-                .child(img(SharedString::from(src)).size_full().object_fit(ObjectFit::Cover)),
+                .child(crate::ui::picture::picture(src, 440., 214., ObjectFit::Cover).size_full()),
         );
     }
     Some(root.into_any_element())
@@ -739,7 +739,7 @@ fn player_poster(url: String, poster: Option<String>, height: f32, th: &Theme) -
         .rounded_b(radius::CARD)
         .bg(gpui::black())
         .overflow_hidden()
-        .children(poster.map(|p| img(SharedString::from(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+        .children(poster.map(|p| crate::ui::picture::picture(p, 560., height, ObjectFit::Cover).absolute().inset_0().size_full()))
         .child(
             div().absolute().inset_0().flex().items_center().justify_center().child(
                 div()

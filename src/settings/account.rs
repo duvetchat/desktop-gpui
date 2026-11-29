@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, relative,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
 use super::recipes::{self, Tone};
@@ -567,15 +567,17 @@ impl AppView {
         let username = Some(f.username.read(cx).text().to_string()).filter(|u| !u.is_empty()).unwrap_or(me.username.clone());
         let name = Some(f.alias.read(cx).text().trim().to_string()).filter(|a| !a.is_empty()).unwrap_or(username.clone());
         let bio = f.bio.read(cx).text().trim().to_string();
-        let shown = |staged: &Option<Staged>, saved: Option<&str>| -> Option<gpui::ImageSource> {
+        // What each slot shows: the picture picked, or the one saved, shrunk to its box (ui::picture).
+        let shown = |staged: &Option<Staged>, saved: Option<&str>, w: f32, h: f32| -> Option<gpui::Img> {
             match staged {
                 Some(Staged::Remove) => None,
-                Some(Staged::Picture { preview, .. }) => Some(gpui::ImageSource::Image(preview.clone())),
-                None => crate::common::avatar_url(saved).map(|u| SharedString::from(u).into()),
+                Some(Staged::Picture { preview, .. }) => Some(crate::ui::picture::picture_bytes(preview.clone(), w, h, ObjectFit::Cover)),
+                None => crate::common::avatar_url(saved).map(|u| crate::ui::picture::picture(u, w, h, ObjectFit::Cover)),
             }
         };
-        let avatar_src = shown(&f.avatar, me.avatar.as_deref());
-        let banner_src = shown(&f.banner, me.banner.as_deref());
+        let avatar_src = shown(&f.avatar, me.avatar.as_deref(), 80., 80.);
+        // The card's banner: the page's 760 px at most, by 128.
+        let banner_src = shown(&f.banner, me.banner.as_deref(), 760., 128.);
         let hovered = f.banner_hovered;
         let round = |id: &str, icon: &str, ink: gpui::Hsla, size: f32, glyph: f32, group: &'static str| {
             div()
@@ -608,7 +610,7 @@ impl AppView {
                 cx.notify();
             }));
         banner = match banner_src {
-            Some(src) => banner.child(img(src).size_full().object_fit(ObjectFit::Cover)),
+            Some(pic) => banner.child(pic.size_full()),
             None => banner.bg(crate::theme::mix(th.c.ink2, th.c.card, 0.5)),
         };
         let mut over = div().absolute().inset_0().flex().items_center().justify_center().gap(px(8.)).group_hover("pc-banner", |s| s.bg(gpui::black().opacity(0.4)));
@@ -625,7 +627,7 @@ impl AppView {
 
         let has_avatar = avatar_src.is_some();
         let face: AnyElement = match avatar_src {
-            Some(src) => img(src).size(px(80.)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            Some(pic) => pic.size(px(80.)).rounded_full().into_any_element(),
             None => avatar("pc-face", None, &name, 80.),
         };
         let mut av_over = div().absolute().inset_0().rounded_full().flex().items_center().justify_center().gap(px(4.)).group_hover("pc-avatar", |s| s.bg(gpui::black().opacity(0.4)));

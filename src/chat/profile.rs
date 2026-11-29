@@ -4,7 +4,7 @@
 //! the user may assign; Send direct message for someone they can chat with.
 use gpui::{
     AnyElement, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, relative,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
 use crate::i18n::{t, tv};
@@ -428,7 +428,7 @@ impl AppView {
             body = body.child(items);
         }
         let banner: AnyElement = match &p.banner {
-            Some(src) => div().h(px(128.)).w_full().rounded_t(px(15.)).overflow_hidden().child(img(SharedString::from(src.clone())).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+            Some(src) => div().h(px(128.)).w_full().rounded_t(px(15.)).overflow_hidden().child(crate::ui::picture::picture(src.clone(), 340., 128., ObjectFit::Cover).size_full()).into_any_element(),
             None => div().h(px(128.)).w_full().rounded_t(px(15.)).bg(banner_fill(&p, &th)).into_any_element(),
         };
         let vp = window.viewport_size();

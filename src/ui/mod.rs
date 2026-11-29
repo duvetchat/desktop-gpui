@@ -1,6 +1,7 @@
 //! The design system's primitives (lib/components/ui and recipes.ts): the one text field, buttons, icon buttons,
 //! links, overlines and badges, drawn with the theme's tokens.
 pub mod avatar;
+pub mod picture;
 pub mod sheet;
 pub mod svg_image;
 pub mod text_input;

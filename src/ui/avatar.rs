@@ -140,7 +140,7 @@ pub fn avatar(id: impl Into<ElementId>, src: Option<String>, name: &str, size: f
     let mut d = div().relative().size(px(size)).flex_none().rounded_full().overflow_hidden().child(face);
     if let Some(src) = src {
         // Drawn over the face once loaded; while it loads, or when it fails, the face shows.
-        d = d.child(img(SharedString::from(src)).absolute().inset_0().size(px(size)).rounded_full().object_fit(gpui::ObjectFit::Cover));
+        d = d.child(crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover).absolute().inset_0().size(px(size)).rounded_full());
     }
     d.into_any_element()
 }

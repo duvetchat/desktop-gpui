@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AppContext, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,  prelude::FluentBuilder,
     px,
 };
 use serde::Deserialize;
@@ -969,7 +969,7 @@ impl AppView {
             let base = div().id(SharedString::from(id.clone())).group(group.clone()).relative().w(px(w)).h(px(48.)).rounded(r).overflow_hidden();
             match (staged, saved) {
                 (Some(Staged::Picture { preview, .. }), _) => base
-                    .child(img(preview.clone()).w(px(w)).h(px(48.)).object_fit(ObjectFit::Cover))
+                    .child(crate::ui::picture::picture_bytes(preview.clone(), w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)))
                     .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("x", 16., gpui::white())))
                     .into_any_element(),
                 (Some(Staged::Remove), _) => base
@@ -981,7 +981,7 @@ impl AppView {
                     .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("rotate-cw", 16., gpui::white())))
                     .into_any_element(),
                 (None, Some(src)) => base
-                    .child(img(SharedString::from(src)).w(px(w)).h(px(48.)).object_fit(ObjectFit::Cover))
+                    .child(crate::ui::picture::picture(src, w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)))
                     .child(
                         div()
                             .absolute()
