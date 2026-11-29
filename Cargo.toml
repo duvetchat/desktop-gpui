@@ -19,6 +19,7 @@ log = "0.4"
 resvg = "0.45"
 image = { version = "0.25", default-features = false }
 smallvec = "1"
+picture-shrink = { path = "crates/picture-shrink" }
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 fastrand = "2"
 gpui_http_client = "0.2.2"
@@ -27,11 +28,34 @@ libc = "0.2"
 unicode-normalization = "0.1"
 qrcode = { version = "0.14", default-features = false }
 
+[workspace]
+members = ["crates/picture-shrink"]
+
 [profile.dev]
 debug = 0
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# Pictures are decoded and shrunk as they load, by generic code compiled where it's called: unoptimized, an
+# animated avatar took seconds.
+[profile.dev.package.picture-shrink]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.gif]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
