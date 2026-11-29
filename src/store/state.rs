@@ -347,7 +347,7 @@ impl State {
                     if let Some(n) = s(data, "name") {
                         sp.name = n;
                     }
-                    if let Some(v) = data.get("description").filter(|v| !v.is_null()) {
+                    if let Some(v) = data.get("description") {
                         sp.description = v.as_str().map(str::to_string);
                     }
                     for (key, field) in [("icon", &mut sp.icon), ("banner", &mut sp.banner), ("locale", &mut sp.locale)] {

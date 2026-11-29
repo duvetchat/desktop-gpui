@@ -16,6 +16,7 @@ mod permissions;
 mod session;
 mod settings;
 mod shell;
+mod space_settings;
 mod store;
 mod http;
 mod i18n;

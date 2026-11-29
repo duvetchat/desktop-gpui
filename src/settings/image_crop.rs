@@ -112,6 +112,9 @@ pub enum CropTarget {
     /// A bot's, in Settings → Applications.
     BotAvatar,
     BotBanner,
+    /// A Space's, in its Overview.
+    SpaceIcon,
+    SpaceBanner,
 }
 
 pub struct Picked {
@@ -233,6 +236,8 @@ impl AppView {
             CropTarget::Banner => (t("settings_banner_change"), 5. / 2., false, (600, 240)),
             CropTarget::BotAvatar => (t("settings_bot_avatar_change"), 1., true, (256, 256)),
             CropTarget::BotBanner => (t("settings_bot_banner_change"), 5. / 2., false, (600, 240)),
+            CropTarget::SpaceIcon => (t("space_overview_icon_crop"), 1., true, (256, 256)),
+            CropTarget::SpaceBanner => (t("space_overview_banner_crop"), 5. / 2., false, (600, 240)),
         };
         self.crop = Some(ImageCrop {
             target,
@@ -296,12 +301,25 @@ impl AppView {
                         let format = if content_type == "image/gif" { gpui::ImageFormat::Gif } else { gpui::ImageFormat::Webp };
                         let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
                         let staged = Staged::Picture { bytes, filename, content_type, preview };
-                        if let Some(s) = this.settings.as_mut() {
-                            match target {
-                                CropTarget::Avatar => s.account.avatar = Some(staged),
-                                CropTarget::Banner => s.account.banner = Some(staged),
-                                CropTarget::BotAvatar => s.dev.bot_avatar = Some(staged),
-                                CropTarget::BotBanner => s.dev.bot_banner = Some(staged),
+                        match target {
+                            CropTarget::SpaceIcon | CropTarget::SpaceBanner => {
+                                if let Some(f) = this.space_settings.as_mut().map(|s| &mut s.overview) {
+                                    if target == CropTarget::SpaceIcon {
+                                        f.icon = Some(staged);
+                                    } else {
+                                        f.banner = Some(staged);
+                                    }
+                                }
+                            }
+                            _ => {
+                                if let Some(s) = this.settings.as_mut() {
+                                    match target {
+                                        CropTarget::Avatar => s.account.avatar = Some(staged),
+                                        CropTarget::Banner => s.account.banner = Some(staged),
+                                        CropTarget::BotAvatar => s.dev.bot_avatar = Some(staged),
+                                        _ => s.dev.bot_banner = Some(staged),
+                                    }
+                                }
                             }
                         }
                         this.crop = None;

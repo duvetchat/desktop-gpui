@@ -53,7 +53,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/BanDialog.svelte
 - [ ] src/mainview/src/lib/components/BotInviteEmbed.svelte
 - [ ] src/mainview/src/lib/components/BotInviteModal.svelte
-- [ ] src/mainview/src/lib/components/BucketFilesDialog.svelte
+- [x] src/mainview/src/lib/components/BucketFilesDialog.svelte
 - [ ] src/mainview/src/lib/components/CallCard.svelte
 - [x] src/mainview/src/lib/components/CallHistory.svelte (a call's row opens its conversation, at its notice once conversations show their messages in phase 8; its Call button waits for calls in phase 7)
 - [x] src/mainview/src/lib/components/CallHistoryPopover.svelte
@@ -76,7 +76,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/EmojiPicker.svelte
 - [ ] src/mainview/src/lib/components/EmptyPane.svelte
 - [ ] src/mainview/src/lib/components/FaceStack.svelte
-- [ ] src/mainview/src/lib/components/FilePickerBar.svelte
+- [x] src/mainview/src/lib/components/FilePickerBar.svelte
 - [x] src/mainview/src/lib/components/FriendsView.svelte (a new chat's conversation is made by the API alone, which answers 426 on this platform until phase 8's core)
 - [x] src/mainview/src/lib/components/GhostMark.svelte
 - [x] src/mainview/src/lib/components/GifPicker.svelte
@@ -116,7 +116,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MessageReference.svelte
 - [x] src/mainview/src/lib/components/MessageSearch.svelte
 - [ ] src/mainview/src/lib/components/MessageText.svelte
-- [ ] src/mainview/src/lib/components/MoveFilesDialog.svelte
+- [x] src/mainview/src/lib/components/MoveFilesDialog.svelte
 - [ ] src/mainview/src/lib/components/Notice.svelte
 - [ ] src/mainview/src/lib/components/NotificationPermissionBar.svelte
 - [x] src/mainview/src/lib/components/NotificationSubmenu.svelte
@@ -136,7 +136,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ReactionEmoji.svelte
 - [x] src/mainview/src/lib/components/ReactionsDialog.svelte
 - [ ] src/mainview/src/lib/components/Rich.svelte
-- [ ] src/mainview/src/lib/components/ServerSettings.svelte
+- [x] src/mainview/src/lib/components/ServerSettings.svelte
 - [ ] src/mainview/src/lib/components/SpaceBans.svelte
 - [ ] src/mainview/src/lib/components/SpaceEdge.svelte
 - [ ] src/mainview/src/lib/components/SpaceInviteModal.svelte
@@ -148,13 +148,13 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/StatusMenu.svelte
 - [ ] src/mainview/src/lib/components/Sticker.svelte
 - [x] src/mainview/src/lib/components/StickerPicker.svelte
-- [ ] src/mainview/src/lib/components/StorageTransferCard.svelte
-- [ ] src/mainview/src/lib/components/StorageTransferFailures.svelte
+- [x] src/mainview/src/lib/components/StorageTransferCard.svelte
+- [x] src/mainview/src/lib/components/StorageTransferFailures.svelte
 - [ ] src/mainview/src/lib/components/StreamViewers.svelte
 - [ ] src/mainview/src/lib/components/StreamWindow.svelte
 - [ ] src/mainview/src/lib/components/TabBar.svelte
 - [ ] src/mainview/src/lib/components/TabIcon.svelte
-- [ ] src/mainview/src/lib/components/TextFilePreview.svelte
+- [x] src/mainview/src/lib/components/TextFilePreview.svelte
 - [ ] src/mainview/src/lib/components/TitleStrip.svelte (phase 2: Friends tab, New tab, show sidebar; tabs with the panes, update offer with updates)
 - [x] src/mainview/src/lib/components/Toast.svelte (above the call card once phase 7 brings it)
 - [ ] src/mainview/src/lib/components/TypingIndicator.svelte
@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte
+- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame and Overview; the other sections to come)
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -418,7 +418,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/shell-layout.ts
 - [ ] src/mainview/src/lib/sideways-scroll.ts
 - [ ] src/mainview/src/lib/space-emojis.ts
-- [ ] src/mainview/src/lib/space-settings.ts
+- [ ] src/mainview/src/lib/space-settings.ts (settingsSections and groupSettingsSections; webhookRooms to come)
 - [ ] src/mainview/src/lib/space-tree.ts
 - [ ] src/mainview/src/lib/spoiler-specks.ts
 - [ ] src/mainview/src/lib/spoilers.ts

@@ -2,7 +2,8 @@
 //! sections in groups (who the settings are for, the app's looks and sounds, the files behind the account, the
 //! builder's tools) with a search over their names, and the page of the one picked under a toolbar that names it. The
 //! sheet comes back on the section viewed last.
-mod account;
+pub mod account;
+pub mod frame;
 pub mod developer;
 pub mod app_media;
 pub mod files;
@@ -11,9 +12,11 @@ pub mod image_crop;
 pub mod recipes;
 
 use gpui::{
-    AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px, relative,
+    AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
+
+use std::rc::Rc;
 
 use crate::i18n::t;
 use crate::shell::AppView;
@@ -102,15 +105,8 @@ pub fn section_groups() -> Vec<(&'static str, Vec<Section>)> {
     ]
 }
 
-/// filterNav: only the sections whose label has what's typed (any case); a group left empty goes.
-pub fn filter_nav(groups: Vec<(&'static str, Vec<Section>)>, query: &str, label: impl Fn(Section) -> String) -> Vec<(&'static str, Vec<Section>)> {
-    let wanted = query.trim().to_lowercase();
-    groups
-        .into_iter()
-        .map(|(title, items)| (title, if wanted.is_empty() { items } else { items.into_iter().filter(|s| label(*s).to_lowercase().contains(&wanted)).collect() }))
-        .filter(|(_, items)| !items.is_empty())
-        .collect()
-}
+#[cfg(test)]
+use frame::filter_nav;
 
 /// The open sheet: its search and its sections' own state.
 pub struct Settings {
@@ -168,9 +164,6 @@ impl AppView {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let active = self.settings_section;
-        let vp = window.viewport_size();
-        let width = (f32::from(vp.width) - 48.).min(1040.);
-        let height = (f32::from(vp.height) - 48.).min(760.);
 
         // The side panel's head: who the settings are of, which opens My account.
         let me = st.current_user.clone();
@@ -198,83 +191,45 @@ impl AppView {
                     .flex_1()
                     .child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.as_ref().map(|u| u.name().to_string()).unwrap_or_default()))
                     .child(div().truncate().text_size(px(13.5)).text_color(th.c.ink2).child(t("settings_account_caption"))),
-            );
+            )
+            .into_any_element();
 
-        // The search, on the side panel's field.
-        let query_text = settings.query.read(cx).text().to_string();
-        let focused = settings.query.read(cx).is_focused(window);
-        let qhandle = gpui::Focusable::focus_handle(settings.query.read(cx), cx);
-        let search = div()
-            .relative()
-            .mt(px(12.))
-            .h(px(36.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            .rounded(radius::TILE)
-            .bg(th.c.sb_field)
-            .child(if focused { ui::ring(2., th.c.accent, radius::TILE) } else { ui::ring(0.5, th.c.sb_edge, radius::TILE) })
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&qhandle))
-            .child(ui::lucide("search", 15., th.c.ink2))
-            .child(div().min_w_0().flex_1().text_size(px(13.5)).text_color(th.c.ink).child(settings.query.clone()));
-
+        let query = settings.query.clone();
+        let query_text = query.read(cx).text().to_string();
         let invites = st.team_invites.len();
-        let shown = filter_nav(section_groups(), &query_text, Section::label);
-        let mut nav = div().id("settings-nav").mt(px(12.)).min_h_0().flex_1().overflow_y_scroll().flex().flex_col().gap(px(16.));
-        if shown.is_empty() {
-            nav = nav.child(div().px(px(10.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("settings_search_empty")));
-        }
-        for (title, items) in shown {
-            let mut group = div().flex().flex_col().gap(px(4.)).child(div().px(px(10.)).pt(px(12.)).pb(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t(title)));
-            for s in items {
-                let picked = s == active;
-                let count = if s == Section::Developer { invites } else { 0 };
-                group = group.child(
-                    recipes::nav_item(SharedString::from(format!("settings-nav-{s:?}")), picked, false, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+        let groups = frame::filter_nav(section_groups(), &query_text, Section::label)
+            .into_iter()
+            .map(|(title, items)| {
+                let entries = items
+                    .into_iter()
+                    .map(|s| frame::NavEntry {
+                        key: format!("{s:?}"),
+                        label: s.label(),
+                        icon: s.icon(),
+                        tile: s.tile(),
+                        picked: s == active,
+                        count: if s == Section::Developer { invites } else { 0 },
+                        pick: Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| {
                             this.settings_section = s;
                             cx.notify();
-                        }))
-                        .child(div().size(px(28.)).flex_none().rounded(radius::TILE).bg(gpui::rgb(s.tile())).flex().items_center().justify_center().child(ui::lucide(s.icon(), 16., gpui::white())))
-                        .child(div().min_w_0().flex_1().truncate().child(s.label()))
-                        .when(count > 0, |d| d.child(recipes::count_badge(count, cx))),
-                );
-            }
-            nav = nav.child(group);
-        }
+                        }),
+                    })
+                    .collect();
+                (t(title), entries)
+            })
+            .collect();
         // The foot: the way out.
-        let foot = div().mt(px(12.)).flex_none().child(
-            recipes::nav_item("settings-sign-out", false, true, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(s) = this.settings.as_mut() {
-                        s.sign_out_open = true;
-                    }
-                    cx.notify();
-                }))
-                .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(ui::lucide("log-out", 16., th.c.danger)))
-                .child(t("settings_sign_out")),
-        );
-        let side = div()
-            .w(px(272.))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .px(px(12.))
-            .pt(px(14.))
-            .pb(px(16.))
-            .rounded_l(px(24.))
-            .bg(th.c.sb_bg)
-            .border_r_1()
-            .border_color(th.c.sb_edge)
-            .child(head)
-            .child(search)
-            .child(nav)
-            .child(foot);
+        let foot = recipes::nav_item("settings-sign-out", false, true, cx)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = this.settings.as_mut() {
+                    s.sign_out_open = true;
+                }
+                cx.notify();
+            }))
+            .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(ui::lucide("log-out", 16., th.c.danger)))
+            .child(t("settings_sign_out"))
+            .into_any_element();
 
-        // The page: its toolbar, its content, and the bars under it.
         let content = match active {
             Section::Account => self.account_section(window, cx),
             Section::Security => self.security_section(window, cx),
@@ -288,86 +243,24 @@ impl AppView {
             _ => vec![],
         };
         let bars = self.settings_bars(cx);
-        let toolbar = div()
-            .h(px(60.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(32.))
-            .pr(px(20.))
-            .border_b_1()
-            .border_color(th.c.line)
-            .child(div().min_w_0().flex_1().truncate().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(active.label()))
-            .child(ui::icon_button("settings-close", "x", Size::Md, false, false, cx.listener(|this, _, _, cx| this.close_settings(cx)), cx).tooltip(ui::tooltip::tip(t("settings_close"), None)));
-        let page = div()
-            .min_w_0()
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .rounded_r(px(24.))
-            .bg(th.c.bg)
-            .child(toolbar)
-            .child(
-                div()
-                    .id(SharedString::from(format!("settings-page-{active:?}")))
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px(px(32.))
-                    .pt(px(28.))
-                    .pb(px(48.))
-                    .child(div().mx_auto().w_full().max_w(px(760.)).flex().flex_col().gap(px(28.)).children(content)),
-            )
-            .when(!bars.is_empty(), |d| d.child(div().flex_none().flex().flex_col().gap(px(8.)).children(bars)));
-
-        let card = div()
-            .id("settings")
-            .occlude()
-            .w(px(width))
-            .h(px(height))
-            .flex()
-            .rounded(px(24.))
-            .overflow_hidden()
-            .shadow(th.shadow.float.clone())
-            .text_color(th.c.ink)
-            .font_family(crate::theme::faces::SANS)
-            .line_height(relative(1.5))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(side)
-            .child(page);
-        let view = cx.entity().downgrade();
-        let close_key = view.clone();
-        let sheet = deferred(
-            div()
-                .id("settings-scrim")
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(vp.width)
-                .h(vp.height)
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(th.c.scrim)
-                .occlude()
-                .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-                    if ev.keystroke.key == "escape" {
-                        let _ = close_key.update(cx, |this, cx| {
-                            if this.settings.as_ref().is_some_and(|s| !s.sign_out_open) {
-                                this.close_settings(cx);
-                            }
-                        });
-                    }
-                })
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |this, cx| this.close_settings(cx));
-                })
-                .child(card),
-        )
-        // Under the dialogs, menus and toasts it opens (900 and up).
-        .with_priority(800);
+        let sheet = self.settings_frame(
+            frame::Frame {
+                id: "settings",
+                head,
+                query,
+                groups,
+                foot: Some(foot),
+                title: active.label(),
+                page_key: format!("{active:?}"),
+                wide: false,
+                content,
+                bars,
+                close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_settings(cx)),
+                escape_closes: Rc::new(|this: &AppView| this.settings.as_ref().is_some_and(|s| !s.sign_out_open)),
+            },
+            window,
+            cx,
+        );
         Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(cx)).children(self.files_dialogs(window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
