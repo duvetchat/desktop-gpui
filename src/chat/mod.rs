@@ -2,5 +2,6 @@
 //! (channelMessages), and the views that draw them (MessageList, Chat, ChatInput).
 pub mod groups;
 pub mod markdown;
+pub mod members;
 pub mod model;
 pub mod view;

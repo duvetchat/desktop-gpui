@@ -223,23 +223,24 @@ impl AppView {
     }
 
     /// PaneView: a split's two sides with the gutter between them, or a leaf.
-    pub(super) fn pane_view(&mut self, node: &PaneNode, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn pane_view(&mut self, node: &PaneNode, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         match node {
             PaneNode::Split { direction, ratio, a, b, .. } => {
                 let h = direction == "h";
-                let first = self.pane_view(a, window, cx);
-                let second = self.pane_view(b, window, cx);
+                let (wa, wb) = if h { (width * *ratio, width * (1. - *ratio) - 1.) } else { (width, width) };
+                let first = self.pane_view(a, wa, window, cx);
+                let second = self.pane_view(b, wb, window, cx);
                 let gutter = div().flex_none().relative().when(h, |d| d.w(px(1.)).h_full()).when(!h, |d| d.h(px(1.)).w_full()).bg(th.c.line);
                 let side_a = div().min_w_0().min_h_0().flex().flex_col().overflow_hidden().when(h, |d| d.w(relative(*ratio)).h_full()).when(!h, |d| d.h(relative(*ratio)).w_full()).child(first);
                 let side_b = div().min_w_0().min_h_0().flex_1().flex().flex_col().overflow_hidden().child(second);
                 div().size_full().flex().when(h, |d| d.flex_row()).when(!h, |d| d.flex_col()).overflow_hidden().child(side_a).child(gutter).child(side_b).into_any_element()
             }
-            PaneNode::Leaf(leaf) => self.leaf_view(leaf, window, cx),
+            PaneNode::Leaf(leaf) => self.leaf_view(leaf, width, window, cx),
         }
     }
 
-    fn leaf_view(&mut self, leaf: &PaneLeaf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn leaf_view(&mut self, leaf: &PaneLeaf, pane_width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let split = matches!(self.root, PaneNode::Split { .. });
@@ -291,7 +292,32 @@ impl AppView {
         let more_leaf = leaf.id.clone();
         let close_leaf = leaf.id.clone();
         let menu_open = self.pane_menu.as_ref().filter(|(id, _)| id == &leaf.id).map(|(_, at)| *at);
-        let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(
+        // A text room's members open in a column at the pane's right where it has room for one (#409).
+        let text_space = room.as_ref().filter(|r| r.kind == crate::model::ROOM_TEXT).and_then(|_| active.as_ref().and_then(|t| st.space(&t.space_id).cloned()));
+        let roomy = pane_width >= crate::chat::members::MEMBERS_COLUMN_MIN_PANE;
+        let column_open = roomy && self.layout.members_column.rooms;
+        let mut chat_actions = div().flex_none().flex().items_center().gap(px(2.));
+        if let Some(space) = text_space.as_ref() {
+            chat_actions = chat_actions
+                .child(ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)))
+                .child(
+                    div()
+                        .mx(px(4.))
+                        .w(px(192.))
+                        .h(px(30.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .pl(px(8.))
+                        .rounded(radius::TILE)
+                        .bg(th.c.field)
+                        .child(ui::lucide("search", 14., th.c.ink2))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("chat_search_placeholder"))),
+                )
+                .child(self.members_button(space, column_open, cx));
+        }
+        let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
             ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
                 .tooltip(ui::tooltip::tip(t("shell_more"), None))
                 .on_mouse_down(
@@ -324,7 +350,12 @@ impl AppView {
                         let id = r.id.clone();
                         cx.defer(move |cx| store(cx).update(cx, |s, _| s.state.active_text_room = Some(id)));
                     }
-                    self.room_chat(space, &r.id, &r.name, on_screen, window, cx)
+                    let chat = self.room_chat(space.clone(), &r.id, &r.name, on_screen, window, cx);
+                    if column_open {
+                        div().size_full().flex().child(div().min_w_0().flex_1().h_full().child(chat)).child(self.members_column(&space, cx)).into_any_element()
+                    } else {
+                        chat
+                    }
                 }
                 None => self.room_start(&r.name, None, &th),
             },

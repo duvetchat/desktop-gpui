@@ -1,13 +1,13 @@
 //! routes/app/+page.svelte: the app's shell. Until the first READY (and its lists) it shows "Connecting…"; then one
 //! grid, whose top row is the window's title line, shared by the sidebar's header and the tab strip: the sidebar takes
 //! the first column top to bottom, the chat the rest.
-mod edge;
+pub mod edge;
 mod friends;
 mod now;
 pub mod pane;
 mod panes;
 pub mod prefs;
-mod sidebar;
+pub mod sidebar;
 mod switcher;
 
 use std::collections::{BTreeMap, HashMap};
@@ -403,7 +403,13 @@ impl Render for AppView {
             .border_l_1()
             .border_color(th.c.line)
             .overflow_hidden()
-            .child(if self.show_friends { self.friends_view(window, cx).into_any_element() } else { self.pane_view(&self.root.clone(), window, cx) });
+            .child(if self.show_friends {
+                self.friends_view(window, cx).into_any_element()
+            } else {
+                // The panes' width: the window's, less the docked sidebar or the folded edge.
+                let width = f32::from(window.viewport_size().width) - if docked { width } else { 60. };
+                self.pane_view(&self.root.clone(), width, window, cx)
+            });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
         div()
