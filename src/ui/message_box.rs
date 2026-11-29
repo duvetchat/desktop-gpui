@@ -22,7 +22,7 @@ actions!(
     message_box,
     [
         Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End,
-        SelectHome, SelectEnd, Paste, Cut, Copy, WordLeft, WordRight, BackspaceWord, Submit, Newline, Escape, Tab, Undo,
+        SelectHome, SelectEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, Submit, Newline, Escape, Tab, Undo,
         Redo, SubmitArea
     ]
 );
@@ -46,6 +46,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-x", Cut, ctx),
         KeyBinding::new("secondary-left", WordLeft, ctx),
         KeyBinding::new("secondary-right", WordRight, ctx),
+        KeyBinding::new("secondary-shift-left", SelectWordLeft, ctx),
+        KeyBinding::new("secondary-shift-right", SelectWordRight, ctx),
         KeyBinding::new("secondary-backspace", BackspaceWord, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
@@ -80,6 +82,8 @@ pub enum MessageBoxEvent {
     Escape,
     Focused,
     Blurred,
+    /// A paste's pictures, for the draft's files (handlePaste's clipboardData.files).
+    Pasted(Vec<crate::store::messages::DraftFile>),
 }
 
 /// The names the chips show, by ID: a user or an emoji nobody knows shows its ID's first 8 characters, as the source.
@@ -480,15 +484,20 @@ impl MessageBox {
     }
 
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_offset();
-        let to = self.content.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0);
-        self.move_to(to, cx);
+        self.move_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_offset();
-        let to = self.content.unicode_word_indices().map(|(i, w)| i + w.len()).find(|e| *e > at).unwrap_or(self.content.len());
-        self.move_to(to, cx);
+        self.move_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+    }
+
+    /// Ctrl+Shift+← and →: the selection grows (or shrinks) to the word's start or end, as a browser field's.
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
     }
 
     fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
@@ -657,7 +666,17 @@ impl MessageBox {
 
     /// handlePaste: the raw text a copy from a box left beside its plain text, else the plain text.
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else { return };
+        let item = cx.read_from_clipboard();
+        // Its pictures go to the draft's files; on Windows a bitmap GPUI doesn't read too.
+        let mut images = item.as_ref().map(crate::ui::clipboard_image::pasted_images).unwrap_or_default();
+        #[cfg(windows)]
+        if images.is_empty() && item.as_ref().is_none_or(|i| i.text().is_none()) {
+            images.extend(crate::ui::clipboard_image::windows_bitmap());
+        }
+        if !images.is_empty() {
+            cx.emit(MessageBoxEvent::Pasted(images));
+        }
+        let Some(item) = item else { return };
         let mut text = None;
         for e in item.entries() {
             if let ClipboardEntry::String(s) = e {
@@ -1041,6 +1060,8 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::backspace_word))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))

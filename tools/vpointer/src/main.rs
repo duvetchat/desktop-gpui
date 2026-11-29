@@ -4,7 +4,8 @@
 //! waits; `rclick:x,y` is a right click; `slow:x,y` a left click held 300 ms with a 1 px move while held, so the app
 //! draws a frame between press and release (GPUI's InteractiveText listens for the release only once the press has been
 //! drawn); `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
-//! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`).
+//! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`); `clip:path` offers that PNG on the
+//! clipboard (wlr-data-control), served until vpointer ends.
 use std::{thread::sleep, time::Duration};
 
 use wayland_client::{
@@ -124,6 +125,17 @@ fn main() {
     for step in &args[2..] {
         if let Some(ms) = step.strip_prefix("wait:") {
             sleep(Duration::from_millis(ms.parse().unwrap_or(0)));
+            continue;
+        }
+        if let Some(path) = step.strip_prefix("clip:") {
+            // A thread of the library's serves the paste requests while vpointer runs.
+            match std::fs::read(path) {
+                Ok(bytes) => match wl_clipboard_rs::copy::Options::new().copy(wl_clipboard_rs::copy::Source::Bytes(bytes.into()), wl_clipboard_rs::copy::MimeType::Specific("image/png".into())) {
+                    Ok(()) => eprintln!("vpointer: {path} is on the clipboard"),
+                    Err(e) => eprintln!("vpointer: the clipboard refused {path}: {e}"),
+                },
+                Err(e) => eprintln!("vpointer: {path} wasn't read: {e}"),
+            }
             continue;
         }
         let presses: Option<Vec<(u32, u32)>> = if let Some(text) = step.strip_prefix("type:") {
