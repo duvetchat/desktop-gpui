@@ -37,7 +37,8 @@ pub fn menu_panel(
                 .children(items),
         ),
     )
-    .with_priority(1)
+    // Above sheets (900): a select's options open from inside one.
+    .with_priority(1000)
 }
 
 /// menuItemClass: an icon (16 px), its label, the keys after it.

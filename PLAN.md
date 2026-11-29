@@ -58,7 +58,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/CallHistory.svelte (a call's row opens its conversation, at its notice once conversations show their messages in phase 8; its Call button waits for calls in phase 7)
 - [x] src/mainview/src/lib/components/CallHistoryPopover.svelte
 - [ ] src/mainview/src/lib/components/ChannelSettings.svelte
-- [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte
+- [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte (rows, menus, Create room, Delete room, Invite people; dragging rooms and the voice people's menu to come; Room settings with phase 6)
 - [ ] src/mainview/src/lib/components/Chat.svelte
 - [ ] src/mainview/src/lib/components/ChatInput.svelte (field, chips, suggestions, pickers, + menu, files, commands; voice notes to come)
 - [x] src/mainview/src/lib/components/ChatIntro.svelte
@@ -66,7 +66,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ComponentSelect.svelte (the closed field; its popover to come)
 - [x] src/mainview/src/lib/components/ConfirmDialog.svelte
 - [ ] src/mainview/src/lib/components/ConversationView.svelte (bar actions, members column and ConversationUnavailable on this platform; the messages come with the E2E core)
-- [ ] src/mainview/src/lib/components/DMSidebar.svelte
+- [x] src/mainview/src/lib/components/DMSidebar.svelte
 - [ ] src/mainview/src/lib/components/DefaultContextMenu.svelte
 - [x] src/mainview/src/lib/components/DeferredResponse.svelte
 - [ ] src/mainview/src/lib/components/DragRegion.svelte
@@ -87,7 +87,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/InlineMessageEditor.svelte
 - [ ] src/mainview/src/lib/components/InteractionModal.svelte
 - [ ] src/mainview/src/lib/components/InviteEmbed.svelte
-- [ ] src/mainview/src/lib/components/InviteModal.svelte
+- [x] src/mainview/src/lib/components/InviteModal.svelte
 - [ ] src/mainview/src/lib/components/JoinInviteModal.svelte
 - [ ] src/mainview/src/lib/components/KeyboardLayer.svelte
 - [ ] src/mainview/src/lib/components/Licenses.svelte
@@ -119,7 +119,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MoveFilesDialog.svelte
 - [ ] src/mainview/src/lib/components/Notice.svelte
 - [ ] src/mainview/src/lib/components/NotificationPermissionBar.svelte
-- [ ] src/mainview/src/lib/components/NotificationSubmenu.svelte
+- [x] src/mainview/src/lib/components/NotificationSubmenu.svelte
 - [ ] src/mainview/src/lib/components/NowSection.svelte
 - [ ] src/mainview/src/lib/components/OnlineFriendFaces.svelte
 - [ ] src/mainview/src/lib/components/OverlayLayer.svelte

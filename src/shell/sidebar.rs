@@ -3,7 +3,7 @@
 //! its row (pinned ones first, then those with news, then the quiet ones under their own row); and at its foot the
 //! profile row and the All · Chats · Spaces switch.
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, ClickEvent, Context, MouseButton, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Transformation, div, prelude::*, px, relative, svg,
 };
 
@@ -351,9 +351,17 @@ impl AppView {
                     .cursor_pointer()
                     .when(active, |d| d.bg(th.c.accent_tint))
                     .when(!active, |d| d.hover(move |s| s.bg(hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_conversation(&id, OpenHow::Here, cx);
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        let m = ev.modifiers();
+                        this.open_conversation(&id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx);
                     }))
+                    .on_mouse_down(MouseButton::Right, {
+                        let id = conv.id.clone();
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Conversation(id.clone()), ev.position, cx);
+                        })
+                    })
                     .child(with_presence(face, 32., status, mobile, th.c.sb_ring, &th))
                     .child(
                         div()
@@ -485,8 +493,13 @@ impl AppView {
         let pinned = self.pins.spaces.contains(&sp.id);
         let id = sp.id.clone();
         let hover = th.c.sb_hover;
+        let group = SharedString::from(format!("space-row-{}", sp.id));
+        let menu_open = matches!(self.sidebar_menu.as_ref().map(|m| &m.of), Some(crate::shell::sidebar_menus::MenuOf::Space(s)) if *s == sp.id);
+        let (rid, mid) = (sp.id.clone(), sp.id.clone());
         let row = div()
             .id(SharedString::from(format!("space-{}", sp.id)))
+            .group(group.clone())
+            .relative()
             .h(px(36.))
             .w_full()
             .flex()
@@ -510,7 +523,30 @@ impl AppView {
             .when(news.in_voice > 0, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).text_size(px(11.5)).text_color(th.c.ink2).child(div().size(px(7.)).rounded_full().bg(th.c.alive)).child(news.in_voice.to_string())))
             .when(news.mentions > 0, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
             .when(news.mentions == 0 && news.unread && !open, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.ink)))
-            .child(chevron(open, &th));
+            .child(chevron(open, &th))
+            // A Space's menu, the same from a right click on its row and from its … button.
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ev.position, cx);
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .right(px(26.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .when(!menu_open, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
+                    .child(
+                        ui::icon_button(SharedString::from(format!("space-menu-{}", sp.id)), "ellipsis", Size::Sm, menu_open, false, cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            let at = ev.position();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(mid.clone()), gpui::point(at.x - px(10.), at.y + px(12.)), cx);
+                        }), cx)
+                        .tooltip(ui::tooltip::tip(t("shell_space_menu"), None)),
+                    ),
+            );
         let mut col = div().flex().flex_col().child(row);
         if open {
             col = col.child(self.room_tree(sp, st, cx));
@@ -558,6 +594,13 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .hover(move |s| s.text_color(ink))
+                    .on_mouse_down(MouseButton::Right, {
+                        let (s, r) = (sp.id.clone(), c.id.clone());
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ev.position, cx);
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let now = this.space_tree.is_category_open(&cid);
                         this.space_tree.set_category_open(&cid, !now);
@@ -625,6 +668,13 @@ impl AppView {
         } else if !voice.is_empty() {
             row = row.child(div().ml(px(4.)).flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(tv("shell_in_voice", &[("count", voice.len().into())])));
         }
+        row = row.on_mouse_down(MouseButton::Right, {
+            let (s, r) = (sp.id.clone(), r.id.clone());
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ev.position, cx);
+            })
+        });
         if can_join {
             row = row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 let m = ev.modifiers();

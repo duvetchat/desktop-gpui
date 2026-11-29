@@ -50,6 +50,8 @@ pub struct Confirm {
     pub button: String,
     pub busy_label: String,
     pub run: ConfirmRun,
+    /// The dialog's title: Confirm unless the action has its own (Delete room).
+    pub title: Option<String>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -548,7 +550,7 @@ impl AppView {
 
     /// confirmAction: asks, then runs `run` on the confirm button.
     pub(crate) fn confirm_action(&mut self, message: String, button: String, busy_label: String, run: ConfirmRun, cx: &mut Context<Self>) {
-        self.confirm = Some(Confirm { message, button, busy_label, run, busy: false, error: None });
+        self.confirm = Some(Confirm { message, button, busy_label, run, title: None, busy: false, error: None });
         cx.notify();
     }
 
@@ -603,7 +605,7 @@ impl AppView {
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(
-                ui::sheet::SheetParts { title: t("dialog_confirm_title").into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400. },
+                ui::sheet::SheetParts { title: c.title.clone().unwrap_or_else(|| t("dialog_confirm_title")).into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400. },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if this.confirm.as_ref().is_some_and(|c| !c.busy) {
