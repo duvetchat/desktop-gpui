@@ -5,6 +5,7 @@ mod app;
 mod assets;
 mod auth;
 mod auth_form;
+mod chat;
 mod common;
 mod duvet_code;
 mod fonts;

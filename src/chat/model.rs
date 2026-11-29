@@ -1,0 +1,124 @@
+//! lib/types' GatewayMessage and the parts of it the chat draws. What the views don't read yet (embeds, components,
+//! interaction metadata, a call notice) is kept as JSON, so nothing the API sends is lost on a round trip.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::model::GatewayUser;
+
+/// MessageType: a person's message, a voice note, a pin notice, a call notice, a history-share notice.
+pub mod kind {
+    pub const DEFAULT: u8 = 0;
+    pub const VOICE: u8 = 1;
+    pub const PIN_NOTICE: u8 = 2;
+    pub const CALL: u8 = 3;
+    pub const HISTORY_SHARE: u8 = 4;
+}
+
+/// MessageFlag: an ephemeral message is a bot's to one person (1 << 6); a v2 message's components are all of it.
+pub mod flags {
+    pub const EPHEMERAL: u64 = 1 << 6;
+    pub const LOADING: u64 = 1 << 7;
+    pub const IS_COMPONENTS_V2: u64 = 1 << 15;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attachment {
+    pub id: String,
+    pub message_id: Option<String>,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub created_at: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageReaction {
+    pub emoji_name: String,
+    pub emoji_id: Option<String>,
+    pub count: u64,
+    pub users: Vec<String>,
+}
+
+impl MessageReaction {
+    /// reactionKey: a custom emoji's ID, else the Unicode emoji.
+    pub fn key(&self) -> String {
+        self.emoji_id.clone().unwrap_or_else(|| self.emoji_name.clone())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferencedMessage {
+    #[serde(rename = "type")]
+    pub kind: Option<u8>,
+    pub message_id: Option<String>,
+    pub room_id: Option<String>,
+    pub space_id: Option<String>,
+    pub mention_author: Option<bool>,
+    pub content: Option<String>,
+    pub author_id: Option<String>,
+    pub author_name: Option<String>,
+    pub author_avatar: Option<String>,
+    /// Without it, the message it replied to was deleted.
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewayMessage {
+    pub id: String,
+    pub seq: Option<u64>,
+    pub room_id: Option<String>,
+    /// Null for a webhook's messages, which carry webhook_id instead.
+    pub author_id: Option<String>,
+    pub webhook_id: Option<String>,
+    pub content: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub created_at: String,
+    pub updated_at: String,
+    pub nonce: Option<String>,
+    pub user: Option<GatewayUser>,
+    pub referenced_message: Option<ReferencedMessage>,
+    pub embeds: Option<Vec<Value>>,
+    pub attachments: Option<Vec<Attachment>>,
+    pub reactions: Option<Vec<MessageReaction>>,
+    pub sticker_attachment_id: Option<String>,
+    pub pinned_at: Option<String>,
+    pub flags: Option<u64>,
+    pub components: Option<Vec<Value>>,
+    pub interaction_metadata: Option<Value>,
+    pub call: Option<Value>,
+    /// The webhook's own name and avatar, as the message was sent.
+    pub webhook_author: Option<Value>,
+}
+
+impl GatewayMessage {
+    /// A message still being sent: its ID is its nonce until the API's answer replaces it.
+    pub fn is_pending(&self) -> bool {
+        self.nonce.as_deref() == Some(self.id.as_str())
+    }
+
+    pub fn is_ephemeral(&self) -> bool {
+        self.flags.unwrap_or(0) & flags::EPHEMERAL != 0
+    }
+
+    /// isNotice: a pin, call or history-share notice, which nobody edits or replies to.
+    pub fn is_notice(&self) -> bool {
+        matches!(self.kind, kind::PIN_NOTICE | kind::CALL | kind::HISTORY_SHARE)
+    }
+
+    /// The author's ID, or the webhook's for a webhook's message (gatewayMessageToMessage).
+    pub fn author(&self) -> String {
+        self.author_id.clone().or_else(|| self.webhook_id.clone()).unwrap_or_default()
+    }
+
+    pub fn edited(&self) -> bool {
+        !self.updated_at.is_empty() && self.updated_at != self.created_at
+    }
+}

@@ -316,10 +316,18 @@ impl AppView {
         }
         let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).when(active.is_none(), |d| d.child(div().flex_1())).child(actions);
         let content: AnyElement = match (&active, &room) {
-            (Some(_), Some(r)) if r.kind == crate::model::ROOM_TEXT => {
-                let space = st.space(&active.as_ref().map(|t| t.space_id.clone()).unwrap_or_default()).cloned();
-                self.room_start(&r.name, space.map(|s| s.name), &th)
-            }
+            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_TEXT => match st.space(&tab.space_id).cloned() {
+                Some(space) => {
+                    let on_screen = focused && !self.show_friends;
+                    // activeTextRoomId: the focused pane's text room, whose new messages aren't unread.
+                    if on_screen && st.active_text_room.as_deref() != Some(r.id.as_str()) {
+                        let id = r.id.clone();
+                        cx.defer(move |cx| store(cx).update(cx, |s, _| s.state.active_text_room = Some(id)));
+                    }
+                    self.room_chat(space, &r.id, &r.name, on_screen, window, cx)
+                }
+                None => self.room_start(&r.name, None, &th),
+            },
             (Some(tab), None) if tab.is_conversation() => div().flex_1().into_any_element(),
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
             _ => self.empty_pane(&st, &th, cx),

@@ -1,0 +1,621 @@
+//! Chat.svelte and MessageList.svelte for a room: the list, newest at the bottom and kept there as messages come, its
+//! flat rows (the avatar's 52 px gutter, then the author's line on a group's first row, and the message), the day's
+//! separator, the "new messages" line, notices, sends still going or failed, reactions; the chat's start above its
+//! oldest message; and the message box under it. A room is acked as its list reaches its newest message.
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, list, prelude::*, px,
+    relative,
+};
+
+use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
+use crate::chat::model::{GatewayMessage, MessageReaction, kind};
+use crate::common::avatar_url;
+use crate::i18n::{t, tv};
+use crate::model::Space;
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::{Theme, faces, radius, theme};
+use crate::ui::{self, avatar::avatar, text_input::{InputEvent, TextInput}};
+
+/// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
+pub struct RoomView {
+    pub list: ListState,
+    first: Option<String>,
+    count: usize,
+    pub input: Entity<TextInput>,
+    /// The message the box replies to, and whether the reply mentions its author (the reply bar's @).
+    pub reply: Option<(String, bool)>,
+}
+
+/// What a row needs, read once a frame.
+#[derive(Clone)]
+struct Row {
+    message: GatewayMessage,
+    shape: GroupShape,
+    divider: Option<usize>,
+    author: String,
+    avatar: Option<String>,
+    mine: bool,
+    failed: bool,
+    is_bot: bool,
+}
+
+/// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
+fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, Option<String>, bool) {
+    if let Some(w) = m.webhook_author.as_ref() {
+        let name = w.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let av = w.get("avatar").and_then(|v| v.as_str()).and_then(|a| avatar_url(Some(a)));
+        return (name, av, true);
+    }
+    let id = m.author();
+    if let Some(sp) = space {
+        if let Some(u) = sp.users.iter().find(|u| u.id == id) {
+            let member = sp.members.iter().find(|x| x.user_id == id);
+            let name = member.and_then(|x| x.alias.clone()).or_else(|| u.alias.clone()).unwrap_or_else(|| u.username.clone());
+            return (name, avatar_url(u.avatar.as_deref()), u.is_bot);
+        }
+    }
+    match &m.user {
+        Some(u) => (u.alias.clone().unwrap_or_else(|| u.username.clone()), avatar_url(u.avatar.as_deref()), u.is_bot),
+        None => (t("call_unknown_person"), None, false),
+    }
+}
+
+impl AppView {
+    fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
+        if !self.room_views.contains_key(room) {
+            let st = &store(cx).read(cx).state;
+            let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
+            let input = cx.new(|cx| TextInput::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
+            let room_id = room.to_string();
+            cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, _, cx| {
+                if let InputEvent::Submitted = ev {
+                    let text = input.read(cx).text().trim().to_string();
+                    if text.is_empty() {
+                        return;
+                    }
+                    let reply = this.room_views.get_mut(&room_id).and_then(|v| v.reply.take());
+                    input.update(cx, |i, cx| i.set_text("", cx));
+                    let room = room_id.clone();
+                    store(cx).update(cx, |s, cx| s.send_room_message(&room, text, reply, cx));
+                }
+            })
+            .detach();
+            let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+            self.room_views.insert(room.to_string(), RoomView { list, first: None, count: 0, input, reply: None });
+        }
+        self.room_views.get_mut(room).expect("just made")
+    }
+
+    /// The chat of a text room, in its pane.
+    pub(crate) fn room_chat(&mut self, space: Space, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        store(cx).update(cx, |s, cx| s.load_room(room_id, cx));
+        let st = store(cx).read(cx).state.clone();
+        let failed_nonces = store(cx).read(cx).failed_nonces.clone();
+        let me = st.me().map(str::to_string);
+        let room_list = st.room_messages.get(room_id).cloned().unwrap_or_default();
+        let messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
+        // The "new messages" line sits above the first message after the read position, kept for the visit.
+        let last_read = st.last_read_rooms.get(room_id).cloned();
+        let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
+        let unread_from = if st.unread_rooms.contains(room_id) || self.kept_dividers.contains_key(room_id) {
+            self.kept_dividers.get(room_id).and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
+        } else {
+            None
+        };
+        if let Some(i) = unread_from {
+            self.kept_dividers.insert(room_id.to_string(), messages[i].id.clone());
+        }
+        let shapes = group_shapes(&messages, unread_from);
+        let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
+        let rows: Vec<Row> = messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let (author, avatar, is_bot) = author_of(m, Some(&space));
+                Row {
+                    message: m.clone(),
+                    shape: shapes[i],
+                    divider: (unread_from == Some(i) && unread_count > 0).then_some(unread_count),
+                    author,
+                    avatar,
+                    mine: me.as_deref() == Some(m.author().as_str()),
+                    failed: m.is_pending() && failed_nonces.contains(&m.id),
+                    is_bot,
+                }
+            })
+            .collect();
+        let has_more = room_list.has_more;
+        let loading = room_list.loading;
+        let failed = room_list.failed;
+        // The chat's start shows above its oldest message once there's nothing older.
+        let with_intro = !has_more && !failed;
+        let count = rows.len() + usize::from(with_intro);
+        let view = self.room_view(room_id, window, cx);
+        let first = rows.first().map(|r| r.message.id.clone());
+        if view.count != count || view.first != first {
+            if view.count == 0 || count == 0 {
+                view.list.reset(count);
+            } else if view.first != first && count > view.count {
+                // An older page came in above.
+                view.list.splice(0..0, count - view.count);
+            } else if count > view.count {
+                view.list.splice(view.count..view.count, count - view.count);
+            } else {
+                view.list.reset(count);
+            }
+            view.count = count;
+            view.first = first;
+        }
+        let list_state = view.list.clone();
+        let input = view.input.clone();
+        let reply = view.reply.clone();
+        let entity = cx.entity().downgrade();
+        let room = room_id.to_string();
+        let newest = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
+        {
+            let entity = entity.clone();
+            let room = room.clone();
+            let newest = newest.clone();
+            list_state.set_scroll_handler(move |ev, _, cx| {
+                if ev.visible_range.start <= 2 {
+                    let room = room.clone();
+                    store(cx).update(cx, |s, cx| s.load_older(&room, cx));
+                }
+                if focused && ev.visible_range.end >= ev.count {
+                    if let Some(id) = newest.clone() {
+                        let room = room.clone();
+                        let _ = entity.update(cx, |_, cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
+                    }
+                }
+            });
+        }
+        // A room on screen at its bottom is read: its newest message is acked as it comes.
+        if focused && rows.len() <= 8 {
+            if let Some(id) = newest.clone() {
+                if st.unread_rooms.contains(room_id) || st.mention_counts.contains_key(room_id) {
+                    let room = room.clone();
+                    cx.defer(move |cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
+                }
+            }
+        }
+        let rows = Rc::new(rows);
+        let space_name = space.name.clone();
+        let room_name_s = room_name.to_string();
+        let intro_th = th.clone();
+        let list_el = list(list_state, move |ix, _window, cx| {
+            let th = theme(cx).clone();
+            if with_intro && ix == 0 {
+                return chat_intro(&room_name_s, &space_name, &intro_th).into_any_element();
+            }
+            let i = ix - usize::from(with_intro);
+            match rows.get(i) {
+                Some(row) => message_row(row, &room, &entity, &th, cx),
+                None => div().into_any_element(),
+            }
+        })
+        .flex_1()
+        .size_full();
+        let body: AnyElement = if failed && messages.is_empty() {
+            let room = room_id.to_string();
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .child(div().text_size(px(14.)).text_color(th.c.ink2).child(t("chat_list_load_failed")))
+                .child(ui::button("retry-first-page", t("chat_list_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
+                    let room = room.clone();
+                    store(cx).update(cx, |s, cx| s.load_room(&room, cx));
+                }))
+                .into_any_element()
+        } else if loading && messages.is_empty() {
+            skeleton(&th).into_any_element()
+        } else {
+            div().flex_1().min_h_0().flex().flex_col().child(list_el).into_any_element()
+        };
+        let reply_bar = reply.and_then(|(id, mention)| {
+            let row = messages.iter().find(|m| m.id == id)?;
+            let (name, _, _) = author_of(row, Some(&space));
+            Some(reply_bar(room_id, &name, mention, &th, cx))
+        });
+        let focused_ring = input.read(cx).is_focused(window);
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(28.))
+                    .pb(px(14.))
+                    .children(reply_bar)
+                    .child(composer(&input, focused_ring, &th, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// ChatIntro: the chat's start, centred: its face, its name, its line.
+fn chat_intro(room: &str, space: &str, th: &Theme) -> impl IntoElement {
+    div()
+        .w_full()
+        .mt(px(24.))
+        .mb(px(18.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(6.))
+        .px(px(16.))
+        .child(div().size(px(56.)).flex().items_center().justify_center().rounded(px(16.)).bg(th.c.card).shadow(th.shadow.raised.clone()).child(ui::lucide("hash", 28., th.c.ink2)))
+        .child(div().mt(px(6.)).font_family(faces::SERIF).text_size(px(22.)).line_height(relative(1.15)).text_color(th.c.ink).child(format!("#{room}")))
+        .child(div().text_size(px(12.5)).text_color(th.c.ink2).child(tv("shell_room_start_in_space", &[("room", room.into()), ("space", space.into())])))
+}
+
+/// The list's loading skeleton: six rows of grey bars.
+fn skeleton(th: &Theme) -> impl IntoElement {
+    let mut d = div().flex_1().flex().flex_col().justify_end().px(px(28.)).pb(px(16.)).gap(px(18.));
+    for i in 0..6 {
+        let w = [180., 260., 120., 300., 200., 140.][i];
+        d = d.child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .child(div().size(px(36.)).flex_none().rounded_full().bg(crate::theme::mix_alpha(th.c.ink, 0.1)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(div().h(px(12.)).w(px(110.)).rounded_full().bg(crate::theme::mix_alpha(th.c.ink, 0.1)))
+                        .child(div().h(px(12.)).w(px(w)).rounded_full().bg(crate::theme::mix_alpha(th.c.ink, 0.07))),
+                ),
+        );
+    }
+    d
+}
+
+fn message_row(row: &Row, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+    let m = &row.message;
+    let mut col = div().w_full().flex().flex_col();
+    if let Some(n) = row.divider {
+        col = col.child(
+            div()
+                .mt(px(16.))
+                .mb(px(8.))
+                .px(px(28.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .text_size(px(11.5))
+                .line_height(relative(1.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(th.c.ink)
+                .child(div().h(px(1.)).flex_1().bg(th.c.line))
+                .child(tv("chat_unread_divider", &[("count", n.into())]))
+                .child(div().h(px(1.)).flex_1().bg(th.c.line)),
+        );
+    }
+    if row.shape.new_day {
+        col = col.child(
+            div()
+                .mt(px(18.))
+                .mb(px(8.))
+                .px(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .text_size(px(11.5))
+                .line_height(relative(1.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(th.c.ink2)
+                .child(div().h(px(1.)).flex_1().bg(th.c.line))
+                .child(day_label(&m.created_at))
+                .child(div().h(px(1.)).flex_1().bg(th.c.line)),
+        );
+    }
+    if m.is_notice() {
+        let line = match m.kind {
+            kind::PIN_NOTICE => tv("chat_pin_notice", &[("name", row.author.clone().into()), ("place", "room".into())]),
+            _ => String::new(),
+        };
+        let text: String = crate::i18n::rich(&line).into_iter().map(|p| match p {
+            crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
+        }).collect();
+        return col
+            .child(
+                div()
+                    .my(px(12.))
+                    .px(px(40.))
+                    .py(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .text_size(px(12.5))
+                    .line_height(relative(1.3))
+                    .text_color(th.c.ink2)
+                    .child(ui::lucide("pin", 14., th.c.ink2))
+                    .child(text)
+                    .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))),
+            )
+            .into_any_element();
+    }
+    let pending = m.is_pending() && !row.failed;
+    let hover_bg = th.c.hover_soft;
+    let group = SharedString::from(format!("row-{}", m.id));
+    let gutter: AnyElement = if row.shape.first {
+        avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.)
+    } else {
+        div()
+            .pt(px(5.))
+            .text_size(px(10.5))
+            .line_height(relative(1.))
+            .text_color(th.c.ink2)
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .child(short_clock_time(&m.created_at))
+            .into_any_element()
+    };
+    let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
+    if let Some(r) = &m.referenced_message {
+        body = body.child(reference_line(r, th));
+    }
+    if row.shape.first {
+        body = body.child(
+            div()
+                .max_w_full()
+                .flex()
+                .items_baseline()
+                .gap(px(8.))
+                .text_size(px(14.))
+                .line_height(relative(1.2))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(div().min_w_0().truncate().text_color(th.c.ink).child(row.author.clone()))
+                .when(row.is_bot, |d| {
+                    d.child(
+                        div()
+                            .px(px(4.))
+                            .rounded(px(5.))
+                            .bg(th.c.secondary_fill)
+                            .text_size(px(9.5))
+                            .line_height(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(th.c.ink2)
+                            .child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }),
+                    )
+                })
+                .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(head_time(&m.created_at))),
+        );
+    }
+    let content = m.content.clone().unwrap_or_default();
+    if !content.is_empty() {
+        body = body.child(
+            div()
+                .max_w(px(760.))
+                .font_family(faces::CONTENT)
+                .text_size(px(16.))
+                .line_height(relative(1.25))
+                .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                .child(crate::chat::markdown::render(&content, th))
+                .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
+        );
+    }
+    if let Some(atts) = m.attachments.as_ref().filter(|a| !a.is_empty()) {
+        for a in atts {
+            body = body.child(attachment_card(a, th));
+        }
+    }
+    if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
+        body = body.child(reactions_row(reactions, &m.id, room, entity, th, cx));
+    }
+    let mut r = div()
+        .id(SharedString::from(format!("msg-{}", m.id)))
+        .group(group)
+        .relative()
+        .flex()
+        .px(px(28.))
+        .py(px(3.))
+        .when(row.shape.first, |d| d.mt(px(12.)).pt(px(6.)))
+        .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
+        .when(!row.failed, |d| d.hover(move |s| s.bg(hover_bg)))
+        .when(pending, |d| d.opacity(0.5))
+        .child(div().w(px(52.)).flex_none().child(gutter))
+        .child(body);
+    if row.failed {
+        let (a, b) = (m.id.clone(), m.id.clone());
+        let (room_a, room_b) = (room.to_string(), room.to_string());
+        r = r.child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .right(px(28.))
+                .flex()
+                .gap(px(4.))
+                .child(ui::button(SharedString::from(format!("retry-{a}")), t("chat_message_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
+                    store(cx).update(cx, |s, cx| s.retry_failed(&room_a, &a, cx));
+                }))
+                .child(ui::button(SharedString::from(format!("dismiss-{b}")), t("chat_message_dismiss"), ui::Variant::Quiet, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
+                    store(cx).update(cx, |s, cx| s.dismiss_failed(&room_b, &b, cx));
+                })),
+        );
+    }
+    let _ = row.mine;
+    col.child(r).into_any_element()
+}
+
+/// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
+fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyElement {
+    let deleted = r.created_at.is_none();
+    let text = if deleted { t("chat_quote_deleted") } else { r.content.clone().unwrap_or_default().lines().next().unwrap_or("").to_string() };
+    let name = r.author_name.clone().map(|n| if r.mention_author == Some(true) { format!("@{n}") } else { n });
+    div()
+        .max_w(px(560.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.5))
+        .line_height(relative(1.3))
+        .text_color(th.c.ink2)
+        .child(ui::lucide("reply", 13., th.c.ink2))
+        .children(name.filter(|_| !deleted).map(|n| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(n)))
+        .child(div().min_w_0().truncate().when(deleted, |d| d.italic()).child(text))
+        .into_any_element()
+}
+
+/// A file of the message as a card: its name and size (MessageAttachments' file row; pictures come with the media).
+fn attachment_card(a: &crate::chat::model::Attachment, th: &Theme) -> AnyElement {
+    let size = if a.size_bytes >= 1_048_576 { format!("{:.1} MB", a.size_bytes as f64 / 1_048_576.) } else { format!("{:.1} KB", a.size_bytes as f64 / 1024.) };
+    div()
+        .max_w(px(400.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .p(px(10.))
+        .rounded(radius::CARD)
+        .bg(th.c.card)
+        .shadow(th.shadow.raised.clone())
+        .child(ui::lucide("file-text", 20., th.c.ink2))
+        .child(div().min_w_0().flex().flex_col().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.accent_text).child(a.filename.clone())).child(div().text_size(px(11.5)).text_color(th.c.ink2).child(size)))
+        .into_any_element()
+}
+
+/// MessageReactions: each reaction's chip, lit when it's the user's own; a click adds or takes back theirs.
+fn reactions_row(reactions: &[MessageReaction], message: &str, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+    let me = store(cx).read(cx).state.me().map(str::to_string);
+    let mut row = div().flex().flex_wrap().gap(px(4.));
+    for r in reactions {
+        let mine = me.as_ref().is_some_and(|m| r.users.contains(m));
+        let key = r.key();
+        let (mid, rid) = (message.to_string(), room.to_string());
+        let emoji = r.emoji_name.clone();
+        let emoji_id = r.emoji_id.clone();
+        let entity = entity.clone();
+        let hover = th.c.hover;
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("react-{message}-{key}")))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(8.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(if mine { th.c.accent_tint } else { th.c.secondary_fill })
+                .when(mine, |d| d.child(ui::ring(1., th.c.accent, px(13.)).top_0().left_0().right_0().bottom_0()))
+                .relative()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |_, cx| crate::chat::view::toggle_reaction(&rid, &mid, &emoji, emoji_id.as_deref(), mine, cx));
+                })
+                .child(div().text_size(px(14.)).child(r.emoji_name.clone()))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if mine { th.c.accent_text } else { th.c.ink2 }).child(r.count.to_string())),
+        );
+    }
+    row.into_any_element()
+}
+
+/// toggleReaction: the user's own reaction added or taken back; the gateway's event updates the list.
+pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut Context<AppView>) {
+    let target = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
+    let path = format!("/api/rooms/{room}/messages/{message}/reactions/{}", crate::chat::view::encode(&target));
+    cx.background_spawn(async move {
+        let res = if mine {
+            crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS)
+        } else {
+            crate::api::request("PUT", &path, None, crate::api::ANSWER_MS)
+        };
+        if let Err(e) = res {
+            log::warn!("[reactions] {e}");
+        }
+    })
+    .detach();
+}
+
+/// Percent-encodes a path segment.
+pub fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
+fn reply_bar(room: &str, name: &str, mention: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+    let (r1, r2) = (room.to_string(), room.to_string());
+    div()
+        .mb(px(6.))
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(12.))
+        .rounded(px(12.))
+        .bg(th.c.card)
+        .text_size(px(12.5))
+        .text_color(th.c.ink2)
+        .child(div().flex_1().min_w_0().truncate().child({
+            let line = tv("chat_reply_to", &[("own", "no".into()), ("name", name.to_string().into())]);
+            crate::i18n::rich(&line).into_iter().map(|p| match p {
+                crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
+            }).collect::<String>()
+        }))
+        .child(
+            div()
+                .id("reply-mention")
+                .px(px(6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .text_color(if mention { th.c.accent_text } else { th.c.ink2 })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(v) = this.room_views.get_mut(&r1) {
+                        if let Some(r) = v.reply.as_mut() {
+                            r.1 = !r.1;
+                        }
+                    }
+                    cx.notify();
+                }))
+                .child(format!("@ {}", if mention { t("chat_reply_mention_on") } else { t("chat_reply_mention_off") })),
+        )
+        .child(ui::icon_button("reply-cancel", "x", ui::Size::Sm, false, false, cx.listener(move |this, _, _, cx| {
+            if let Some(v) = this.room_views.get_mut(&r2) {
+                v.reply = None;
+            }
+            cx.notify();
+        }), cx))
+        .into_any_element()
+}
+
+/// The message box: the card's fill in a hairline, the accent's line and its 4 px tint while focused; Attach, the box,
+/// Emoji and the microphone.
+fn composer(input: &Entity<TextInput>, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+    let button = |id: &'static str, glyph: &'static str, th: &Theme| {
+        let hover = th.c.hover;
+        div().id(id).my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer().hover(move |s| s.bg(hover)).child(ui::lucide(glyph, 18., th.c.ink2))
+    };
+    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+    div()
+        .relative()
+        .min_h(px(42.))
+        .flex()
+        .items_end()
+        .px(px(4.))
+        .rounded(px(16.))
+        .bg(th.c.card)
+        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
+        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+        .child(button("attach", "plus", th))
+        .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
+        .child(button("emoji", "smile-plus", th))
+        .child(button("voice-note", "mic", th))
+        .into_any_element()
+}

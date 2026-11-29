@@ -24,6 +24,47 @@ pub enum Effect {
     MentionCounts,
 }
 
+/// A room's loaded messages, oldest first, and how its pages stand.
+#[derive(Debug, Default, Clone)]
+pub struct RoomList {
+    pub messages: Vec<crate::chat::model::GatewayMessage>,
+    /// Older messages are left to load.
+    pub has_more: bool,
+    pub loading: bool,
+    /// Its first page failed (channelLoadFailed): the list says so, with Try again.
+    pub failed: bool,
+}
+
+/// deletedReference: what's left of a reference once its message is deleted.
+fn deleted_reference(r: &crate::chat::model::ReferencedMessage) -> crate::chat::model::ReferencedMessage {
+    crate::chat::model::ReferencedMessage { kind: r.kind, message_id: r.message_id.clone(), room_id: r.room_id.clone(), space_id: r.space_id.clone(), mention_author: r.mention_author, ..Default::default() }
+}
+
+/// withReaction: one user's reaction added to a message or taken back.
+pub fn with_reaction(list: &mut Vec<crate::chat::model::MessageReaction>, emoji_name: &str, emoji_id: Option<&str>, user: &str, added: bool) {
+    let key = emoji_id.map(str::to_string).unwrap_or_else(|| emoji_name.to_string());
+    let at = list.iter().position(|r| r.key() == key);
+    if added {
+        match at {
+            None => list.push(crate::chat::model::MessageReaction { emoji_name: emoji_name.into(), emoji_id: emoji_id.map(str::to_string), count: 1, users: vec![user.into()] }),
+            Some(i) if !list[i].users.iter().any(|u| u == user) => {
+                list[i].users.push(user.into());
+                list[i].count = list[i].users.len() as u64;
+            }
+            _ => {}
+        }
+        return;
+    }
+    if let Some(i) = at {
+        list[i].users.retain(|u| u != user);
+        if list[i].users.is_empty() {
+            list.remove(i);
+        } else {
+            list[i].count = list[i].users.len() as u64;
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct State {
     pub current_user: Option<GatewayUser>,
@@ -49,6 +90,10 @@ pub struct State {
     pub stickers: BTreeMap<String, Vec<Value>>,
     /// Invites to developer teams waiting on the user (pendingTeamInvites).
     pub team_invites: Vec<Value>,
+    /// channelMessages: each room's loaded messages, oldest first, for the rooms a view loaded.
+    pub room_messages: BTreeMap<String, RoomList>,
+    /// activeTextRoomId: the text room on screen, whose new messages aren't unread.
+    pub active_text_room: Option<String>,
     pub friends_ready: bool,
     pub all_spaces_ready: bool,
     expected_spaces: Option<HashSet<String>>,
@@ -509,6 +554,87 @@ impl State {
             "USER_ACTIVITY_UPDATE" => {
                 let user = s(data, "user_id").unwrap_or_default();
                 self.activities.insert(user, data.get("activities").cloned().unwrap_or(Value::Array(vec![])));
+            }
+            "MESSAGE_CREATE" => {
+                let Ok(message) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
+                let Some(room) = message.room_id.clone() else { return fx };
+                if self.active_text_room.as_deref() != Some(room.as_str()) && !message.is_ephemeral() {
+                    self.unread_rooms.insert(room.clone());
+                }
+                self.last_msg_rooms.insert(room.clone(), message.id.clone());
+                if let Some(list) = self.room_messages.get_mut(&room) {
+                    if message.is_ephemeral() {
+                        return fx;
+                    }
+                    if let Some(nonce) = message.nonce.as_deref() {
+                        if let Some(at) = list.messages.iter().position(|m| m.nonce.as_deref() == Some(nonce)) {
+                            list.messages[at] = message.clone();
+                            let id = message.id.clone();
+                            let mut seen = false;
+                            list.messages.retain(|m| if m.id == id { if seen { return false; } seen = true; true } else { true });
+                            return fx;
+                        }
+                    }
+                    match list.messages.iter().position(|m| m.id == message.id) {
+                        Some(at) => list.messages[at] = message,
+                        None => list.messages.push(message),
+                    }
+                }
+            }
+            "MESSAGE_UPDATE" => {
+                let Ok(updated) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
+                let Some(room) = updated.room_id.clone() else { return fx };
+                if let Some(list) = self.room_messages.get_mut(&room) {
+                    for m in list.messages.iter_mut() {
+                        if m.id == updated.id {
+                            let keep = m.clone();
+                            *m = updated.clone();
+                            if m.attachments.is_none() { m.attachments = keep.attachments; }
+                            if m.reactions.is_none() { m.reactions = keep.reactions; }
+                            if m.referenced_message.is_none() { m.referenced_message = keep.referenced_message; }
+                            if m.interaction_metadata.is_none() { m.interaction_metadata = keep.interaction_metadata; }
+                            m.pinned_at = keep.pinned_at;
+                        } else if let Some(r) = m.referenced_message.as_mut().filter(|r| r.message_id.as_deref() == Some(updated.id.as_str())) {
+                            r.content = updated.content.clone();
+                        }
+                    }
+                }
+            }
+            "MESSAGE_DELETE" => {
+                let (Some(id), Some(room)) = (data.get("id").and_then(Value::as_str), data.get("room_id").and_then(Value::as_str)) else { return fx };
+                if let Some(list) = self.room_messages.get_mut(room) {
+                    list.messages.retain(|m| m.id != id);
+                    for m in list.messages.iter_mut() {
+                        if let Some(r) = m.referenced_message.as_ref().filter(|r| r.message_id.as_deref() == Some(id)) {
+                            m.referenced_message = Some(deleted_reference(r));
+                        }
+                    }
+                }
+            }
+            "MESSAGE_PIN_UPDATE" => {
+                let (Some(id), Some(room)) = (data.get("id").and_then(Value::as_str), data.get("room_id").and_then(Value::as_str)) else { return fx };
+                let pinned = data.get("pinned_at").and_then(Value::as_str).map(str::to_string);
+                if let Some(m) = self.room_messages.get_mut(room).and_then(|l| l.messages.iter_mut().find(|m| m.id == id)) {
+                    m.pinned_at = pinned;
+                }
+            }
+            "MENTION_CREATE" => {
+                if let Some(room) = data.get("room_id").and_then(Value::as_str) {
+                    *self.mention_counts.entry(room.to_string()).or_insert(0) += 1;
+                }
+            }
+            "REACTION_ADD" | "REACTION_REMOVE" => {
+                let added = kind == "REACTION_ADD";
+                let (Some(mid), Some(user)) = (data.get("message_id").and_then(Value::as_str), data.get("user_id").and_then(Value::as_str)) else { return fx };
+                let name = data.get("emoji_name").and_then(Value::as_str).unwrap_or("");
+                let eid = data.get("emoji_id").and_then(Value::as_str);
+                for list in self.room_messages.values_mut() {
+                    if let Some(m) = list.messages.iter_mut().find(|m| m.id == mid) {
+                        let mut r = m.reactions.take().unwrap_or_default();
+                        with_reaction(&mut r, name, eid, user, added);
+                        m.reactions = Some(r);
+                    }
+                }
             }
             "TEAM_INVITE_CREATE" => {
                 self.team_invites.push(data.clone());

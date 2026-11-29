@@ -1,0 +1,6 @@
+//! The chat: messages (lib/types), their groups (lib/message-groups.ts), the room lists the store keeps
+//! (channelMessages), and the views that draw them (MessageList, Chat, ChatInput).
+pub mod groups;
+pub mod markdown;
+pub mod model;
+pub mod view;

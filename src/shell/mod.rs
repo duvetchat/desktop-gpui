@@ -94,6 +94,10 @@ pub struct AppView {
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) switcher: Option<switcher::Switcher>,
+    /// Each room's list and message box, kept while the app runs.
+    pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
+    /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
+    pub(crate) kept_dividers: HashMap<String, String>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
@@ -149,6 +153,8 @@ impl AppView {
             now_prefs: now::load_now_prefs(),
             answering: Default::default(),
             switcher: None,
+            room_views: HashMap::new(),
+            kept_dividers: HashMap::new(),
             focus: {
                 let f = cx.focus_handle();
                 f.focus(window);
