@@ -245,6 +245,10 @@ impl AppView {
         // The column's box, for the profile that opens at its left.
         let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
         let online = members.iter().filter(|m| m.status != 0).count();
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let now = crate::common::now_ms();
+        // Who's typing in the list's chat (typingNow): their avatar says it in place of their presence.
+        let typers: Vec<crate::store::state::Typer> = room.as_ref().and_then(|r| st.typing.get(r)).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
         let mut list = div().id("members-list").min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
         for (title, group) in member_groups_in(&members, in_space) {
             list = list.child(overline(tv("people_members_group", &[("group", title.into()), ("count", group.len().into())]), &th));
@@ -284,31 +288,82 @@ impl AppView {
                                 this.open_profile(&user, space.clone(), gpui::point(b.get().origin.x + px(9.), at.y - px(20.)), false, cx);
                             })
                         })
-                        .child(
+                        .relative()
+                        .overflow_hidden()
+                        // MemberBanner: the member's banner faintly behind the row, fading in from its middle to its
+                        // right edge (the source's mask), the name's side on the row's own colour.
+                        .children(m.banner.clone().map(|src| {
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(gpui::img(SharedString::from(src)).absolute().inset_0().w(px(224.)).h(px(40.)).object_fit(gpui::ObjectFit::Cover).opacity(if offline { 0.15 } else { 0.25 }))
+                                .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
+                        }))
+                        .child({
+                            let typing = typers.iter().find(|tp| tp.user_id == m.user_id);
                             div()
                                 .relative()
                                 .flex_none()
                                 .when(offline, |d| d.opacity(0.6))
                                 .child(avatar(SharedString::from(format!("col-av-{}", m.user_id)), m.avatar.clone(), &m.name, 30.))
-                                .child(status_dot(m.status, m.mobile, 10., 2., ground, &th).absolute().right(px(-2.)).bottom(px(-2.))),
-                        )
-                        .child(
+                                .child(match typing {
+                                    // The typing bubble: three dots, or a microphone while recording, ringed in the ground.
+                                    Some(tp) => div()
+                                        .absolute()
+                                        .right(px(-2.))
+                                        .bottom(px(-2.))
+                                        .w(px(16.))
+                                        .h(px(12.))
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(ground)
+                                        .bg(th.c.secondary_fill)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(2.))
+                                        .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
+                                        .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
+                                        .into_any_element(),
+                                    None => status_dot(m.status, m.mobile, 10., 2., ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                })
+                        })
+                        .child({
+                            // The line under the name: the member's first activity shown.
+                            let activity = crate::activity::shown_activities(st.activities.get(&m.user_id), now as f64).into_iter().next().map(|a| {
+                                if crate::activity::is_spotify(&a) {
+                                    t("people_activity_spotify")
+                                } else {
+                                    let name = a["name"].as_str().unwrap_or("").to_string();
+                                    match a["state"].as_str().filter(|s| !s.is_empty()) {
+                                        Some(state) => format!("{name} — {state}"),
+                                        None => name,
+                                    }
+                                }
+                            });
                             div()
                                 .min_w_0()
                                 .flex_1()
                                 .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_size(px(13.5))
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(ink)
-                                .child(div().truncate().child(m.name.clone()))
-                                .when(m.bot, |d| {
-                                    d.child(div().px(px(4.)).rounded(px(5.)).bg(th.c.secondary_fill).text_size(px(9.5)).line_height(px(14.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).child(t("people_tag_bot")))
-                                })
-                                .when(m.owner, |d| d.child(ui::lucide("crown", 13., th.c.crown).when(offline, |s| s.opacity(0.6)))),
-                        ),
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_size(px(13.5))
+                                        .line_height(px(20.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(ink)
+                                        .child(div().truncate().child(m.name.clone()))
+                                        .when(m.bot, |d| {
+                                            d.child(div().px(px(4.)).rounded(px(5.)).bg(th.c.secondary_fill).text_size(px(9.5)).line_height(px(14.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).when(offline, |d| d.opacity(0.6)).child(t("people_tag_bot")))
+                                        })
+                                        .when(m.owner, |d| d.child(ui::lucide("crown", 13., th.c.crown).when(offline, |s| s.opacity(0.6)))),
+                                )
+                                .children(activity.map(|line| div().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line)))
+                        }),
                 );
             }
         }
