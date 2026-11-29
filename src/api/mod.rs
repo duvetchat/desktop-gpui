@@ -122,6 +122,22 @@ pub fn request(method: &str, path: &str, body: Option<&Value>, ms: u64) -> anyho
     }
 }
 
+/// A GET with another session's access token than the one in use (logInForAccount's look at who it is).
+pub fn get_as(path: &str, token: &str) -> anyhow::Result<Value> {
+    let url = format!("{}{}", host_url(), path);
+    read(agent(ANSWER_MS).get(&url).set("Authorization", &format!("Bearer {token}")).set("X-Duvet-Client", &crate::common::duvet_client()).set("Accept", "application/json").call())
+}
+
+/// A POST with a session's tokens that storage no longer holds (a sign-out's).
+pub fn post_as(path: &str, token: &str, session: Option<&str>) -> anyhow::Result<Value> {
+    let url = format!("{}{}", host_url(), path);
+    let mut req = agent(ANSWER_MS).post(&url).set("Authorization", &format!("Bearer {token}")).set("X-Duvet-Client", &crate::common::duvet_client()).set("Accept", "application/json");
+    if let Some(s) = session {
+        req = req.set("X-Session-Token", s);
+    }
+    read(req.call())
+}
+
 pub fn get<T: DeserializeOwned>(path: &str) -> anyhow::Result<T> {
     Ok(serde_json::from_value(request("GET", path, None, ANSWER_MS)?)?)
 }

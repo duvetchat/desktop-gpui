@@ -795,8 +795,7 @@ impl AppView {
             false,
             false,
             cx.listener(|this, _, _, cx| {
-                this.settings_open = true;
-                cx.notify();
+                this.open_settings(cx);
             }),
             cx,
         ))

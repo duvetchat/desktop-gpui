@@ -166,7 +166,11 @@ pub struct AppView {
     /// A drag of the sidebar's edge: where it started and the width then.
     resizing: Option<(f32, f32)>,
     pub(crate) chats_expanded: bool,
-    pub(crate) settings_open: bool,
+    pub(crate) settings: Option<crate::settings::Settings>,
+    /// ImageCropModal, over Settings.
+    pub(crate) crop: Option<crate::settings::image_crop::ImageCrop>,
+    /// The section Settings opens on: the one viewed last.
+    pub(crate) settings_section: crate::settings::Section,
     last_room_by_space: HashMap<String, String>,
     pub(crate) friends_tab: FriendsTab,
     pub(crate) friend_query: Entity<TextInput>,
@@ -264,7 +268,9 @@ impl AppView {
             nav_hide_turn: 0,
             resizing: None,
             chats_expanded: false,
-            settings_open: false,
+            settings: None,
+            crop: None,
+            settings_section: crate::settings::Section::Account,
             last_room_by_space: HashMap::new(),
             friends_tab: FriendsTab::Friends,
             friend_query,
@@ -628,6 +634,8 @@ impl Render for AppView {
             .children(self.sidebar_menu_view(window, cx))
             .children(self.flags_view(window, cx))
             .children(self.prompt_view(window, cx))
+            .children(self.settings_view(window, cx))
+            .children(self.crop_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }

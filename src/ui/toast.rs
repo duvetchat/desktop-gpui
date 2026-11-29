@@ -137,6 +137,7 @@ impl AppView {
                     ),
             );
         }
-        Some(col.into_any_element())
+        // Over every sheet and menu, as the source's toasts are.
+        Some(gpui::deferred(col).with_priority(1100).into_any_element())
     }
 }

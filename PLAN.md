@@ -82,7 +82,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/GifPicker.svelte
 - [ ] src/mainview/src/lib/components/GroupMark.svelte
 - [ ] src/mainview/src/lib/components/Header.svelte
-- [ ] src/mainview/src/lib/components/ImageCropModal.svelte
+- [x] src/mainview/src/lib/components/ImageCropModal.svelte
 - [x] src/mainview/src/lib/components/ImagePreview.svelte
 - [x] src/mainview/src/lib/components/InlineMessageEditor.svelte
 - [ ] src/mainview/src/lib/components/InteractionModal.svelte
@@ -99,7 +99,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/MemberList.svelte (the user's own typing on their row comes with the message box's notices)
 - [x] src/mainview/src/lib/components/MemberMenu.svelte (Share history and Verify security number wait for phase 8)
 - [ ] src/mainview/src/lib/components/MemberPagesStatus.svelte
-- [ ] src/mainview/src/lib/components/MemberProfileCard.svelte
+- [x] src/mainview/src/lib/components/MemberProfileCard.svelte
 - [x] src/mainview/src/lib/components/MemberProfilePopover.svelte (Remove from group waits for phase 8: a group's members change through MLS commits)
 - [x] src/mainview/src/lib/components/MembersButton.svelte
 - [x] src/mainview/src/lib/components/MembersColumn.svelte
@@ -199,10 +199,10 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/settings/ChoiceCards.svelte
 - [ ] src/mainview/src/lib/components/settings/DevicesSettings.svelte
 - [ ] src/mainview/src/lib/components/settings/LanguageSelect.svelte
-- [ ] src/mainview/src/lib/components/settings/SettingsFrame.svelte
-- [ ] src/mainview/src/lib/components/settings/SettingsGroup.svelte
-- [ ] src/mainview/src/lib/components/settings/SettingsRow.svelte
-- [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte
+- [x] src/mainview/src/lib/components/settings/SettingsFrame.svelte
+- [x] src/mainview/src/lib/components/settings/SettingsGroup.svelte
+- [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
+- [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (the sheet, My account, Security and Sign out; the other sections to come)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
 - [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
@@ -232,7 +232,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ui/test-fixtures/PortalInPlace.svelte
 
 ## Logic modules
-- [ ] src/mainview/src/lib/accounts.ts
+- [x] src/mainview/src/lib/accounts.ts
 - [ ] src/mainview/src/lib/activity-icons.ts
 - [ ] src/mainview/src/lib/activity-thumbnail.ts
 - [ ] src/mainview/src/lib/activity.ts

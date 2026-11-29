@@ -239,8 +239,7 @@ impl AppView {
                 .child(media_square("edge-mute", "mic", t("call_mute"), &th))
                 .child(media_square("edge-deafen", "headphones", t("call_deafen"), &th))
                 .child(ui::icon_button("edge-settings", "settings", Size::Md, false, false, cx.listener(|this, _, _, cx| {
-                    this.settings_open = true;
-                    cx.notify();
+                    this.open_settings(cx);
                 }), cx).tooltip(ui::tooltip::tip(t("shell_settings"), None)))
         });
         div()
