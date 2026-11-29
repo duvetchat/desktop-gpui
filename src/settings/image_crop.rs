@@ -115,6 +115,9 @@ pub enum CropTarget {
     /// A Space's, in its Overview.
     SpaceIcon,
     SpaceBanner,
+    /// A new emoji's or sticker's image, in a Space's settings.
+    Emoji,
+    Sticker,
 }
 
 pub struct Picked {
@@ -238,6 +241,8 @@ impl AppView {
             CropTarget::BotBanner => (t("settings_bot_banner_change"), 5. / 2., false, (600, 240)),
             CropTarget::SpaceIcon => (t("space_overview_icon_crop"), 1., true, (256, 256)),
             CropTarget::SpaceBanner => (t("space_overview_banner_crop"), 5. / 2., false, (600, 240)),
+            CropTarget::Emoji => (t("space_emoji_crop"), 1., false, (128, 128)),
+            CropTarget::Sticker => (t("space_sticker_crop"), 1., false, (320, 320)),
         };
         self.crop = Some(ImageCrop {
             target,
@@ -308,6 +313,15 @@ impl AppView {
                                         f.icon = Some(staged);
                                     } else {
                                         f.banner = Some(staged);
+                                    }
+                                }
+                            }
+                            CropTarget::Emoji | CropTarget::Sticker => {
+                                if let Some(s) = this.space_settings.as_mut() {
+                                    if target == CropTarget::Emoji {
+                                        s.emojis.file = Some(staged);
+                                    } else {
+                                        s.stickers.file = Some(staged);
                                     }
                                 }
                             }

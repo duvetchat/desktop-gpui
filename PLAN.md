@@ -204,7 +204,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
 - [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
-- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview, Roles, Members, Invites and Bans; the other sections to come)
+- [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte (the frame, Overview, Roles, Members, Invites, Bans, Emojis and Stickers; Webhooks, Storage and Attachments to come)
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
 - [x] src/mainview/src/lib/components/ui/Avatar.svelte
 - [ ] src/mainview/src/lib/components/ui/Button.svelte
@@ -255,7 +255,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/rooms.ts
 - [ ] src/mainview/src/lib/api/space-buckets.ts
 - [ ] src/mainview/src/lib/api/spaces.ts
-- [ ] src/mainview/src/lib/api/stickers.ts
+- [x] src/mainview/src/lib/api/stickers.ts
 - [ ] src/mainview/src/lib/api/user.ts
 - [ ] src/mainview/src/lib/api/webhooks.ts
 - [ ] src/mainview/src/lib/api/ws/connection.ts
