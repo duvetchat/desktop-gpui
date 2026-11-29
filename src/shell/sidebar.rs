@@ -221,6 +221,7 @@ impl AppView {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |s| s.text_color(ink))
+                .on_click(cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
                 .child(ui::lucide("search", 15., th.c.ink2))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_search_or_jump")))
                 .child(kbd(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" }, &th)),

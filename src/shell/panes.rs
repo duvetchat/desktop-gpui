@@ -123,7 +123,7 @@ impl AppView {
                 ))
             })
             .child(bar)
-            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
+            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
             .child(div().h_full().flex_1())
     }
 

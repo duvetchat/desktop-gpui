@@ -7,6 +7,7 @@ pub mod pane;
 mod panes;
 pub mod prefs;
 mod sidebar;
+mod switcher;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -16,6 +17,21 @@ use gpui::{
 };
 
 use crate::app::{Navigate, Route};
+
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar]);
+
+/// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
+pub fn bind_keys(cx: &mut gpui::App) {
+    use gpui::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("ctrl-k", OpenSwitcher, None),
+        KeyBinding::new("ctrl-t", NewTab, None),
+        KeyBinding::new("ctrl-w", CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
+    ]);
+}
 use crate::i18n::t;
 use crate::store::{StoreEvent, store};
 use crate::theme::{Mode, faces, theme};
@@ -76,6 +92,8 @@ pub struct AppView {
     pub(crate) now_prefs: now::NowPrefs,
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
+    pub(crate) switcher: Option<switcher::Switcher>,
+    focus: gpui::FocusHandle,
     pub(crate) nav_docked: bool,
     pub(crate) chats_expanded: bool,
     pub(crate) settings_open: bool,
@@ -124,6 +142,12 @@ impl AppView {
             pane_menu: None,
             now_prefs: now::load_now_prefs(),
             answering: Default::default(),
+            switcher: None,
+            focus: {
+                let f = cx.focus_handle();
+                f.focus(window);
+                f
+            },
             nav_docked: true,
             chats_expanded: false,
             settings_open: false,
@@ -373,8 +397,34 @@ impl Render for AppView {
             // The page's line height (Tailwind's preflight); text-xs, -sm, -base and -lg set their own.
             .line_height(gpui::relative(1.5))
             .overflow_hidden()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.open_switcher(OpenHow::Tab, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                if let Some(id) = this.active_channel() {
+                    this.close_tabs(&[id], cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.nav_docked = !this.nav_docked;
+                cx.notify();
+            }))
             .when(self.nav_docked, |d| d.child(div().w(px(width)).h_full().flex_none().relative().child(self.sidebar(cx))))
             .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).child(main))
+            .children(self.switcher_view(window, cx))
             .into_any_element()
+    }
+}
+
+impl AppView {
+    /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous of the focused pane's tabs, going round.
+    fn step_tab(&mut self, step: i32, cx: &mut Context<Self>) {
+        let Some(leaf) = pane::find_leaf(&self.root, &self.focused) else { return };
+        let ids: Vec<String> = leaf.tabs.iter().map(|t| t.channel_id.clone()).collect();
+        if let Some(next) = pane::stepped_tab(&ids, self.active_channel().as_deref(), step) {
+            self.activate_tab(&next, cx);
+        }
     }
 }

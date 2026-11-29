@@ -118,6 +118,7 @@ impl Render for Pending {
 
 pub fn init(cx: &mut App) {
     crate::ui::text_input::bind_keys(cx);
+    crate::shell::bind_keys(cx);
 }
 
 /// A page of the app named by a link: `https://duvet.chat/verify?token=…` or `duvet://verify?token=…`, the paths of
