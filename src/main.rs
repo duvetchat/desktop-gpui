@@ -22,6 +22,7 @@ mod http;
 mod i18n;
 mod i18n_units;
 mod licenses;
+mod local_time;
 mod storage;
 mod theme;
 mod ui;

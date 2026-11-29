@@ -416,10 +416,7 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
 
 /// The local calendar date of a moment, as the system's time zone has it.
 pub fn local_date(secs: i64) -> (i32, u32, u32) {
-    let t = secs as libc::time_t;
-    // SAFETY: localtime_r writes the broken-down time into `tm`, which lives on this stack frame.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    let tm = crate::local_time::local_tm(secs);
     (tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
 
@@ -563,13 +560,13 @@ pub fn chat_file_size(bytes: u64) -> String {
 
 /// The UTC instant of a local day's midnight (new Date(y, m - 1, d)), in seconds.
 pub fn local_midnight(y: i32, m: u32, d: u32) -> i64 {
-    // SAFETY: mktime reads and normalizes the broken-down time in `tm`, which lives on this stack frame.
+    // SAFETY: an all-zero `tm` is a valid one, whose fields are then set.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = y - 1900;
     tm.tm_mon = m as i32 - 1;
     tm.tm_mday = d as i32;
     tm.tm_isdst = -1;
-    unsafe { libc::mktime(&mut tm) as i64 }
+    crate::local_time::local_instant(&mut tm)
 }
 
 /// An instant as Date.toISOString writes it: `2026-11-29T05:00:00.000Z`.
