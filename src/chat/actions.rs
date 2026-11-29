@@ -54,7 +54,11 @@ pub struct Confirm {
     pub title: Option<String>,
     pub busy: bool,
     pub error: Option<String>,
+    /// What follows on the main thread once the action ran, whether it worked: what its answers change in the view.
+    pub then: Option<ConfirmThen>,
 }
+
+pub type ConfirmThen = std::rc::Rc<dyn Fn(&mut AppView, bool, &mut Context<AppView>)>;
 
 /// editable: the user's own message with text, which isn't a voice note, a sticker, a deferred answer or components.
 pub fn editable(m: &GatewayMessage, mine: bool) -> bool {
@@ -567,7 +571,7 @@ impl AppView {
 
     /// confirmAction: asks, then runs `run` on the confirm button.
     pub(crate) fn confirm_action(&mut self, message: String, button: String, busy_label: String, run: ConfirmRun, cx: &mut Context<Self>) {
-        self.confirm = Some(Confirm { message, button, busy_label, run, title: None, busy: false, error: None });
+        self.confirm = Some(Confirm { message, button, busy_label, run, title: None, busy: false, error: None, then: None });
         cx.notify();
     }
 
@@ -579,10 +583,14 @@ impl AppView {
         c.busy = true;
         c.error = None;
         let run = c.run.clone();
+        let then = c.then.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { run() }).await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(then) = then {
+                    then(this, res.is_ok(), cx);
+                }
                 match res {
                     Ok(note) => {
                         this.confirm = None;
