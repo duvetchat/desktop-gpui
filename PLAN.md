@@ -202,7 +202,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/components/settings/SettingsFrame.svelte
 - [x] src/mainview/src/lib/components/settings/SettingsGroup.svelte
 - [x] src/mainview/src/lib/components/settings/SettingsRow.svelte
-- [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (the sheet, My account, Security and Sign out; the other sections to come)
+- [ ] src/mainview/src/lib/components/settings/SettingsScreen.svelte (all but Audio and Voice and video, which come with phase 7, and Devices, with phase 8)
 - [ ] src/mainview/src/lib/components/settings/Slider.svelte
 - [ ] src/mainview/src/lib/components/settings/SpaceSettingsScreen.svelte
 - [ ] src/mainview/src/lib/components/settings/VoiceVideoSettings.svelte
@@ -240,7 +240,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/api.ts
 - [ ] src/mainview/src/lib/api/auth.ts
 - [ ] src/mainview/src/lib/api/conversations.ts
-- [ ] src/mainview/src/lib/api/developer.ts
+- [x] src/mainview/src/lib/api/developer.ts
 - [ ] src/mainview/src/lib/api/e2e.ts
 - [ ] src/mainview/src/lib/api/emojis.ts
 - [ ] src/mainview/src/lib/api/error-wording.ts
@@ -450,7 +450,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/stores/voiceNotePlayer.svelte.ts
 - [ ] src/mainview/src/lib/system-notifications.ts
 - [ ] src/mainview/src/lib/tab-notifications.ts
-- [ ] src/mainview/src/lib/team-invites.ts
+- [x] src/mainview/src/lib/team-invites.ts
 - [ ] src/mainview/src/lib/text-preview.ts
 - [ ] src/mainview/src/lib/theme.svelte.ts
 - [x] src/mainview/src/lib/theme.ts

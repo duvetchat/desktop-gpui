@@ -109,6 +109,9 @@ pub fn slider_zoom(value: f32, limit: f32) -> f32 {
 pub enum CropTarget {
     Avatar,
     Banner,
+    /// A bot's, in Settings → Applications.
+    BotAvatar,
+    BotBanner,
 }
 
 pub struct Picked {
@@ -228,6 +231,8 @@ impl AppView {
         let (title, aspect, round, output) = match target {
             CropTarget::Avatar => (t("settings_avatar_change"), 1., true, (256, 256)),
             CropTarget::Banner => (t("settings_banner_change"), 5. / 2., false, (600, 240)),
+            CropTarget::BotAvatar => (t("settings_bot_avatar_change"), 1., true, (256, 256)),
+            CropTarget::BotBanner => (t("settings_bot_banner_change"), 5. / 2., false, (600, 240)),
         };
         self.crop = Some(ImageCrop {
             target,
@@ -291,10 +296,12 @@ impl AppView {
                         let format = if content_type == "image/gif" { gpui::ImageFormat::Gif } else { gpui::ImageFormat::Webp };
                         let preview = Arc::new(gpui::Image::from_bytes(format, bytes.clone()));
                         let staged = Staged::Picture { bytes, filename, content_type, preview };
-                        if let Some(f) = this.settings.as_mut().map(|s| &mut s.account) {
+                        if let Some(s) = this.settings.as_mut() {
                             match target {
-                                CropTarget::Avatar => f.avatar = Some(staged),
-                                CropTarget::Banner => f.banner = Some(staged),
+                                CropTarget::Avatar => s.account.avatar = Some(staged),
+                                CropTarget::Banner => s.account.banner = Some(staged),
+                                CropTarget::BotAvatar => s.dev.bot_avatar = Some(staged),
+                                CropTarget::BotBanner => s.dev.bot_banner = Some(staged),
                             }
                         }
                         this.crop = None;

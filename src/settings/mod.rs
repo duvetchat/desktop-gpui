@@ -3,6 +3,7 @@
 //! builder's tools) with a search over their names, and the page of the one picked under a toolbar that names it. The
 //! sheet comes back on the section viewed last.
 mod account;
+pub mod developer;
 pub mod app_media;
 pub mod files;
 pub mod transfers;
@@ -117,6 +118,7 @@ pub struct Settings {
     pub account: AccountForm,
     pub app_media: app_media::AppMediaForm,
     pub files: files::FilesForm,
+    pub dev: developer::DevForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<Section>,
     pub sign_out_open: bool,
@@ -129,7 +131,7 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
         let app_media = app_media::AppMediaForm::new(cx);
-        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), loaded: None, sign_out_open: false });
+        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), loaded: None, sign_out_open: false });
         cx.notify();
     }
 
@@ -153,6 +155,11 @@ impl AppView {
                 Section::Buckets => {
                     self.load_buckets(cx);
                     self.watch_transfers(cx);
+                }
+                // The teams, and the buckets: a bot's pictures need an active one (myBuckets).
+                Section::Developer => {
+                    self.load_dev_teams(cx);
+                    self.load_buckets(cx);
                 }
                 _ => {}
             }
@@ -277,6 +284,7 @@ impl AppView {
             Section::Licenses => self.licenses_section(cx),
             Section::Attachments => self.attachments_section(cx),
             Section::Buckets => self.buckets_section(window, cx),
+            Section::Developer => self.developer_section(window, cx),
             _ => vec![],
         };
         let bars = self.settings_bars(cx);
