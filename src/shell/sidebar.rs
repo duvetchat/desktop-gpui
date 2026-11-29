@@ -13,7 +13,8 @@ use crate::i18n::{t, tv};
 use crate::model::{Conversation, GatewayRoom, ROOM_CATEGORY, ROOM_TEXT, ROOM_VOICE, Space};
 use crate::permissions::{flag, has_permission, shown_rooms};
 use crate::shell::prefs::{Filter, LATEST_CHATS, SpaceRow, chip_count, group_spaces, monogram, space_list_rows};
-use crate::shell::{AppView, Place};
+use crate::shell::AppView;
+use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
 use crate::ui::{self, Size, avatar::avatar, svg_image::svg_image};
@@ -254,12 +255,13 @@ impl AppView {
             .child(header)
             .child(search)
             .child(div().id("sidebar-rows").min_h_0().flex_1().overflow_y_scroll().child(rows))
+            .children(self.now_section(&st, cx))
             .child(foot)
     }
 
     fn chats_section(&mut self, st: &State, filter: Filter, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
-        let friends_active = matches!(self.place, Place::Friends);
+        let friends_active = self.show_friends;
         let requests = st.pending.len() as u64;
         let mut sec = div().flex().flex_col();
         if filter == Filter::All {
@@ -284,8 +286,7 @@ impl AppView {
                 .when(friends_active, |d| d.bg(th.c.accent_tint))
                 .when(!friends_active, |d| d.hover(move |s| s.bg(hover)))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.place = Place::Friends;
-                    cx.notify();
+                    this.show_friends_view(cx);
                 }))
                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
@@ -317,7 +318,7 @@ impl AppView {
             let quiet = crate::shell::conversation_quiet(&st.notification_levels, &conv.id);
             let unread = !quiet && st.unread_conversations.contains(&conv.id);
             let mentions = if quiet { 0 } else { st.mention_counts.get(&conv.id).copied().unwrap_or(0) };
-            let active = matches!(&self.place, Place::Conversation(id) if id == &conv.id);
+            let active = self.active_channel().as_deref() == Some(conv.id.as_str());
             let status = other.map(|o| st.status_of(&o.user_id));
             let mobile = other.map(|o| st.mobile_only(&o.user_id)).unwrap_or(false);
             let face: AnyElement = match other {
@@ -343,8 +344,7 @@ impl AppView {
                     .when(active, |d| d.bg(th.c.accent_tint))
                     .when(!active, |d| d.hover(move |s| s.bg(hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.place = Place::Conversation(id.clone());
-                        cx.notify();
+                        this.open_conversation(&id, OpenHow::Here, cx);
                     }))
                     .child(with_presence(face, 32., status, mobile, th.c.sb_ring, &th))
                     .child(
@@ -574,7 +574,7 @@ impl AppView {
         let th = theme(cx).clone();
         let mentions = st.mention_counts.get(&r.id).copied().unwrap_or(0);
         let unread = r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || mentions > 0);
-        let active = matches!(&self.place, Place::Room(_, id) if id == &r.id);
+        let active = self.active_channel().as_deref() == Some(r.id.as_str());
         let can_join = r.kind != ROOM_VOICE || has_permission(sp, r, flag::JOIN_VOICE);
         let voice: Vec<_> = sp.voice_states.iter().filter(|v| v.room_id == r.id).collect();
         let ink = if unread || active { th.c.ink } else { th.c.ink2 };
@@ -618,7 +618,10 @@ impl AppView {
             row = row.child(div().ml(px(4.)).flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(tv("shell_in_voice", &[("count", voice.len().into())])));
         }
         if can_join {
-            row = row.on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &room_id, cx)));
+            row = row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                let m = ev.modifiers();
+                this.open_room(&space_id, &room_id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx)
+            }));
         }
         let mut col = div().flex().flex_col().child(row);
         if !voice.is_empty() {

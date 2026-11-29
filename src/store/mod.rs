@@ -253,7 +253,7 @@ impl Store {
                         cx.notify();
                     })
                     .ok();
-                    let (emojis, stickers, _invites, _buckets) = cx
+                    let (emojis, stickers, invites, _buckets) = cx
                         .background_spawn(async { (lists::my_emojis(), lists::my_stickers(), lists::team_invites(), lists::buckets()) })
                         .await;
                     this.update(cx, |this, cx| {
@@ -270,6 +270,10 @@ impl Store {
                         }
                         if let Ok(s) = stickers {
                             this.state.stickers = by_space(s);
+                        }
+                        match invites {
+                            Ok(i) => this.state.team_invites = i,
+                            Err(e) => log::error!("[WS] Failed to load team invites on READY: {e}"),
                         }
                         cx.notify();
                     })

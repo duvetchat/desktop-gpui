@@ -2,6 +2,9 @@
 //! grid, whose top row is the window's title line, shared by the sidebar's header and the tab strip: the sidebar takes
 //! the first column top to bottom, the chat the rest.
 mod friends;
+mod now;
+pub mod pane;
+mod panes;
 pub mod prefs;
 mod sidebar;
 
@@ -17,6 +20,7 @@ use crate::i18n::t;
 use crate::store::{StoreEvent, store};
 use crate::theme::{Mode, faces, theme};
 use crate::ui::{self, Size, text_input::TextInput};
+use pane::{OpenHow, PaneLeaf, PaneNode, SpaceLanding, Tab};
 use prefs::{Pins, SpaceTree, SidebarPrefs};
 
 const LOGO_ON_LIGHT: &str = include_str!("../../assets/brand/logo/app-icon-rounded.svg");
@@ -42,13 +46,8 @@ pub fn conversation_quiet(levels: &BTreeMap<String, u8>, conversation_id: &str) 
     levels.get(conversation_id).copied().unwrap_or(0) == 2
 }
 
-/// What the main column shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Place {
-    Friends,
-    Room(String, String),
-    Conversation(String),
-}
+/// `duvet.openRooms.v1`: the pane tree and the Space the sidebar showed, saved as they change.
+pub const OPEN_ROOMS_KEY: &str = "duvet.openRooms.v1";
 
 /// The Friends view's lists (FriendsView's `Tab`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +63,19 @@ pub struct AppView {
     pub(crate) space_tree: SpaceTree,
     tree_user: Option<String>,
     pub(crate) pins: Pins,
-    pub(crate) place: Place,
+    /// The Friends view hides the panes (showFriendsView).
+    pub(crate) show_friends: bool,
+    pub(crate) root: PaneNode,
+    pub(crate) focused: String,
+    /// The tree saved is read once the Spaces and the lists are in (hasRestoredRooms).
+    restored: bool,
+    /// The sidebar's Space (sidebarSpaceId).
+    pub(crate) sidebar_space: Option<String>,
+    /// The pane whose More menu is open, and where it was pressed.
+    pub(crate) pane_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    pub(crate) now_prefs: now::NowPrefs,
+    /// Requests and invites being answered, so a second click doesn't send it again.
+    pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) nav_docked: bool,
     pub(crate) chats_expanded: bool,
     pub(crate) settings_open: bool,
@@ -84,6 +95,7 @@ impl AppView {
         let s = store(cx);
         cx.observe(&s, |this, s, cx| {
             this.load_tree(s.read(cx).state.me().map(str::to_string));
+            this.restore_or_prune(cx);
             cx.notify();
         })
         .detach();
@@ -97,12 +109,21 @@ impl AppView {
         let friend_query = cx.new(|cx| TextInput::new(cx, t("people_friends_search")));
         let add_id = cx.new(|cx| TextInput::new(cx, t("people_friends_user_id")));
         friends::watch_inputs(&friend_query, &add_id, window, cx);
+        let first = PaneNode::Leaf(pane::make_leaf(vec![], None));
+        let focused = first.id().to_string();
         AppView {
             sidebar_prefs: prefs::parse_sidebar(crate::storage::Storage::shared().get(prefs::SIDEBAR_PREFS_KEY).as_deref()),
             space_tree: SpaceTree::default(),
             tree_user: None,
             pins: prefs::load_pins(),
-            place: Place::Friends,
+            show_friends: true,
+            root: first,
+            focused,
+            restored: false,
+            sidebar_space: None,
+            pane_menu: None,
+            now_prefs: now::load_now_prefs(),
+            answering: Default::default(),
             nav_docked: true,
             chats_expanded: false,
             settings_open: false,
@@ -132,12 +153,134 @@ impl AppView {
         }
     }
 
-    /// The Space the sidebar shows unfolded as the one in view: the focused room's.
+    /// The Space of the room the focused pane shows (sidebarGuild's).
     pub(crate) fn selected_space_id(&self) -> Option<String> {
-        match &self.place {
-            Place::Room(space, _) => Some(space.clone()),
-            _ => None,
+        if self.show_friends {
+            return None;
         }
+        self.active_tab().filter(|t| !t.is_conversation()).map(|t| t.space_id.clone())
+    }
+
+    /// The focused pane's active tab.
+    pub(crate) fn active_tab(&self) -> Option<&Tab> {
+        let leaf = pane::find_leaf(&self.root, &self.focused)?;
+        leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref())
+    }
+
+    /// sidebarActiveChannelId: the focused pane's chat, none while the Friends view shows.
+    pub(crate) fn active_channel(&self) -> Option<String> {
+        if self.show_friends {
+            return None;
+        }
+        pane::find_leaf(&self.root, &self.focused).and_then(|l| l.active_channel_id.clone())
+    }
+
+    /// The tree saved, read once all Spaces and the lists are in; afterwards, the tabs of rooms and conversations
+    /// that went close (tabStaysOpen).
+    fn restore_or_prune(&mut self, cx: &mut Context<Self>) {
+        let st = &store(cx).read(cx).state;
+        if !(st.all_spaces_ready && st.friends_ready) {
+            return;
+        }
+        if !self.restored {
+            self.restored = true;
+            let saved = crate::storage::Storage::shared().get(OPEN_ROOMS_KEY).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+            if let Some(saved) = saved {
+                let tree = saved.get("pane").cloned().and_then(|p| serde_json::from_value::<PaneNode>(p).ok());
+                match tree {
+                    Some(tree) => {
+                        if let Some(kept) = pane::filter_pane_tree(&tree, &|t| pane::tab_stays_open(t, &st.spaces, &st.conversations)) {
+                            self.focused = pane::first_leaf(&kept).id.clone();
+                            self.root = kept;
+                        }
+                        if let Some(space) = saved.get("activeSpaceId").and_then(|v| v.as_str()) {
+                            if st.space(space).is_some() {
+                                self.sidebar_space = Some(space.to_string());
+                            }
+                        }
+                    }
+                    None => crate::storage::Storage::shared().remove(OPEN_ROOMS_KEY),
+                }
+            }
+            return;
+        }
+        let keep = |t: &Tab| pane::tab_stays_open(t, &st.spaces, &st.conversations);
+        if pane::leaves_of(&self.root).iter().any(|l| l.tabs.iter().any(|t| !keep(t))) {
+            let kept = pane::filter_pane_tree(&self.root, &keep).unwrap_or_else(|| PaneNode::Leaf(pane::make_leaf(vec![], None)));
+            if pane::find_leaf(&kept, &self.focused).is_none() {
+                self.focused = pane::first_leaf(&kept).id.clone();
+            }
+            self.root = kept;
+            self.save_panes();
+        }
+    }
+
+    pub(crate) fn save_panes(&self) {
+        if !self.restored {
+            return;
+        }
+        let v = serde_json::json!({ "pane": self.root, "activeSpaceId": self.sidebar_space });
+        crate::storage::Storage::shared().set(OPEN_ROOMS_KEY, &v.to_string());
+    }
+
+    /// handlePaneUpdate: a new tree, saved, with the sidebar following the focused pane's room.
+    pub(crate) fn set_panes(&mut self, root: PaneNode, focused: String, cx: &mut Context<Self>) {
+        self.root = root;
+        self.focused = focused;
+        if let Some(t) = self.active_tab().filter(|t| !t.is_conversation()).cloned() {
+            self.sidebar_space = Some(t.space_id.clone());
+            self.last_room_by_space.insert(t.space_id, t.channel_id);
+        }
+        self.save_panes();
+        cx.notify();
+    }
+
+    /// openTab: a chat in the focused pane (never a duplicate), leaving the Friends view.
+    pub(crate) fn open_tab(&mut self, tab: Tab, how: OpenHow, cx: &mut Context<Self>) {
+        let from_friends = self.show_friends;
+        self.show_friends = false;
+        let (root, focused) = pane::open_tab_in(&self.root, &self.focused, &tab, how, from_friends);
+        self.set_panes(root, focused, cx);
+    }
+
+    /// openConversationTab: in the pane that has it open already, else the focused one.
+    pub(crate) fn open_conversation(&mut self, conversation_id: &str, how: OpenHow, cx: &mut Context<Self>) {
+        let st = &store(cx).read(cx).state;
+        let Some(conv) = st.conversations.iter().find(|c| c.id == conversation_id) else { return };
+        let tab = pane::conversation_tab(conv, st.me());
+        let (focused, how) = pane::conversation_target(&self.root, &self.focused, conversation_id, how);
+        self.focused = focused;
+        self.open_tab(tab, how, cx);
+    }
+
+    /// handleFriendsSelect: the Friends button always opens the friends list.
+    pub(crate) fn show_friends_view(&mut self, cx: &mut Context<Self>) {
+        self.show_friends = true;
+        cx.notify();
+    }
+
+    /// activateTab: one of the focused pane's tabs, shown.
+    pub(crate) fn activate_tab(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        self.show_friends = false;
+        let id = channel_id.to_string();
+        let root = pane::update_leaf(&self.root, &self.focused, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(id.clone()), ..l.clone() }));
+        let focused = self.focused.clone();
+        self.set_panes(root, focused, cx);
+    }
+
+    /// closeTabs: a pane of a split that loses its last tab goes, a lone one stays empty.
+    pub(crate) fn close_tabs(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let Some(leaf) = pane::find_leaf(&self.root, &self.focused).cloned() else { return };
+        let (tabs, active) = pane::close_tabs_in(&leaf, ids);
+        if tabs.is_empty() && matches!(self.root, PaneNode::Split { .. }) {
+            let root = pane::remove_leaf(&self.root, &leaf.id).unwrap_or_else(|| PaneNode::Leaf(pane::make_leaf(vec![], None)));
+            let focused = pane::first_leaf(&root).id.clone();
+            self.set_panes(root, focused, cx);
+            return;
+        }
+        let root = pane::update_leaf(&self.root, &leaf.id, &|l| PaneNode::Leaf(PaneLeaf { tabs: tabs.clone(), active_channel_id: active.clone(), id: l.id.clone() }));
+        let focused = self.focused.clone();
+        self.set_panes(root, focused, cx);
     }
 
     pub(crate) fn toggle_space(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -152,24 +295,36 @@ impl AppView {
     pub(crate) fn open_space_here(&mut self, space_id: &str, cx: &mut Context<Self>) {
         let st = &store(cx).read(cx).state;
         let Some(space) = st.space(space_id) else { return };
-        let landing = self
-            .last_room_by_space
-            .get(space_id)
-            .filter(|r| space.rooms.iter().any(|x| &x.id == *r))
-            .cloned()
-            .or_else(|| sidebar::first_text_room(space));
+        let first = sidebar::first_text_room(space);
+        let landing = pane::space_landing(&self.root, &self.focused, space_id, self.last_room_by_space.get(space_id).map(String::as_str), first.as_deref());
         self.space_tree.set_space_open(space_id, true);
         self.save_tree(cx);
+        self.sidebar_space = Some(space_id.to_string());
+        self.show_friends = false;
         match landing {
-            Some(room) => self.open_room(space_id, &room, cx),
+            Some(SpaceLanding::Tab { leaf_id, channel_id }) => {
+                self.focused = leaf_id;
+                self.activate_tab(&channel_id, cx);
+            }
+            Some(SpaceLanding::Room(room)) => self.open_room(space_id, &room, OpenHow::Here, cx),
             None => cx.notify(),
         }
     }
 
-    pub(crate) fn open_room(&mut self, space_id: &str, room_id: &str, cx: &mut Context<Self>) {
-        self.last_room_by_space.insert(space_id.to_string(), room_id.to_string());
-        self.place = Place::Room(space_id.to_string(), room_id.to_string());
-        cx.notify();
+    /// onSidebarSelect: a room of any Space, in the focused pane; a voice room only for someone who can join it.
+    pub(crate) fn open_room(&mut self, space_id: &str, room_id: &str, how: OpenHow, cx: &mut Context<Self>) {
+        let st = &store(cx).read(cx).state;
+        let Some(space) = st.space(space_id) else { return };
+        let Some(room) = space.rooms.iter().find(|r| r.id == room_id) else { return };
+        if room.kind == crate::model::ROOM_CATEGORY {
+            return;
+        }
+        if room.kind == crate::model::ROOM_VOICE && !crate::permissions::has_permission(space, room, crate::permissions::flag::JOIN_VOICE) {
+            return;
+        }
+        let kind = if room.kind == crate::model::ROOM_VOICE { "voice" } else { "text" };
+        let tab = Tab { channel_id: room.id.clone(), channel_name: room.name.clone(), channel_type: kind.into(), space_id: space_id.to_string(), kind: None };
+        self.open_tab(tab, how, cx);
     }
 
     fn connecting(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -185,83 +340,6 @@ impl AppView {
         )
     }
 
-    /// TitleStrip: the tabs (here the Friends tab), New tab, then empty room that drags the window.
-    fn title_strip(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let th = theme(cx).clone();
-        let friends_tab = div()
-            .id("tab-friends")
-            .w(px(144.))
-            .min_w(px(112.))
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .pl(px(10.))
-            .pr(px(10.))
-            .rounded(px(10.))
-            .bg(th.c.card)
-            .relative()
-            .shadow(th.shadow.raised.clone())
-            .child(ui::ring(0.5, th.c.line, px(10.)))
-            .text_color(th.c.ink)
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.place = Place::Friends;
-                cx.notify();
-            }))
-            .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("users", 14., th.c.ink)))
-            .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")));
-        let tabs = div().h_full().min_w_0().flex().items_center().gap(px(4.)).px(px(2.)).py(px(4.)).when(self.place == Place::Friends, |d| d.child(friends_tab));
-        div()
-            .h(px(52.))
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .pl(px(10.))
-            .pr(px(10.))
-            .bg(th.c.bg)
-            .text_color(th.c.ink)
-            .border_l_1()
-            .border_color(th.c.line)
-            .when(!self.nav_docked, |d| {
-                d.child(ui::icon_button(
-                    "show-sidebar",
-                    "panel-left",
-                    Size::Md,
-                    false,
-                    false,
-                    cx.listener(|this, _, _, cx| {
-                        this.nav_docked = true;
-                        cx.notify();
-                    }),
-                    cx,
-                ))
-            })
-            .child(tabs)
-            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, |_, _, _| {}, cx))
-            .child(div().h_full().flex_1())
-    }
-
-    /// A pane whose port comes with the chats (PaneView, ConversationView).
-    fn pane(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let th = theme(cx).clone();
-        let st = store(cx).read(cx).state.clone();
-        let title = match &self.place {
-            Place::Room(space, room) => st.space(space).and_then(|s| s.rooms.iter().find(|r| &r.id == room)).map(|r| format!("# {}", r.name)).unwrap_or_default(),
-            Place::Conversation(id) => st.conversations.iter().find(|c| &c.id == id).map(|c| sidebar::conversation_title(c, st.me())).unwrap_or_default(),
-            Place::Friends => String::new(),
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(div().h(px(52.)).flex_none().flex().items_center().px(px(14.)).border_b_1().border_color(th.c.line).font_family(faces::SANS).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().flex_1())
-    }
 }
 
 impl Render for AppView {
@@ -285,10 +363,7 @@ impl Render for AppView {
             .border_l_1()
             .border_color(th.c.line)
             .overflow_hidden()
-            .child(match self.place {
-                Place::Friends => self.friends_view(window, cx).into_any_element(),
-                _ => self.pane(cx).into_any_element(),
-            });
+            .child(if self.show_friends { self.friends_view(window, cx).into_any_element() } else { self.pane_view(&self.root.clone(), window, cx) });
         div()
             .size_full()
             .flex()

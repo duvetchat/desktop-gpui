@@ -47,6 +47,8 @@ pub struct State {
     pub activities: BTreeMap<String, Value>,
     pub emojis: BTreeMap<String, Vec<Value>>,
     pub stickers: BTreeMap<String, Vec<Value>>,
+    /// Invites to developer teams waiting on the user (pendingTeamInvites).
+    pub team_invites: Vec<Value>,
     pub friends_ready: bool,
     pub all_spaces_ready: bool,
     expected_spaces: Option<HashSet<String>>,
@@ -507,6 +509,9 @@ impl State {
             "USER_ACTIVITY_UPDATE" => {
                 let user = s(data, "user_id").unwrap_or_default();
                 self.activities.insert(user, data.get("activities").cloned().unwrap_or(Value::Array(vec![])));
+            }
+            "TEAM_INVITE_CREATE" => {
+                self.team_invites.push(data.clone());
             }
             "FRIEND_REQUEST_CREATE" => {
                 if s(data, "sender_id").as_deref() == self.me() {

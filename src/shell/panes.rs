@@ -1,0 +1,474 @@
+//! TitleStrip with TabBar (the focused pane's tabs, or the Friends tab), PaneView (splits side by side or one above
+//! the other, each pane with its bar), TabIcon and EmptyPane. The chats themselves are phase 4: a room or a
+//! conversation shows its start until then.
+use gpui::{
+    AnyElement, ClickEvent, Context, Corner, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px, relative,
+};
+
+use crate::common::avatar_url;
+use crate::i18n::{Piece, rich, t, tv};
+use crate::shell::pane::{self, OpenHow, PaneLeaf, PaneNode, Tab, make_leaf, make_split, update_leaf};
+use crate::shell::prefs::chip_count;
+use crate::shell::sidebar::{group_mark, kbd, space_icon};
+use crate::shell::AppView;
+use crate::store::state::State;
+use crate::store::store;
+use crate::theme::{Mode, Theme, faces, radius, theme};
+use crate::ui::{self, Size, avatar::avatar, menu, svg_image::svg_image};
+
+const HELLO_ON_LIGHT: &str = include_str!("../../assets/brand/mascot/light/hello.svg");
+const HELLO_ON_DARK: &str = include_str!("../../assets/brand/mascot/dark/hello.svg");
+
+/// TabIcon: # for a text room, the speaker for a voice one, the other member's face for a DM, the group's mark for a
+/// group; with `space`, a room's mark is its Space's icon.
+fn tab_icon(tab: &Tab, size: f32, with_space: bool, st: &State, th: &Theme) -> AnyElement {
+    if tab.is_conversation() {
+        let conv = st.conversations.iter().find(|c| c.id == tab.channel_id);
+        let other = conv.and_then(|c| pane::other_member(c, st.me()));
+        return match (conv, other) {
+            (Some(c), Some(o)) if c.kind != 2 => {
+                let title = pane::tab_title(tab, &st.conversations, st.me());
+                avatar(SharedString::from(format!("tab-{}-{size}", tab.channel_id)), avatar_url(o.user.avatar.as_deref()), &title, size + 4.)
+            }
+            _ => group_mark(size + 4., th),
+        };
+    }
+    if with_space {
+        if let Some(space) = st.space(&tab.space_id) {
+            return space_icon(space.icon.as_deref().and_then(|i| avatar_url(Some(i))), &space.name, size + 4., th);
+        }
+    }
+    if tab.channel_type == "voice" {
+        ui::lucide("volume-2", size, th.c.alive_text).into_any_element()
+    } else {
+        ui::lucide("hash", size, th.c.ink2).into_any_element()
+    }
+}
+
+/// The news of a tab (tabNews), without the quiet places' (the shown sets).
+fn tab_news(tab: &Tab, st: &State) -> (bool, u64) {
+    let quiet = if tab.is_conversation() {
+        crate::shell::conversation_quiet(&st.notification_levels, &tab.channel_id)
+    } else {
+        st.space(&tab.space_id).is_some_and(|s| crate::shell::room_quiet(&st.notification_levels, &s.id, s.default_notifications, &tab.channel_id))
+    };
+    if quiet {
+        return (false, 0);
+    }
+    let mentions = st.mention_counts.get(&tab.channel_id).copied().unwrap_or(0);
+    let unread = if tab.is_conversation() { st.unread_conversations.contains(&tab.channel_id) } else { st.unread_rooms.contains(&tab.channel_id) };
+    (unread || mentions > 0, mentions)
+}
+
+fn tab_base(id: SharedString, th: &Theme) -> gpui::Stateful<Div> {
+    div().id(id).relative().h(px(34.)).min_w(px(112.)).flex_shrink().flex().items_center().gap(px(4.)).rounded(px(10.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2)
+}
+
+fn tab_active(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
+    d.bg(th.c.card).text_color(th.c.ink).shadow(th.shadow.raised.clone()).child(ui::ring(0.5, th.c.line, px(10.)))
+}
+
+impl AppView {
+    /// TitleStrip: the tabs, New tab, then empty room that drags the window.
+    pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let mut bar = div().h_full().min_w_0().flex_shrink().flex().items_center().gap(px(4.)).px(px(2.)).py(px(4.)).overflow_hidden();
+        if self.show_friends {
+            bar = bar.child(
+                tab_active(tab_base("tab-friends".into(), &th), &th)
+                    .w(px(144.))
+                    .px(px(10.))
+                    .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("users", 14., th.c.ink)))
+                    .child(div().min_w_0().flex_1().truncate().child(t("shell_friends"))),
+            );
+        }
+        let leaf = pane::find_leaf(&self.root, &self.focused).cloned();
+        let halves = pane::strip_halves(&self.root, &self.focused);
+        let paired = halves.len() > 1 && !self.show_friends;
+        if let Some(leaf) = leaf {
+            for tab in leaf.tabs.iter() {
+                let is_active = Some(&tab.channel_id) == leaf.active_channel_id.as_ref() && !self.show_friends;
+                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, &st, &th, cx) } else { self.strip_tab(tab, is_active, &st, &th, cx) });
+            }
+        }
+        let hover_ink = th.c.ink;
+        let _ = hover_ink;
+        div()
+            .h(px(52.))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .pl(px(10.))
+            .pr(px(10.))
+            .bg(th.c.bg)
+            .text_color(th.c.ink)
+            .border_l_1()
+            .border_color(th.c.line)
+            .when(!self.nav_docked, |d| {
+                d.child(ui::icon_button(
+                    "show-sidebar",
+                    "panel-left",
+                    Size::Md,
+                    false,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.nav_docked = true;
+                        cx.notify();
+                    }),
+                    cx,
+                ))
+            })
+            .child(bar)
+            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
+            .child(div().h_full().flex_1())
+    }
+
+    /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
+    /// on the active tab, or on another while it's pointed at.
+    fn strip_tab(&mut self, tab: &Tab, is_active: bool, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (news, mentions) = tab_news(tab, st);
+        let unread = !is_active && news;
+        let title = pane::tab_title(tab, &st.conversations, st.me());
+        let tip = pane::tab_tooltip(tab, &title, &st.spaces, None);
+        let id = tab.channel_id.clone();
+        let close_id = tab.channel_id.clone();
+        let middle_id = tab.channel_id.clone();
+        let hover = th.c.hover;
+        let hover_ink = th.c.ink;
+        let group = SharedString::from(format!("tab-{}", tab.channel_id));
+        let mut d = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone()).w(px(200.)).pr(px(4.)).pl(px(10.)).cursor_pointer();
+        d = if is_active { tab_active(d, th) } else { d.hover(move |s| s.bg(hover).text_color(hover_ink)) };
+        let mark = if tab.is_conversation() {
+            None
+        } else if tab.channel_type == "voice" {
+            Some(ui::lucide("volume-2", 14., th.c.alive_text).into_any_element())
+        } else {
+            Some(div().text_color(th.c.ink2).child("#").into_any_element())
+        };
+        let close_hover = th.c.hover_strong;
+        let close = div()
+            .id(SharedString::from(format!("close-{}", tab.channel_id)))
+            .size(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .when(!is_active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
+            .hover(move |s| s.bg(close_hover))
+            .tooltip(ui::tooltip::tip(t("shell_close_tab"), None))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_tabs(std::slice::from_ref(&close_id), cx);
+            }))
+            .child(ui::lucide("x", 12., th.c.ink2));
+        d.tooltip(ui::tooltip::tip(tip, None))
+            .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
+            .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tabs(std::slice::from_ref(&middle_id), cx)))
+            .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(tab_icon(tab, 12., true, st, th)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(unread, |d| d.text_color(th.c.ink).font_weight(FontWeight::SEMIBOLD))
+                    .children(mark)
+                    .child(div().truncate().child(title)),
+            )
+            .when(mentions > 0 && !is_active, |d| d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().flex_none().items_center().justify_center().rounded_full().bg(th.c.accent).text_color(th.c.on_accent).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(chip_count(mentions))))
+            .when(!(mentions > 0 && !is_active) && unread, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(th.c.accent)))
+            .child(close)
+            .into_any_element()
+    }
+
+    /// The joined tab: each pane of the split, side by side, the focused one lit.
+    fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut d = tab_active(tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th), th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.));
+        for (i, half) in halves.iter().enumerate() {
+            if i > 0 {
+                d = d.child(div().mx(px(2.)).h(px(16.)).w(px(1.)).flex_none().bg(th.c.line));
+            }
+            let leaf_id = half.leaf_id.clone();
+            let hover_ink = th.c.ink;
+            let title = half.tab.as_ref().map(|t| pane::tab_title(t, &st.conversations, st.me())).unwrap_or_else(|| t("shell_new_tab"));
+            d = d.child(
+                div()
+                    .id(SharedString::from(format!("half-{}", half.leaf_id)))
+                    .h(px(26.))
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(6.))
+                    .rounded(radius::CHIP)
+                    .cursor_pointer()
+                    .when(half.focused, |d| d.bg(th.c.hover).text_color(th.c.ink))
+                    .when(!half.focused, |d| d.text_color(th.c.ink2).hover(move |s| s.text_color(hover_ink)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.focused = leaf_id.clone();
+                        this.show_friends = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
+                            Some(t) => tab_icon(t, 12., true, st, th),
+                            None => ui::lucide("search", 14., th.c.ink2).into_any_element(),
+                        }),
+                    )
+                    .child(div().min_w_0().truncate().child(title)),
+            );
+        }
+        d.into_any_element()
+    }
+
+    /// PaneView: a split's two sides with the gutter between them, or a leaf.
+    pub(super) fn pane_view(&mut self, node: &PaneNode, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        match node {
+            PaneNode::Split { direction, ratio, a, b, .. } => {
+                let h = direction == "h";
+                let first = self.pane_view(a, window, cx);
+                let second = self.pane_view(b, window, cx);
+                let gutter = div().flex_none().relative().when(h, |d| d.w(px(1.)).h_full()).when(!h, |d| d.h(px(1.)).w_full()).bg(th.c.line);
+                let side_a = div().min_w_0().min_h_0().flex().flex_col().overflow_hidden().when(h, |d| d.w(relative(*ratio)).h_full()).when(!h, |d| d.h(relative(*ratio)).w_full()).child(first);
+                let side_b = div().min_w_0().min_h_0().flex_1().flex().flex_col().overflow_hidden().child(second);
+                div().size_full().flex().when(h, |d| d.flex_row()).when(!h, |d| d.flex_col()).overflow_hidden().child(side_a).child(gutter).child(side_b).into_any_element()
+            }
+            PaneNode::Leaf(leaf) => self.leaf_view(leaf, window, cx),
+        }
+    }
+
+    fn leaf_view(&mut self, leaf: &PaneLeaf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let split = matches!(self.root, PaneNode::Split { .. });
+        let focused = leaf.id == self.focused;
+        let active = leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref()).cloned();
+        let room = active.as_ref().filter(|t| !t.is_conversation()).and_then(|t| st.space(&t.space_id).and_then(|s| s.rooms.iter().find(|r| r.id == t.channel_id).cloned()));
+        let leaf_id = leaf.id.clone();
+        let title_block = active.as_ref().map(|tab| {
+            // activeTabLine: a DM says so, a group counts its members, a room names its Space and what it's for.
+            let line = match st.conversations.iter().find(|c| tab.is_conversation() && c.id == tab.channel_id) {
+                Some(c) if c.kind != 2 => Some(t("shell_chat_kind_dm")),
+                Some(c) => Some(tv("shell_group_members", &[("count", c.members.len().into())])),
+                None => {
+                    let parts: Vec<String> = [st.space(&tab.space_id).map(|s| s.name.clone()), pane::tab_description(Some(tab), &st.spaces)].into_iter().flatten().collect();
+                    (!parts.is_empty()).then(|| parts.join(" · "))
+                }
+            };
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(split && !focused, |d| d.opacity(0.55))
+                .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(tab_icon(tab, 24., true, &st, &th)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .font_family(faces::SERIF)
+                                .text_size(px(16.5))
+                                .line_height(relative(1.15))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(th.c.ink)
+                                .when(room.as_ref().is_some_and(|r| r.kind == crate::model::ROOM_VOICE), |d| d.child(ui::lucide("volume-2", 15., th.c.ink2)))
+                                .when(room.as_ref().is_some_and(|r| r.kind == crate::model::ROOM_TEXT), |d| d.child(ui::lucide("hash", 15., th.c.ink2)))
+                                .child(div().truncate().child(pane::tab_title(tab, &st.conversations, st.me()))),
+                        )
+                        .children(line.map(|l| div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(l.lines().next().unwrap_or("").to_string()))),
+                )
+        });
+        let more_leaf = leaf.id.clone();
+        let close_leaf = leaf.id.clone();
+        let menu_open = self.pane_menu.as_ref().filter(|(id, _)| id == &leaf.id).map(|(_, at)| *at);
+        let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(
+            ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
+                .tooltip(ui::tooltip::tip(t("shell_more"), None))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.pane_menu = if this.pane_menu.as_ref().is_some_and(|(id, _)| id == &more_leaf) { None } else { Some((more_leaf.clone(), ev.position)) };
+                        cx.notify();
+                    }),
+                ),
+        );
+        if split {
+            actions = actions.child(ui::icon_button(SharedString::from(format!("close-pane-{}", leaf.id)), "x", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("shell_pane_close"), None)).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.close_pane(&close_leaf, cx);
+                },
+            )));
+        }
+        if room.as_ref().is_some_and(|r| r.kind == crate::model::ROOM_VOICE) {
+            actions = div().flex_none().flex().items_center().gap(px(2.)).child(actions);
+        }
+        let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).when(active.is_none(), |d| d.child(div().flex_1())).child(actions);
+        let content: AnyElement = match (&active, &room) {
+            (Some(_), Some(r)) if r.kind == crate::model::ROOM_TEXT => {
+                let space = st.space(&active.as_ref().map(|t| t.space_id.clone()).unwrap_or_default()).cloned();
+                self.room_start(&r.name, space.map(|s| s.name), &th)
+            }
+            (Some(tab), None) if tab.is_conversation() => div().flex_1().into_any_element(),
+            (Some(_), Some(_)) => div().flex_1().into_any_element(),
+            _ => self.empty_pane(&st, &th, cx),
+        };
+        let menu_items = menu_open.map(|at| {
+            let (h_leaf, v_leaf, c_leaf) = (leaf.id.clone(), leaf.id.clone(), leaf.id.clone());
+            let mut items = vec![
+                menu::menu_item("split-h", Some("columns-2"), t("shell_split_horizontally"), None, false, false, cx.listener(move |this, _, _, cx| this.split_pane(&h_leaf, "h", cx)), cx),
+                menu::menu_item("split-v", Some("rows-2"), t("shell_split_vertically"), None, false, false, cx.listener(move |this, _, _, cx| this.split_pane(&v_leaf, "v", cx)), cx),
+            ];
+            if split {
+                items.push(menu::menu_separator(cx));
+                items.push(menu::menu_item("close-pane", Some("x"), t("shell_pane_close"), None, false, false, cx.listener(move |this, _, _, cx| this.close_pane(&c_leaf, cx)), cx));
+            }
+            menu::menu_panel(point(at.x, at.y + px(14.)), Corner::TopRight, items, {
+                let view = cx.entity().downgrade();
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.pane_menu = None;
+                        cx.notify();
+                    });
+                }
+            }, cx)
+        });
+        let _ = window;
+        div()
+            .id(SharedString::from(format!("pane-{}", leaf.id)))
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(th.c.bg)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if this.focused != leaf_id {
+                        this.focused = leaf_id.clone();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(bar)
+            .child(div().relative().flex_1().min_h_0().min_w_0().flex().overflow_hidden().child(content))
+            .when(split && focused, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.4), px(0.)).top_0().left_0().right_0().bottom_0()))
+            .children(menu_items)
+            .into_any_element()
+    }
+
+    /// ChatIntro of a room that has no messages yet (its list comes with the chats).
+    fn room_start(&self, room: &str, space: Option<String>, th: &Theme) -> AnyElement {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .px(px(16.))
+            .pb(px(24.))
+            .child(div().size(px(56.)).flex().items_center().justify_center().rounded(px(16.)).bg(th.c.card).shadow(th.shadow.raised.clone()).child(ui::lucide("hash", 28., th.c.ink2)))
+            .child(div().mt(px(12.)).font_family(faces::SERIF_LG).text_size(px(28.)).line_height(relative(1.2)).text_color(th.c.ink).child(format!("#{room}")))
+            .child(div().mt(px(4.)).text_size(px(14.)).line_height(px(20.)).text_color(th.c.ink2).child(match space {
+                Some(s) => tv("shell_room_start_in_space", &[("room", room.into()), ("space", s.into())]),
+                None => tv("shell_room_start", &[("room", room.into())]),
+            }))
+            .into_any_element()
+    }
+
+    /// EmptyPane: "Where to?", the switcher's keys, and the four latest chats.
+    fn empty_pane(&mut self, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let keys = tv("keys_ctrl_with", &[("key", "K".into())]);
+        let hint = tv("shell_empty_pane_hint", &[("keys", keys.clone().into())]);
+        let mut line = div().flex().flex_wrap().items_center().justify_center().gap(px(6.)).text_size(px(13.)).text_color(th.c.ink2);
+        for piece in rich(&hint) {
+            line = match piece {
+                Piece::Plain(s) => line.child(s),
+                Piece::Tag(_, s) => line.child(kbd(&s, th)),
+            };
+        }
+        let mut recent = div().mt(px(14.)).max_w(px(576.)).flex().flex_wrap().justify_center().gap(px(8.));
+        for conv in st.conversations.iter().take(4) {
+            let title = pane::conversation_title(conv, st.me());
+            let other = pane::other_member(conv, st.me());
+            let id = conv.id.clone();
+            let face = match other {
+                Some(o) => avatar(SharedString::from(format!("recent-{}", conv.id)), avatar_url(o.user.avatar.as_deref()), &title, 18.),
+                None => group_mark(18., th),
+            };
+            recent = recent.child(
+                div()
+                    .id(SharedString::from(format!("recent-chat-{}", conv.id)))
+                    .h(px(34.))
+                    .max_w(px(224.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(8.))
+                    .pr(px(12.))
+                    .rounded(px(12.))
+                    .bg(th.c.card)
+                    .shadow(th.shadow.raised.clone())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(th.c.ink)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&id, OpenHow::Here, cx)))
+                    .child(face)
+                    .child(div().truncate().child(title)),
+            );
+        }
+        let hello = if th.mode == Mode::Light { HELLO_ON_LIGHT } else { HELLO_ON_DARK };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .p(px(40.))
+            .child(svg_image(hello).size(px(112.)))
+            .child(div().mt(px(6.)).font_family(faces::SERIF_LG).text_size(px(24.)).line_height(relative(1.2)).text_color(th.c.ink).child(t("shell_empty_pane_title")))
+            .child(line)
+            .when(!st.conversations.is_empty(), |d| d.child(recent))
+            .into_any_element()
+    }
+
+    /// splitH / splitV: the pane beside or below gets a new, empty pane, which takes the focus.
+    pub(crate) fn split_pane(&mut self, leaf_id: &str, direction: &str, cx: &mut Context<Self>) {
+        let fresh = make_leaf(vec![], None);
+        let fresh_id = fresh.id.clone();
+        let dir = direction.to_string();
+        let root = update_leaf(&self.root, leaf_id, &|l| make_split(PaneNode::Leaf(l.clone()), PaneNode::Leaf(fresh.clone()), &dir, 0.5));
+        self.pane_menu = None;
+        self.set_panes(root, fresh_id, cx);
+    }
+
+    /// A pane's Close: the split it was in becomes its other side.
+    pub(crate) fn close_pane(&mut self, leaf_id: &str, cx: &mut Context<Self>) {
+        let root = pane::remove_leaf(&self.root, leaf_id).unwrap_or_else(|| PaneNode::Leaf(make_leaf(vec![], None)));
+        let focused = if self.focused == leaf_id { pane::first_leaf(&root).id.clone() } else { self.focused.clone() };
+        self.pane_menu = None;
+        self.set_panes(root, focused, cx);
+    }
+}
