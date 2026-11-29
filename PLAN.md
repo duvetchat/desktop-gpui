@@ -77,7 +77,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/EmptyPane.svelte
 - [ ] src/mainview/src/lib/components/FaceStack.svelte
 - [ ] src/mainview/src/lib/components/FilePickerBar.svelte
-- [ ] src/mainview/src/lib/components/FriendsView.svelte (phase 2: bar, All/Pending/Sent/Add, code card; profile popovers, new group sheet, open DM to come)
+- [x] src/mainview/src/lib/components/FriendsView.svelte (a new chat's conversation is made by the API alone, which answers 426 on this platform until phase 8's core)
 - [x] src/mainview/src/lib/components/GhostMark.svelte
 - [x] src/mainview/src/lib/components/GifPicker.svelte
 - [ ] src/mainview/src/lib/components/GroupMark.svelte
@@ -344,7 +344,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [x] src/mainview/src/lib/ghost.ts
 - [ ] src/mainview/src/lib/gifs.ts
 - [ ] src/mainview/src/lib/grid-keys.ts
-- [ ] src/mainview/src/lib/groups.ts
+- [ ] src/mainview/src/lib/groups.ts (newConversation done; groupActions' Rename and Leave come with phase 8's group commits)
 - [ ] src/mainview/src/lib/head-order.ts
 - [ ] src/mainview/src/lib/i18n.ts
 - [ ] src/mainview/src/lib/i18n/bun-link.ts
@@ -408,7 +408,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/reactors.ts
 - [ ] src/mainview/src/lib/recent-emoji.ts
 - [ ] src/mainview/src/lib/resend.ts
-- [ ] src/mainview/src/lib/search.ts
+- [x] src/mainview/src/lib/search.ts (searchEverywhere's Spaces; the device's search of conversations comes with phase 8)
 - [ ] src/mainview/src/lib/seek-keys.ts
 - [ ] src/mainview/src/lib/session.ts
 - [ ] src/mainview/src/lib/settings-host.ts

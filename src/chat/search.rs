@@ -245,7 +245,15 @@ pub struct SearchBox {
     pub request: u64,
     /// The box's bounds at the last frame, for the popover under it.
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The Space each result found everywhere is in (the Friends bar's box searches every Space).
+    pub found_in: std::collections::HashMap<String, String>,
 }
+
+/// EVERYWHERE_RESULTS: how many messages the search everywhere shows, the newest.
+pub const EVERYWHERE_RESULTS: usize = 20;
+
+/// The Friends bar's box: no Space of its own, it searches them all (MessageSearch's `everywhere`).
+pub const EVERYWHERE: &str = "";
 
 fn people(space: &crate::model::Space, st: &crate::store::state::State) -> Vec<Person> {
     crate::chat::members::space_members(space, st).into_iter().map(|m| Person { id: m.user_id, name: m.name, username: m.username, avatar: m.avatar }).collect()
@@ -259,7 +267,7 @@ impl AppView {
     fn search_box(&mut self, leaf: &str, space: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut SearchBox {
         if !self.searches.contains_key(leaf) {
             let input = cx.new(|cx| {
-                let mut i = TextInput::new(cx, t("chat_search_placeholder"));
+                let mut i = TextInput::new(cx, if space == EVERYWHERE { t("chat_search_everywhere_placeholder") } else { t("chat_search_placeholder") });
                 i.filter_marks = true;
                 i
             });
@@ -295,7 +303,7 @@ impl AppView {
             .detach();
             self.searches.insert(
                 leaf.to_string(),
-                SearchBox { input, space: space.to_string(), focused: false, dismissed: false, selected: None, open: false, hidden: false, loading: false, failure: None, search: None, results: vec![], total: 0, request: 0, bounds: Rc::new(Cell::new(None)) },
+                SearchBox { input, space: space.to_string(), focused: false, dismissed: false, selected: None, open: false, hidden: false, loading: false, failure: None, search: None, results: vec![], total: 0, request: 0, bounds: Rc::new(Cell::new(None)), found_in: Default::default() },
             );
         }
         let b = self.searches.get_mut(leaf).expect("just made");
@@ -309,9 +317,13 @@ impl AppView {
             return vec![];
         }
         let st = &store(cx).read(cx).state;
-        let Some(space) = st.space(&b.space) else { return vec![] };
         let input = b.input.read(cx);
         let (_, word) = token(input.text(), input.caret());
+        // Everywhere, from:, mentions: and in: aren't offered: they search a Space or a chat.
+        if b.space == EVERYWHERE {
+            return suggestions(&word, &[], &[], false, &iso_day(today())).into_iter().filter(|s| s.label != "from:" && s.label != "mentions:").collect();
+        }
+        let Some(space) = st.space(&b.space) else { return vec![] };
         suggestions(&word, &people(space, st), &text_rooms(space), true, &iso_day(today()))
     }
 
@@ -338,6 +350,10 @@ impl AppView {
     /// run: the box's text read as a search, then a page of the Space's results (more: the next one).
     fn run_search(&mut self, leaf: &str, more: bool, cx: &mut Context<Self>) {
         let st = store(cx).read(cx).state.clone();
+        if self.searches.get(leaf).is_some_and(|b| b.space == EVERYWHERE) {
+            self.run_search_everywhere(leaf, cx);
+            return;
+        }
         let Some(b) = self.searches.get_mut(leaf) else { return };
         let Some(space) = st.space(&b.space).cloned() else { return };
         if !more {
@@ -391,12 +407,100 @@ impl AppView {
         .detach();
     }
 
+    /// searchEverywhere: each Space's search at once, the 20 newest found shown, newest first, against the sources'
+    /// totals. A Space that fails leaves its messages out; all failing is a failure. Its conversations' part searches
+    /// the device's E2E database, which this platform gets in phase 8: until then none is searched, as the source's app
+    /// without an engine searches none.
+    fn run_search_everywhere(&mut self, leaf: &str, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        let Some(b) = self.searches.get_mut(leaf) else { return };
+        let text = b.input.read(cx).text().to_string();
+        if text.trim().is_empty() {
+            Self::close_search_box(b);
+            cx.notify();
+            return;
+        }
+        b.open = true;
+        b.hidden = false;
+        b.results.clear();
+        b.found_in.clear();
+        b.total = 0;
+        b.request += 1;
+        let id = b.request;
+        // from:, mentions: and in: search a Space or a chat: typed here, they say so.
+        let filtered = text.split_whitespace().any(|w| {
+            let w = w.to_lowercase();
+            ["from:", "mentions:", "in:"].iter().any(|k| w.starts_with(k) && w.len() > k.len())
+        });
+        let search = if filtered { Err(t("chat_search_everywhere_filters")) } else { parse_search(&text, &[], &[], today(), |(y, m, d)| crate::i18n::local_midnight(y, m, d)) };
+        let search = match search {
+            Ok(s) => s,
+            Err(e) => {
+                b.loading = false;
+                b.failure = Some(e);
+                b.search = None;
+                cx.notify();
+                return;
+            }
+        };
+        b.search = Some(search.clone());
+        b.loading = true;
+        b.failure = None;
+        cx.notify();
+        let spaces: Vec<String> = st.spaces.iter().map(|s| s.id.clone()).collect();
+        let params = search.params(None);
+        let leaf = leaf.to_string();
+        cx.spawn(async move |this, cx| {
+            let answers = cx
+                .background_spawn(async move {
+                    let handles: Vec<_> = spaces
+                        .into_iter()
+                        .map(|sp| {
+                            let path = format!("/api/spaces/{sp}/messages/search?{params}");
+                            std::thread::spawn(move || (sp, crate::api::request("GET", &path, None, crate::api::ANSWER_MS)))
+                        })
+                        .collect();
+                    handles.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(b) = this.searches.get_mut(&leaf).filter(|b| b.request == id) else { return };
+                b.loading = false;
+                let mut found: Vec<(GatewayMessage, String)> = vec![];
+                let (mut total, mut answered, mut failure) = (0u64, 0usize, None);
+                for (sp, got) in answers {
+                    match got {
+                        Ok(v) => {
+                            answered += 1;
+                            total += v["total_results"].as_u64().unwrap_or(0);
+                            let page: Vec<GatewayMessage> = serde_json::from_value(v.get("messages").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+                            found.extend(page.into_iter().map(|m| (m, sp.clone())));
+                        }
+                        Err(e) => failure = Some(crate::api::api_error(&e, &t("chat_search_failed"))),
+                    }
+                }
+                if answered == 0 && failure.is_some() {
+                    b.failure = failure;
+                } else {
+                    found.sort_by(|a, b| b.0.created_at.cmp(&a.0.created_at));
+                    found.truncate(EVERYWHERE_RESULTS);
+                    b.found_in = found.iter().map(|(m, sp)| (m.id.clone(), sp.clone())).collect();
+                    b.results = found.into_iter().map(|(m, _)| m).collect();
+                    b.total = total;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn close_search_box(b: &mut SearchBox) {
         b.open = false;
         b.hidden = false;
         b.loading = false;
         b.failure = None;
         b.results.clear();
+        b.found_in.clear();
         b.total = 0;
         b.search = None;
         b.request += 1;
@@ -566,7 +670,15 @@ impl AppView {
                 t("chat_search_searching")
             } else {
                 let over = b.total >= 1000;
-                tv(if over { "chat_search_results_over" } else { "chat_search_results" }, &[("count", b.total.min(1000).into())])
+                // The search everywhere shows the newest only: "20 of N results".
+                let some = b.space == EVERYWHERE && (b.results.len() as u64) < b.total;
+                let key = match (some, over) {
+                    (true, true) => "chat_search_results_some_over",
+                    (true, false) => "chat_search_results_some",
+                    (false, true) => "chat_search_results_over",
+                    (false, false) => "chat_search_results",
+                };
+                tv(key, &[("shown", b.results.len().into()), ("count", b.total.min(1000).into())])
             };
             let k = leaf.to_string();
             panel = panel.child(
@@ -592,8 +704,26 @@ impl AppView {
                         }
                     }, cx)),
             );
+            let everywhere = b.space == EVERYWHERE;
+            // Everywhere, the people mentioned are named as the app knows them: every Space's users, the conversations'
+            // members, the friends and the user.
+            let everyone: std::collections::HashMap<String, String> = if everywhere {
+                let me = st.me().map(str::to_string);
+                st.spaces
+                    .iter()
+                    .flat_map(|s| s.users.iter().map(|u| (u.id.clone(), u.name().to_string())))
+                    .chain(st.conversations.iter().flat_map(|c| c.members.iter().map(|m| (m.user_id.clone(), m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())))))
+                    .chain(st.friends.iter().map(|f| {
+                        let u = f.other(me.as_deref());
+                        (u.id.clone(), u.name().to_string())
+                    }))
+                    .chain(st.current_user.iter().map(|u| (u.id.clone(), u.name().to_string())))
+                    .collect()
+            } else {
+                Default::default()
+            };
             let names = Names {
-                users: space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+                users: if everywhere { everyone } else { space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default() },
                 rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
                 emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
                 hits: b.search.as_ref().map(|s| hit_words(&s.query)).unwrap_or_default(),
@@ -607,7 +737,11 @@ impl AppView {
             }
             for m in &b.results {
                 let room_id = m.room_id.clone().unwrap_or_default();
-                let room_name = space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room_id)).map(|r| r.name.clone()).unwrap_or_else(|| t("chat_search_room_unknown"));
+                // Everywhere, a result says where it is: its room and Space (whereOf).
+                let result_space = if everywhere { b.found_in.get(&m.id).and_then(|id| st.space(id)).cloned() } else { space.clone() };
+                let room_name = result_space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room_id)).map(|r| r.name.clone()).unwrap_or_else(|| t("chat_search_room_unknown"));
+                let room_name = if everywhere { format!("{room_name} · {}", result_space.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| t("chat_search_space_unknown"))) } else { room_name };
+                let found_space = result_space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
                 let hover = th.c.hover;
                 let (k, r, id) = (leaf.to_string(), room_id.clone(), m.id.clone());
                 results = results.child(
@@ -623,18 +757,23 @@ impl AppView {
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             // The results are over the chat the message is in: they step aside for it.
+                            let everywhere = this.searches.get(&k).is_some_and(|b| b.space == EVERYWHERE);
                             if let Some(b) = this.searches.get_mut(&k) {
                                 b.hidden = true;
                             }
                             let (r, id) = (r.clone(), id.clone());
+                            // From the Friends view, onOpenMessage leaves it for the room (openMentioned).
+                            if everywhere {
+                                this.open_room(&found_space, &r, crate::shell::pane::OpenHow::Here, cx);
+                            }
                             store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
                             cx.notify();
                         }))
                         .child(div().flex().items_center().gap(px(2.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(ui::lucide("hash", 12., th.c.ink2)).child(room_name))
-                        .child(crate::chat::pins::preview(m, space.as_ref(), &room_id, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx)),
+                        .child(crate::chat::pins::preview(m, result_space.as_ref(), &room_id, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx)),
                 );
             }
-            if b.failure.is_none() && !b.results.is_empty() && (b.results.len() as u64) < b.total {
+            if !everywhere && b.failure.is_none() && !b.results.is_empty() && (b.results.len() as u64) < b.total {
                 let k = leaf.to_string();
                 let hover = th.c.hover;
                 results = results.child(

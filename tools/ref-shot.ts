@@ -66,10 +66,22 @@ if (process.env.REF_EVAL) {
 	await Bun.sleep(1500);
 }
 // REF_CLICKS: real mouse input after the script, as vpointer gives the port: "x,y" a left click, "r:x,y" a right one,
-// "m:x,y" a move (a hover), "wait:ms" a pause, space-separated. A popover that opens on a pointer press ignores a script's synthetic events.
+// "m:x,y" a move (a hover), "t:text" typing (`_` a space), "k:Enter" a key, "wait:ms" a pause, space-separated. A popover that opens on a pointer press ignores a script's synthetic events.
 for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) {
 	if (step.startsWith("wait:")) {
 		await Bun.sleep(Number(step.slice(5)));
+		continue;
+	}
+	if (step.startsWith("t:")) {
+		await send("Input.insertText", { text: step.slice(2).replaceAll("_", " ") });
+		await Bun.sleep(400);
+		continue;
+	}
+	if (step.startsWith("k:")) {
+		const key = step.slice(2);
+		const code = key === "Enter" ? 13 : key === "Escape" ? 27 : 0;
+		for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, text: type === "keyDown" && key === "Enter" ? "\r" : undefined });
+		await Bun.sleep(400);
 		continue;
 	}
 	if (step.startsWith("m:")) {

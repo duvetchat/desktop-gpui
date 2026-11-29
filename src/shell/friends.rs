@@ -171,18 +171,8 @@ impl AppView {
                 cx.notify();
             }))
         };
-        let search_everywhere = div()
-            .id("search-everywhere")
-            .mx(px(4.))
-            .w(px(192.))
-            .h(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .rounded(radius::TILE)
-            .bg(th.c.field)
-            .child(div().pl(px(8.)).child(ui::lucide("search", 14., th.c.ink2)))
-            .child(div().pl(px(10.)).truncate().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("chat_search_everywhere_placeholder")));
+        // MessageSearch in its everywhere mode: every Space's messages (lib/search.ts's searchEverywhere).
+        let search_everywhere = self.search_field("friends-everywhere", crate::chat::search::EVERYWHERE, false, window, cx);
         let bar = div()
             .h(px(52.))
             .flex_none()
