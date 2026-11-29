@@ -49,7 +49,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/AddSpaceModal.svelte
 - [ ] src/mainview/src/lib/components/AudioFilePlayer.svelte
 - [ ] src/mainview/src/lib/components/AuthScene.svelte
-- [ ] src/mainview/src/lib/components/AuthorTag.svelte
+- [x] src/mainview/src/lib/components/AuthorTag.svelte
 - [ ] src/mainview/src/lib/components/BanDialog.svelte
 - [ ] src/mainview/src/lib/components/BotInviteEmbed.svelte
 - [ ] src/mainview/src/lib/components/BotInviteModal.svelte
@@ -60,7 +60,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ChannelSettings.svelte
 - [ ] src/mainview/src/lib/components/ChannelsSidebar.svelte
 - [ ] src/mainview/src/lib/components/Chat.svelte
-- [ ] src/mainview/src/lib/components/ChatInput.svelte
+- [ ] src/mainview/src/lib/components/ChatInput.svelte (field, chips, suggestions, pickers, + menu, files; commands, voice notes and the edit box to come)
 - [ ] src/mainview/src/lib/components/ChatIntro.svelte
 - [ ] src/mainview/src/lib/components/CommandOptions.svelte
 - [ ] src/mainview/src/lib/components/ComponentSelect.svelte
@@ -68,18 +68,18 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ConversationView.svelte
 - [ ] src/mainview/src/lib/components/DMSidebar.svelte
 - [ ] src/mainview/src/lib/components/DefaultContextMenu.svelte
-- [ ] src/mainview/src/lib/components/DeferredResponse.svelte
+- [x] src/mainview/src/lib/components/DeferredResponse.svelte
 - [ ] src/mainview/src/lib/components/DragRegion.svelte
 - [ ] src/mainview/src/lib/components/ElapsedTime.svelte
-- [ ] src/mainview/src/lib/components/EmbedCard.svelte
+- [ ] src/mainview/src/lib/components/EmbedCard.svelte (cards, bare media, TikTok, posters; a player opens in the browser, as the packaged app's unframed pages do)
 - [ ] src/mainview/src/lib/components/EmbedPlayer.svelte
-- [ ] src/mainview/src/lib/components/EmojiPicker.svelte
+- [x] src/mainview/src/lib/components/EmojiPicker.svelte
 - [ ] src/mainview/src/lib/components/EmptyPane.svelte
 - [ ] src/mainview/src/lib/components/FaceStack.svelte
 - [ ] src/mainview/src/lib/components/FilePickerBar.svelte
 - [ ] src/mainview/src/lib/components/FriendsView.svelte (phase 2: bar, All/Pending/Sent/Add, code card; profile popovers, new group sheet, open DM to come)
-- [ ] src/mainview/src/lib/components/GhostMark.svelte
-- [ ] src/mainview/src/lib/components/GifPicker.svelte
+- [x] src/mainview/src/lib/components/GhostMark.svelte
+- [x] src/mainview/src/lib/components/GifPicker.svelte
 - [ ] src/mainview/src/lib/components/GroupMark.svelte
 - [ ] src/mainview/src/lib/components/Header.svelte
 - [ ] src/mainview/src/lib/components/ImageCropModal.svelte
@@ -106,9 +106,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/MembersPanel.svelte
 - [ ] src/mainview/src/lib/components/MentionNotices.svelte
 - [ ] src/mainview/src/lib/components/MentionProfile.svelte
-- [ ] src/mainview/src/lib/components/MessageAttachments.svelte
+- [ ] src/mainview/src/lib/components/MessageAttachments.svelte (media, tiles, files, spoilers, stickers; players draw, playback comes with the voice phase)
 - [ ] src/mainview/src/lib/components/MessageCards.svelte
-- [ ] src/mainview/src/lib/components/MessageComponents.svelte
+- [ ] src/mainview/src/lib/components/MessageComponents.svelte (all but the selects' popover: their closed field draws)
 - [ ] src/mainview/src/lib/components/MessageLinkEmbed.svelte
 - [ ] src/mainview/src/lib/components/MessageList.svelte
 - [ ] src/mainview/src/lib/components/MessagePreview.svelte
@@ -125,7 +125,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/OverlayLayer.svelte
 - [ ] src/mainview/src/lib/components/PaneView.svelte
 - [ ] src/mainview/src/lib/components/PersonButton.svelte
-- [ ] src/mainview/src/lib/components/PickerSearch.svelte
+- [x] src/mainview/src/lib/components/PickerSearch.svelte
 - [ ] src/mainview/src/lib/components/PinnedMessages.svelte
 - [ ] src/mainview/src/lib/components/ProfileBio.svelte
 - [ ] src/mainview/src/lib/components/ProfileControls.svelte
@@ -143,11 +143,11 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/SpaceMemberDetails.svelte
 - [ ] src/mainview/src/lib/components/SpaceMembers.svelte
 - [ ] src/mainview/src/lib/components/SpaceNav.svelte (phase 2: header, switcher field, Chats, Spaces tree, folds, Quiet row, profile row, filter; menus, Now section, drag and pins UI to come)
-- [ ] src/mainview/src/lib/components/SpoilerCover.svelte
+- [x] src/mainview/src/lib/components/SpoilerCover.svelte
 - [x] src/mainview/src/lib/components/StatusDot.svelte
 - [ ] src/mainview/src/lib/components/StatusMenu.svelte
 - [ ] src/mainview/src/lib/components/Sticker.svelte
-- [ ] src/mainview/src/lib/components/StickerPicker.svelte
+- [x] src/mainview/src/lib/components/StickerPicker.svelte
 - [ ] src/mainview/src/lib/components/StorageTransferCard.svelte
 - [ ] src/mainview/src/lib/components/StorageTransferFailures.svelte
 - [ ] src/mainview/src/lib/components/StreamViewers.svelte
