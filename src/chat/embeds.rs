@@ -38,8 +38,8 @@ pub struct Place<'a> {
 pub struct Seen {
     pub revealed: HashSet<String>,
     pub waits: std::collections::HashMap<String, Waits>,
-    /// The select open (its message and key), and what each preview's select chose.
-    pub open_select: Option<(String, String)>,
+    /// The select open (its message, key and what's chosen in it), and what each preview's select chose.
+    pub open_select: Option<(String, String, Vec<String>)>,
     pub select_shown: std::collections::HashMap<String, Vec<String>>,
 }
 
@@ -48,7 +48,7 @@ impl Seen {
         Seen {
             revealed: view.revealed.clone(),
             waits: view.component_waits.clone(),
-            open_select: view.component_select.as_ref().map(|s| (s.message.clone(), s.key.clone())),
+            open_select: view.component_select.as_ref().map(|s| (s.message.clone(), s.key.clone(), s.chosen.clone())),
             select_shown: view.select_shown.clone(),
         }
     }
@@ -314,8 +314,10 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
         component::BUTTON => button(c, key, place, waits, th),
         component::STRING_SELECT | component::USER_SELECT | component::ROLE_SELECT | component::MENTIONABLE_SELECT | component::ROOM_SELECT => {
             let waiting = c["custom_id"].as_str().is_some_and(|id| waits.pending.contains(id));
-            let open = place.seen.open_select.as_ref().is_some_and(|(m, k)| m == place.message && k == key);
-            crate::chat::component_select::field(c, key, place.room, place.message, place.entity, waiting, place.seen.select_shown.get(&format!("{}:{key}", place.message)), open, th, cx)
+            // Open, it shows what's chosen in it so far.
+            let open = place.seen.open_select.as_ref().filter(|(m, k, _)| m == place.message && k == key).map(|(_, _, chosen)| chosen);
+            let shown = open.or_else(|| place.seen.select_shown.get(&format!("{}:{key}", place.message)));
+            crate::chat::component_select::field(c, key, place.room, place.message, place.entity, waiting, shown, open.is_some(), th, cx)
         }
         _ => div().into_any_element(),
     }

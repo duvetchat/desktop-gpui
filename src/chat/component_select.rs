@@ -149,11 +149,15 @@ pub fn choice_icon(ch: &Choice, size: f32, th: &Theme) -> Option<AnyElement> {
 
 impl AppView {
     /// The select's own place: a preview keeps what it chose, a room's list only what's open.
-    pub(crate) fn open_component_select(&mut self, room: Option<String>, message: String, key: String, component: Value, field: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn open_component_select(&mut self, room: Option<String>, message: String, key: String, component: Value, field: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.select_shown.get(&format!("{message}:{key}")).cloned().unwrap_or_else(|| defaults(&component));
         let query = cx.new(|cx| TextInput::new(cx, t("chat_select_search")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let space = room.as_ref().and_then(|r| crate::store::store(cx).read(cx).state.spaces.iter().find(|s| s.rooms.iter().any(|x| &x.id == r)).map(|s| s.id.clone()));
+        // A search (people, roles, rooms) takes the focus as it opens, as the popover's first field does.
+        if component["type"].as_u64().unwrap_or(STRING_SELECT) != STRING_SELECT {
+            window.focus(&gpui::Focusable::focus_handle(query.read(cx), cx));
+        }
         self.component_select = Some(OpenSelect { room, space, message, key, component, opened_with: shown.clone(), chosen: shown, query, field });
         cx.notify();
     }
@@ -253,6 +257,8 @@ impl AppView {
             );
         }
         let tint = th.c.accent_tint;
+        // Each row's height, for where the panel opens: a row with a description is taller.
+        let shown_rows: Vec<bool> = shown.iter().map(|c| c.description.is_some()).collect();
         let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().p(px(6.)).flex().flex_col();
         if shown.is_empty() {
             list = list.child(div().px(px(8.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("chat_select_no_results")));
@@ -305,8 +311,16 @@ impl AppView {
             );
         }
         panel = panel.child(list);
-        let at = point(s.field.origin.x, s.field.origin.y + s.field.size.height + px(6.));
-        Some(deferred(anchored().position(at).snap_to_window_with_margin(px(10.)).child(panel)).with_priority(1000).into_any_element())
+        // Under its field, or above it when there's more room there than below and too little below (the popover's
+        // collision flip).
+        let rows: f32 = shown_rows.iter().map(|d| if *d { 46. } else { 32. }).sum();
+        let height = (rows + 12. + if searchable { 38. } else { 0. }).max(44.).min(320.);
+        let below = f32::from(window.viewport_size().height - (s.field.origin.y + s.field.size.height)) - 16.;
+        let above = f32::from(s.field.origin.y) - 16.;
+        let up = below < height && above > below;
+        let at = if up { point(s.field.origin.x, s.field.origin.y - px(6.)) } else { point(s.field.origin.x, s.field.origin.y + s.field.size.height + px(6.)) };
+        let corner = if up { gpui::Corner::BottomLeft } else { gpui::Corner::TopLeft };
+        Some(deferred(anchored().position(at).anchor(corner).snap_to_window_with_margin(px(10.)).child(panel)).with_priority(1000).into_any_element())
     }
 }
 
@@ -333,7 +347,6 @@ pub fn field(c: &Value, key: &str, room: Option<&str>, message: &str, entity: &g
     let mut f = div()
         .id(SharedString::from(format!("csel-{message}-{key}")))
         .relative()
-        .w_full()
         .max_w(px(400.))
         .min_h(px(38.))
         .flex()
@@ -360,13 +373,13 @@ pub fn field(c: &Value, key: &str, room: Option<&str>, message: &str, entity: &g
     }
     let (room, message, key, component, entity) = (room.map(str::to_string), message.to_string(), key.to_string(), c.clone(), entity.clone());
     f.cursor_pointer()
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             let field = bounds.get();
             let _ = entity.update(cx, |this, cx| {
                 if this.component_select.as_ref().is_some_and(|s| s.message == message && s.key == key) {
                     this.close_component_select(cx);
                 } else {
-                    this.open_component_select(room.clone(), message.clone(), key.clone(), component.clone(), field, cx);
+                    this.open_component_select(room.clone(), message.clone(), key.clone(), component.clone(), field, window, cx);
                 }
             });
         })
