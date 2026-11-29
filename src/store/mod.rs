@@ -1,5 +1,6 @@
 //! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
 //! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
+mod messages;
 pub mod state;
 
 use std::time::{Duration, Instant};
@@ -30,6 +31,10 @@ pub struct Store {
     last_heard: Option<Instant>,
     pub silence_before_last: Duration,
     pub connection: u64,
+    /// failedNonces: the sends that failed, whose copies show Retry and Dismiss.
+    pub failed_nonces: std::collections::HashSet<String>,
+    /// The Spaces whose first page of members this session loaded.
+    members_loaded: std::collections::HashSet<String>,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -52,6 +57,8 @@ impl Store {
             last_heard: None,
             silence_before_last: Duration::ZERO,
             connection: 0,
+            failed_nonces: Default::default(),
+            members_loaded: Default::default(),
         }
     }
 
@@ -384,6 +391,13 @@ impl Store {
     }
 
     /// withMemberPage: a page of members with their users joins the Space's loaded ones.
+    /// loadSpaceMembers: a Space's first page of members, once a gateway session.
+    pub fn load_space_members_once(&mut self, space: &str, cx: &mut Context<Self>) {
+        if self.members_loaded.insert(format!("{}:{space}", self.connection)) {
+            self.run(Effect::LoadSpaceMembers(space.to_string()), cx);
+        }
+    }
+
     pub fn add_members(&mut self, space: &str, rows: Vec<Value>) {
         let Some(sp) = self.state.spaces.iter_mut().find(|s| s.id == space) else { return };
         for row in rows {

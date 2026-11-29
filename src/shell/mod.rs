@@ -1,13 +1,13 @@
 //! routes/app/+page.svelte: the app's shell. Until the first READY (and its lists) it shows "Connecting…"; then one
 //! grid, whose top row is the window's title line, shared by the sidebar's header and the tab strip: the sidebar takes
 //! the first column top to bottom, the chat the rest.
-mod edge;
+pub mod edge;
 mod friends;
 mod now;
 pub mod pane;
 mod panes;
 pub mod prefs;
-mod sidebar;
+pub mod sidebar;
 mod switcher;
 
 use std::collections::{BTreeMap, HashMap};
@@ -94,6 +94,19 @@ pub struct AppView {
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) switcher: Option<switcher::Switcher>,
+    /// Each room's list and message box, kept while the app runs.
+    pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
+    /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
+    pub(crate) kept_dividers: HashMap<String, String>,
+    /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
+    pub(crate) hovered_message: Option<String>,
+    pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
+    pub(crate) editing: Option<crate::chat::actions::Editing>,
+    pub(crate) confirm: Option<crate::chat::actions::Confirm>,
+    /// sentNotices: when the user's typing notice last went to each chat.
+    pub(crate) sent_notices: HashMap<String, std::time::Instant>,
+    /// The room whose box last took the focus as it came on screen.
+    pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
@@ -149,6 +162,14 @@ impl AppView {
             now_prefs: now::load_now_prefs(),
             answering: Default::default(),
             switcher: None,
+            room_views: HashMap::new(),
+            kept_dividers: HashMap::new(),
+            hovered_message: None,
+            message_menu: None,
+            editing: None,
+            confirm: None,
+            sent_notices: HashMap::new(),
+            focused_room: None,
             focus: {
                 let f = cx.focus_handle();
                 f.focus(window);
@@ -397,7 +418,13 @@ impl Render for AppView {
             .border_l_1()
             .border_color(th.c.line)
             .overflow_hidden()
-            .child(if self.show_friends { self.friends_view(window, cx).into_any_element() } else { self.pane_view(&self.root.clone(), window, cx) });
+            .child(if self.show_friends {
+                self.friends_view(window, cx).into_any_element()
+            } else {
+                // The panes' width: the window's, less the docked sidebar or the folded edge.
+                let width = f32::from(window.viewport_size().width) - if docked { width } else { 60. };
+                self.pane_view(&self.root.clone(), width, window, cx)
+            });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
         div()
@@ -496,6 +523,8 @@ impl Render for AppView {
                     .child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()).children(overlay))
             })
             .children(self.switcher_view(window, cx))
+            .children(self.message_menu_view(cx))
+            .children(self.confirm_view(window, cx))
             .into_any_element()
     }
 }

@@ -85,6 +85,8 @@ pub mod faces {
     pub const SERIF_LG: &str = "Fraunces 72";
     /// The wordmark (theme.dart's): Fraunces at opsz 144 with -0.03em of tracking set into its advances.
     pub const WORDMARK: &str = "Fraunces Wordmark";
+    /// The emoji face that follows the others (`--font-content`'s and `--font-sans`' "Twemoji").
+    pub const EMOJI: &str = "Twemoji Mozilla";
 }
 
 #[derive(Clone, Debug)]

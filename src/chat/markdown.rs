@@ -1,0 +1,580 @@
+//! lib/markdown.ts for GPUI: a message's text as blocks (fenced code, headings, `-#` subtext, quotes, lists, lines)
+//! whose inline text is runs: inline code, backslash escapes, markdown and bare links, the emphasis rules in the
+//! source's order (`***`, `**`, `*`, `__`, `_`, `~~`, `||`), then `<@id>`, `<#id>` and `<:id:>`. A run is a style over
+//! a piece of the text, which GPUI draws with TextRun.
+use std::collections::HashMap;
+
+use gpui::{
+    AnyElement, Div, FontStyle, FontWeight, IntoElement, ParentElement, SharedString, StrikethroughStyle, Styled,
+    StyledText, TextRun, UnderlineStyle, div, px, relative,
+};
+
+use crate::theme::{Theme, faces};
+
+pub const BOLD: u16 = 1;
+pub const ITALIC: u16 = 2;
+pub const UNDERLINE: u16 = 4;
+pub const STRIKE: u16 = 8;
+pub const SPOILER: u16 = 16;
+pub const CODE: u16 = 32;
+pub const MENTION: u16 = 64;
+pub const ROOM: u16 = 128;
+pub const UNKNOWN: u16 = 256;
+pub const LINK: u16 = 512;
+
+/// A piece of inline text and its style; `atomic` pieces (code, mentions, links) aren't read for markers again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seg {
+    pub text: String,
+    pub style: u16,
+    pub atomic: bool,
+    /// A link's URL, a mention's user ID, a room mention's room ID.
+    pub data: Option<String>,
+}
+
+impl Seg {
+    fn plain(text: impl Into<String>, style: u16) -> Self {
+        Seg { text: text.into(), style, atomic: false, data: None }
+    }
+    fn atom(text: impl Into<String>, style: u16, data: Option<String>) -> Self {
+        Seg { text: text.into(), style, atomic: true, data }
+    }
+}
+
+/// What the text's IDs read as: members' names, rooms' names, custom emojis' names.
+#[derive(Default, Clone)]
+pub struct Names {
+    pub users: HashMap<String, String>,
+    pub rooms: HashMap<String, String>,
+    pub emojis: HashMap<String, String>,
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// ESCAPE's characters: ASCII punctuation but `<`.
+fn escapable(c: char) -> bool {
+    c.is_ascii_punctuation() && c != '<'
+}
+
+/// Finds the first pair `open … close` in `s` from `from`, its inner text non-empty, as the rule's regex finds it.
+fn find_pair(s: &str, delim: &str, rule: Rule) -> Option<(usize, usize, usize)> {
+    let mut start = 0;
+    while let Some(off) = s[start..].find(delim) {
+        let open = start + off;
+        let inner_start = open + delim.len();
+        let ok_open = match rule {
+            // `*x*`: the inner text starts and ends with a non-space that isn't *.
+            Rule::Star => s[inner_start..].chars().next().is_some_and(|c| !c.is_whitespace() && c != '*'),
+            // `_x_` isn't inside a word.
+            Rule::Under => s[..open].chars().next_back().is_none_or(|c| !is_word(c)) && s[inner_start..].chars().next().is_some_and(|c| !c.is_whitespace() && c != '_'),
+            Rule::Plain => true,
+        };
+        if ok_open {
+            let mut search = inner_start + if matches!(rule, Rule::Plain) { 1.min(s.len() - inner_start) } else { 0 };
+            while let Some(off2) = s.get(search..).and_then(|r| r.find(delim)) {
+                let close = search + off2;
+                let inner = &s[inner_start..close];
+                let ok_close = !inner.is_empty()
+                    && match rule {
+                        Rule::Star => !inner.contains('*') && inner.chars().next_back().is_some_and(|c| !c.is_whitespace()),
+                        Rule::Under => {
+                            !inner.contains('_') && inner.chars().next_back().is_some_and(|c| !c.is_whitespace()) && s[close + delim.len()..].chars().next().is_none_or(|c| !is_word(c))
+                        }
+                        Rule::Plain => true,
+                    };
+                if ok_close {
+                    return Some((open, close, delim.len()));
+                }
+                if !matches!(rule, Rule::Plain) {
+                    break;
+                }
+                search = close + 1;
+            }
+        }
+        start = open + delim.len().max(1);
+    }
+    None
+}
+
+#[derive(Clone, Copy)]
+enum Rule {
+    Plain,
+    Star,
+    Under,
+}
+
+/// The EMPHASIS rules, in their order, over the segments that aren't atomic.
+fn emphasize(segs: Vec<Seg>) -> Vec<Seg> {
+    let rules: [(&str, u16, Rule); 7] =
+        [("***", BOLD | ITALIC, Rule::Plain), ("**", BOLD, Rule::Plain), ("*", ITALIC, Rule::Star), ("__", UNDERLINE, Rule::Plain), ("_", ITALIC, Rule::Under), ("~~", STRIKE, Rule::Plain), ("||", SPOILER, Rule::Plain)];
+    let mut segs = segs;
+    for (delim, flag, rule) in rules {
+        let mut out = vec![];
+        for seg in segs {
+            if seg.atomic {
+                out.push(seg);
+                continue;
+            }
+            let mut rest = seg.text.as_str();
+            loop {
+                match find_pair(rest, delim, rule) {
+                    Some((open, close, len)) => {
+                        if open > 0 {
+                            out.push(Seg::plain(&rest[..open], seg.style));
+                        }
+                        out.push(Seg::plain(&rest[open + len..close], seg.style | flag));
+                        rest = &rest[close + len..];
+                    }
+                    None => {
+                        if !rest.is_empty() {
+                            out.push(Seg::plain(rest, seg.style));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        segs = out;
+    }
+    segs
+}
+
+/// `<@id>`, `<#id>` and `<:id:>`, in one pass over the non-atomic text.
+fn mentions(segs: Vec<Seg>, names: &Names) -> Vec<Seg> {
+    let mut out = vec![];
+    for seg in segs {
+        if seg.atomic {
+            out.push(seg);
+            continue;
+        }
+        let s = seg.text.as_str();
+        let mut at = 0;
+        let mut i = 0;
+        let bytes = s.as_bytes();
+        while i < bytes.len() {
+            if bytes[i] == b'<' {
+                if let Some(end) = s[i..].find('>') {
+                    let inner = &s[i + 1..i + end];
+                    let hexish = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+                    let piece = if let Some(id) = inner.strip_prefix('@').filter(|t| hexish(t)) {
+                        let known = names.users.get(id).filter(|_| crate::common::is_uuid(id));
+                        let name = known.cloned().unwrap_or_else(|| id.chars().take(8).collect());
+                        Some(Seg::atom(format!("@{name}"), seg.style | MENTION | if known.is_some() { 0 } else { UNKNOWN }, known.map(|_| id.to_string())))
+                    } else if let Some(id) = inner.strip_prefix('#').filter(|t| hexish(t)) {
+                        match names.rooms.get(id) {
+                            Some(n) => Some(Seg::atom(format!("#{n}"), seg.style | ROOM, Some(id.to_string()))),
+                            None => Some(Seg::atom(format!("#{}", crate::i18n::t("chat_room_unknown")), seg.style | ROOM | UNKNOWN, None)),
+                        }
+                    } else if let Some(id) = inner.strip_prefix(':').and_then(|t| t.strip_suffix(':')).filter(|t| hexish(t)) {
+                        let name = names.emojis.get(id).cloned().unwrap_or_else(|| crate::i18n::t("chat_emoji_unknown"));
+                        Some(Seg::atom(format!(":{name}:"), seg.style, Some(id.to_string())))
+                    } else {
+                        None
+                    };
+                    if let Some(p) = piece {
+                        if i > at {
+                            out.push(Seg::plain(&s[at..i], seg.style));
+                        }
+                        out.push(p);
+                        i += end + 1;
+                        at = i;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+        if at < s.len() {
+            out.push(Seg::plain(&s[at..], seg.style));
+        }
+    }
+    out
+}
+
+/// A bare link's end, as the mobile app reads one: up to a space, `<` or `>`; a `(…)` only whole, without the `.,;:!?`
+/// or `]}"'` at its end.
+fn bare_link_end(s: &str) -> usize {
+    let mut end = s.find(|c: char| c.is_whitespace() || c == '<' || c == '>').unwrap_or(s.len());
+    loop {
+        let link = &s[..end];
+        let last = link.chars().next_back();
+        match last {
+            Some(c) if ".,;:!?]}\"'".contains(c) => end -= c.len_utf8(),
+            Some(')') if link.matches('(').count() < link.matches(')').count() => end -= 1,
+            _ => break,
+        }
+    }
+    end
+}
+
+/// The inline reading of a line: code, escapes, markdown links, bare links, emphasis, then mentions.
+pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
+    let mut segs: Vec<Seg> = vec![];
+    let mut buf = String::new();
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut k = 0;
+    let flush = |buf: &mut String, segs: &mut Vec<Seg>| {
+        if !buf.is_empty() {
+            segs.push(Seg::plain(std::mem::take(buf), 0));
+        }
+    };
+    while k < chars.len() {
+        let (i, c) = chars[k];
+        // An odd run of backslashes before a backtick or punctuation escapes it.
+        if c == '\\' {
+            if let Some(&(_, next)) = chars.get(k + 1) {
+                if escapable(next) {
+                    flush(&mut buf, &mut segs);
+                    segs.push(Seg::atom(next.to_string(), 0, None));
+                    k += 2;
+                    continue;
+                }
+            }
+        }
+        if c == '`' {
+            if let Some(end) = line[i + 1..].find('`') {
+                let code = &line[i + 1..i + 1 + end];
+                if !code.is_empty() && !code.contains('\n') {
+                    flush(&mut buf, &mut segs);
+                    segs.push(Seg::atom(code, CODE, None));
+                    let stop = i + 1 + end + 1;
+                    while k < chars.len() && chars[k].0 < stop {
+                        k += 1;
+                    }
+                    continue;
+                }
+            }
+        }
+        if c == '[' {
+            if let Some(close) = line[i..].find("](") {
+                let text = &line[i + 1..i + close];
+                let rest = &line[i + close + 2..];
+                if !text.contains(']') && !text.is_empty() && (rest.starts_with("http://") || rest.starts_with("https://")) {
+                    if let Some(paren) = rest.find(')') {
+                        let url = &rest[..paren];
+                        if !url.contains(char::is_whitespace) {
+                            flush(&mut buf, &mut segs);
+                            for mut s in emphasize(vec![Seg::plain(text, 0)]) {
+                                s.style |= LINK;
+                                s.atomic = true;
+                                s.data = Some(url.to_string());
+                                segs.push(s);
+                            }
+                            let stop = i + close + 2 + paren + 1;
+                            while k < chars.len() && chars[k].0 < stop {
+                                k += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if (c == 'h' && (line[i..].starts_with("http://") || line[i..].starts_with("https://"))) && !line[..i].ends_with("](") {
+            let end = bare_link_end(&line[i..]);
+            if end > "https://".len().min(end) && end > 8 {
+                flush(&mut buf, &mut segs);
+                let url = &line[i..i + end];
+                segs.push(Seg::atom(url, LINK, Some(url.to_string())));
+                let stop = i + end;
+                while k < chars.len() && chars[k].0 < stop {
+                    k += 1;
+                }
+                continue;
+            }
+        }
+        buf.push(c);
+        k += 1;
+    }
+    flush(&mut buf, &mut segs);
+    mentions(emphasize(segs), names)
+}
+
+/// Whether a character is drawn from Twemoji, as the source's `unicode-range` gives it the emoji (those Roboto has, as
+/// © ® ™ and the arrows, stay Roboto's, as the browser draws them from the first face that has them).
+pub fn is_emoji_char(c: char) -> bool {
+    matches!(c as u32,
+        0x203C | 0x2049 | 0x231A..=0x231B | 0x2328 | 0x23CF | 0x23E9..=0x23F3 | 0x23F8..=0x23FA | 0x24C2 | 0x25AA..=0x25AB
+        | 0x25B6 | 0x25C0 | 0x25FB..=0x25FE | 0x2600..=0x27BF | 0x2934..=0x2935 | 0x2B05..=0x2B07 | 0x2B1B..=0x2B1C
+        | 0x2B50 | 0x2B55 | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0xFE0F | 0x200D | 0x1F000..=0x1FAFF | 0xE0020..=0xE007F)
+}
+
+/// A text cut where emoji start and stop: (piece, is emoji).
+pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
+    let mut out = vec![];
+    let mut start = 0;
+    let mut current: Option<bool> = None;
+    for (i, c) in text.char_indices() {
+        let e = is_emoji_char(c);
+        match current {
+            Some(was) if was != e => {
+                out.push((&text[start..i], was));
+                start = i;
+                current = Some(e);
+            }
+            None => current = Some(e),
+            _ => {}
+        }
+    }
+    if let Some(was) = current {
+        out.push((&text[start..], was));
+    }
+    out
+}
+
+/// The runs of a line's segments, on the content font at `size`.
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> StyledText {
+    let mut text = String::new();
+    let mut runs = vec![];
+    for s in segs {
+        if s.text.is_empty() {
+            continue;
+        }
+        text.push_str(&s.text);
+        let code = s.style & CODE != 0;
+        let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
+        font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
+        font.style = if s.style & ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal };
+        let mut color = ink;
+        let mut background = None;
+        if code {
+            background = Some(th.c.field);
+        }
+        if s.style & (MENTION | ROOM) != 0 {
+            if s.style & UNKNOWN != 0 && s.style & ROOM != 0 {
+                color = th.c.ink2;
+                background = Some(crate::theme::mix_alpha(th.c.ink2, 0.15));
+            } else {
+                color = th.c.accent_text;
+                background = Some(th.c.accent_tint);
+            }
+        }
+        if s.style & LINK != 0 {
+            color = th.c.accent_text;
+        }
+        if s.style & SPOILER != 0 {
+            background = Some(crate::theme::mix_alpha(th.c.ink2, 0.3));
+            color = gpui::transparent_black();
+        }
+        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN).
+        let underline = (s.style & UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
+        let _ = size;
+        // Emoji go to Twemoji, in runs of their own: GPUI's Linux text system takes no fallback family per run.
+        for (piece, emoji) in emoji_pieces(&s.text) {
+            let mut f = font.clone();
+            if emoji && !code {
+                f = gpui::font(faces::EMOJI);
+            }
+            runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
+        }
+    }
+    StyledText::new(SharedString::from(text)).with_runs(runs)
+}
+
+/// A block of the message.
+enum Block {
+    Code(Option<String>, String),
+    Heading(u8, String),
+    Subtext(String),
+    Quote(String),
+    List(bool, Vec<(usize, String)>),
+    Line(String),
+}
+
+fn blocks(input: &str) -> Vec<Block> {
+    let mut out = vec![];
+    let mut rest = input;
+    let mut text = String::new();
+    // Fenced code blocks come out first, whole.
+    while let Some(open) = rest.find("```") {
+        let escaped = rest[..open].chars().rev().take_while(|c| *c == '\\').count() % 2 == 1;
+        let after = &rest[open + 3..];
+        match after.find("```") {
+            Some(close) if !escaped => {
+                text.push_str(&rest[..open]);
+                let body = &after[..close];
+                let (lang, code) = match body.find('\n') {
+                    Some(nl) if body[..nl].chars().all(|c| c.is_alphanumeric() || "+#-".contains(c)) => (Some(body[..nl].to_string()).filter(|l| !l.is_empty()), &body[nl + 1..]),
+                    _ => (None, body),
+                };
+                // The block stands on its own line: the line break before it ends the text, it adds no empty line.
+                let before = std::mem::take(&mut text);
+                out.extend(line_blocks(before.strip_suffix('\n').unwrap_or(&before)));
+                out.push(Block::Code(lang, code.strip_suffix('\n').unwrap_or(code).to_string()));
+                rest = &after[close + 3..];
+                if let Some(r) = rest.strip_prefix('\n') {
+                    rest = r;
+                }
+            }
+            _ => {
+                text.push_str(&rest[..open + 3]);
+                rest = after;
+            }
+        }
+    }
+    text.push_str(rest);
+    out.extend(line_blocks(&text));
+    out
+}
+
+fn list_item(line: &str) -> Option<(bool, usize, String)> {
+    let indent = line.len() - line.trim_start().len();
+    let t = line.trim_start();
+    if let Some(r) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+        return Some((false, indent, r.trim_start().to_string()));
+    }
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 {
+        let after = &t[digits..];
+        if let Some(r) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
+            return Some((true, indent, r.trim_start().to_string()));
+        }
+    }
+    None
+}
+
+fn line_blocks(text: &str) -> Vec<Block> {
+    if text.is_empty() {
+        return vec![];
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some((ordered, _, _)) = list_item(line) {
+            let mut items = vec![];
+            while let Some((o, indent, item)) = lines.get(i).and_then(|l| list_item(l)) {
+                if o != ordered && items.is_empty() {
+                    break;
+                }
+                items.push((indent, item));
+                i += 1;
+            }
+            out.push(Block::List(ordered, items));
+            continue;
+        }
+        out.push(if let Some(r) = line.strip_prefix("### ") {
+            Block::Heading(3, r.into())
+        } else if let Some(r) = line.strip_prefix("## ") {
+            Block::Heading(2, r.into())
+        } else if let Some(r) = line.strip_prefix("# ") {
+            Block::Heading(1, r.into())
+        } else if let Some(r) = line.strip_prefix("-# ") {
+            Block::Subtext(r.into())
+        } else if let Some(r) = line.strip_prefix(">>> ").or_else(|| line.strip_prefix("> ")) {
+            Block::Quote(r.into())
+        } else {
+            Block::Line(line.into())
+        });
+        i += 1;
+    }
+    out
+}
+
+/// renderMarkdown: the message's text drawn, at the content's 16 px.
+pub fn render(content: &str, th: &Theme) -> AnyElement {
+    render_with(content, &Names::default(), th)
+}
+
+pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
+    let mut col: Div = div().flex().flex_col();
+    for b in blocks(content) {
+        col = col.child(match b {
+            Block::Code(_lang, code) => div()
+                .mt(px(4.))
+                .mb(px(2.))
+                .w_full()
+                .rounded(px(10.))
+                .bg(th.c.code_bg)
+                .px(px(10.))
+                .py(px(6.))
+                .font_family(faces::MONO)
+                .text_size(px(12.5))
+                .line_height(relative(1.5))
+                .child(code)
+                .into_any_element(),
+            Block::Heading(level, text) => {
+                let size = match level {
+                    1 => 24.,
+                    2 => 20.,
+                    _ => 16.8,
+                };
+                div().text_size(px(size)).line_height(relative(1.2)).child(styled(&inline(&text, names), size, FontWeight::BOLD, th.c.ink, th)).into_any_element()
+            }
+            Block::Subtext(text) => div().text_size(px(12.)).child(styled(&inline(&text, names), 12., FontWeight::NORMAL, th.c.ink2, th)).into_any_element(),
+            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(10.4)).child(styled(&inline(&text, names), 16., FontWeight::NORMAL, th.c.ink, th)).into_any_element(),
+            Block::List(ordered, items) => {
+                let mut l = div().my(px(4.)).flex().flex_col();
+                for (n, (indent, item)) in items.iter().enumerate() {
+                    let mark = if ordered { format!("{}.", n + 1) } else { "•".into() };
+                    l = l.child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .pl(px(8. + *indent as f32 * 8.))
+                            .child(div().flex_none().min_w(px(14.)).child(mark))
+                            .child(div().min_w_0().flex_1().child(styled(&inline(item, names), 16., FontWeight::NORMAL, th.c.ink, th))),
+                    );
+                }
+                l.into_any_element()
+            }
+            Block::Line(text) => {
+                if text.is_empty() {
+                    div().h(px(20.)).into_any_element()
+                } else {
+                    div().child(styled(&inline(&text, names), 16., FontWeight::NORMAL, th.c.ink, th)).into_any_element()
+                }
+            }
+        });
+    }
+    col.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(segs: &[Seg]) -> Vec<(String, u16)> {
+        segs.iter().map(|s| (s.text.clone(), s.style)).collect()
+    }
+
+    #[test]
+    fn emphasis_follows_the_rules_in_order() {
+        let n = Names::default();
+        assert_eq!(flat(&inline("a **b** c", &n)), vec![("a ".into(), 0), ("b".into(), BOLD), (" c".into(), 0)]);
+        assert_eq!(flat(&inline("***x***", &n)), vec![("x".into(), BOLD | ITALIC)]);
+        assert_eq!(flat(&inline("snake_case_name", &n)), vec![("snake_case_name".into(), 0)]);
+        assert_eq!(flat(&inline("_it_ and ~~gone~~ ||secret||", &n))[0], ("it".into(), ITALIC));
+        assert_eq!(flat(&inline("a * b * c", &n)), vec![("a * b * c".into(), 0)]);
+    }
+
+    #[test]
+    fn code_escapes_links_and_mentions() {
+        let mut n = Names::default();
+        n.users.insert("01920000-0000-7000-8000-00000000a11c".into(), "alice".into());
+        let segs = inline("`**x**` \\*y\\* see https://a.example/x. <@01920000-0000-7000-8000-00000000a11c>", &n);
+        assert_eq!(segs[0], Seg::atom("**x**", CODE, None));
+        assert!(segs.iter().any(|s| s.text == "https://a.example/x" && s.style & LINK != 0));
+        assert!(segs.iter().any(|s| s.text == "@alice" && s.style & MENTION != 0));
+        assert!(!segs.iter().any(|s| s.style & ITALIC != 0));
+    }
+
+    #[test]
+    fn emoji_get_runs_of_their_own() {
+        assert_eq!(emoji_pieces("so far 👀!"), vec![("so far ", false), ("👀", true), ("!", false)]);
+        assert_eq!(emoji_pieces("❤️‍🔥"), vec![("❤️‍🔥", true)]);
+    }
+
+    #[test]
+    fn blocks_split_code_lists_and_headings() {
+        let b = blocks("# Title\n- a\n- b\n```rs\nfn x() {}\n```\nend");
+        assert!(matches!(b[0], Block::Heading(1, _)));
+        assert!(matches!(&b[1], Block::List(false, items) if items.len() == 2));
+        assert!(matches!(&b[2], Block::Code(Some(l), c) if l == "rs" && c == "fn x() {}"));
+        assert!(matches!(&b[3], Block::Line(t) if t == "end"));
+    }
+}
