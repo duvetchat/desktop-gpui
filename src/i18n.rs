@@ -510,6 +510,20 @@ pub fn format_date_long_time(secs: i64) -> String {
     format!("{} {d}, {y} at {time}", MONTHS_LONG[(m.clamp(1, 12) - 1) as usize])
 }
 
+/// toLocaleString's date and time to the second ({ year, month, day, hour, minute, second: "numeric" }): the numeric
+/// date, then the time on this device's 12- or 24-hour habit: "11/29/2026, 1:30:05 AM".
+pub fn format_date_time_numeric(secs: i64) -> String {
+    let tm = crate::local_time::local_tm(secs);
+    let (y, m, d) = (tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
+    let (h, min, sec) = (tm.tm_hour as u32, tm.tm_min as u32, tm.tm_sec as u32);
+    let time = if crate::chat::groups::twelve_hour() {
+        format!("{}:{min:02}:{sec:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{min:02}:{sec:02}")
+    };
+    format!("{}, {time}", format_date_numeric(&locale(), (y, m, d)))
+}
+
 /// formatList(items, { type: "unit", style: "short" }) in `locale`: Intl.ListFormat's separators for two items, between
 /// the first ones of several, and before the last of several (read from Bun's Intl for each shipped language).
 pub fn format_unit_list_in(locale: &str, items: &[String]) -> String {

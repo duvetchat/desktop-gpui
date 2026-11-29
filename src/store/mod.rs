@@ -1,5 +1,6 @@
 //! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
 //! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
+pub mod bans;
 pub mod member_pages;
 pub mod messages;
 pub mod state;
@@ -42,6 +43,8 @@ pub struct Store {
     members_loaded: std::collections::HashSet<String>,
     /// The Spaces' pagers of members (stores/member-pages.svelte.ts).
     pub pages: member_pages::MemberPages,
+    /// Each Space's bans as far as they're loaded (lib/bans.ts).
+    pub bans: bans::Bans,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -68,6 +71,7 @@ impl Store {
             retry_data: Default::default(),
             members_loaded: Default::default(),
             pages: Default::default(),
+            bans: Default::default(),
         }
     }
 
@@ -239,11 +243,16 @@ impl Store {
     /// What an event does to the member pagers: a new session forgets them all, a Space left its own, and a member
     /// joining means more to load (forgetMemberPages, memberJoined).
     fn after_event(&mut self, kind: &str, data: &Value) {
+        self.bans_event(kind, data);
         match kind {
-            "READY" => self.forget_member_pages(None),
+            "READY" => {
+                self.forget_member_pages(None);
+                self.forget_bans(None);
+            }
             "SPACE_DELETE" => {
                 if let Some(id) = data.get("id").and_then(Value::as_str) {
                     self.forget_member_pages(Some(id));
+                    self.forget_bans(Some(id));
                 }
             }
             "SPACE_MEMBER_ADD" => {

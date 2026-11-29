@@ -2,6 +2,8 @@
 //! chassis (settings/frame.rs), its head the Space's icon and name, its sections each shown to those whose permissions
 //! its controls need (lib/space-settings.ts's settingsSections), grouped as the design map arranges them: the Space's
 //! own face, the people in it, and the apps and data behind it.
+pub mod bans;
+pub mod invites;
 pub mod members;
 pub mod overview;
 pub mod roles;
@@ -132,6 +134,11 @@ pub struct SpaceSettings {
     pub overview: overview::OverviewForm,
     pub roles: roles::RolesForm,
     pub members: members::MembersForm,
+    /// The Space's invites, none while they load.
+    pub invites: Option<Vec<invites::InviteLink>>,
+    pub bans: bans::BansForm,
+    /// The section whose data was last asked for, so a section loads as it opens.
+    pub loaded: Option<SpaceSection>,
 }
 
 impl AppView {
@@ -148,7 +155,7 @@ impl AppView {
         let roles = roles::RolesForm::new(cx);
         let members = members::MembersForm::new(cx);
         let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
-        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members });
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview, roles, members, invites: None, bans: Default::default(), loaded: None });
         cx.notify();
     }
 
@@ -170,6 +177,17 @@ impl AppView {
             s.section = sections.first().copied().unwrap_or(SpaceSection::Emojis);
         }
         let active = self.space_settings.as_ref()?.section;
+        // A section's data loads as it opens, each time it does.
+        if self.space_settings.as_ref()?.loaded != Some(active) {
+            if let Some(s) = self.space_settings.as_mut() {
+                s.loaded = Some(active);
+            }
+            match active {
+                SpaceSection::Invites => self.load_space_invites(&space.id, cx),
+                SpaceSection::Bans => self.load_space_bans(&space.id, true, cx),
+                _ => {}
+            }
+        }
         let th = theme(cx).clone();
 
         let head = div()
@@ -218,6 +236,8 @@ impl AppView {
             SpaceSection::Overview => self.overview_section(&space, window, cx),
             SpaceSection::Roles => self.roles_section(&space, window, cx),
             SpaceSection::Members => self.members_section(&space, window, cx),
+            SpaceSection::Invites => self.invites_section(&space, cx),
+            SpaceSection::Bans => self.bans_section(&space, cx),
             _ => vec![],
         };
         let sheet = self.settings_frame(
