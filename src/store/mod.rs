@@ -219,6 +219,17 @@ impl Store {
         }
     }
 
+    /// A change this client made and the API took, applied as its gateway event will be (a Space saved or deleted from
+    /// its settings): the app shows it at once, and the event, when it comes, changes nothing more.
+    pub fn apply_local(&mut self, kind: &str, data: &Value, cx: &mut Context<Self>) {
+        let effects = self.state.apply(kind, data);
+        for fx in effects {
+            self.run(fx, cx);
+        }
+        cx.emit(StoreEvent::Gateway(kind.to_string()));
+        cx.notify();
+    }
+
     fn run(&mut self, fx: Effect, cx: &mut Context<Self>) {
         use crate::api::lists;
         match fx {

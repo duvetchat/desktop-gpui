@@ -55,8 +55,7 @@ impl AppView {
 
     /// ChannelsSidebar's openServerSettings: the Space's settings (ServerSettings, phase 6's sheet).
     pub(crate) fn open_space_settings(&mut self, space: &str, cx: &mut Context<Self>) {
-        self.space_settings = Some(space.to_string());
-        cx.notify();
+        self.open_space_settings_screen(space, cx);
     }
 
     /// openChannelSettings: a room's or a category's settings (ChannelSettings, phase 6's sheet).

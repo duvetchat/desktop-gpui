@@ -1,0 +1,259 @@
+//! A Space's settings (ServerSettings.svelte and settings/SpaceSettingsScreen.svelte, #357): a sheet in the settings'
+//! chassis (settings/frame.rs), its head the Space's icon and name, its sections each shown to those whose permissions
+//! its controls need (lib/space-settings.ts's settingsSections), grouped as the design map arranges them: the Space's
+//! own face, the people in it, and the apps and data behind it.
+pub mod overview;
+
+use std::rc::Rc;
+
+use gpui::{AnyElement, AppContext, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
+
+use crate::i18n::t;
+use crate::model::Space;
+use crate::permissions::flag;
+use crate::settings::frame::{self, Frame, NavEntry};
+use crate::shell::AppView;
+use crate::store::store;
+use crate::theme::theme;
+use crate::ui::text_input::{InputEvent, TextInput};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceSection {
+    Overview,
+    Roles,
+    Members,
+    Invites,
+    Bans,
+    Emojis,
+    Stickers,
+    Webhooks,
+    Storage,
+    Attachments,
+}
+
+impl SpaceSection {
+    fn key(self) -> &'static str {
+        match self {
+            SpaceSection::Overview => "space_section_overview",
+            SpaceSection::Roles => "space_section_roles",
+            SpaceSection::Members => "space_section_members",
+            SpaceSection::Invites => "space_section_invites",
+            SpaceSection::Bans => "space_section_bans",
+            SpaceSection::Emojis => "space_section_emojis",
+            SpaceSection::Stickers => "space_section_stickers",
+            SpaceSection::Webhooks => "space_section_webhooks",
+            SpaceSection::Storage => "space_section_storage",
+            SpaceSection::Attachments => "space_section_attachments",
+        }
+    }
+
+    pub fn label(self) -> String {
+        t(self.key())
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            SpaceSection::Overview => "settings",
+            SpaceSection::Roles => "shield",
+            SpaceSection::Members => "users",
+            SpaceSection::Invites => "link-2",
+            SpaceSection::Bans => "ban",
+            SpaceSection::Emojis => "smile",
+            SpaceSection::Stickers => "sticker",
+            SpaceSection::Webhooks => "webhook",
+            SpaceSection::Storage => "database",
+            SpaceSection::Attachments => "paperclip",
+        }
+    }
+
+    fn tile(self) -> u32 {
+        match self {
+            SpaceSection::Overview => 0x5e6380,
+            SpaceSection::Roles => 0x7c5cff,
+            SpaceSection::Members => 0x0e8fd6,
+            SpaceSection::Invites => 0x2f9e62,
+            SpaceSection::Bans => 0xb0443b,
+            SpaceSection::Emojis => 0xf59e0b,
+            SpaceSection::Stickers => 0xf97316,
+            SpaceSection::Webhooks => 0xe44fcb,
+            SpaceSection::Storage => 0x0b6fe8,
+            SpaceSection::Attachments => 0x5f45b5,
+        }
+    }
+}
+
+/// settingsSections: the sections a member with these permissions may open, in their order.
+pub fn settings_sections(permissions: u32) -> Vec<SpaceSection> {
+    use SpaceSection::*;
+    let has = |f: u32| permissions & f == f;
+    let mut out = vec![];
+    if has(flag::ADMINISTRATOR) {
+        out.push(Overview);
+    }
+    if has(flag::MANAGE_ROLES) {
+        out.extend([Roles, Members]);
+    }
+    if has(flag::MANAGE_INVITES) {
+        out.push(Invites);
+    }
+    if has(flag::BAN_MEMBERS) {
+        out.push(Bans);
+    }
+    out.extend([Emojis, Stickers]);
+    if has(flag::MANAGE_SPACE_WEBHOOKS) {
+        out.push(Webhooks);
+    }
+    if has(flag::MANAGE_SPACE_BUCKETS) {
+        out.push(Storage);
+    }
+    if has(flag::MANAGE_SPACE_BUCKETS) || has(flag::MANAGE_SPACE_ATTACHMENTS) {
+        out.push(Attachments);
+    }
+    out
+}
+
+/// groupSettingsSections: the design map's three groups, each with the sections it has here; an empty one goes.
+pub fn group_sections(sections: &[SpaceSection]) -> Vec<(&'static str, Vec<SpaceSection>)> {
+    use SpaceSection::*;
+    [("space_group_space", vec![Overview, Roles, Emojis, Stickers]), ("space_group_people", vec![Members, Invites, Bans]), ("space_group_apps_data", vec![Webhooks, Storage, Attachments])]
+        .into_iter()
+        .map(|(title, items)| (title, items.into_iter().filter(|s| sections.contains(s)).collect::<Vec<_>>()))
+        .filter(|(_, items)| !items.is_empty())
+        .collect()
+}
+
+/// The open screen: whose it is, the section shown, its search, and each section's own state.
+pub struct SpaceSettings {
+    pub space_id: String,
+    pub section: SpaceSection,
+    pub query: gpui::Entity<TextInput>,
+    pub overview: overview::OverviewForm,
+}
+
+impl AppView {
+    pub(crate) fn space_of(&self, id: &str, cx: &gpui::App) -> Option<Space> {
+        store(cx).read(cx).state.spaces.iter().find(|s| s.id == id).cloned()
+    }
+
+    /// Opens a Space's settings on its first section the user may open (Overview for an Administrator).
+    pub(crate) fn open_space_settings_screen(&mut self, space_id: &str, cx: &mut Context<Self>) {
+        let Some(space) = self.space_of(space_id, cx) else { return };
+        let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
+        cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        let overview = overview::OverviewForm::new(&space, cx);
+        let first = settings_sections(crate::permissions::space_permissions(&space)).first().copied().unwrap_or(SpaceSection::Emojis);
+        self.space_settings = Some(SpaceSettings { space_id: space_id.to_string(), section: first, query, overview });
+        cx.notify();
+    }
+
+    pub(crate) fn close_space_settings(&mut self, cx: &mut Context<Self>) {
+        self.space_settings = None;
+        cx.notify();
+    }
+
+    pub(crate) fn space_settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.space_settings.as_ref()?.space_id.clone();
+        // A Space that's gone (deleted, or left) takes its settings with it.
+        let Some(space) = self.space_of(&id, cx) else {
+            self.space_settings = None;
+            return None;
+        };
+        let sections = settings_sections(crate::permissions::space_permissions(&space));
+        // One they can't open (a permission gone) gives way to the first they can, before it shows.
+        if let Some(s) = self.space_settings.as_mut().filter(|s| !sections.contains(&s.section)) {
+            s.section = sections.first().copied().unwrap_or(SpaceSection::Emojis);
+        }
+        let active = self.space_settings.as_ref()?.section;
+        let th = theme(cx).clone();
+
+        let head = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .p(px(10.))
+            .child(crate::shell::sidebar::space_icon(crate::common::avatar_url(space.icon.as_deref()), &space.name, 40., &th))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(div().truncate().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(space.name.clone()))
+                    .child(div().truncate().text_size(px(13.5)).text_color(th.c.ink2).child(t("space_settings_title"))),
+            )
+            .into_any_element();
+
+        let query = self.space_settings.as_ref()?.query.clone();
+        let query_text = query.read(cx).text().to_string();
+        let groups = frame::filter_nav(group_sections(&sections), &query_text, SpaceSection::label)
+            .into_iter()
+            .map(|(title, items)| {
+                let entries = items
+                    .into_iter()
+                    .map(|s| NavEntry {
+                        key: format!("{s:?}"),
+                        label: s.label(),
+                        icon: s.icon(),
+                        tile: s.tile(),
+                        picked: s == active,
+                        count: 0,
+                        pick: Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| {
+                            if let Some(ss) = this.space_settings.as_mut() {
+                                ss.section = s;
+                            }
+                            cx.notify();
+                        }),
+                    })
+                    .collect();
+                (t(title), entries)
+            })
+            .collect();
+
+        let content = match active {
+            SpaceSection::Overview => self.overview_section(&space, window, cx),
+            _ => vec![],
+        };
+        let sheet = self.settings_frame(
+            Frame {
+                id: "space-settings",
+                head,
+                query,
+                groups,
+                foot: None,
+                title: active.label(),
+                page_key: format!("{active:?}"),
+                wide: active == SpaceSection::Roles,
+                content,
+                bars: vec![],
+                close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_space_settings(cx)),
+                escape_closes: Rc::new(|this: &AppView| this.space_settings.as_ref().is_some_and(|s| !s.overview.notifications_open)),
+            },
+            window,
+            cx,
+        );
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.default_notifications_menu(cx)).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_follow_permissions() {
+        use SpaceSection::*;
+        // Anyone gets the emojis and stickers.
+        assert_eq!(settings_sections(0), vec![Emojis, Stickers]);
+        // An Administrator, or the owner, gets every section.
+        assert_eq!(settings_sections(u32::MAX), vec![Overview, Roles, Members, Invites, Bans, Emojis, Stickers, Webhooks, Storage, Attachments]);
+        // Managing a Space's files alone opens its attachments.
+        assert_eq!(settings_sections(flag::MANAGE_SPACE_ATTACHMENTS), vec![Emojis, Stickers, Attachments]);
+        assert_eq!(settings_sections(flag::BAN_MEMBERS | flag::MANAGE_INVITES), vec![Invites, Bans, Emojis, Stickers]);
+    }
+
+    #[test]
+    fn groups_drop_what_is_empty() {
+        use SpaceSection::*;
+        let got = group_sections(&[Emojis, Stickers, Attachments]);
+        assert_eq!(got, vec![("space_group_space", vec![Emojis, Stickers]), ("space_group_apps_data", vec![Attachments])]);
+    }
+}
