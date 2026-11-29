@@ -164,7 +164,8 @@ impl AppView {
             focus.focus(window);
         }
         let _ = th;
-        Some(
+        // Over every sheet (Settings' Attachments open it too), under the toasts.
+        Some(gpui::deferred(
             div()
                 .id("image-preview")
                 .track_focus(&focus)
@@ -232,9 +233,10 @@ impl AppView {
                         .child(img(source).w(px(bw)).h(px(bh)).object_fit(ObjectFit::Contain)),
                 )
                 .child(toolbar)
-                .children(label)
-                .into_any_element(),
+                .children(label),
         )
+        .with_priority(1050)
+        .into_any_element())
     }
 }
 

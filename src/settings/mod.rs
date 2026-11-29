@@ -4,6 +4,7 @@
 //! sheet comes back on the section viewed last.
 mod account;
 pub mod app_media;
+pub mod files;
 pub mod image_crop;
 pub mod recipes;
 
@@ -114,6 +115,9 @@ pub struct Settings {
     pub query: Entity<TextInput>,
     pub account: AccountForm,
     pub app_media: app_media::AppMediaForm,
+    pub files: files::FilesForm,
+    /// The section whose data was last asked for, so a section loads as it opens.
+    pub loaded: Option<Section>,
     pub sign_out_open: bool,
 }
 
@@ -124,7 +128,7 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
         let app_media = app_media::AppMediaForm::new(cx);
-        self.settings = Some(Settings { query, account, app_media, sign_out_open: false });
+        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), loaded: None, sign_out_open: false });
         cx.notify();
     }
 
@@ -134,6 +138,18 @@ impl AppView {
     }
 
     pub(crate) fn settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A section's data loads as it opens (Attachments, S3 buckets), each time it does.
+        let active_now = self.settings_section;
+        if self.settings.as_ref()?.loaded != Some(active_now) {
+            if let Some(s) = self.settings.as_mut() {
+                s.loaded = Some(active_now);
+            }
+            match active_now {
+                Section::Attachments => self.load_attachments(cx),
+                Section::Buckets => self.load_buckets(cx),
+                _ => {}
+            }
+        }
         let settings = self.settings.as_ref()?;
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
@@ -252,6 +268,8 @@ impl AppView {
             Section::Language => self.language_section(cx),
             Section::Activity => self.activity_section(cx),
             Section::Licenses => self.licenses_section(cx),
+            Section::Attachments => self.attachments_section(cx),
+            Section::Buckets => self.buckets_section(window, cx),
             _ => vec![],
         };
         let bars = self.settings_bars(cx);
@@ -335,7 +353,7 @@ impl AppView {
         )
         // Under the dialogs, menus and toasts it opens (900 and up).
         .with_priority(800);
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(cx)).children(self.files_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).

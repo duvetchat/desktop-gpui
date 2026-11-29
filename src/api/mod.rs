@@ -23,6 +23,8 @@ pub struct ApiError {
     /// The API's `error`, when it sent one.
     pub said: Option<String>,
     pub detail: String,
+    /// The whole JSON answer, for the fields beside `error` (a 409's `files`, a 413's `missing_bytes`).
+    pub body: Option<Value>,
 }
 
 impl std::fmt::Display for ApiError {
@@ -89,12 +91,11 @@ fn read(result: Result<ureq::Response, ureq::Error>) -> anyhow::Result<Value> {
         }
         Err(ureq::Error::Status(status, res)) => {
             let text = res.into_string().unwrap_or_default();
-            let said = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
-            Err(ApiError { status, said, detail: format!("Request failed with status code {status}") }.into())
+            let body = serde_json::from_str::<Value>(&text).ok();
+            let said = body.as_ref().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
+            Err(ApiError { status, said, detail: format!("Request failed with status code {status}"), body }.into())
         }
-        Err(err) => Err(ApiError { status: 0, said: None, detail: err.to_string() }.into()),
+        Err(err) => Err(ApiError { status: 0, said: None, detail: err.to_string(), body: None }.into()),
     }
 }
 

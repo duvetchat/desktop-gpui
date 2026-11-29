@@ -171,3 +171,21 @@ pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> Sta
         .hover(move |s| s.bg(tint))
         .child(ui::lucide(icon, 16., th.c.ink))
 }
+
+/// A message's rich text (`<b>…</b>` and the like) as one run of text that wraps as a paragraph: its tagged pieces in
+/// `tag_weight`, and in `tag_ink` when given.
+pub fn rich_text(text: &str, tag_weight: FontWeight, tag_ink: Option<Hsla>) -> gpui::StyledText {
+    let mut plain = String::new();
+    let mut highlights = vec![];
+    for piece in crate::i18n::rich(text) {
+        match piece {
+            crate::i18n::Piece::Plain(s) => plain.push_str(&s),
+            crate::i18n::Piece::Tag(_, s) => {
+                let start = plain.len();
+                plain.push_str(&s);
+                highlights.push((start..plain.len(), gpui::HighlightStyle { font_weight: Some(tag_weight), color: tag_ink, ..Default::default() }));
+            }
+        }
+    }
+    gpui::StyledText::new(plain).with_highlights(highlights)
+}
