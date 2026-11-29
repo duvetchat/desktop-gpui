@@ -76,12 +76,14 @@ impl WebhooksForm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Holder {
     Space,
+    Room,
 }
 
 impl AppView {
     pub(crate) fn hooks_form(&mut self, holder: Holder) -> Option<&mut WebhooksForm> {
         match holder {
             Holder::Space => self.space_settings.as_mut().map(|s| &mut s.webhooks),
+            Holder::Room => self.room_settings.as_mut().map(|s| &mut s.webhooks),
         }
     }
 
@@ -124,7 +126,11 @@ impl AppView {
     }
 
     fn reload_webhooks(&mut self, holder: Holder, space: &Space, cx: &mut Context<Self>) {
-        let rooms = webhook_rooms(space).into_iter().map(|r| r.id).collect();
+        // A room's settings list its own webhooks alone.
+        let rooms = match holder {
+            Holder::Space => webhook_rooms(space).into_iter().map(|r| r.id).collect(),
+            Holder::Room => self.room_settings.iter().map(|s| s.room_id.clone()).collect(),
+        };
         self.load_webhooks(holder, &space.id, rooms, cx);
     }
 

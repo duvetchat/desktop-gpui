@@ -58,12 +58,6 @@ impl AppView {
         self.open_space_settings_screen(space, cx);
     }
 
-    /// openChannelSettings: a room's or a category's settings (ChannelSettings, phase 6's sheet).
-    pub(crate) fn open_room_settings(&mut self, space: &str, room: &str, cx: &mut Context<Self>) {
-        self.room_settings = Some((space.to_string(), room.to_string()));
-        cx.notify();
-    }
-
     fn close_sidebar_menu(&mut self, cx: &mut Context<Self>) {
         self.sidebar_menu = None;
         cx.notify();
@@ -153,7 +147,7 @@ impl AppView {
     }
 
     /// Delete room (or category): asked first; the question stays while it's being deleted.
-    fn ask_delete_room(&mut self, space: String, room: String, name: String, category: bool, cx: &mut Context<Self>) {
+    pub(crate) fn ask_delete_room(&mut self, space: String, room: String, name: String, category: bool, cx: &mut Context<Self>) {
         let path = format!("/api/spaces/{space}/rooms/{room}");
         let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
             Ok(match crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS) {

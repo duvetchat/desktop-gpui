@@ -9,6 +9,7 @@ pub mod invites;
 pub mod members;
 pub mod overview;
 pub mod roles;
+pub mod room;
 pub mod webhooks;
 
 use std::rc::Rc;
