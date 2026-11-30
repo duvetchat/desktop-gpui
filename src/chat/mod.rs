@@ -7,6 +7,7 @@ pub mod command_mode;
 pub mod commands;
 pub mod composer;
 pub mod conversation;
+pub mod default_stickers;
 pub mod emoji_data;
 pub mod embeds;
 pub mod groups;

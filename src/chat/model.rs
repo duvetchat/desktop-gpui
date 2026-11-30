@@ -160,6 +160,17 @@ impl GatewayMessage {
         self.default_sticker_id.clone().or_else(|| self.sticker_attachment_id.clone())
     }
 
+    /// onlySticker: whether it's its sticker alone; one with text beside it draws its text, then its sticker.
+    pub fn only_sticker(&self) -> bool {
+        self.is_sticker() && self.content.as_deref().unwrap_or("").trim().is_empty()
+    }
+
+    /// Takes its sticker away: a conversation's that the server's word alone says (#721).
+    pub fn drop_sticker(&mut self) {
+        self.sticker_attachment_id = None;
+        self.default_sticker_id = None;
+    }
+
     /// messageText: its content, or a v2 message's text displays, one a line.
     pub fn text(&self) -> String {
         if self.flags.unwrap_or(0) & flags::IS_COMPONENTS_V2 == 0 {

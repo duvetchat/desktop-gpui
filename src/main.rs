@@ -70,6 +70,7 @@ fn main() {
         store::init(cx);
         chat::highlight::init(cx);
         chat::voice_notes::init(cx);
+        chat::default_stickers::init(cx);
         media::player::init(cx);
         presence::init(cx);
         voice::init(cx);

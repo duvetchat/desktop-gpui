@@ -140,34 +140,6 @@ fn stickers_of(st: &crate::store::state::State, space: &str) -> Vec<Sticker> {
         .collect()
 }
 
-/// A default sticker, as the lists give it: one the API ships, which anyone may send anywhere.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DefaultSticker {
-    pub id: String,
-    pub name: String,
-    pub pack: String,
-    pub tags: Vec<String>,
-}
-
-fn default_stickers(st: &crate::store::state::State) -> Vec<DefaultSticker> {
-    st.default_stickers
-        .iter()
-        .filter_map(|s| {
-            Some(DefaultSticker {
-                id: s["id"].as_str()?.into(),
-                name: s["name"].as_str().unwrap_or("").into(),
-                pack: s["pack"].as_str().unwrap_or("").into(),
-                tags: s["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect(),
-            })
-        })
-        .collect()
-}
-
-/// Whether a default sticker matches what's typed: its name or one of its tags has it.
-fn default_matches(s: &DefaultSticker, query: &str) -> bool {
-    query.is_empty() || s.name.to_lowercase().contains(query) || s.tags.iter().any(|t| t.to_lowercase().contains(query))
-}
-
 fn attachment_src(id: &str) -> String {
     format!("{}/attachments/{id}", crate::common::host_url())
 }
@@ -422,20 +394,16 @@ impl AppView {
         let customs = emoji_data::custom_emojis(&st);
         let emoji_groups = groups(&st.spaces, &pinned, current.as_deref(), |id| customs.iter().filter(|e| e.space_id == id).cloned().collect(), |e: &CustomEmoji| e.name.clone());
         let sticker_groups = groups(&st.spaces, &pinned, current.as_deref(), |id| stickers_of(&st, id), |s: &Sticker| s.name.clone());
-        let defaults = default_stickers(&st);
         let for_box = matches!(target, Target::Box(_));
         let body = match tab_now {
             Tab::Emoji => self.emoji_panel(&emoji_groups, &th, cx),
             Tab::Gif => self.gif_panel(&th, cx),
-            Tab::Sticker => self.sticker_panel(&defaults, &sticker_groups, &th, cx),
+            Tab::Sticker => self.sticker_panel(&sticker_groups, &th, cx),
         };
         let mut col = div().flex().flex_col().gap(px(8.));
         if for_box {
-            // ui/Segmented's sm tabs: Emoji, GIFs, and Stickers while there are some (the default ones, for anyone).
-            let mut tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs"))];
-            if !sticker_groups.is_empty() || !defaults.is_empty() {
-                tabs.push((Tab::Sticker, t("chat_picker_stickers")));
-            }
+            // ui/Segmented's sm tabs: Emoji, GIFs and Stickers, always there, as the default stickers are for anyone.
+            let tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs")), (Tab::Sticker, t("chat_picker_stickers"))];
             let mut track = div().relative().flex().w(px(372.)).p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
             for (tab, label) in tabs {
                 let chosen = tab == tab_now;
@@ -665,7 +633,12 @@ impl AppView {
             .into_any_element()
     }
 
-    fn sticker_panel(&mut self, defaults: &[DefaultSticker], sticker_groups: &[(crate::model::Space, Vec<Sticker>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// StickerPicker: the default stickers first, a section for each pack, then the stickers of every Space the user is
+    /// in, a section for each Space with stickers; a search looks in all of them, a default sticker's tags too.
+    fn sticker_panel(&mut self, sticker_groups: &[(crate::model::Space, Vec<Sticker>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::chat::default_stickers as defaults;
+        defaults::want_manifest();
+        let packs = defaults::manifest().map(|m| m.packs).unwrap_or_default();
         let p = self.picker.as_ref().expect("open");
         let query = p.search.read(cx).text().trim().to_lowercase();
         let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
@@ -674,39 +647,41 @@ impl AppView {
             .map(|(s, l)| (s.clone(), l.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))
             .filter(|(_, l)| !l.is_empty())
             .collect();
-        let shown_defaults: Vec<&DefaultSticker> = defaults.iter().filter(|s| default_matches(s, &query)).collect();
-        if sticker_groups.is_empty() && defaults.is_empty() {
+        let filtered_packs: Vec<defaults::Pack> = packs
+            .iter()
+            .map(|p| defaults::Pack { stickers: p.stickers.iter().filter(|s| defaults::matches(s, &query)).cloned().collect(), ..p.clone() })
+            .filter(|p| !p.stickers.is_empty())
+            .collect();
+        if sticker_groups.is_empty() && packs.is_empty() && defaults::loading() {
+            // The default packs on their way: it says it has no stickers only once they came.
+            body = body.child(div().size_full());
+        } else if sticker_groups.is_empty() && packs.is_empty() {
             body = body.child(div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.)).text_color(th.c.ink2).child(ui::lucide("sticker", 32., th.c.ink2)).child(div().text_size(px(12.)).child(t("media_sticker_empty"))));
-        } else if filtered.is_empty() && shown_defaults.is_empty() {
+        } else if filtered.is_empty() && filtered_packs.is_empty() {
             body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
         } else {
-            // The default stickers first, a section for each pack, in their order.
-            let mut packs: Vec<(String, Vec<&DefaultSticker>)> = vec![];
-            for s in shown_defaults {
-                match packs.iter_mut().find(|(name, _)| *name == s.pack) {
-                    Some((_, items)) => items.push(s),
-                    None => packs.push((s.pack.clone(), vec![s])),
-                }
-            }
-            for (pack, items) in packs {
+            for pack in filtered_packs {
                 body = body.child(
-                    div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(12.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(ui::lucide("sticker", 14., th.c.ink2)).child(div().truncate().child(pack.to_uppercase())),
+                    div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(12.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(ui::lucide("sticker", 14., th.c.ink2)).child(div().truncate().child(pack.name.to_uppercase())),
                 );
                 let hover = th.c.hover;
-                let cells: Vec<AnyElement> = items
-                    .into_iter()
+                let cells: Vec<AnyElement> = pack
+                    .stickers
+                    .iter()
                     .map(|s| {
                         let id = s.id.clone();
                         div()
                             .id(SharedString::from(format!("dstk-{}", s.id)))
                             .h(px(112.))
                             .p(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(id.clone(), window, cx)))
-                            .child(crate::ui::picture::picture(crate::chat::attachments::default_sticker_src(&s.id, th), 100., 100., ObjectFit::Contain).size_full())
-                            .tooltip(ui::tooltip::tip(s.name.clone(), None))
+                            .child(defaults::sticker_image(&s.id, 100., th))
                             .into_any_element()
                     })
                     .collect();

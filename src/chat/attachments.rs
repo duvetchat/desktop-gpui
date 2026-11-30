@@ -521,16 +521,6 @@ fn file_card(a: &Attachment, name: &str, hidden: bool, place: &Place, th: &Theme
 }
 
 /// MessageAttachments, as one column under the message's text.
-/// A default sticker's picture for the theme's background: its SVG, by its file's name (the API serves it, kept an hour),
-/// which picture rasters with resvg. resvg doesn't play CSS animations, so it's the sticker's still pose.
-pub fn default_sticker_src(id: &str, th: &Theme) -> String {
-    let theme = match th.mode {
-        crate::theme::Mode::Dark => "dark",
-        crate::theme::Mode::Light => "light",
-    };
-    format!("{}/stickers/{id}/{theme}.svg", crate::common::host_url())
-}
-
 pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> Option<AnyElement> {
     let atts: Vec<&Attachment> = m.attachments.iter().flatten().collect();
     if m.kind == kind::VOICE {
@@ -579,8 +569,9 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                 .into_any_element(),
         });
     }
+    // One of the default stickers: its own animated picture, for the theme.
     if let Some(id) = m.default_sticker_id.as_ref() {
-        return Some(crate::ui::picture::picture(default_sticker_src(id, th), 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());
+        return Some(crate::chat::default_stickers::sticker_image(id, 136., th));
     }
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
         return Some(crate::ui::picture::picture(format!("{}/attachments/{sticker}", crate::common::host_url()), 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());

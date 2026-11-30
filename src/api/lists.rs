@@ -38,20 +38,6 @@ pub fn my_emojis() -> anyhow::Result<Vec<Value>> {
 pub fn my_stickers() -> anyhow::Result<Vec<Value>> {
     list("/api/users/@me/stickers")
 }
-/// The default stickers, which anyone may send anywhere: each pack's, as GET /api/stickers/default lists them, each with
-/// its pack's name as "pack".
-pub fn default_stickers() -> anyhow::Result<Vec<Value>> {
-    let manifest: Value = get("/api/stickers/default")?;
-    let mut all = vec![];
-    for pack in manifest["packs"].as_array().into_iter().flatten() {
-        for sticker in pack["stickers"].as_array().into_iter().flatten() {
-            let mut s = sticker.clone();
-            s["pack"] = pack["name"].clone();
-            all.push(s);
-        }
-    }
-    Ok(all)
-}
 pub fn space_emojis(space: &str) -> anyhow::Result<Vec<Value>> {
     list(&format!("/api/spaces/{space}/emojis"))
 }

@@ -322,8 +322,7 @@ impl Store {
                             body["allowed_mentions"] = json!({ "replied_user": mention });
                         }
                         if let Some(sticker) = &out.sticker {
-                            let field = if is_default_sticker_id(sticker) { "default_sticker_id" } else { "sticker_attachment_id" };
-                            body[field] = json!(sticker);
+                            body[sticker_field(sticker)] = json!(sticker);
                         }
                         api::request("POST", &path, Some(&body), ANSWER_MS)
                     } else {
@@ -374,8 +373,9 @@ impl Store {
             clear.insert("message_reference".into(), json!({ "type": 0, "message_id": id }));
             clear.insert("allowed_mentions".into(), json!({ "replied_user": mention }));
         }
+        // Its sticker in the clear beside the empty envelope, a Space's or a default one (stickerFields).
         if let Some(sticker) = &out.sticker {
-            clear.insert("sticker_attachment_id".into(), json!(sticker));
+            clear.insert(sticker_field(sticker).into(), json!(sticker));
         }
         let text = (!out.content.is_empty()).then(|| out.content.clone());
         // Its files as the person picked them; a voice note's with its length and its waveform (voiceNoteFacts).
@@ -449,7 +449,8 @@ impl Store {
             Some((_, out)) => out.clone(),
             None => {
                 let Some(m) = self.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == nonce)).cloned() else { return };
-                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker: m.sticker(), ..Default::default() }
+                let sticker = m.sticker();
+                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker, ..Default::default() }
             }
         };
         self.send_room_with(room, nonce.to_string(), out, cx);
@@ -529,19 +530,6 @@ pub fn utc_now() -> String {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn default_sticker_ids_go_as_default_sticker_id() {
-        assert!(super::is_default_sticker_id("ghost/wave"));
-        assert!(super::is_default_sticker_id("ghost/heart-eyes"));
-        assert!(super::is_default_sticker_id("ghost/67"));
-        assert!(!super::is_default_sticker_id("01a22a25-46be-70fd-9b9c-a50c6209894b"));
-        assert!(!super::is_default_sticker_id("ghost"));
-        assert!(!super::is_default_sticker_id("ghost/wave/light.svg"));
-        assert!(!super::is_default_sticker_id("Ghost/Wave"));
-        assert!(!super::is_default_sticker_id("/wave"));
-    }
-
     use super::*;
 
     #[test]
@@ -561,13 +549,7 @@ pub struct DraftFile {
     pub bytes: Vec<u8>,
 }
 
-/// Whether a sticker to send is a default sticker's ID (`<pack>/<sticker>`: lower-case letters, digits and hyphens, with
-/// its `/`), not a Space's sticker's attachment ID (a UUID): it goes as default_sticker_id, the other as
-/// sticker_attachment_id.
-pub fn is_default_sticker_id(sticker: &str) -> bool {
-    let name = |s: &str| !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    matches!(sticker.split_once('/'), Some((pack, id)) if name(pack) && name(id))
-}
+use crate::chat::default_stickers::{is_default_sticker_id, sticker_field};
 
 /// What a send takes: the text, the reply and its @, a sticker (a default sticker's ID, or a Space's sticker's
 /// attachment ID), the files.

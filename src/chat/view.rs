@@ -1115,7 +1115,7 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
             .child(t(if before_device { "e2e_before_device" } else { "e2e_waiting" }))
             .tooltip(ui::tooltip::tip(detail, None));
         body.push(if row.bubbles { div().px(px(12.)).py(px(8.)).rounded(crate::theme::radius::CARD).bg(th.c.card).child(line).into_any_element() } else { line.into_any_element() });
-    } else if m.kind == kind::VOICE || m.is_sticker() {
+    } else if m.kind == kind::VOICE || m.only_sticker() {
         body.extend(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if flags & crate::chat::model::flags::LOADING != 0 {
         let pending = deferred_response(m, &row.author, th);

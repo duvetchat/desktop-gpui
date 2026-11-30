@@ -249,6 +249,37 @@ impl AppView {
     }
 }
 
+/// Whether a conversation's row keeps the sticker the API lists on it (#721): a sticker goes in the clear beside an
+/// empty envelope, so it's drawn only for a row this device holds as that (`drawn`, drawnAs), or for the person's own
+/// sent without text and not read yet (`typed` empty). Beside text or files, or before the row is held, it's the
+/// server's word alone, and goes.
+pub(crate) fn keeps_sticker(drawn: Option<&str>, typed: Option<&str>) -> bool {
+    match drawn {
+        Some(drawn) => drawn == "sticker",
+        None => typed == Some(""),
+    }
+}
+
+#[cfg(test)]
+mod sticker_tests {
+    #[test]
+    fn a_conversation_s_sticker_shows_only_beside_an_empty_envelope() {
+        use super::keeps_sticker;
+        // Held: as drawnAs says.
+        assert!(keeps_sticker(Some("sticker"), None));
+        assert!(!keeps_sticker(Some("message"), None));
+        assert!(!keeps_sticker(Some("voice_note"), None));
+        assert!(!keeps_sticker(Some("nothing"), Some("")));
+        // Not held: the person's own without text only.
+        assert!(keeps_sticker(None, Some("")));
+        assert!(!keeps_sticker(None, Some("hi")));
+        assert!(!keeps_sticker(None, None));
+        // drawnAs: an empty envelope with a sticker is one, beside text it's a message.
+        assert_eq!(crate::e2e::files::drawn_as(None, &[], true), "sticker");
+        assert_eq!(crate::e2e::files::drawn_as(Some("hi"), &[], true), "message");
+    }
+}
+
 /// directMessageToMessage over a conversation's list: each row drawn from what this device holds of it (heldText).
 /// A text or voice message numbered by the API draws the core's text from the author the API names, or the text the
 /// person typed of their own; until the engine applied its number and its row was read, it's loading; applied and not
@@ -294,7 +325,11 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
         }
         let Some(seq) = m.seq else {
             // The person's own being sent: what they typed.
-            if let Some(t) = typed(m) {
+            let t = typed(m);
+            if !keeps_sticker(None, t.as_deref()) {
+                m.drop_sticker();
+            }
+            if let Some(t) = t {
                 m.content = Some(t);
             }
             continue;
@@ -328,8 +363,12 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
                 })
                 .collect();
             // A voice note by the convention (drawnAs): no text, and one audio file with its waveform and length.
-            if crate::e2e::files::drawn_as(m.content.as_deref(), &raw, m.sticker_attachment_id.is_some()) == "voice_note" {
+            let drawn = crate::e2e::files::drawn_as(m.content.as_deref(), &raw, m.is_sticker());
+            if drawn == "voice_note" {
                 m.kind = crate::chat::model::kind::VOICE;
+            }
+            if !keeps_sticker(Some(drawn), None) {
+                m.drop_sticker();
             }
             m.attachments = (!files.is_empty()).then_some(files);
             m.shared_by = row.get("shared_by").and_then(|v| v.as_str()).map(str::to_string);
@@ -341,7 +380,11 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
         }
         // A numbered row's files are only ever the core's: the API's list has them as sealed bytes.
         m.attachments = None;
-        if let Some(t) = typed(m) {
+        let t = typed(m);
+        if !keeps_sticker(None, t.as_deref()) {
+            m.drop_sticker();
+        }
+        if let Some(t) = t {
             m.content = Some(t);
             m.held = Held::Shown;
             continue;

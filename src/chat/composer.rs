@@ -8,7 +8,6 @@ use gpui::{
 use crate::chat::emoji_data::{self, CustomEmoji};
 use crate::chat::members::Member;
 use crate::i18n::{Piece, rich, t, tv};
-use crate::store::store;
 use crate::shell::AppView;
 use crate::theme::{Theme, faces, radius};
 use crate::ui::{self, avatar::avatar, message_box::MessageBox};
@@ -360,24 +359,20 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
 }
 
 impl AppView {
-    /// The + menu: Attach files, Sticker while there are some (the default ones, for anyone, or a Space's), GIF.
+    /// The + menu: Attach files, Sticker (always: the default stickers are for anyone), GIF.
     pub(crate) fn plus_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (room, at) = self.plus_menu.clone()?;
-        let st = &store(cx).read(cx).state;
-        let has_stickers = !st.default_stickers.is_empty() || st.stickers.values().any(|l| !l.is_empty());
         let mut items = vec![];
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-files", Some("paperclip"), t("chat_add_files"), None, false, false, cx.listener(move |this, _, _, cx| {
             this.plus_menu = None;
             this.attach_files(&r, cx);
         }), cx));
-        if has_stickers {
-            let r = room.clone();
-            items.push(ui::menu::menu_item("plus-sticker", Some("sticker"), t("chat_add_sticker"), None, false, false, cx.listener(move |this, _, window, cx| {
-                this.plus_menu = None;
-                this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Sticker, gpui::point(at.x + px(372.), at.y), window, cx);
-            }), cx));
-        }
+        let r = room.clone();
+        items.push(ui::menu::menu_item("plus-sticker", Some("sticker"), t("chat_add_sticker"), None, false, false, cx.listener(move |this, _, window, cx| {
+            this.plus_menu = None;
+            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Sticker, gpui::point(at.x + px(372.), at.y), window, cx);
+        }), cx));
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-gif", Some("image-play"), t("chat_add_gif"), None, false, false, cx.listener(move |this, _, window, cx| {
             this.plus_menu = None;

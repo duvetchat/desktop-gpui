@@ -60,7 +60,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
     );
     let text = m.content.clone().unwrap_or_default();
     let f = m.flags.unwrap_or(0);
-    if m.kind == kind::VOICE || m.is_sticker() {
+    if m.kind == kind::VOICE || m.only_sticker() {
         body = body.children(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if f & flags::IS_COMPONENTS_V2 != 0 {
         body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
