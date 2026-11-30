@@ -113,7 +113,7 @@ impl AppView {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(ui::tooltip::tip(t("chat_pins_title"), None)),
         );
-        row = row.child(self.search_field(leaf, "", false, window, cx));
+        row = row.child(self.search_field(leaf, &id, false, window, cx));
         if let Some(at) = call_open {
             let (v, vid) = (id.clone(), id.clone());
             let entity = cx.entity().downgrade();
