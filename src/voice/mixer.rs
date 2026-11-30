@@ -32,11 +32,16 @@ pub fn push(user: &str, samples: &[f32]) {
     buf.drain(..extra);
 }
 
-/// A person's voice gone (their track ended, or voice left).
+/// Whether a buffer's key (`<user>#<track>`, or a user alone) is the user's.
+fn of(key: &str, user: &str) -> bool {
+    key == user || key.strip_prefix(user).is_some_and(|rest| rest.starts_with('#'))
+}
+
+/// A person's track gone (`<user>#<track>`), or all of a person's (their ID: voice left).
 pub fn forget(user: &str) {
     let mut v = voices().lock().unwrap_or_else(|e| e.into_inner());
-    v.buffers.remove(user);
-    v.levels.remove(user);
+    v.buffers.retain(|k, _| !of(k, user));
+    v.levels.retain(|k, _| !of(k, user));
 }
 
 pub fn forget_all() {
@@ -51,7 +56,7 @@ pub fn set_deafened(on: bool) {
 
 /// A person's level as it plays now.
 pub fn level(user: &str) -> f32 {
-    voices().lock().unwrap_or_else(|e| e.into_inner()).levels.get(user).copied().unwrap_or(0.)
+    voices().lock().unwrap_or_else(|e| e.into_inner()).levels.iter().filter(|(k, _)| of(k, user)).map(|(_, l)| *l).fold(0., f32::max)
 }
 
 /// The source the output plays: the mix, a 10 ms block at a time.
@@ -144,5 +149,29 @@ mod tests {
         assert!(voices().lock().unwrap().buffers["mixer-test-a"].len() <= MAX_BUFFERED);
         forget("mixer-test-a");
         forget("mixer-test-b");
+    }
+}
+
+#[cfg(test)]
+mod track_keys {
+    use super::*;
+
+    #[test]
+    fn a_persons_tracks_play_apart_and_count_as_theirs() {
+        push("u1#voice", &[0.5; 10]);
+        push("u1#screen", &[0.5; 10]);
+        push("u10#voice", &[0.5; 10]);
+        {
+            let mut v = voices().lock().unwrap();
+            v.levels.insert("u1#screen".into(), 0.4);
+            v.levels.insert("u10#voice".into(), 0.9);
+        }
+        assert_eq!(level("u1"), 0.4);
+        forget("u1#screen");
+        assert_eq!(level("u1"), 0.);
+        forget("u1");
+        assert!(!voices().lock().unwrap().buffers.keys().any(|k| k.starts_with("u1#")));
+        assert!(voices().lock().unwrap().buffers.contains_key("u10#voice"));
+        forget("u10");
     }
 }

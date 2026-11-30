@@ -610,6 +610,8 @@ impl PeerConnectionEventHandler for Handler {
             return;
         }
         let generation = self.generation;
+        // Each of a person's audio tracks plays apart (their voice, and their screen's sound): its own buffer.
+        let stream = format!("{stream}#{}", track.track_id().await);
         runtime().spawn(Box::pin(async move {
             let Ok(mut decoder) = opus_pure::OpusDecoder::new(48_000, 1) else { return };
             let mut pcm = vec![0.0f32; opus_pure::MAX_PACKET_SAMPLES];
@@ -632,7 +634,7 @@ impl PeerConnectionEventHandler for Handler {
     }
 }
 
-fn opus_codec() -> rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
+pub(super) fn opus_codec() -> rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
     rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
         mime_type: rtc::peer_connection::configuration::media_engine::MIME_TYPE_OPUS.to_string(),
         clock_rate: 48_000,
