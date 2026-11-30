@@ -315,6 +315,11 @@ impl AppView {
         if approving {
             out.push(recipes::note(t("e2e_approval_waits"), cx).into_any_element());
         }
+        // A ready device says how its encrypted backup is (Task 32): up to date, going up, restoring, or paused and why.
+        if is_ready {
+            let line = backup_line(&crate::e2e::app::shown().backup);
+            out.push(recipes::group(None, None, false, vec![recipes::row(Some("archive-restore"), t("e2e_backup"), Some(line), false, vec![], cx)], cx));
+        }
         if ready || has_data || waiting.is_some() {
             let mut rows: Vec<AnyElement> = vec![];
             if let Some(w) = &waiting {
@@ -447,5 +452,18 @@ mod tests {
         assert_eq!(stuck_text(&serde_json::json!({ "relisted": true })), t("e2e_rotation_relisted"));
         assert_eq!(stuck_text(&serde_json::json!({ "stuck": true })), t("e2e_rotation_stuck"));
         assert!(stuck_text(&serde_json::json!({ "gone": ["0123456789"] })).contains("01234567"));
+    }
+}
+
+/// What Settings says of the encrypted backup (backupLine): how far a new device's restore went, a pause and why, that
+/// it's up to date, or else that it's backing up.
+pub fn backup_line(backup: &crate::e2e::engine::backup::BackupShown) -> String {
+    use crate::e2e::engine::backup::BackupShown;
+    match backup {
+        BackupShown::Restoring { done, total } => crate::i18n::tv("e2e_backup_restoring", &[("done", crate::i18n::format_number(*done).into()), ("total", crate::i18n::format_number(*total).into())]),
+        BackupShown::PausedFull => t("e2e_backup_paused"),
+        BackupShown::PausedTooLarge => t("e2e_backup_too_large"),
+        BackupShown::UpToDate => t("e2e_backup_up_to_date"),
+        BackupShown::Uploading => t("e2e_backup_uploading"),
     }
 }

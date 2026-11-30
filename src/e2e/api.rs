@@ -152,9 +152,11 @@ pub fn delete_message(conversation: &str, message: &str, ciphertext: &str) -> An
 pub fn message(conversation: &str, message: &str) -> Answer {
     get(&format!("{}/messages/{message}", conv(conversation)))
 }
-pub fn deleted_messages(conversation: &str, after: Option<&str>) -> Answer {
-    let after = after.map(|a| format!("?after={a}")).unwrap_or_default();
-    get(&format!("{}/messages/deleted{after}", conv(conversation)))
+pub fn deleted_messages(conversation: &str, after: Option<&str>, limit: Option<usize>) -> Answer {
+    let mut query: Vec<String> = after.map(|a| format!("after={}", q(a))).into_iter().collect();
+    query.extend(limit.map(|l| format!("limit={l}")));
+    let query = if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) };
+    get(&format!("{}/messages/deleted{query}", conv(conversation)))
 }
 pub fn send_to_device(device: &str, message: &str) -> Answer {
     post(&format!("/api/devices/{device}/inbox"), json!({ "message": message }))

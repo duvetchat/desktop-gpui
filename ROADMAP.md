@@ -91,7 +91,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Encrypted conversations' files: sealed as they go, each under a key of its own, opened by this device's core as they show ([#172](https://github.com/duvetchat/desktop-gpui/pull/172))
 - 🚧 Encrypted conversations' search: on this device, or through the API without words; search everywhere adds this device's conversations ([#174](https://github.com/duvetchat/desktop-gpui/pull/174))
 - 🚧 Shared histories: Share history from a member's menu, the packages offered (Add to this device, Dismiss) or taken in by themselves (catch-ups), the notice and «shared by» ([#176](https://github.com/duvetchat/desktop-gpui/pull/176))
-- ⬜ End-to-end encryption, the rest: the encrypted backup
+- 🚧 The encrypted backup: a pass once the app is quiet a minute (at the latest every 30 minutes, or as a UTC day ends), a new device's restore with its bar, each ended day up and confirmed, another device's copy taken in first, the move to a new key, a full storage's pause and a day too large set aside; Settings → Devices says how it is ([#178](https://github.com/duvetchat/desktop-gpui/pull/178))
 
 ## Found by using it
 
