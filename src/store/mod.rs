@@ -313,8 +313,8 @@ impl Store {
                         cx.notify();
                     })
                     .ok();
-                    let (emojis, stickers, invites, _buckets) = cx
-                        .background_spawn(async { (lists::my_emojis(), lists::my_stickers(), lists::team_invites(), lists::buckets()) })
+                    let (emojis, stickers, defaults, invites, _buckets) = cx
+                        .background_spawn(async { (lists::my_emojis(), lists::my_stickers(), lists::default_stickers(), lists::team_invites(), lists::buckets()) })
                         .await;
                     this.update(cx, |this, cx| {
                         let by_space = |all: Vec<Value>| {
@@ -330,6 +330,10 @@ impl Store {
                         }
                         if let Ok(s) = stickers {
                             this.state.stickers = by_space(s);
+                        }
+                        match defaults {
+                            Ok(d) => this.state.default_stickers = d,
+                            Err(e) => log::error!("[WS] Failed to load the default stickers on READY: {e}"),
                         }
                         match invites {
                             Ok(i) => this.state.team_invites = i,

@@ -950,7 +950,7 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
                 body.push(crate::chat::actions::editor(ed, entity, th, cx));
             }
         }
-    } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
+    } else if m.kind == kind::VOICE || m.is_sticker() {
         body.extend(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if flags & crate::chat::model::flags::LOADING != 0 {
         let pending = deferred_response(m, &row.author, th);
