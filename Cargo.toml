@@ -72,3 +72,6 @@ opt-level = 3
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.9.1"

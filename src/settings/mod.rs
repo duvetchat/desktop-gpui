@@ -11,6 +11,7 @@ pub mod files;
 pub mod transfers;
 pub mod image_crop;
 pub mod recipes;
+mod voice_video;
 
 use gpui::{
     AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -116,6 +117,7 @@ pub struct Settings {
     pub app_media: app_media::AppMediaForm,
     pub files: files::FilesForm,
     pub dev: developer::DevForm,
+    pub voice: voice_video::VoiceVideoForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<Section>,
     pub sign_out_open: bool,
@@ -128,7 +130,7 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
         let app_media = app_media::AppMediaForm::new(cx);
-        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), loaded: None, sign_out_open: false });
+        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), voice: Default::default(), loaded: None, sign_out_open: false });
         cx.notify();
     }
 
@@ -143,8 +145,11 @@ impl AppView {
         if self.settings.as_ref()?.loaded != Some(active_now) {
             if let Some(s) = self.settings.as_mut() {
                 s.loaded = Some(active_now);
+                // Leaving Voice and video ends its test and preview.
+                s.voice.close();
             }
             match active_now {
+                Section::VoiceVideo => self.open_voice_video(cx),
                 Section::Attachments => {
                     self.load_attachments(&files::Owner::Me, cx);
                     self.watch_transfers(&files::Owner::Me, cx);
@@ -242,7 +247,7 @@ impl AppView {
             Section::Buckets => self.buckets_section(window, cx),
             Section::Developer => self.developer_section(window, cx),
             Section::Audio => self.audio_section(window, cx),
-            _ => vec![],
+            Section::VoiceVideo => self.voice_video_section(cx),
         };
         let bars = self.settings_bars(cx);
         let sheet = self.settings_frame(
@@ -263,7 +268,7 @@ impl AppView {
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.voice_device_menu(cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).

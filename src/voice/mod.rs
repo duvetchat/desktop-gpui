@@ -63,6 +63,9 @@ struct Engine {
     ice_servers: Vec<RTCIceServer>,
     me: Option<String>,
     mic: Option<mic::Mic>,
+    /// Where the microphone's packets go while voice is on, so another microphone picked meanwhile feeds the same
+    /// track.
+    mic_tx: Option<smol::channel::Sender<mic::Packet>>,
     output: Option<Arc<mixer::Output>>,
     /// When each person (the user too) last spoke.
     spoke: HashMap<String, Instant>,
@@ -180,6 +183,24 @@ pub fn toggle_noise_suppression() {
     out(Out::Redraw);
 }
 
+/// selectedMicId's change (switchMicrophone): the microphone picked, kept, and while voice is on, the one it sends
+/// from, its track unchanged.
+pub fn select_mic(id: &str) {
+    crate::audio::input::set_chosen(id);
+    let tx = engine().mic_tx.clone();
+    let Some(tx) = tx else {
+        out(Out::Redraw);
+        return;
+    };
+    // The old one closes first: some systems open one input at a time.
+    engine().mic = None;
+    match mic::open(tx) {
+        Ok(m) => engine().mic = Some(m),
+        Err(e) => log::warn!("[voice] couldn't switch the microphone: {e}"),
+    }
+    out(Out::Redraw);
+}
+
 pub fn snapshot() -> Snapshot {
     engine().snap.clone()
 }
@@ -283,6 +304,7 @@ fn close(e: &mut Engine) {
     e.ready = false;
     e.pending.clear();
     e.mic = None;
+    e.mic_tx = None;
     e.output = None;
     mixer::forget_all();
     if let Some(pc) = e.pc.take() {
@@ -448,6 +470,7 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
     // The microphone, sent while unmuted once the answer came; its packets go on the track at the codec's payload type.
     mic::NOISE_SUPPRESSION.store(noise_suppression(), Ordering::SeqCst);
     let (tx, rx) = smol::channel::bounded::<mic::Packet>(50);
+    engine().mic_tx = Some(tx.clone());
     match mic::open(tx) {
         Ok(m) => engine().mic = Some(m),
         // listening only: voice joins all the same, muted.

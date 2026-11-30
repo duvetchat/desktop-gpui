@@ -49,14 +49,15 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Attachments, S3 buckets, storage transfers, developer (teams, apps, bots), licenses
 - ✅ Space settings: overview, roles, members, invites, bans, emojis, stickers, webhooks, storage, attachments
 - 🚧 Audio: each sound's volume, with preview ([#90](https://github.com/duvetchat/desktop-gpui/pull/90))
-- ⬜ Voice and video (with phase 6)
+- 🚧 Voice and video: the microphone and its level test, noise suppression, the camera's select and preview box (its picture comes with cameras)
 - ⬜ Devices (with end-to-end encryption)
 
 ## 6. Voice and video
 
 - 🚧 Voice rooms over WebRTC: the room's view, joining and leaving, the microphone sent and everyone's voices played, mute and deafen, who speaks ([#112](https://github.com/duvetchat/desktop-gpui/pull/112))
-- 🚧 Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go
-- ⬜ The faces' mouths and the ring's breathing in voice, choosing the microphone, the folded column's voice buttons
+- 🚧 Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go ([#114](https://github.com/duvetchat/desktop-gpui/pull/114))
+- 🚧 Choosing the microphone: Settings' select and the panel's picker (the chevron, a right-click), switched while in voice
+- ⬜ The faces' mouths and the ring's breathing in voice, the folded column's voice buttons
 - ⬜ Cameras, screen sharing, the stream window and who's watching
 - ⬜ Calls: ring, accept, decline, the call card, across devices
 

@@ -46,7 +46,11 @@ fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
 impl AppView {
     pub(super) fn voice_panel(&mut self, st: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snap = crate::voice::snapshot();
-        let room_id = snap.room.clone()?;
+        let Some(room_id) = snap.room.clone() else {
+            // Out of voice, the panel's picker goes with it.
+            self.mic_menu = None;
+            return None;
+        };
         let th = theme(cx).clone();
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room_id));
         let room = space.and_then(|s| s.rooms.iter().find(|r| r.id == room_id));
@@ -144,12 +148,51 @@ impl AppView {
             .flex()
             .gap(px(1.))
             .flex_grow()
-            .child(panel_button("vp-mic", if muted { "mic-off" } else { "mic" }, mic_tip, muted, true, !can_speak, &th).rounded_r(px(3.)).on_click(move |_, _, _| {
-                if can_speak {
-                    crate::voice::toggle_mute();
-                }
-            }))
-            .child(div().id("vp-mic-pick").h(px(30.)).w(px(18.)).flex_none().flex().items_center().justify_center().rounded_l(px(3.)).rounded_r(px(10.)).bg(th.c.secondary_fill).tooltip(ui::tooltip::tip(t("call_choose_microphone"), None)).child(ui::lucide("chevron-down", 12., th.c.ink)));
+            // A press mutes; a right-click, or the chevron beside it, opens the picker.
+            .child(
+                panel_button("vp-mic", if muted { "mic-off" } else { "mic" }, mic_tip, muted, true, !can_speak, &th)
+                    .rounded_r(px(3.))
+                    .on_click(move |_, _, _| {
+                        if can_speak {
+                            crate::voice::toggle_mute();
+                        }
+                    })
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);
+                    })),
+            )
+            .child({
+                let hover = th.c.hover;
+                div()
+                    .id("vp-mic-pick")
+                    .group("vp-mic-pick")
+                    .relative()
+                    .h(px(30.))
+                    .w(px(18.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_l(px(3.))
+                    .rounded_r(px(10.))
+                    .bg(th.c.secondary_fill)
+                    .cursor_pointer()
+                    .child(div().absolute().inset_0().rounded_l(px(3.)).rounded_r(px(10.)).invisible().group_hover("vp-mic-pick", move |s| s.visible().bg(hover)))
+                    .child(gpui::canvas(|b, _, _| MIC_PICK.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .tooltip(ui::tooltip::tip(t("call_choose_microphone"), None))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.mic_menu.is_some() {
+                            this.mic_menu = None;
+                            cx.notify();
+                            return;
+                        }
+                        // side top, align start: over the chevron, from its left edge.
+                        let b = MIC_PICK.get();
+                        this.open_mic_menu(gpui::point(b.origin.x, b.origin.y - px(6.)), gpui::Corner::BottomLeft, cx);
+                    }))
+                    .child(ui::lucide("chevron-down", 12., th.c.ink))
+            });
         // grid-cols-[1.5fr_1fr_1fr_1fr_1fr]
         let controls = div()
             .flex()
@@ -159,6 +202,66 @@ impl AppView {
             .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
             .child(panel_button("vp-camera", "video-off", t("call_video_not_connected"), false, false, true, &th))
             .child(panel_button("vp-screen", "screen-share", t("call_share_screen"), false, false, true, &th));
-        Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).into_any_element())
+        let menu = self.mic_menu.map(|(at, corner)| self.mic_menu_view(at, corner, cx));
+        Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).children(menu).into_any_element())
     }
+
+    /// loadMics, then the menu open: the list is looked for again each time it opens.
+    pub(crate) fn open_mic_menu(&mut self, at: gpui::Point<gpui::Pixels>, corner: gpui::Corner, cx: &mut Context<Self>) {
+        self.mic_menu = Some((at, corner));
+        self.refresh_mics(cx);
+        cx.notify();
+    }
+
+    /// The microphones looked for again, off the UI thread.
+    pub(crate) fn refresh_mics(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async { crate::audio::input::microphones() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.mics = found;
+                this.mics_loaded = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// micList: "Microphone", then each one, the one in use ticked; "No microphones found" once the look found none.
+    fn mic_menu_view(&self, at: gpui::Point<gpui::Pixels>, corner: gpui::Corner, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let picked = crate::audio::input::chosen();
+        let mut items = vec![div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(11.5)).line_height(relative(1.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_microphone")).into_any_element()];
+        if self.mics.is_empty() {
+            if self.mics_loaded {
+                items.push(div().px(px(8.)).py(px(6.)).text_size(px(13.)).text_color(th.c.ink2).child(t("call_no_microphones")).into_any_element());
+            }
+        } else {
+            for (i, mic) in self.mics.iter().enumerate() {
+                let id = mic.id.clone();
+                items.push(ui::menu::check_item(SharedString::from(format!("vp-mic-{i}")), None, mic_name(mic, i), crate::audio::input::in_use(mic, &picked), cx.listener(move |this, _, _, cx| {
+                    this.mic_menu = None;
+                    crate::voice::select_mic(&id);
+                    cx.notify();
+                }), cx));
+            }
+        }
+        let view = cx.entity().downgrade();
+        ui::menu::menu_panel(at, corner, items, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.mic_menu = None;
+                cx.notify();
+            });
+        }, cx)
+        .into_any_element()
+    }
+}
+
+thread_local! {
+    /// The chevron's box, which the picker opens over.
+    static MIC_PICK: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+}
+
+/// micName: its own name, or its place in the list.
+pub(crate) fn mic_name(mic: &crate::audio::input::Microphone, index: usize) -> String {
+    if mic.label.is_empty() { crate::i18n::tv("call_microphone_numbered", &[("number", ((index + 1) as i64).into())]) } else { mic.label.clone() }
 }

@@ -7,6 +7,7 @@ mod audio;
 mod assets;
 mod auth;
 mod auth_form;
+mod camera;
 mod chat;
 mod common;
 mod duvet_code;
