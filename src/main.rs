@@ -53,6 +53,8 @@ fn main() {
         OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(l);
     }
     let (link_tx, link_rx) = smol::channel::unbounded::<()>();
+    // A version an update opened waits for the one it replaces to end.
+    updates::wait_for_previous();
     if !toasts::start(link.as_deref(), move |l| {
         OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(l);
         let _ = link_tx.try_send(());

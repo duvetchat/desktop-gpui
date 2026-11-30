@@ -291,12 +291,58 @@ pub fn take(cx: &mut App) {
     }
 }
 
-/// Each staged file in place, the running ones renamed to `.old` first; all put back as they were when one fails. Then
-/// the new executable opens, with the same arguments.
+/// Whether a staged file is still the file signed: its size and SHA-256, read again as Restart puts it in place.
+fn still_signed(file: &update_manifest::File, staged: &Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(staged) else { return false };
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                size += n as u64;
+                hasher.update(&buf[..n]);
+            }
+            Err(_) => return false,
+        }
+    }
+    let sha: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    size == file.size && sha == file.sha256
+}
+
+/// What a swap changed, put back as it was: each file it placed removed, and the one it replaced renamed back.
+fn put_back(done: Vec<(PathBuf, Option<PathBuf>)>) {
+    for (to, kept) in done.into_iter().rev() {
+        if to.exists() {
+            if let Err(rm) = std::fs::remove_file(&to) {
+                log::warn!("[update] {} wasn't deleted: {rm}", to.display());
+            }
+        }
+        if let Some(old) = kept {
+            if let Err(back) = std::fs::rename(&old, &to) {
+                log::error!("[update] {} wasn't put back: {back}", to.display());
+            }
+        }
+    }
+}
+
+/// Each staged file, checked again, copied into place, the running ones renamed to `.old` first; all put back as they
+/// were when one fails, or when the new executable doesn't open. The staged files stay until the next start, so a
+/// Restart that failed can be pressed again. The new executable opens with the same arguments, and waits for this
+/// process to end before it starts (wait_for_previous), as it holds the single-instance pipe and the core's lock.
 fn apply() -> Result<(), String> {
     let manifest = state().verified.clone().ok_or("no update is ready")?;
     let (exe, dir) = exe().ok_or("the app's folder isn't known")?;
     let staging = dir.join(STAGING).join(&manifest.facts.version);
+    for (n, file) in manifest.facts.files.iter().enumerate() {
+        if !still_signed(file, &staging.join(n.to_string())) {
+            // What's staged changed since it was checked: a next check downloads it again.
+            state().verified = None;
+            state().offer = None;
+            return Err(format!("{} isn't the file signed any more", file.name));
+        }
+    }
     let mut done: Vec<(PathBuf, Option<PathBuf>)> = vec![];
     let result = (|| -> Result<(), String> {
         for (n, file) in manifest.facts.files.iter().enumerate() {
@@ -315,7 +361,7 @@ fn apply() -> Result<(), String> {
                 None
             };
             done.push((to.clone(), kept));
-            std::fs::rename(staging.join(n.to_string()), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::copy(staging.join(n.to_string()), &to).map_err(|e| format!("{}: {e}", to.display()))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
@@ -323,25 +369,47 @@ fn apply() -> Result<(), String> {
                 std::fs::set_permissions(&to, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
             }
         }
+        std::process::Command::new(&exe).args(std::env::args_os().skip(1)).env(PREVIOUS, std::process::id().to_string()).spawn().map_err(|e| format!("the new version didn't open: {e}"))?;
         Ok(())
     })();
     if let Err(e) = result {
-        for (to, kept) in done.into_iter().rev() {
-            if to.exists() {
-                if let Err(rm) = std::fs::remove_file(&to) {
-                    log::warn!("[update] {} wasn't deleted: {rm}", to.display());
-                }
-            }
-            if let Some(old) = kept {
-                if let Err(back) = std::fs::rename(&old, &to) {
-                    log::error!("[update] {} wasn't put back: {back}", to.display());
+        put_back(done);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// The variable a restarted version gets: the process it replaces, which it waits for.
+const PREVIOUS: &str = "DUVET_UPDATED_FROM";
+
+/// In a version an update opened, before anything else: the version it replaced ends first (15 s at most), as it holds
+/// the single-instance pipe and the core database's lock.
+pub fn wait_for_previous() {
+    let Some(pid) = std::env::var(PREVIOUS).ok().and_then(|p| p.parse::<u32>().ok()) else { return };
+    // SAFETY: the variable is only this process's, read and removed before any other thread starts.
+    unsafe { std::env::remove_var(PREVIOUS) };
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY: a handle opened here, waited on and closed here.
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(handle, deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as u32);
+                if let Err(e) = CloseHandle(handle) {
+                    log::debug!("[update] the previous version's handle didn't close: {e}");
                 }
             }
         }
-        return Err(e);
     }
-    std::process::Command::new(&exe).args(std::env::args_os().skip(1)).spawn().map_err(|e| format!("the new version didn't open: {e}"))?;
-    Ok(())
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 sends nothing; it asks whether the process is there.
+        while std::time::Instant::now() < deadline && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
 
 #[cfg(test)]
