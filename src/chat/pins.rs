@@ -65,7 +65,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
     } else if f & flags::IS_COMPONENTS_V2 != 0 {
         body = body.child(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
     } else {
-        if !text.is_empty() {
+        if !text.is_empty() && !m.preview_replaces_text() {
             let long = clamps(&text);
             body = body.child(
                 div()

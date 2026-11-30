@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::AsyncReadExt;
-use gpui::{App, Asset, ImageCacheError, ImageSource, Img, ObjectFit, RenderImage, SharedString, Window, img};
+use gpui::{App, Asset, ImageCacheError, ImageSource, Img, InteractiveElement as _, ObjectFit, RenderImage, SharedString, Window, img};
 use image::{Frame, RgbaImage};
 use smallvec::SmallVec;
 
@@ -157,10 +157,15 @@ pub fn animated_frame(image: &RenderImage, frames: usize) -> usize {
 
 /// An `img` of a URL drawn in a `width`×`height` box (logical pixels), shrunk to it as it loads. A source that isn't
 /// a URL (an embedded asset) is drawn as `img` draws it.
-pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> Img {
+///
+/// It carries an id made of its source, as GPUI plays an animated picture's frames only for an `img` with one (an
+/// animated avatar, banner, emoji or sticker plays, as in the source). Two pictures of one source side by side share
+/// their frame, which is the same frame either way.
+pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
     let src: SharedString = src.into();
+    let id = gpui::ElementId::Name(format!("picture:{src}").into());
     if !(src.starts_with("http://") || src.starts_with("https://")) {
-        return img(src).object_fit(fit);
+        return img(src).object_fit(fit).id(id);
     }
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
     let load = move |window: &mut Window, cx: &mut App| {
@@ -168,7 +173,7 @@ pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: Objec
         let source = Sized { src: src.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
         window.use_asset::<PictureLoader>(&source, cx)
     };
-    img(ImageSource::Custom(Arc::new(load))).object_fit(fit)
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
 }
 
 use gpui::StyledImage;
@@ -197,9 +202,10 @@ impl Asset for BytesLoader {
 }
 
 /// `picture` for a picture's bytes. While it's shrunk, the picture shows as `img` draws it.
-pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: ObjectFit) -> Img {
+pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
     let whole = image.clone();
+    let id = gpui::ElementId::Name(format!("picture-bytes:{}", image.id()).into());
     let load = move |window: &mut Window, cx: &mut App| {
         let scale = window.scale_factor();
         let source = SizedBytes { image: image.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
@@ -209,6 +215,7 @@ pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: Obje
         let fit = if fit_mode == Fit::Cover { ObjectFit::Cover } else { ObjectFit::Contain };
         img(ImageSource::Image(whole.clone())).size_full().object_fit(fit).into_any_element()
     })
+    .id(id)
 }
 
 use gpui::{IntoElement, Styled};

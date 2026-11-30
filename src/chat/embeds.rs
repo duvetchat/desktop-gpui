@@ -118,6 +118,14 @@ pub fn mosaic_rows(count: usize) -> Vec<usize> {
 }
 
 /// fit: media of a known size scaled into the box, never up.
+/// A card's picture: at most 256 px tall (max-h-64).
+const CARD_IMAGE_MAX_H: f32 = 256.;
+
+/// How tall a card's picture of `w`×`h` shows at the card's width: its own ratio, at most 256 px (past it, cropped).
+pub fn card_image_height(w: f32, h: f32, card_w: f32) -> f32 {
+    (card_w * h / w).min(CARD_IMAGE_MAX_H)
+}
+
 pub fn fit(width: f64, height: f64, max_w: f64, max_h: f64) -> (f32, f32) {
     let scale = (max_w / width).min(max_h / height).min(1.);
     ((width * scale).round() as f32, (height * scale).round() as f32)
@@ -180,7 +188,7 @@ pub(crate) fn spoiler_cover(place: &Place, key: &str, round: gpui::Pixels) -> An
 }
 
 /// A picture of the card: its own corners, as GPUI clips an image only by its own radius.
-fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, f32)) -> gpui::Img {
+fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, f32)) -> gpui::Stateful<gpui::Img> {
     crate::ui::picture::picture(src, w, h, fit_mode).rounded(round)
 }
 
@@ -704,16 +712,22 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         }
     } else if let Some(src) = image {
         let natural = card["image"]["width"].as_f64().zip(card["image"]["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
+        // The card's width, the picture's own ratio, cropped (object-cover) only past 256 px (max-h-64 w-full): its
+        // height is known up front when the embed has the picture's size, else the picture sets it as it loads.
+        let card_w = if compact { 320. } else { 380. };
+        let shown = crate::ui::picture::picture(src.clone(), card_w, CARD_IMAGE_MAX_H, ObjectFit::Cover).w(px(card_w)).max_h(px(CARD_IMAGE_MAX_H)).rounded_b(radius::CARD);
+        let shown = match natural.filter(|(w, h)| *w > 0. && *h > 0.) {
+            Some((w, h)) => shown.h(px(card_image_height(w, h, card_w))),
+            None => shown,
+        };
         root = root.child(
             div()
                 .id(SharedString::from(format!("cardimg-{}-{key}", place.message)))
                 .w_full()
-                .h(px(214.))
-                .overflow_hidden()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
                 .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src.clone()))
-                .child(crate::ui::picture::picture(src, 440., 214., ObjectFit::Cover).size_full()),
+                .child(shown),
         );
     }
     Some(root.into_any_element())
@@ -810,6 +824,15 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cards_picture_keeps_its_ratio_up_to_256_px() {
+        // GitHub's 1200×600 card at the card's 380 px: 190 tall, whole.
+        assert_eq!(card_image_height(1200., 600., 380.), 190.);
+        // A tall picture stops at 256, cropped.
+        assert_eq!(card_image_height(600., 1200., 380.), 256.);
+        assert_eq!(card_image_height(1360., 480., 320.), 320. * 480. / 1360.);
+    }
 
     #[test]
     fn mosaics_and_fits() {
