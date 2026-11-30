@@ -95,6 +95,12 @@ pub fn can_chat_with(me: Option<&str>, person: &MenuPerson, ties: Ties) -> bool 
     me.is_some_and(|me| me != person.id) && !person.is_bot && (ties.dm || ties.friend)
 }
 
+/// canVerify (Task 28): someone else, a person and not a bot, whose identity the API serves the user: a friend's, or
+/// that of someone they share a conversation with.
+pub fn can_verify(me: Option<&str>, person: &MenuPerson, ties: Ties) -> bool {
+    me.is_some_and(|me| me != person.id) && !person.is_bot && (ties.friend || ties.shared)
+}
+
 /// memberMenuItems.
 pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, profile: bool, mention: bool) -> Items {
     let me_id = me.map(|m| m.0);
@@ -373,6 +379,14 @@ impl AppView {
                 if let Some(conv) = conv {
                     this.start_conversation_call(&conv, false, cx);
                 }
+            }), cx));
+        }
+        // Their security number, to compare and verify, while this device's encrypted conversations are ready.
+        if crate::e2e::app::state().name() == "ready" && can_verify(me.as_ref().map(|(id, _)| id.as_str()), &person, ties) {
+            let (user, name) = (person.id.clone(), person.name.clone());
+            groups[0].push(item("verify", "shield-check", t("e2e_verify_number"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.open_safety_number(&user, &name, cx);
             }), cx));
         }
         match items.friend {

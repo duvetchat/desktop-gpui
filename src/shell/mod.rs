@@ -23,7 +23,7 @@ pub(crate) mod typing;
 pub(crate) mod voice_panel;
 mod share_menu;
 pub(crate) mod stream_window;
-mod e2e_gate;
+pub(crate) mod e2e_gate;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -202,6 +202,10 @@ pub struct AppView {
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
     /// The Add people sheet of a group, open.
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
+    /// A contact's security number, open (SafetyNumberDialog).
+    pub(crate) safety: Option<crate::chat::conversation::SafetyAsk>,
+    /// The boxes whose send the person already said yes to (askBeforeSend), for the send that follows.
+    pub(crate) send_asked: std::collections::HashSet<String>,
     pub(crate) sidebar_menu: Option<crate::shell::sidebar_menus::SidebarMenu>,
     pub(crate) create_room: Option<crate::shell::sidebar_menus::CreateRoom>,
     pub(crate) invite: Option<crate::shell::invite::Invite>,
@@ -356,6 +360,8 @@ impl AppView {
             members_popover: None,
             new_chat: None,
             add_member: None,
+            safety: None,
+            send_asked: Default::default(),
             sidebar_menu: None,
             create_room: None,
             invite: None,
@@ -790,6 +796,7 @@ impl Render for AppView {
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.add_member_view(window, cx))
+            .children(self.safety_view(window, cx))
             .children(self.create_room_view(window, cx))
             .children(self.invite_view(window, cx))
             .children(self.sidebar_menu_view(window, cx))

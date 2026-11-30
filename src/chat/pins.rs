@@ -136,9 +136,9 @@ impl AppView {
         p.loading = true;
         p.failure = None;
         let room = p.room.clone();
+        let path = format!("{}/pins", store(cx).read(cx).chat_base(&room));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/pins");
             let got = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(p) = this.pins_panel.as_mut().filter(|p| p.room == room) else { return };
@@ -154,7 +154,7 @@ impl AppView {
     }
 
     fn unpin(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
-        let path = format!("/api/rooms/{room}/pins/{id}");
+        let path = format!("{}/pins/{id}", store(cx).read(cx).chat_base(room));
         if let Some(p) = self.pins_panel.as_mut() {
             p.list.retain(|m| m.id != id);
         }

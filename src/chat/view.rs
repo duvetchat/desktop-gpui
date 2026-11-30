@@ -163,7 +163,7 @@ impl AppView {
                         let due = this.sent_notices.get(&room_id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(3000));
                         if due {
                             this.sent_notices.insert(room_id.clone(), std::time::Instant::now());
-                            let path = format!("/api/rooms/{room_id}/typing");
+                            let path = format!("{}/typing", store(cx).read(cx).chat_base(&room_id));
                             cx.background_spawn(async move {
                                 let _ = crate::api::request("POST", &path, None, crate::api::ANSWER_MS);
                             })
@@ -480,6 +480,7 @@ impl AppView {
             .detach();
         }
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
+        let key_notices = conversation.as_ref().map(|c| self.key_change_notices(c, cx)).unwrap_or_default();
         let state_bar = conversation.as_ref().and_then(|c| self.conversation_state_bar(c, cx));
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
@@ -497,6 +498,7 @@ impl AppView {
                     .px(px(28.))
                     .pb(px(14.))
                     .children(typing_line)
+                    .children(key_notices)
                     .children(state_bar)
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
@@ -916,6 +918,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
         let (room_a, room_b) = (room.to_string(), room.to_string());
+        let retry_view = entity.clone();
         r = r.child(
             div()
                 .absolute()
@@ -924,7 +927,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .flex()
                 .gap(px(4.))
                 .child(ui::button(SharedString::from(format!("retry-{a}")), t("chat_message_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
-                    store(cx).update(cx, |s, cx| s.retry_failed(&room_a, &a, cx));
+                    retry_message(&room_a, &a, &retry_view, cx);
                 }))
                 .child(ui::button(SharedString::from(format!("dismiss-{b}")), t("chat_message_dismiss"), ui::Variant::Quiet, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
                     store(cx).update(cx, |s, cx| s.dismiss_failed(&room_b, &b, cx));
@@ -1039,13 +1042,14 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
         let (room_a, room_b) = (room.to_string(), room.to_string());
+        let retry_view = entity.clone();
         r = r.child(
             div()
                 .mt(px(4.))
                 .flex()
                 .gap(px(4.))
                 .child(ui::button(SharedString::from(format!("retry-{a}")), t("chat_message_retry"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
-                    store(cx).update(cx, |s, cx| s.retry_failed(&room_a, &a, cx));
+                    retry_message(&room_a, &a, &retry_view, cx);
                 }))
                 .child(ui::button(SharedString::from(format!("dismiss-{b}")), t("chat_message_dismiss"), ui::Variant::Quiet, ui::Size::Sm, false, cx).on_click(move |_, _, cx| {
                     store(cx).update(cx, |s, cx| s.dismiss_failed(&room_b, &b, cx));
@@ -1313,7 +1317,7 @@ pub fn reaction_emoji(r: &MessageReaction, size: f32) -> AnyElement {
 /// emoji), or adds it with its name and ID in the body (addRoomReaction). A failure is only logged.
 pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut gpui::App) {
     let key = emoji_id.map(str::to_string).unwrap_or_else(|| emoji.to_string());
-    let base = format!("/api/rooms/{room}/messages/{message}/reactions");
+    let base = format!("{}/messages/{message}/reactions", store(cx).read(cx).chat_base(room));
     let body = serde_json::json!({ "emoji_name": emoji, "emoji_id": emoji_id });
     cx.background_spawn(async move {
         let res = if mine {
@@ -1386,6 +1390,16 @@ fn reply_bar(room: &str, name: &str, mention: bool, th: &Theme, cx: &mut Context
 impl AppView {
     /// sendMessage: the box's text, trimmed, with the reply it has; the box empties at once.
     pub(crate) fn send_from_box(&mut self, room: &str, cx: &mut Context<Self>) {
+        // A conversation's message waits for the person's yes first where a verified contact's key changed; a no keeps
+        // the box as it is.
+        let to = self.box_room(room);
+        if store(cx).read(cx).is_conversation(&to) && !self.send_asked.remove(room) {
+            let key = room.to_string();
+            return self.ask_before_send(&to, Box::new(move |this, cx| {
+                this.send_asked.insert(key.clone());
+                this.send_from_box(&key, cx);
+            }), cx);
+        }
         let Some(view) = self.room_views.get_mut(room) else { return };
         let input = view.input.clone();
         let text = input.read(cx).text().trim().to_string();
@@ -1529,4 +1543,17 @@ impl AppView {
         let Some(m) = v.command_menu.as_ref() else { return 0 };
         self.space_commands.get(&v.space).and_then(|(_, l)| l.as_ref()).map(|l| crate::chat::commands::matching(l, &m.query).len()).unwrap_or(0)
     }
+}
+
+/// Retry of a message that didn't go: in a conversation, after the person's yes where a verified contact's key changed
+/// (askBeforeSend).
+fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>, cx: &mut gpui::App) {
+    if !store(cx).read(cx).is_conversation(room) {
+        store(cx).update(cx, |s, cx| s.retry_failed(room, nonce, cx));
+        return;
+    }
+    let (r, n) = (room.to_string(), nonce.to_string());
+    let _ = view.update(cx, |this, cx| {
+        this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), cx);
+    });
 }

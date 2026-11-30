@@ -147,12 +147,25 @@ fn role_dot(r: &GatewayRole, th: &crate::theme::Theme) -> gpui::Div {
     div().size(px(9.)).flex_none().rounded_full().bg(r.color_from.map(color).unwrap_or(th.c.ink2))
 }
 
+/// A profile of someone this device may verify is observed as it opens, so its mark (and a changed key's notice) is the
+/// identity the API serves now.
+fn observe_contact(user: &str, cx: &mut Context<AppView>) {
+    if crate::e2e::app::state().name() != "ready" {
+        return;
+    }
+    let user = user.to_string();
+    cx.background_spawn(async move {
+        crate::e2e::app::contact(&user);
+    })
+    .detach();
+}
+
 impl AppView {
     pub(crate) fn open_profile(&mut self, user: &str, space: Option<String>, at: Point<Pixels>, right: bool, cx: &mut Context<Self>) {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default() });
+            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default() });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -162,7 +175,7 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default() });
+            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default() });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -240,6 +253,31 @@ impl AppView {
                 actions = actions.child(small("pf-add", glyph, tip, &th).on_click(cx.listener(move |this, _, _, cx| this.send_profile_request(&id, cx))));
             }
         }
+        // Their security number, to compare and verify (Task 28): someone else, a person, a friend or someone the user
+        // shares a conversation with, while this device's encrypted conversations are ready.
+        let shared = st.conversations.iter().any(|c| c.members.iter().any(|m| m.user_id == p.id));
+        let verified = crate::e2e::app::shown().contacts.verified.get(&p.id).copied().unwrap_or(false);
+        if !me.is_empty() && p.id != me && !p.bot && (friend || shared) && crate::e2e::app::state().name() == "ready" {
+            let (id, name) = (p.id.clone(), p.username.clone());
+            actions = actions.child(
+                div()
+                    .id("pf-verify")
+                    .h(px(28.))
+                    .w(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(radius::TILE)
+                    .bg(th.c.secondary_fill)
+                    .cursor_pointer()
+                    .tooltip(ui::tooltip::tip(t("e2e_verify_number"), None))
+                    .child(ui::lucide("shield-check", 16., th.c.accent_text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profile = None;
+                        this.open_safety_number(&id, &name, cx);
+                    })),
+            );
+        }
         if space.is_some() {
             let label = if open.show_permissions { t("people_profile_hide_permissions") } else { t("people_profile_view_permissions") };
             actions = actions.child(ui::button("pf-perms", label, ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -260,7 +298,7 @@ impl AppView {
             .rounded(px(14.))
             .bg(th.c.sunk)
             .p(px(12.))
-            .child(div().text_size(px(16.)).line_height(relative(1.15)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(p.name.clone()))
+            .child(div().flex().items_center().gap(px(2.)).text_size(px(16.)).line_height(relative(1.15)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(p.name.clone()).when(verified, |d| d.child(div().id("pf-verified").tooltip(ui::tooltip::tip(t("e2e_verified"), None)).child(crate::chat::conversation::verified_mark(&th)))))
             .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{}", p.username)));
         if p.badges & 1 != 0 {
             sunk = sunk.child(div().mt(px(8.)).flex().gap(px(4.)).child(img("badges/silly.webp").size(px(24.)).rounded(px(6.)).id("badge-silly").tooltip(ui::tooltip::tip(t("shell_badge_silly"), None))));

@@ -5,6 +5,7 @@
 pub mod approval;
 pub mod bootstrap;
 pub mod commits;
+pub mod contacts;
 pub mod content;
 pub mod deviceless;
 pub mod devices;
@@ -78,11 +79,13 @@ pub struct Shown {
     pub key_storage: Option<String>,
     /// What each conversation says over its message box of its group (sync.rs' ConversationState).
     pub conversations: HashMap<String, Value>,
+    /// The person's contacts: their changed keys, and whom they verified (contacts.rs).
+    pub contacts: contacts::ContactsShown,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new() }
+        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new(), contacts: Default::default() }
     }
 }
 
@@ -194,11 +197,22 @@ pub struct Engine {
     sends: send::Sends,
     failures: failures::Failures,
     catch_ups: deviceless::CatchUps,
+    /// The person's contacts, and what the core answered of each user observed since they last took it.
+    contacts: contacts::Contacts,
+    seen: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 impl Engine {
-    pub fn new(parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default() }
+    pub fn new(mut parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let into = seen.clone();
+        parts.observed = Box::new(move |user, v| into.lock().unwrap_or_else(|e| e.into_inner()).push((user.to_string(), v.clone())));
+        let contacts = contacts::Contacts::new(parts.store.as_ref(), &parts.user);
+        {
+            let shown_now = contacts.shown();
+            shown.lock().unwrap_or_else(|e| e.into_inner()).contacts = shown_now;
+        }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default(), contacts, seen }
     }
 
     pub fn state(&self) -> EngineState {
@@ -532,6 +546,8 @@ impl Engine {
         if self.state().name() != "ready" {
             return Ok(());
         }
+        // Whom the person verified, looked at again: a change of theirs the record never took holds from the start.
+        self.observe_verified();
         self.conversations_all()?;
         // What waits to be sent goes once the queues are applied, before anything new.
         self.resend_all();
@@ -691,6 +707,7 @@ impl Engine {
         self.device = None;
         self.tries.clear();
         self.conversations_forget();
+        self.contacts_forget();
         self.set(EngineState::Starting);
         self.boot();
         // Not before the session is bound to the new device: it would end with the old one.

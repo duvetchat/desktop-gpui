@@ -57,7 +57,7 @@ impl Store {
     }
 
     /// The chat's routes: a conversation's or a room's.
-    fn chat_base(&self, chat: &str) -> String {
+    pub fn chat_base(&self, chat: &str) -> String {
         if self.is_conversation(chat) {
             format!("/api/users/@me/conversations/{chat}")
         } else {

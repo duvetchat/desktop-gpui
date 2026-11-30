@@ -46,6 +46,11 @@ impl AppView {
         let id = conv.id.clone();
         let call_open = self.call_menu.as_ref().filter(|(c, _)| c == &id).map(|(_, at)| *at);
         let mut row = div().flex_none().flex().items_center().gap(px(4.));
+        // A DM with a contact the person verified wears their mark (Task 28).
+        let partner = (conv.kind != 2).then(|| conv.members.iter().find(|m| Some(m.user_id.as_str()) != st.me()).map(|m| m.user_id.clone())).flatten();
+        if partner.is_some_and(|u| crate::e2e::app::shown().contacts.verified.get(&u).copied().unwrap_or(false)) {
+            row = row.child(div().id("dm-verified").px(px(4.)).tooltip(ui::tooltip::tip(t("e2e_verified"), None)).child(verified_mark(&th)));
+        }
         // One press on the phone places a voice call; the chevron beside it opens Voice call and Video call (#370).
         let (c1, c2) = (id.clone(), id.clone());
         row = row.child(
@@ -98,7 +103,16 @@ impl AppView {
         let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
         let column = (conv.kind == 2 && roomy).then_some(true);
         row = row.child(self.members_button_of(members, column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, Some(id.clone()), cx));
-        row = row.child(ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)));
+        let pins_open = self.pins_panel.as_ref().is_some_and(|p| p.room == id);
+        let (pins_id, entity) = (id.clone(), cx.entity().downgrade());
+        row = row.child(
+            ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, pins_open, false, move |ev, _, cx| {
+                let at = ev.position();
+                let _ = entity.update(cx, |this, cx| this.open_pins(&pins_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
+            }, cx)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(ui::tooltip::tip(t("chat_pins_title"), None)),
+        );
         row = row.child(self.search_field(leaf, "", false, window, cx));
         if let Some(at) = call_open {
             let (v, vid) = (id.clone(), id.clone());
@@ -865,4 +879,219 @@ impl AppView {
             c.then = Some(then);
         }
     }
+}
+
+/// The security number dialog (SafetyNumberDialog): whose it is, the number once loaded, and what went wrong.
+pub struct SafetyAsk {
+    pub user: String,
+    pub name: String,
+    pub number: Option<crate::e2e::engine::contacts::SafetyNumber>,
+    pub problem: Option<String>,
+    pub busy: bool,
+    /// The latest load's number: an answer for one the person left is dropped.
+    pub load: u64,
+}
+
+impl AppView {
+    /// A contact's security number, one dialog for the app, as a profile, a member's menu or a changed key's notice
+    /// asks for it.
+    pub(crate) fn open_safety_number(&mut self, user: &str, name: &str, cx: &mut Context<Self>) {
+        self.safety = Some(SafetyAsk { user: user.to_string(), name: name.to_string(), number: None, problem: None, busy: false, load: 0 });
+        self.load_safety_number(None, cx);
+    }
+
+    /// The contact's number now, `said` shown above it (why it's another one).
+    fn load_safety_number(&mut self, said: Option<String>, cx: &mut Context<Self>) {
+        let Some(ask) = self.safety.as_mut() else { return };
+        ask.load += 1;
+        ask.number = None;
+        ask.problem = said;
+        let (load, user, name) = (ask.load, ask.user.clone(), ask.name.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let got = cx.background_spawn(async move { crate::e2e::app::safety_number(&user, &name) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(ask) = this.safety.as_mut().filter(|a| a.load == load) {
+                    match got {
+                        Ok(n) => ask.number = Some(n),
+                        Err(words) => ask.problem = Some(words),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Mark as verified: only while the number is the one the person compared; one that changed meanwhile shows its new
+    /// number, and says so.
+    fn verify_safety_number(&mut self, cx: &mut Context<Self>) {
+        let Some(ask) = self.safety.as_mut() else { return };
+        let Some(number) = ask.number.clone() else { return };
+        if ask.busy {
+            return;
+        }
+        ask.busy = true;
+        let (user, name) = (ask.user.clone(), ask.name.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (u, n, d) = (user.clone(), name.clone(), number.digits.clone());
+            let got = cx.background_spawn(async move { crate::e2e::app::verify_contact(&u, &d, &n) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(ask) = this.safety.as_mut().filter(|a| a.user == user) {
+                    ask.busy = false;
+                    match got {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            let said = crate::i18n::tv("e2e_safety_changed", &[("name", name.clone().into())]);
+                            this.load_safety_number(Some(said), cx);
+                        }
+                        Err(words) => ask.problem = Some(words),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn safety_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ask = self.safety.as_ref()?;
+        let th = theme(cx).clone();
+        let verified = crate::e2e::app::shown().contacts.verified.get(&ask.user).copied().unwrap_or(false);
+        let mut col = div().flex().flex_col().items_center().gap(px(12.));
+        match &ask.number {
+            Some(number) => {
+                let mut grid = div().grid().grid_cols(4).gap_x(px(20.)).gap_y(px(6.)).font_family(crate::theme::faces::MONO).text_size(px(17.)).text_color(th.c.ink);
+                for group in number.digits.split(' ') {
+                    grid = grid.child(group.to_string());
+                }
+                col = col.child(grid);
+                if let Some(svg) = crate::shell::e2e_gate::qr_svg(&number.qr) {
+                    col = col.child(div().size(px(192.)).flex_none().rounded(px(8.)).overflow_hidden().child(crate::ui::svg_image::svg_image(&svg).size(px(192.))));
+                }
+                col = col.child(div().text_center().text_size(px(13.)).text_color(th.c.ink2).child(crate::i18n::tv("e2e_safety_compare", &[("name", ask.name.clone().into())])));
+                if verified {
+                    col = col.child(div().flex().items_center().gap(px(6.)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.alive_text).child(verified_mark(&th)).child(t("e2e_verified")));
+                } else {
+                    col = col.child(ui::button("safety-verify", t("e2e_mark_verified"), ui::Variant::Primary, ui::Size::Md, ask.busy, cx).when(!ask.busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.verify_safety_number(cx)))));
+                }
+            }
+            None if ask.problem.is_none() => {
+                col = col.child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(ui::spinner("safety-loading", 16., th.c.line, th.c.ink2)).child(t("e2e_safety_loading")));
+            }
+            None => {}
+        }
+        if let Some(problem) = &ask.problem {
+            col = col.child(div().text_center().text_size(px(13.)).text_color(th.c.danger).child(problem.clone()));
+        }
+        let view = cx.entity().downgrade();
+        Some(
+            ui::sheet::sheet(
+                ui::sheet::SheetParts {
+                    title: t("e2e_verify_number").into(),
+                    description: Some(crate::i18n::tv("e2e_safety_digits", &[("name", ask.name.clone().into())]).into()),
+                    body: vec![col.into_any_element()],
+                    foot: vec![],
+                    width: 440.,
+                    lead: None,
+                    close_outside: true,
+                },
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.safety = None;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// KeyChangeNotice: each contact's changed key over a conversation's message box, until the person closes it, with
+    /// their security number to check; for one the person had verified, the strong notice.
+    pub(crate) fn key_change_notices(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let th = theme(cx).clone();
+        let changes = crate::e2e::app::shown().contacts.changes;
+        let me = store(cx).read(cx).state.me().map(str::to_string);
+        let members: Vec<String> = conv.members.iter().map(|m| m.user_id.clone()).filter(|u| Some(u) != me.as_ref()).collect();
+        crate::e2e::engine::contacts::changed_in(&changes, &members)
+            .into_iter()
+            .filter_map(|user| {
+                let change = changes.get(&user)?.clone();
+                let name = conv.members.iter().find(|m| m.user_id == user).map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| user.clone());
+                let mut text = crate::i18n::tv("e2e_key_changed", &[("name", name.clone().into())]);
+                if change.verified {
+                    text = format!("{text} {}", crate::i18n::tv("e2e_key_changed_verified", &[("name", name.clone().into())]));
+                }
+                let (u1, n1, u2, c2) = (user.clone(), name.clone(), user.clone(), change.change.clone());
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.5))
+                    .line_height(relative(1.3))
+                    .when(change.verified, |d| d.mb(px(8.)).rounded(px(12.)).px(px(12.)).py(px(8.)).bg(crate::theme::mix_alpha(th.c.danger, 0.1)).text_color(th.c.ink))
+                    .when(!change.verified, |d| d.px(px(6.)).pb(px(8.)).text_color(th.c.ink2))
+                    .child(ui::lucide("shield-alert", 16., if change.verified { th.c.danger } else { th.c.ink2 }).flex_none())
+                    .child(div().min_w_0().flex_1().child(text))
+                    .child(ui::button(SharedString::from(format!("key-verify-{user}")), t("e2e_verify_number"), ui::Variant::Secondary, ui::Size::Sm, false, cx).on_click(cx.listener(move |this, _, _, cx| this.open_safety_number(&u1, &n1, cx))))
+                    .child(
+                        ui::icon_button(SharedString::from(format!("key-close-{user}")), "x", ui::Size::Sm, false, false, move |_, _, _| crate::e2e::app::close_key_change(&u2, &c2), cx)
+                            .tooltip(ui::tooltip::tip(t("e2e_key_changed_close"), None)),
+                    );
+                Some(row.into_any_element())
+            })
+            .collect()
+    }
+
+    /// askBeforeSend: a verified contact's changed key asks before what goes to the conversation next, naming them;
+    /// their yes, to the changes they were shown, lets it go (and what waited with it), then `go` runs. Nothing to ask,
+    /// `go` runs at once. A no keeps everything as it was.
+    pub(crate) fn ask_before_send(&mut self, conversation: &str, go: Box<dyn FnOnce(&mut AppView, &mut Context<AppView>)>, cx: &mut Context<Self>) {
+        // Most sends: no change waits for anyone's yes, and nothing need be asked of the engine.
+        let pending = crate::e2e::app::shown().contacts.changes.values().any(|c| c.verified && !c.confirmed);
+        if !pending {
+            return go(self, cx);
+        }
+        let id = conversation.to_string();
+        let members: Vec<crate::model::ConversationMember> = store(cx).read(cx).state.conversations.iter().find(|c| c.id == id).map(|c| c.members.clone()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let changes = cx.background_spawn(async move { crate::e2e::app::key_changes_in(&id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let users: Vec<String> = changes.keys().cloned().collect();
+                let waiting = crate::e2e::engine::contacts::waiting_for_yes(&changes, &users);
+                if waiting.is_empty() {
+                    return go(this, cx);
+                }
+                let names: Vec<String> = waiting.iter().map(|u| members.iter().find(|m| &m.user_id == u).map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| u.clone())).collect();
+                let message = crate::i18n::tv("e2e_key_changed_verified", &[("name", crate::i18n::format_conjunction(&names).into())]);
+                let shown: Vec<(String, String)> = waiting.iter().map(|u| (u.clone(), changes.get(u).map(|c| c.change.clone()).unwrap_or_default())).collect();
+                let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
+                    crate::e2e::app::confirm_key_changes(shown.clone());
+                    Ok(None)
+                });
+                let go = std::rc::Rc::new(std::cell::RefCell::new(Some(go)));
+                let then: crate::chat::actions::ConfirmThen = std::rc::Rc::new(move |this, ok, cx| {
+                    if ok {
+                        if let Some(go) = go.borrow_mut().take() {
+                            go(this, cx);
+                        }
+                    }
+                });
+                this.confirm_action(message, t("e2e_send_anyway"), t("e2e_send_anyway"), run, cx);
+                if let Some(c) = this.confirm.as_mut() {
+                    c.then = Some(then);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// VerifiedMark: a verified contact's shield, in the alive ink.
+pub(crate) fn verified_mark(th: &crate::theme::Theme) -> gpui::Svg {
+    ui::lucide("shield-check", 16., th.c.alive_text)
 }

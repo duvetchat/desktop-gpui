@@ -63,8 +63,8 @@ impl AppView {
         self.thread = Some(ThreadView { room: room.to_string(), root: root.clone(), loading: true, error: None, loaded: vec![], input, reply_to: None });
         cx.notify();
         let (room, id) = (room.to_string(), root.id.clone());
+        let path = format!("{}/messages/{id}/thread", crate::store::store(cx).read(cx).chat_base(&room));
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/messages/{id}/thread");
             let got = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(t) = this.thread.as_mut().filter(|t| t.root.id == id) else { return };
