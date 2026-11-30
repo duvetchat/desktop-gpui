@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod commits;
 pub mod contacts;
 pub mod content;
+pub mod backup;
 pub mod deviceless;
 pub mod history;
 pub mod devices;
@@ -84,11 +85,13 @@ pub struct Shown {
     pub contacts: contacts::ContactsShown,
     /// What each conversation offers of the history its members shared, its newest three (history.rs).
     pub offers: HashMap<String, Vec<history::SharedOffer>>,
+    /// What the encrypted backup shows (backup.rs): a restore's progress, a pause, or how far it's up.
+    pub backup: backup::BackupShown,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new(), contacts: Default::default(), offers: HashMap::new() }
+        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new(), contacts: Default::default(), offers: HashMap::new(), backup: Default::default() }
     }
 }
 
@@ -203,6 +206,8 @@ pub struct Engine {
     /// The person's shares of a conversation's history going up, and the packages this device is handed (Task 30).
     shares: history::Shares,
     received: history::Received,
+    /// The encrypted backup (Task 32).
+    backups: backup::Backups,
     /// The person's contacts, and what the core answered of each user observed since they last took it.
     contacts: contacts::Contacts,
     seen: Arc<Mutex<Vec<(String, Value)>>>,
@@ -218,7 +223,7 @@ impl Engine {
             let shown_now = contacts.shown();
             shown.lock().unwrap_or_else(|e| e.into_inner()).contacts = shown_now;
         }
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default(), shares: Default::default(), received: Default::default(), contacts, seen }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default(), shares: Default::default(), received: Default::default(), backups: Default::default(), contacts, seen }
     }
 
     pub fn state(&self) -> EngineState {
@@ -267,6 +272,7 @@ impl Engine {
     pub fn stop(&mut self) {
         self.approvals_stop();
         self.history_stop();
+        self.backup_stop();
         self.stopped = true;
         self.retry = None;
         self.parts.core_mut().close();
@@ -590,6 +596,8 @@ impl Engine {
             self.daily = true;
             self.every_day();
         }
+        // A new device's restore starts now; the rest of the backup waits for the app to be quiet.
+        self.backup_wake();
         Ok(())
     }
 
@@ -726,6 +734,7 @@ impl Engine {
         let old = api::devices()?.as_array().and_then(|a| a.iter().find(|d| d.get("current").and_then(Value::as_bool) == Some(true)).and_then(|d| d.get("id")?.as_str().map(str::to_string)));
         let user = self.parts.user.clone();
         self.parts.core_mut().destroy(&user)?;
+        self.backup_forget();
         for key in DEVICE_RECORD {
             self.parts.store.write(key, Value::Null);
         }
@@ -824,6 +833,8 @@ impl Engine {
     /// starts its last steps. One that must leave devices out names them and waits for the person's Finish; one that
     /// lost to another list starts again as a new device.
     fn list_this_device(&mut self, sign_off: bool) -> anyhow::Result<()> {
+        // Set up as a new device: what it holds of before comes from the backup, once it's ready (Task 32).
+        self.backup_restore_due();
         let listed = match recover::put_first_list(&self.parts, sign_off) {
             Ok(l) => l,
             Err(e) => {

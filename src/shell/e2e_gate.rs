@@ -158,12 +158,17 @@ impl AppView {
     }
 
     /// The bar for a state: its text, and its button's label and act.
-    fn gate_bar(&self, state: &EngineState, server_key_changed: bool) -> Option<(String, Option<(String, Run)>)> {
+    fn gate_bar(&self, state: &EngineState, server_key_changed: bool, backup: &crate::e2e::engine::backup::BackupShown) -> Option<(String, Option<(String, Run)>)> {
         Some(match state {
             EngineState::Ready { rotation: None, keys_again, .. } => {
                 // After a change of keys that went on without devices, one of them may hold the keys still (e2e#49).
                 if *keys_again {
                     return Some((t("e2e_keys_again"), Some((t("e2e_change_keys"), Run::NewKeys))));
+                }
+                // A new device's restore, as the person waits for their messages (Task 32).
+                if let crate::e2e::engine::backup::BackupShown::Restoring { done, total } = backup {
+                    let words = crate::i18n::tv("e2e_backup_restoring", &[("done", crate::i18n::format_number(*done).into()), ("total", crate::i18n::format_number(*total).into())]);
+                    return Some((words, None));
                 }
                 if !server_key_changed {
                     return None;
@@ -246,8 +251,9 @@ impl AppView {
         if self.gate.setup_open {
             return Some(self.setup_view(window, cx));
         }
-        // A new state shows its bar again.
-        let key = state.name().to_string();
+        // A new state shows its bar again; a restore's is a bar of its own, whose dismissal leaves a later one shown.
+        let restoring = matches!(state, EngineState::Ready { rotation: None, keys_again: false, .. }) && matches!(shown.backup, crate::e2e::engine::backup::BackupShown::Restoring { .. });
+        let key = if restoring { "restoring".to_string() } else { state.name().to_string() };
         if self.gate.hidden_for.as_deref().is_some_and(|h| h != key) {
             self.gate.hidden_for = None;
         }
@@ -270,7 +276,7 @@ impl AppView {
                 None,
             ),
             other => {
-                let (text, button) = self.gate_bar(other, shown.server_key_changed)?;
+                let (text, button) = self.gate_bar(other, shown.server_key_changed, &shown.backup)?;
                 (div().child(text).into_any_element(), button)
             }
         };

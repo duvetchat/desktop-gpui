@@ -142,6 +142,7 @@ fn start(user: &str) {
         while let Ok(job) = rx.recv() {
             job(&mut engine);
             engine.contacts_take();
+            engine.after_job();
             if engine.stopped() {
                 return;
             }

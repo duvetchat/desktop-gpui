@@ -496,6 +496,19 @@ pub fn format_date_medium((y, m, d): (i32, u32, u32)) -> String {
     format!("{} {d}, {y}", MONTHS_SHORT[(m.clamp(1, 12) - 1) as usize])
 }
 
+/// formatNumber of a count, in English's grouping: "12,345".
+pub fn format_number(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// formatDate(at, { dateStyle: "long" }), in English's words: "November 29, 2026".
 pub fn format_date_long((y, m, d): (i32, u32, u32)) -> String {
     format!("{} {d}, {y}", MONTHS_LONG[(m.clamp(1, 12) - 1) as usize])
