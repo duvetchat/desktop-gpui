@@ -19,6 +19,8 @@ pub enum Target {
     Box(String),
     /// A message's reaction.
     Reaction { room: String, message: String },
+    /// The custom status dialog's emoji (desktop#694), drawn over the dialog.
+    Status,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,6 +339,11 @@ impl AppView {
                     crate::chat::actions::react(&room, &m, &code, cx);
                 }
             }
+            Target::Status => {
+                self.close_picker(window, cx);
+                self.status_emoji_picked(&code, window, cx);
+                return;
+            }
         }
         self.close_picker(window, cx);
     }
@@ -362,8 +369,16 @@ impl AppView {
         self.close_picker(window, cx);
     }
 
-    /// The open picker, over the window.
+    /// The open picker, over the window; the custom status dialog's draws it over the dialog itself.
     pub(crate) fn picker_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.picker.as_ref().is_some_and(|p| p.target == Target::Status) {
+            return None;
+        }
+        self.picker_panel(window, cx)
+    }
+
+    /// The picker itself, at its button's corner.
+    pub(crate) fn picker_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.picker.as_ref()?;
         let (tab_now, target, at) = (p.tab, p.target.clone(), p.at);
         let th = theme(cx).clone();
@@ -371,6 +386,7 @@ impl AppView {
         let in_room = match &target {
             Target::Box(key) => self.box_room(key),
             Target::Reaction { room, .. } => room.clone(),
+            Target::Status => String::new(),
         };
         let current = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == in_room)).map(|s| s.id.clone());
         let pinned: Vec<String> = self.pins.spaces.clone();

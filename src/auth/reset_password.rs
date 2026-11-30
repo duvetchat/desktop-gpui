@@ -2,7 +2,7 @@
 use gpui::{App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px, relative};
 
 use crate::app::{Navigate, Route};
-use crate::auth::fields::{Hint, auth_field, eye_button, submit};
+use crate::auth::fields::{AuthNote, Hint, auth_field, eye_button, submit};
 use crate::auth::result::{Outcome, result};
 use crate::auth::scene::{Scene, scene};
 use crate::auth::{FormPage, input, text, watch};
@@ -25,6 +25,8 @@ pub struct ResetPassword {
     show_password: bool,
     remove_devices: bool,
     status: Status,
+    /// Why the API refused the new password, under the fields: the link still takes another.
+    refusal: Option<String>,
     focused: Option<Focused>,
     focus: FocusHandle,
 }
@@ -54,6 +56,7 @@ impl ResetPassword {
             show_password: false,
             remove_devices: false,
             status,
+            refusal: None,
             focused: None,
             focus: cx.focus_handle(),
         }
@@ -67,6 +70,7 @@ impl ResetPassword {
         let token = self.token.clone().unwrap_or_default();
         let remove = self.remove_devices;
         self.status = Status::Loading;
+        self.refusal = None;
         cx.notify();
         let task = cx.background_spawn(async move { crate::api::auth::reset_password(&token, &pw, remove) });
         cx.spawn_in(window, async move |this, cx| {
@@ -74,7 +78,13 @@ impl ResetPassword {
             this.update(cx, |this, cx| {
                 this.status = match r {
                     Ok(()) => Status::Success,
-                    Err(err) => Status::Error(err.to_string()),
+                    Err(err) => match err.downcast_ref::<crate::api::auth::PasswordRefused>() {
+                        Some(refused) => {
+                            this.refusal = Some(refused.0.clone());
+                            Status::Form
+                        }
+                        None => Status::Error(err.to_string()),
+                    },
                 };
                 cx.notify();
             })
@@ -97,7 +107,7 @@ impl Render for ResetPassword {
         let th = theme(cx).clone();
         let mood = mascot_mood(self.focused, self.show_password);
         let to_sign_in = |label: String, cx: &mut Context<Self>| {
-            submit("to-sign-in", label, false, cx)
+            submit("to-sign-in", label, false, false, cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::SignIn))))
                 .into_any_element()
         };
@@ -126,6 +136,7 @@ impl Render for ResetPassword {
                         differ.then(|| Hint::Error(t("auth_passwords_differ"))),
                         cx,
                     ))
+                    .children(self.refusal.clone().map(|why| AuthNote::error(why, cx)))
                     .child(
                         div()
                             .id("remove-devices")
@@ -143,6 +154,8 @@ impl Render for ResetPassword {
                             .child(div().mt(px(2.)).child(ui::checkbox("remove-devices-box", remove, cx).size(px(16.))))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .flex_1()
                                     .flex()
                                     .flex_col()
                                     .child(t("auth_reset_remove_devices"))
@@ -151,7 +164,7 @@ impl Render for ResetPassword {
                     )
                     .child(
                         div().mt(px(8.)).child(
-                            submit("reset", t("auth_reset_submit"), !can_reset_password(&pw, &cf), cx)
+                            submit("reset", t("auth_reset_submit"), false, !can_reset_password(&pw, &cf), cx)
                                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                         ),
                     );

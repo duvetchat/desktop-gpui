@@ -561,6 +561,13 @@ impl State {
                     if let Some(v) = s(data, "custom") {
                         u.custom = v;
                     }
+                    // An API from before custom statuses sends neither, and the status shown stays (customStatusPatch).
+                    if let Some(v) = data.get("status_text") {
+                        u.status_text = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
+                    }
+                    if let Some(v) = data.get("status_emoji") {
+                        u.status_emoji = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
+                    }
                 };
                 if let Some(u) = self.current_user.as_mut().filter(|u| u.id == id) {
                     patch(u);
@@ -580,6 +587,12 @@ impl State {
                         m.user.banner = s(data, "banner");
                         if let Some(v) = s(data, "custom") {
                             m.user.custom = Some(v);
+                        }
+                        if let Some(v) = data.get("status_text") {
+                            m.user.status_text = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
+                        }
+                        if let Some(v) = data.get("status_emoji") {
+                            m.user.status_emoji = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
                         }
                     }
                 }

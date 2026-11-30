@@ -1823,6 +1823,7 @@ dependencies = [
  "picture-shrink",
  "qrcode",
  "raw-window-handle",
+ "regex",
  "resvg",
  "rodio",
  "rtc",

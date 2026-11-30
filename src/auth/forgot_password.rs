@@ -93,7 +93,7 @@ impl Render for ForgotPassword {
         }
         form = form.child(
             div().mt(px(8.)).child(
-                submit("forgot", if busy { t("auth_forgot_busy") } else { t("auth_forgot_submit") }, busy || email.trim().is_empty(), cx)
+                submit("forgot", if busy { t("auth_forgot_busy") } else { t("auth_forgot_submit") }, busy, email.trim().is_empty(), cx)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             ),
         );

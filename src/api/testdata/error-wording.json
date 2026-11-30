@@ -1,0 +1,794 @@
+[
+ [
+  "you don't have permission to view this channel",
+  "You don't have permission to view this room"
+ ],
+ [
+  "you don't have permission to send messages in this channel",
+  "You don't have permission to send messages in this room"
+ ],
+ [
+  "you don't have permission to manage channels",
+  "You don't have permission to manage rooms"
+ ],
+ [
+  "you don't have permission to manage permissions for this channel",
+  "You don't have permission to manage permissions for this room"
+ ],
+ [
+  "you are already a member of this space",
+  "You're already a member of this Space"
+ ],
+ [
+  "you are banned from this space",
+  "You're banned from this Space"
+ ],
+ [
+  "you are not a member of this space",
+  "You're not a member of this Space"
+ ],
+ [
+  "invite link not found or has expired",
+  "This invite link doesn't exist or has expired"
+ ],
+ [
+  "you cannot be in more than 100 spaces",
+  "You can't be in more than 100 Spaces"
+ ],
+ [
+  "the owner cannot leave the space",
+  "The owner can't leave the Space"
+ ],
+ [
+  "space not found",
+  "That Space wasn't found"
+ ],
+ [
+  "room not found or you're not a member of that space",
+  "That room doesn't exist, or you're not a member of its Space"
+ ],
+ [
+  "no access to this room",
+  "You don't have access to this room"
+ ],
+ [
+  "you don't have permission to manage this space",
+  "You don't have permission to manage this Space"
+ ],
+ [
+  "you don't have permission to manage space emojis",
+  "You don't have permission to manage Space emojis"
+ ],
+ [
+  "you don't have permission to create invite links for this space",
+  "You don't have permission to create invite links for this Space"
+ ],
+ [
+  "you don't have permission to pin messages in this room",
+  "You don't have permission to pin messages in this room"
+ ],
+ [
+  "you don't have permission to manage roles",
+  "You don't have permission to manage roles"
+ ],
+ [
+  "user not found",
+  "That person wasn't found"
+ ],
+ [
+  "you are already friends with this user",
+  "You're already friends with this person"
+ ],
+ [
+  "you must be friends with this user",
+  "You must be friends with this person"
+ ],
+ [
+  "you must be friends with 01a1edaa-df00-769f-bf7a-0599dcaffb1f",
+  "You must be friends with everyone you add"
+ ],
+ [
+  "friend request already sent",
+  "You already sent this person a friend request"
+ ],
+ [
+  "you cannot send a friend request to yourself",
+  "You can't send yourself a friend request"
+ ],
+ [
+  "invalid user_id",
+  "That isn't a valid user ID"
+ ],
+ [
+  "invalid user_id: not-an-id",
+  "That isn't a valid user ID"
+ ],
+ [
+  "invalid userId",
+  "That isn't a valid user ID"
+ ],
+ [
+  "you are not a member of this conversation",
+  "You're not in this chat"
+ ],
+ [
+  "user is already a member of this conversation",
+  "This person is already in the group"
+ ],
+ [
+  "only the conversation owner can do this",
+  "Only the group's owner can do this"
+ ],
+ [
+  "cannot create a DM with yourself",
+  "You can't start a direct message with yourself"
+ ],
+ [
+  "invalid email or password",
+  "Wrong email or password"
+ ],
+ [
+  "too many failed login attempts, try again later",
+  "Too many failed attempts to sign in. Try again later."
+ ],
+ [
+  "that username is taken",
+  "That username is taken"
+ ],
+ [
+  "email is already in use",
+  "That email is already in use"
+ ],
+ [
+  "invalid or expired token",
+  "This link is invalid or has expired"
+ ],
+ [
+  "password must be at least 8 characters long",
+  "Your password must be at least 8 characters long"
+ ],
+ [
+  "this password is too common",
+  "This password is too common. Pick another one."
+ ],
+ [
+  "only the space's owner can transfer it",
+  "Only the Space's owner can transfer it"
+ ],
+ [
+  "invalid password",
+  "Wrong password"
+ ],
+ [
+  "too many password tries, try again later",
+  "Too many password tries. Try again later."
+ ],
+ [
+  "the account's places kept changing while it was being deleted: try again",
+  "Your Spaces or groups changed while your account was being deleted. Try again."
+ ],
+ [
+  "sign a leave statement for each of these groups with this session's device",
+  "Your Spaces or groups changed while your account was being deleted. Try again."
+ ],
+ [
+  "this device isn't on your device list",
+  "This device isn't set up for end-to-end encryption. Set it up first, or use another of your devices."
+ ],
+ [
+  "this session has no device",
+  "This device isn't set up for end-to-end encryption. Set it up first, or use another of your devices."
+ ],
+ [
+  "update Duvet",
+  "Update Duvet"
+ ],
+ [
+  "failed to upload attachment: file is too large: 26214400 bytes, your limit is 20971520",
+  "Failed to upload attachment: file is too large: 26,214,400 bytes, your limit is 20,971,520"
+ ],
+ [
+  "failed to upload attachment: file is too large: 9000000 bytes, the bucket's limit is 5242880",
+  "Failed to upload attachment: file is too large: 9,000,000 bytes, the bucket's limit is 5,242,880"
+ ],
+ [
+  "failed to upload avatar: file is too large: 2097152 bytes, the bucket's limit is 1048576",
+  "Failed to upload avatar: file is too large: 2,097,152 bytes, the bucket's limit is 1,048,576"
+ ],
+ [
+  "failed to upload banner: file is too large: 3000000 bytes, your limit is 2000000",
+  "Failed to upload banner: file is too large: 3,000,000 bytes, your limit is 2,000,000"
+ ],
+ [
+  "failed to upload icon: file is too large: 2097152 bytes, the bucket's limit is 1048576",
+  "Failed to upload icon: file is too large: 2,097,152 bytes, the bucket's limit is 1,048,576"
+ ],
+ [
+  "you don't have permission to view this channel",
+  "You don't have permission to view this room"
+ ],
+ [
+  "you don't have permission to send messages in this channel",
+  "You don't have permission to send messages in this room"
+ ],
+ [
+  "you don't have permission to delete this message",
+  "You don't have permission to delete this message"
+ ],
+ [
+  "you don't have permission to manage channels",
+  "You don't have permission to manage rooms"
+ ],
+ [
+  "you don't have permission to manage this space",
+  "You don't have permission to manage this Space"
+ ],
+ [
+  "you don't have permission to manage roles",
+  "You don't have permission to manage roles"
+ ],
+ [
+  "you don't have permission to create invite links for this space",
+  "You don't have permission to create invite links for this Space"
+ ],
+ [
+  "you don't have permission to manage permissions for this channel",
+  "You don't have permission to manage permissions for this room"
+ ],
+ [
+  "you don't have permission to manage space emojis",
+  "You don't have permission to manage Space emojis"
+ ],
+ [
+  "you don't have permission to manage storage buckets for this space",
+  "You don't have permission to manage storage buckets for this Space"
+ ],
+ [
+  "you don't have permission to manage space stickers",
+  "You don't have permission to manage Space stickers"
+ ],
+ [
+  "you don't have permission to manage bots in this space",
+  "You don't have permission to manage bots in this Space"
+ ],
+ [
+  "you don't have permission to manage space attachments",
+  "You don't have permission to manage Space attachments"
+ ],
+ [
+  "you don't have permission to manage webhooks in this space",
+  "You don't have permission to manage webhooks in this Space"
+ ],
+ [
+  "you don't have permission to manage invite links for this space",
+  "You don't have permission to manage invite links for this Space"
+ ],
+ [
+  "you don't have permission to pin messages in this room",
+  "You don't have permission to pin messages in this room"
+ ],
+ [
+  "you don't have permission to kick members",
+  "You don't have permission to kick members"
+ ],
+ [
+  "you don't have permission to ban members",
+  "You don't have permission to ban members"
+ ],
+ [
+  "username must not be empty",
+  "Username must not be empty"
+ ],
+ [
+  "email must be an address alone, without a name or angle brackets",
+  "Email must be an address alone, without a name or angle brackets"
+ ],
+ [
+  "username must be at most 32 characters",
+  "Username must be at most 32 characters"
+ ],
+ [
+  "display name must be at most 32 characters",
+  "Display name must be at most 32 characters"
+ ],
+ [
+  "bio must be at most 190 characters",
+  "Bio must be at most 190 characters"
+ ],
+ [
+  "avatar file too large (max 10MB)",
+  "Avatar file too large (max 10MB)"
+ ],
+ [
+  "banner file too large (max 10MB)",
+  "Banner file too large (max 10MB)"
+ ],
+ [
+  "image too large (max 10MB)",
+  "Image too large (max 10MB)"
+ ],
+ [
+  "failed to read file",
+  "Failed to read file"
+ ],
+ [
+  "failed to update profile",
+  "Failed to update profile"
+ ],
+ [
+  "failed to fetch user",
+  "Failed to fetch user"
+ ],
+ [
+  "Authentication required: no access token provided",
+  "Authentication required: no access token provided"
+ ],
+ [
+  "Authentication required: no session token provided",
+  "Authentication required: no session token provided"
+ ],
+ [
+  "Session expired",
+  "Session expired"
+ ],
+ [
+  "User associated with this session no longer exists",
+  "User associated with this session no longer exists"
+ ],
+ [
+  "Access token does not match session",
+  "Access token does not match session"
+ ],
+ [
+  "Session invalid or expired",
+  "Session invalid or expired"
+ ],
+ [
+  "Database error during authentication",
+  "Database error during authentication"
+ ],
+ [
+  "Failed to retrieve user data",
+  "Failed to retrieve user data"
+ ],
+ [
+  "role not found",
+  "Role not found"
+ ],
+ [
+  "overwrite not found",
+  "Overwrite not found"
+ ],
+ [
+  "categories do not support permission overwrites",
+  "Categories do not support permission overwrites"
+ ],
+ [
+  "parent_id must be a category of this space",
+  "Parent_id must be a category of this space"
+ ],
+ [
+  "member not found",
+  "Member not found"
+ ],
+ [
+  "ban not found",
+  "Ban not found"
+ ],
+ [
+  "reason must be at most 512 characters",
+  "Reason must be at most 512 characters"
+ ],
+ [
+  "icon file too large (max 10MB)",
+  "Icon file too large (max 10MB)"
+ ],
+ [
+  "webhook not found",
+  "Webhook not found"
+ ],
+ [
+  "message not found",
+  "Message not found"
+ ],
+ [
+  "cannot edit someone else's message",
+  "Cannot edit someone else's message"
+ ],
+ [
+  "referenced message not found",
+  "Referenced message not found"
+ ],
+ [
+  "this message is still being sent with this nonce: try again",
+  "This message is still being sent with this nonce: try again"
+ ],
+ [
+  "the message sent with this nonce has been deleted",
+  "The message sent with this nonce has been deleted"
+ ],
+ [
+  "a value is longer than its field allows",
+  "A value is longer than its field allows"
+ ],
+ [
+  "text can't contain NUL (U+0000) characters or invalid UTF-8",
+  "Text can't contain NUL (U+0000) characters or invalid UTF-8"
+ ],
+ [
+  "the request body is over 32 MiB",
+  "The request body is over 32 MiB"
+ ],
+ [
+  "attachment not found",
+  "Attachment not found"
+ ],
+ [
+  "failed to open file",
+  "Failed to open file"
+ ],
+ [
+  "failed to fetch attachments",
+  "Failed to fetch attachments"
+ ],
+ [
+  "failed to get members",
+  "Failed to get members"
+ ],
+ [
+  "emoji not found",
+  "Emoji not found"
+ ],
+ [
+  "sticker not found",
+  "Sticker not found"
+ ],
+ [
+  "that sticker can't be sent here",
+  "That sticker can't be sent here"
+ ],
+ [
+  "search for some text or with a filter",
+  "Search for some text or with a filter"
+ ],
+ [
+  "the search took too long, narrow it down",
+  "The search took too long, narrow it down"
+ ],
+ [
+  "there are 250 pinned messages here already, unpin one first",
+  "There are 250 pinned messages here already, unpin one first"
+ ],
+ [
+  "a pin or call notice can't be pinned",
+  "A pin or call notice can't be pinned"
+ ],
+ [
+  "a pin or call notice can't be edited",
+  "A pin or call notice can't be edited"
+ ],
+ [
+  "this bot is private — only team members can add it",
+  "This bot is private — only team members can add it"
+ ],
+ [
+  "application not found",
+  "Application not found"
+ ],
+ [
+  "application already has a bot",
+  "Application already has a bot"
+ ],
+ [
+  "application has no bot",
+  "Application has no bot"
+ ],
+ [
+  "failed to update bot profile",
+  "Failed to update bot profile"
+ ],
+ [
+  "you need an active storage bucket to upload bot images",
+  "You need an active storage bucket to upload bot images"
+ ],
+ [
+  "team not found",
+  "Team not found"
+ ],
+ [
+  "not a team member",
+  "Not a team member"
+ ],
+ [
+  "not a team admin",
+  "Not a team admin"
+ ],
+ [
+  "only the owner can edit the team",
+  "Only the owner can edit the team"
+ ],
+ [
+  "only the owner can delete the team",
+  "Only the owner can delete the team"
+ ],
+ [
+  "only the owner can transfer the team",
+  "Only the owner can transfer the team"
+ ],
+ [
+  "the new owner must verify their email first",
+  "The new owner must verify their email first"
+ ],
+ [
+  "team member not found",
+  "Team member not found"
+ ],
+ [
+  "the team's owner can't be removed",
+  "The team's owner can't be removed"
+ ],
+ [
+  "team invite not found",
+  "Team invite not found"
+ ],
+ [
+  "cannot invite a bot to a team",
+  "Cannot invite a bot to a team"
+ ],
+ [
+  "the application did not respond",
+  "The application did not respond"
+ ],
+ [
+  "the application's response failed",
+  "The application's response failed"
+ ],
+ [
+  "unknown command",
+  "Unknown command"
+ ],
+ [
+  "unknown modal",
+  "Unknown modal"
+ ],
+ [
+  "bucket not found",
+  "Bucket not found"
+ ],
+ [
+  "bucket has files",
+  "Bucket has files"
+ ],
+ [
+  "bucket is in a transfer",
+  "Bucket is in a transfer"
+ ],
+ [
+  "bucket files are in use as images: change them first",
+  "Bucket files are in use as images: change them first"
+ ],
+ [
+  "invalid bucket",
+  "Invalid bucket"
+ ],
+ [
+  "invalid storage configuration: the endpoint must be an https URL, without user info, query or fragment",
+  "Invalid storage configuration: the endpoint must be an https URL, without user info, query or fragment"
+ ],
+ [
+  "invalid storage configuration: the endpoint must be on port 443",
+  "Invalid storage configuration: the endpoint must be on port 443"
+ ],
+ [
+  "invalid storage configuration: the bucket refused these credentials",
+  "Invalid storage configuration: the bucket refused these credentials"
+ ],
+ [
+  "invalid storage configuration: no such bucket at this endpoint",
+  "Invalid storage configuration: no such bucket at this endpoint"
+ ],
+ [
+  "invalid storage configuration: could not reach the bucket at this endpoint",
+  "Invalid storage configuration: could not reach the bucket at this endpoint"
+ ],
+ [
+  "max_bytes must be a non-zero positive number",
+  "Max_bytes must be a non-zero positive number"
+ ],
+ [
+  "max_bytes is below what the bucket holds: move or delete files first",
+  "Max_bytes is below what the bucket holds: move or delete files first"
+ ],
+ [
+  "upload_limit_bytes must be a non-zero positive number",
+  "Upload_limit_bytes must be a non-zero positive number"
+ ],
+ [
+  "failed to fetch buckets",
+  "Failed to fetch buckets"
+ ],
+ [
+  "failed to activate bucket",
+  "Failed to activate bucket"
+ ],
+ [
+  "failed to deactivate bucket",
+  "Failed to deactivate bucket"
+ ],
+ [
+  "failed to fetch storage status",
+  "Failed to fetch storage status"
+ ],
+ [
+  "failed to delete attachments",
+  "Failed to delete attachments"
+ ],
+ [
+  "transfer not found",
+  "Transfer not found"
+ ],
+ [
+  "a transfer is already running",
+  "A transfer is already running"
+ ],
+ [
+  "the transfer has ended",
+  "The transfer has ended"
+ ],
+ [
+  "a bucket of the transfer changed while it began, try again",
+  "A bucket of the transfer changed while it began, try again"
+ ],
+ [
+  "source and target must differ",
+  "Source and target must differ"
+ ],
+ [
+  "keep_source needs a bucket as the source",
+  "Keep_source needs a bucket as the source"
+ ],
+ [
+  "source and target are \"default\" or a bucket ID",
+  "Source and target are \"default\" or a bucket ID"
+ ],
+ [
+  "not enough room in the target",
+  "Not enough room in the target"
+ ],
+ [
+  "failed to upload attachment: not enough storage space for this file",
+  "Failed to upload attachment: not enough storage space for this file"
+ ],
+ [
+  "failed to upload attachment: the storage bucket was pointed elsewhere during the upload, try again",
+  "Failed to upload attachment: the storage bucket was pointed elsewhere during the upload, try again"
+ ],
+ [
+  "failed to upload attachment: the storage bucket was removed during the upload, try again",
+  "Failed to upload attachment: the storage bucket was removed during the upload, try again"
+ ],
+ [
+  "failed to upload attachment: the upload took too long and its file wasn't kept, try again",
+  "Failed to upload attachment: the upload took too long and its file wasn't kept, try again"
+ ],
+ [
+  "failed to upload attachment: the file's storage failed",
+  "Failed to upload attachment: the file's storage failed"
+ ],
+ [
+  "failed to upload attachment: the file's storage didn't answer in time",
+  "Failed to upload attachment: the file's storage didn't answer in time"
+ ],
+ [
+  "failed to upload avatar: not enough storage space for this file",
+  "Failed to upload avatar: not enough storage space for this file"
+ ],
+ [
+  "failed to upload avatar: the storage bucket was pointed elsewhere during the upload, try again",
+  "Failed to upload avatar: the storage bucket was pointed elsewhere during the upload, try again"
+ ],
+ [
+  "failed to upload avatar: the storage bucket was removed during the upload, try again",
+  "Failed to upload avatar: the storage bucket was removed during the upload, try again"
+ ],
+ [
+  "failed to upload avatar: the upload took too long and its file wasn't kept, try again",
+  "Failed to upload avatar: the upload took too long and its file wasn't kept, try again"
+ ],
+ [
+  "failed to upload avatar: the file's storage failed",
+  "Failed to upload avatar: the file's storage failed"
+ ],
+ [
+  "failed to upload avatar: the file's storage didn't answer in time",
+  "Failed to upload avatar: the file's storage didn't answer in time"
+ ],
+ [
+  "failed to upload banner: not enough storage space for this file",
+  "Failed to upload banner: not enough storage space for this file"
+ ],
+ [
+  "failed to upload banner: the storage bucket was pointed elsewhere during the upload, try again",
+  "Failed to upload banner: the storage bucket was pointed elsewhere during the upload, try again"
+ ],
+ [
+  "failed to upload banner: the storage bucket was removed during the upload, try again",
+  "Failed to upload banner: the storage bucket was removed during the upload, try again"
+ ],
+ [
+  "failed to upload banner: the upload took too long and its file wasn't kept, try again",
+  "Failed to upload banner: the upload took too long and its file wasn't kept, try again"
+ ],
+ [
+  "failed to upload banner: the file's storage failed",
+  "Failed to upload banner: the file's storage failed"
+ ],
+ [
+  "failed to upload banner: the file's storage didn't answer in time",
+  "Failed to upload banner: the file's storage didn't answer in time"
+ ],
+ [
+  "failed to upload icon: not enough storage space for this file",
+  "Failed to upload icon: not enough storage space for this file"
+ ],
+ [
+  "failed to upload icon: the storage bucket was pointed elsewhere during the upload, try again",
+  "Failed to upload icon: the storage bucket was pointed elsewhere during the upload, try again"
+ ],
+ [
+  "failed to upload icon: the storage bucket was removed during the upload, try again",
+  "Failed to upload icon: the storage bucket was removed during the upload, try again"
+ ],
+ [
+  "failed to upload icon: the upload took too long and its file wasn't kept, try again",
+  "Failed to upload icon: the upload took too long and its file wasn't kept, try again"
+ ],
+ [
+  "failed to upload icon: the file's storage failed",
+  "Failed to upload icon: the file's storage failed"
+ ],
+ [
+  "failed to upload icon: the file's storage didn't answer in time",
+  "Failed to upload icon: the file's storage didn't answer in time"
+ ],
+ [
+  "invalid image: emoji images can be 256 KiB at most",
+  "Invalid image: emoji images can be 256 KiB at most"
+ ],
+ [
+  "invalid image: sticker images can be 512 KiB at most",
+  "Invalid image: sticker images can be 512 KiB at most"
+ ],
+ [
+  "storage bucket unreachable: the target refused the credentials",
+  "Storage bucket unreachable: the target refused the credentials"
+ ],
+ [
+  "storage bucket unreachable: the target has no such bucket",
+  "Storage bucket unreachable: the target has no such bucket"
+ ],
+ [
+  "storage bucket unreachable: the target answered 503",
+  "Storage bucket unreachable: the target answered 503"
+ ],
+ [
+  "storage bucket unreachable: the target didn't answer",
+  "Storage bucket unreachable: the target didn't answer"
+ ],
+ [
+  "storage bucket unreachable: the source refused the credentials",
+  "Storage bucket unreachable: the source refused the credentials"
+ ],
+ [
+  "storage bucket unreachable: the source has no such bucket",
+  "Storage bucket unreachable: the source has no such bucket"
+ ],
+ [
+  "storage bucket unreachable: the source answered 500",
+  "Storage bucket unreachable: the source answered 500"
+ ],
+ [
+  "storage bucket unreachable: the source didn't answer",
+  "Storage bucket unreachable: the source didn't answer"
+ ]
+]

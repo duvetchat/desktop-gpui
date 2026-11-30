@@ -1,6 +1,6 @@
 Third-party notices for Duvet's end-to-end encryption core
 
-This release of the core is built from https://github.com/duvetchat/e2e at commit 74f50210d1871ea6ea368bde5a8326c872769e0a, as its C ABI (duvet-e2e-ffi), its Flutter plugin (duvet_e2e) and its WebAssembly (duvet-e2e-wasm). Below are the licences of the crates compiled into them, and of the C libraries some of those crates bundle, each licence's text after the crates it covers. A crate that offers a choice of licences is listed under the one this release takes.
+This release of the core is built from https://github.com/duvetchat/e2e at commit 8896128ed703b05de0fe12f07fa691a9851d3b79, as its C ABI (duvet-e2e-ffi), its Flutter plugin (duvet_e2e) and its WebAssembly (duvet-e2e-wasm). Below are the licences of the crates compiled into them, and of the C libraries some of those crates bundle, each licence's text after the crates it covers. A crate that offers a choice of licences is listed under the one this release takes.
 
 ================================================================================
 Apache License 2.0 (Apache-2.0)
@@ -4980,7 +4980,7 @@ Used by:
     hpke-rs-crypto 0.7.0
     hpke-rs-rust-crypto 0.7.0
 
-Source code: this release is built from https://github.com/duvetchat/e2e/tree/74f50210d1871ea6ea368bde5a8326c872769e0a, whose Cargo.lock pins these crates. crates.io publishes the source of each:
+Source code: this release is built from https://github.com/duvetchat/e2e/tree/8896128ed703b05de0fe12f07fa691a9851d3b79, whose Cargo.lock pins these crates. crates.io publishes the source of each:
     https://static.crates.io/crates/hpke-rs/hpke-rs-0.7.0.crate
     https://static.crates.io/crates/hpke-rs-crypto/hpke-rs-crypto-0.7.0.crate
     https://static.crates.io/crates/hpke-rs-rust-crypto/hpke-rs-rust-crypto-0.7.0.crate

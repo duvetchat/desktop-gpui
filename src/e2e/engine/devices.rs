@@ -554,18 +554,19 @@ impl Engine {
 
     /// This device's data deleted, on the person's word (decision 13): its database with its key, then its record, and
     /// the engine does nothing more; then its registration, when it's off the list, which the API takes away. The page
-    /// signs out after.
-    pub fn remove_this_device(&mut self) -> anyhow::Result<()> {
+    /// signs out after. Once the account is deleted (`account_gone`, api#315), its devices went with it, and nothing is
+    /// asked of the API: its session ended too.
+    pub fn remove_this_device(&mut self, account_gone: bool) -> anyhow::Result<()> {
         let device = self.device.clone();
         let unlisted = match &device {
-            Some(_) => match api::devices() {
+            Some(_) if !account_gone => match api::devices() {
                 Ok(own) => own.as_array().is_some_and(|a| a.iter().any(|d| d.get("current").and_then(Value::as_bool) == Some(true) && d.get("listed").and_then(Value::as_bool) != Some(true))),
                 Err(e) => {
                     log::error!("[e2e] This device's registration wasn't read: {e}");
                     false
                 }
             },
-            None => false,
+            _ => false,
         };
         let user = self.parts.user.clone();
         self.parts.core_mut().destroy(&user)?;

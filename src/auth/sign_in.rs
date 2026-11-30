@@ -160,7 +160,7 @@ impl Render for SignIn {
         }
         form = form.child(
             div().mt(px(8.)).child(
-                submit("sign-in", if busy { t("auth_sign_in_busy") } else { t("auth_sign_in") }, busy, cx)
+                submit("sign-in", if busy { t("auth_sign_in_busy") } else { t("auth_sign_in") }, busy, false, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             ),
         );

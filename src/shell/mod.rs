@@ -197,6 +197,8 @@ pub struct AppView {
     pub(crate) flags_edit: Option<crate::chat::member_menu::FlagsEdit>,
     pub(crate) prompt: Option<crate::shell::prompt::Prompt>,
     pub(crate) status_menu: Option<crate::shell::status_menu::StatusMenuOpen>,
+    /// CustomStatusDialog, while it's open (desktop#694).
+    pub(crate) custom_status: Option<crate::shell::status_menu::CustomStatusAsk>,
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
@@ -271,6 +273,12 @@ impl AppView {
             StoreEvent::Transfer(data) => {
                 if let Ok(tr) = serde_json::from_value(data.clone()) {
                     this.transfer_set(tr, true, cx);
+                }
+            }
+            StoreEvent::TeamUpdate(data) => {
+                if let Ok(team) = serde_json::from_value(data.clone()) {
+                    this.team_changed(team);
+                    cx.notify();
                 }
             }
             StoreEvent::Notify(n) => this.take_notify(n.clone(), window, cx),
@@ -360,6 +368,7 @@ impl AppView {
             flags_edit: None,
             prompt: None,
             status_menu: None,
+            custom_status: None,
             calls_popover: None,
             members_popover: None,
             new_chat: None,
@@ -796,6 +805,7 @@ impl Render for AppView {
             .children(self.members_popover_view(window, cx))
             .children(self.calls_view(window, cx))
             .children(self.status_menu_view(window, cx))
+            .children(self.custom_status_view(window, cx))
             .children(self.member_menu_view(window, cx))
             .children(self.interaction_modal_view(window, cx))
             .children(self.component_select_view(window, cx))

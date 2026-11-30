@@ -40,6 +40,9 @@ pub struct Person {
     pub avatar: Option<String>,
     pub banner: Option<String>,
     pub bio: String,
+    /// Their custom status, each None when they have none.
+    pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
     pub badges: i64,
     pub status: u8,
     pub mobile: bool,
@@ -64,6 +67,8 @@ pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::St
                 avatar: crate::common::avatar_url(u.avatar.as_deref()),
                 banner: crate::common::avatar_url(u.banner.as_deref()),
                 bio: u.custom.clone(),
+                status_text: u.status_text.clone(),
+                status_emoji: u.status_emoji.clone(),
                 badges: u.badges,
                 status: st.member_status(&u.id, &sp.id, u.is_bot),
                 mobile: st.mobile_only(&u.id),
@@ -82,6 +87,8 @@ pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::St
                 avatar: crate::common::avatar_url(m.user.avatar.as_deref()),
                 banner: crate::common::avatar_url(m.user.banner.as_deref()),
                 bio: m.user.custom.clone().unwrap_or_default(),
+                status_text: m.user.status_text.clone(),
+                status_emoji: m.user.status_emoji.clone(),
                 badges: m.user.badges.unwrap_or(0),
                 status: if st.statuses.contains_key(user) { st.status_of(user) } else { m.status_id.unwrap_or(0) },
                 mobile: st.mobile_only(user),
@@ -107,6 +114,8 @@ pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::St
             avatar: crate::common::avatar_url(u.avatar.as_deref()),
             banner: crate::common::avatar_url(u.banner.as_deref()),
             bio: u.custom.clone(),
+            status_text: u.status_text.clone(),
+            status_emoji: u.status_emoji.clone(),
             badges: u.badges,
             status: st.status_of(&u.id),
             mobile: st.mobile_only(&u.id),
@@ -122,6 +131,8 @@ pub fn person_of(user: &str, space: Option<&Space>, st: &crate::store::state::St
         avatar: crate::common::avatar_url(me.avatar.as_deref()),
         banner: crate::common::avatar_url(me.banner.as_deref()),
         bio: me.custom.clone(),
+        status_text: me.status_text.clone(),
+        status_emoji: me.status_emoji.clone(),
         badges: me.badges,
         status: st.status_of(&me.id),
         ..Default::default()
@@ -299,7 +310,9 @@ impl AppView {
             .bg(th.c.sunk)
             .p(px(12.))
             .child(div().flex().items_center().gap(px(2.)).text_size(px(16.)).line_height(relative(1.15)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(p.name.clone()).when(verified, |d| d.child(div().id("pf-verified").tooltip(ui::tooltip::tip(t("e2e_verified"), None)).child(crate::chat::conversation::verified_mark(&th)))))
-            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{}", p.username)));
+            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{}", p.username)))
+            // Their custom status under their @username, wrapping (desktop#694).
+            .children(crate::chat::markdown::custom_status(p.status_text.as_deref(), p.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(&st), 13., th.c.ink, &th, 0, false).map(|s| div().mt(px(6.)).line_height(relative(1.4)).child(s)));
         if p.badges & 1 != 0 {
             sunk = sunk.child(div().mt(px(8.)).flex().gap(px(4.)).child(img("badges/silly.webp").size(px(24.)).rounded(px(6.)).id("badge-silly").tooltip(ui::tooltip::tip(t("shell_badge_silly"), None))));
         }

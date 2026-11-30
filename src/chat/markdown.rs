@@ -842,6 +842,76 @@ pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th
     div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
 }
 
+/// CustomStatus (desktop#694): a user's custom status, its emoji then its text, the text's own emojis drawn and nothing
+/// else read of it (renderEmoji, no markdown). A Unicode emoji draws as its Twemoji; a custom one from the API's
+/// /emojis/{id} (the user's Spaces' and any other's), and once its picture is gone it goes beside a text, and a status
+/// that is the emoji alone reads `:name:` (`:emoji:` without a name), not an empty line (desktop#694's fixes). One line
+/// cut with an ellipsis, or wrapping. None without a status.
+pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>, size: f32, ink: gpui::Hsla, th: &Theme, key: usize, one_line: bool) -> Option<AnyElement> {
+    let text = text.filter(|t| !t.is_empty());
+    let emoji = emoji.filter(|e| !e.is_empty());
+    if text.is_none() && emoji.is_none() {
+        return None;
+    }
+    // The emoji: a custom one by its ID, gone once its picture failed beside a text, read as `:name:` alone.
+    enum Face {
+        Custom(String),
+        Unicode(String),
+        Named(String),
+    }
+    let face = match emoji {
+        Some(id) if crate::common::is_uuid(id) => {
+            if !crate::ui::twemoji::failed(&format!("{}/emojis/{id}", crate::common::host_url())) {
+                Some(Face::Custom(id.to_string()))
+            } else if text.is_none() {
+                Some(Face::Named(format!(":{}:", emojis.get(id).cloned().unwrap_or_else(|| crate::i18n::t("chat_emoji_unknown")))))
+            } else {
+                None
+            }
+        }
+        Some(unicode) => Some(Face::Unicode(unicode.to_string())),
+        None => None,
+    };
+    let names = Names { emojis: emojis.clone(), ..Default::default() };
+    let at = div().min_w_0().text_size(px(size)).text_color(ink).font_family(faces::SANS);
+    if one_line {
+        // The emoji beside the text, which is clamped to one line: inside a clamped line GPUI breaks right after an
+        // emoji, and the line kept would be the emoji alone. Not a no-wrap ellipsis either: GPUI measures that before
+        // the row has a width, and clips it there.
+        let side = size * 1.375;
+        let picture = |face: &Face| -> AnyElement {
+            match face {
+                Face::Custom(id) => crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), side, side, gpui::ObjectFit::Contain).size(px(side)).flex_none().into_any_element(),
+                Face::Unicode(e) => crate::ui::twemoji::emoji_element(e, side),
+                Face::Named(n) => div().flex_none().child(n.clone()).into_any_element(),
+            }
+        };
+        let mut row = at.w_full().flex().items_center().gap(px(4.));
+        if let Some(face) = &face {
+            row = row.child(picture(face));
+        }
+        if let Some(text) = text {
+            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, th, &names, key);
+            row = row.child(div().min_w_0().flex_1().overflow_hidden().line_clamp(1).text_ellipsis().child(line));
+        }
+        return Some(row.into_any_element());
+    }
+    let mut segs = vec![];
+    match &face {
+        Some(Face::Custom(id)) => segs.push(Seg::atom(CUSTOM_ROOM, CUSTOM, Some(id.clone()))),
+        Some(Face::Unicode(e)) => segs.push(Seg::plain(e.clone(), 0)),
+        Some(Face::Named(n)) => segs.push(Seg::plain(n.clone(), 0)),
+        None => {}
+    }
+    if let Some(text) = text {
+        if !segs.is_empty() {
+            segs.push(Seg::plain(" ", 0));
+        }
+        segs.push(Seg::plain(text, 0));
+    }
+    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, th, &names, key)).into_any_element())
+}
+
 /// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
 fn copied_blocks() -> &'static std::sync::Mutex<HashMap<u64, std::time::Instant>> {
     static COPIED: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, std::time::Instant>>> = std::sync::OnceLock::new();

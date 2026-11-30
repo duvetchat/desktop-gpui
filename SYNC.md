@@ -38,16 +38,16 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 4 | c0bcbc5 | merge #675 | merge | 1abfe8a | ➖ with #3 |
 | 5 | ccbb5df | #673 | app | an SVG is a file, not a picture (`isImageAttachment`) | ✅ #184 |
 | 6 | 57fa6af | merge #676 | merge | ccbb5df | ✅ #184 |
-| 7 | 8328029 | #377 | app, translations | a common password's refusal says so; the reset form stays | ⬜ |
-| 8 | bf88aba | merge #677 | merge | 8328029 | ⬜ with #7 |
+| 7 | 8328029 | #377 | app, translations | a common password's refusal says so; the reset form stays | ✅ #186, with error-wording.ts, which the port lacked |
+| 8 | bf88aba | merge #677 | merge | 8328029 | ✅ with #7 |
 | 9 | 932f53c | #678 | version | 1.2.4 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 10 | 87b1acf | merge #679 | merge | 932f53c | ✅ #184, with the version |
-| 11 | cf69d43 | #680 | app, translations | transfer a Space or a Team; TEAM_UPDATE | ⬜ |
-| 12 | f2df36c | merge #682 | merge | cf69d43 | ⬜ with #11 |
+| 11 | cf69d43 | #680 | app, translations | transfer a Space or a Team; TEAM_UPDATE | ✅ #186 |
+| 12 | f2df36c | merge #682 | merge | cf69d43 | ✅ with #11 |
 | 13 | ea01826 | #683 | version | 1.2.5 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 14 | e41f6c3 | merge #684 | merge | ea01826 | ✅ #184, with the version |
-| 15 | 1df9522 | #379 | app, translations | delete the account | ⬜ |
-| 16 | faca7bc | merge #686 | merge | 1df9522 | ⬜ with #15 |
+| 15 | 1df9522 | #379 | app, translations | delete the account | ✅ #186 |
+| 16 | faca7bc | merge #686 | merge | 1df9522 | ✅ with #15 |
 | 17 | 75af4ef | #687 | version | 1.2.6 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 18 | 433fea3 | merge #688 | merge | 75af4ef | ✅ #184, with the version |
 | 19 | c74f4af | #604 | app | Duvet's own pipes checked as Discord's: within a second, held when undecided | ✅ #184 |
@@ -60,16 +60,16 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 26 | 9c8d2e2 | #691 | version | 1.2.7 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 27 | b65aa9a | merge #692 | merge | 9c8d2e2 | ✅ #184, with the version |
 | 28 | 55591bd | #697 | app | streams: the loader goes once it plays, full screen, the stream window and the call stage sized by the user | ⬜ |
-| 29 | 9d64c53 | #694 | app, translations | custom status | ⬜ |
+| 29 | 9d64c53 | #694 | app, translations | custom status | ✅ #186 |
 | 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ⬜ |
 | 31 | b923e0a | #698 | app | a Space saved with a new image sends a cleared description or locale | ✅ #184 |
-| 32 | 489a287 | #703 | app | default stickers | ⬜ (desktop-gpui#84) |
+| 32 | 489a287 | #703 | app | default stickers | ⬜ desktop-gpui#84 (yuzucchii's, open, in conflict with main): its fixes #45, #61, #62 to check once it lands |
 | 33 | b342e5d | #672 | app | fixes #30 | ⬜ with #30 |
-| 34 | 71ac88a | #694 | app | fixes #29 | ⬜ with #29 |
-| 35 | ff395ea | #694 | app | fixes #29 | ⬜ with #29 |
+| 34 | 71ac88a | #694 | app | fixes #29 | ✅ #186 (a status that's only a gone custom emoji reads :name: or :emoji:) |
+| 35 | ff395ea | #694 | app | fixes #29 | ✅ #186 (the port draws custom emojis from /emojis/{id}, retried as a message's) |
 | 36 | 1ec24d7 | #697 | app | fixes #28 | ⬜ with #28 |
 | 37 | 2c12a71 | #697 | app | fixes #28 | ⬜ with #28 |
-| 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ⬜ with #29–#31, #33–#35 |
+| 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ✅ #184 (#31) and #186 (#29, #34, #35); ⬜ #30, #33 |
 | 39 | 6471f10 | #700 | version | 1.2.8 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 40 | 0389990 | merge #701 | merge | 6471f10 | ✅ #184, with the version |
 | 41 | c4038f8 | #697 | app | fixes #28 | ⬜ with #28 |
@@ -84,9 +84,9 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 50 | 743d412 | merge #697 | merge | 55591bd and its fixes | ⬜ with #28 |
 | 51 | daf269d | #712 | version | 1.2.10 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 52 | efb935f | merge #713 | merge | daf269d | ✅ #184, with the version |
-| 53 | 3c30a04 | #709 | app | the core pinned at 8896128 | ⬜ |
-| 54 | 413f87a | #709 | app | a start takes the core's marks (finishes #53) | ⬜ with #53 |
-| 55 | f318e29 | merge #711 | merge | 3c30a04, 413f87a | ⬜ with #53 |
+| 53 | 3c30a04 | #709 | app | the core pinned at 8896128 | ✅ #186: native/core at 8896128, the same bytes as the source's |
+| 54 | 413f87a | #709 | app | a start takes the core's marks (finishes #53) | ✅ already: the port's start took another_groups from forgotten (take_back_forgotten), waiting for this core |
+| 55 | f318e29 | merge #711 | merge | 3c30a04, 413f87a | ✅ with #53 |
 | 56 | c8df875 | #714 | app | SPACE_UPDATE clears a description (finishes #31) | ✅ already: the port's SPACE_UPDATE took a null description as cleared |
 | 57 | ce7564e | #716 | CI | the release's title is its version | ➖ already: the port's release.yml titles the release with its version |
 | 58 | 36bdd86 | merge #717 | merge | c8df875, ce7564e | ✅ its commits as marked (nothing to port) |

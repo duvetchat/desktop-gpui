@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::i18n::{t, tv};
+use crate::store::store;
 use crate::model::{GatewayRole, Space};
 use crate::permissions;
 use crate::settings::recipes;
@@ -472,8 +473,35 @@ impl AppView {
         }
         let roles_group = recipes::group(Some(t("space_member_roles")), note, false, role_rows, cx);
         let mut out = div().flex().flex_col().gap(px(20.)).child(back).child(who).child(facts).child(roles_group);
-        // Kick and Ban, when the API would let the user act on them.
-        if let Some((target, kick, ban)) = crate::chat::moderation::moderation_of(space, &member.id, member.member_id.as_deref(), &member.name) {
+        // Transfer ownership, for the Space's owner, to someone else who is a person; Kick and Ban, when the API would
+        // let the user act on them.
+        let me = store(cx).read(cx).state.current_user.as_ref().map(|u| u.id.clone());
+        let person = crate::chat::member_menu::MenuPerson { id: member.id.clone(), member_id: member.member_id.clone(), name: member.name.clone(), is_bot: member.is_bot, flags: None };
+        let transfers = crate::chat::member_menu::can_transfer_space(me.as_deref(), space, &person);
+        let moderation = crate::chat::moderation::moderation_of(space, &member.id, member.member_id.as_deref(), &member.name);
+        if transfers || moderation.is_some() {
+            let mut row = div().flex().flex_wrap().gap(px(8.));
+            if transfers {
+                let (space_id, space_name, user, name) = (space.id.clone(), space.name.clone(), member.id.clone(), member.name.clone());
+                row = row.child(
+                    ui::button("member-transfer", t("space_transfer"), Variant::Secondary, Size::Sm, false, cx)
+                        .flex_row_reverse()
+                        .child(ui::lucide("crown", 14., th.c.ink))
+                        .on_click(cx.listener(move |this, _, _, cx| this.transfer_space(space_id.clone(), space_name.clone(), user.clone(), name.clone(), cx))),
+                );
+            }
+            if let Some(m) = moderation {
+                row = self.moderation_buttons(row, m, cx);
+            }
+            out = out.child(row);
+        }
+        vec![out.into_any_element()]
+    }
+
+    /// Kick and Ban in a member's details, after Transfer ownership.
+    fn moderation_buttons(&mut self, mut row: gpui::Div, (target, kick, ban): (crate::chat::moderation::ModerationTarget, bool, bool), cx: &mut Context<Self>) -> gpui::Div {
+        let th = theme(cx).clone();
+        {
             let danger = th.c.danger;
             let action = |id: &'static str, icon: &'static str, label: String| {
                 div()
@@ -494,7 +522,6 @@ impl AppView {
                     .child(label)
                     .into_any_element()
             };
-            let mut row = div().flex().gap(px(8.));
             if kick {
                 let t2 = target.clone();
                 row = row.child(div().id("member-kick-wrap").on_click(cx.listener(move |this, _, _, cx| this.kick_from_space(t2.clone(), cx))).child(action("member-kick", "user-minus", t("space_member_kick"))));
@@ -503,9 +530,8 @@ impl AppView {
                 let t2 = target.clone();
                 row = row.child(div().id("member-ban-wrap").on_click(cx.listener(move |this, _, window, cx| this.ask_ban(t2.clone(), window, cx))).child(action("member-ban", "ban", t("space_member_ban"))));
             }
-            out = out.child(row);
         }
-        vec![out.into_any_element()]
+        row
     }
 
     /// The role filter's and the sort's lists, under their fields.

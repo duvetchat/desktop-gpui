@@ -55,10 +55,25 @@ pub fn reset_password(token: &str, password: &str, remove_devices: bool) -> anyh
     if remove_devices {
         body["remove_devices"] = json!(true);
     }
-    request("POST", "/api/auth/reset-password", Some(&body), ANSWER_MS)
-        .map(|_| ())
-        .map_err(|e| reason(e, &t("error_password_reset_failed")))
+    request("POST", "/api/auth/reset-password", Some(&body), ANSWER_MS).map(|_| ()).map_err(|e| {
+        let refused = e.downcast_ref::<super::ApiError>().is_some_and(|a| a.status == 400);
+        let why = api_error(&e, &t("error_password_reset_failed"));
+        if refused { anyhow::Error::new(PasswordRefused(why)) } else { anyhow::anyhow!(why) }
+    })
 }
+
+/// passwordRefused: resetPassword failed on the new password (a 400: one of the most common, say), which leaves the link
+/// working for another one. An unknown, expired or used link is a 404.
+#[derive(Debug)]
+pub struct PasswordRefused(pub String);
+
+impl std::fmt::Display for PasswordRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for PasswordRefused {}
 
 pub fn forgot_password(email: &str) -> anyhow::Result<()> {
     request("POST", "/api/auth/forgot-password", Some(&json!({"email": email})), SLOW_ANSWER_MS)
