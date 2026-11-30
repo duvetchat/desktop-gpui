@@ -616,7 +616,7 @@ impl Render for AppView {
             }
         }
         // Voice's notices (a join that couldn't connect, a voice moved to another device), as toasts.
-        for notice in crate::voice::take_notices() {
+        for notice in crate::voice::take_notices().into_iter().chain(crate::e2e::app::take_notices()) {
             self.toast(notice, crate::ui::toast::Kind::Error, cx);
         }
         let (ready, has_user) = {

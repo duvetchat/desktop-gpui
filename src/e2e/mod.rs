@@ -3,6 +3,7 @@
 pub mod api;
 pub mod app;
 pub mod cbor;
+pub mod content;
 pub mod core;
 pub mod engine;
 pub mod store;

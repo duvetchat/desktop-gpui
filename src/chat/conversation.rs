@@ -185,9 +185,22 @@ impl AppView {
     }
 
     /// The conversation's body: ConversationUnavailable in place of its messages and box, and a group's members column.
-    pub(crate) fn conversation_body(&mut self, conv: &Conversation, column_open: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn conversation_body(&mut self, conv: &Conversation, column_open: bool, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
+        // A platform with encryption: its messages and box, read from and sent through the engine.
+        let unavailable_here = matches!(crate::e2e::app::state(), crate::e2e::engine::EngineState::Update { minimum: None } | crate::e2e::engine::EngineState::Unsupported);
+        if !unavailable_here {
+            open_in_engine(&conv.id);
+            let title = crate::shell::pane::conversation_title(conv, st.me());
+            let chat = self.room_chat(None, &conv.id, &title, focused, window, cx);
+            let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(div().min_w_0().flex_1().h_full().child(chat));
+            if conv.kind == 2 && column_open {
+                let members = crate::chat::members::conversation_members(conv, &st);
+                body = body.child(self.members_column_of(members, None, None, cx));
+            }
+            return body.into_any_element();
+        }
         let unavailable = div()
             .min_w_0()
             .flex_1()
@@ -211,4 +224,126 @@ impl AppView {
         }
         body.into_any_element()
     }
+}
+
+/// directMessageToMessage over a conversation's list: each row drawn from what this device holds of it (heldText).
+/// A text or voice message numbered by the API draws the core's text from the author the API names, or the text the
+/// person typed of their own; until the engine applied its number and its row was read, it's loading; applied and not
+/// held, it waits (from before this device joined the group, `before_device`). The person's own being sent draws what
+/// they typed. A row that's neither numbered, nor a notice, nor the person's own being sent draws nothing (#575), and
+/// one from before the user joined the conversation that this device doesn't hold goes (Ruling 15). The rows it reads
+/// are asked for.
+pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat::model::GatewayMessage>, me: Option<&str>) {
+    use crate::chat::model::Held;
+    let id = conv.id.as_str();
+    let user = me.unwrap_or_default();
+    let joined_as = conv.members.iter().find(|m| Some(m.user_id.as_str()) == me).map(|m| m.id.clone());
+    let typed = |m: &crate::chat::model::GatewayMessage| crate::e2e::content::typed(id, &m.id, &m.author(), user);
+    messages.retain(|m| {
+        let numbered = m.seq.is_some();
+        let notice = matches!(m.kind, 2..=4);
+        let own_pending = m.is_pending() && m.author() == user;
+        if !(numbered || notice || own_pending || typed(m).is_some()) {
+            return false;
+        }
+        // Ruling 15: an encrypted row from before the user joined, which this device doesn't hold.
+        match (&joined_as, numbered) {
+            (Some(joined), true) => m.id.as_str() > joined.as_str() || crate::e2e::content::held_row(id, &m.id).flatten().is_some(),
+            _ => true,
+        }
+    });
+    let through = crate::e2e::content::through(id);
+    let leaf = crate::e2e::content::joined(id);
+    let mut wanted = vec![];
+    for m in messages.iter_mut() {
+        // Its author as the message names them, or else as the conversation's members do.
+        if m.user.is_none() {
+            if let Some(member) = conv.members.iter().find(|x| Some(x.user_id.as_str()) == m.author_id.as_deref()) {
+                m.user = Some(crate::model::GatewayUser { id: member.user_id.clone(), username: member.user.username.clone(), alias: member.user.alias.clone(), avatar: member.user.avatar.clone(), is_bot: member.user.is_bot.unwrap_or(false), ..Default::default() });
+            }
+        }
+        let written = m.kind == 0 || m.kind == crate::chat::model::kind::VOICE;
+        if !written {
+            continue;
+        }
+        let Some(seq) = m.seq else {
+            // The person's own being sent: what they typed.
+            if let Some(t) = typed(m) {
+                m.content = Some(t);
+            }
+            continue;
+        };
+        wanted.push(m.id.clone());
+        let author = m.author();
+        if let Some(row) = crate::e2e::content::shown_row(id, &m.id, &author) {
+            m.content = row.get("text").and_then(|t| t.as_str()).map(str::to_string);
+            if let Some(edited) = row.get("edited_at").and_then(|e| e.as_i64()) {
+                m.updated_at = crate::i18n::iso_utc(edited.div_euclid(1000));
+            }
+            m.held = Held::Shown;
+            continue;
+        }
+        if let Some(t) = typed(m) {
+            m.content = Some(t);
+            m.held = Held::Shown;
+            continue;
+        }
+        m.content = None;
+        let held = crate::e2e::content::held_row(id, &m.id);
+        // Not applied this session, or not this far: it may come. Out of its group, it waits.
+        let to_apply = match through {
+            None => true,
+            Some(Some(t)) => seq as i64 > t,
+            Some(None) => false,
+        };
+        let loading = held.is_none() || (held == Some(None) && to_apply);
+        m.held = if loading { Held::Loading } else { Held::Waiting { before_device: leaf.is_some_and(|j| (seq as i64) < j) } };
+    }
+    crate::e2e::content::want(id, wanted);
+}
+
+/// The start of a conversation: a DM's with the other person's name, a group's.
+pub(crate) fn intro_line(conv: &Conversation, st: &crate::store::state::State) -> String {
+    if conv.kind == 2 {
+        return t("people_conversation_start_group");
+    }
+    let me = st.me();
+    let other = conv.members.iter().find(|m| Some(m.user_id.as_str()) != me);
+    let name = other.map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_default();
+    crate::i18n::tv("people_conversation_start_dm", &[("name", name.into())])
+}
+
+/// ChatIntro of a conversation: its name, and its start's line.
+pub(crate) fn conversation_intro(title: &str, line: &str, th: &crate::theme::Theme) -> AnyElement {
+    div()
+        .px(px(28.))
+        .pt(px(28.))
+        .pb(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(div().font_family(crate::theme::faces::SERIF).text_size(px(22.)).text_color(th.c.ink).child(title.to_string()))
+        .child(div().text_size(px(12.5)).text_color(th.c.ink2).child(line.to_string()))
+        .into_any_element()
+}
+
+/// The conversations opened in the engine this session (ConversationView's open on mount), by ID.
+fn opened() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static O: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    O.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The person opened the conversation: its group made, joined or applied, once per engine session.
+pub(crate) fn open_in_engine(id: &str) {
+    if crate::e2e::app::state().name() != "ready" {
+        return;
+    }
+    if opened().insert(id.to_string()) {
+        crate::e2e::app::open_conversation(id);
+    }
+}
+
+/// The engine started over (a READY, another account): every conversation opens in it again.
+pub(crate) fn forget_opened() {
+    opened().clear();
 }

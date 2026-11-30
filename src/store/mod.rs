@@ -389,6 +389,9 @@ impl Store {
                     self.run(fx, cx);
                 }
                 self.after_event(&kind, &data);
+                if kind.starts_with("CONVERSATION_") {
+                    self.draw_conversations();
+                }
                 if kind == "READY" {
                     // A CALL_ACCEPT the old session may never have got goes to this one, for a call that goes on.
                     self.resend_calls();
@@ -407,6 +410,29 @@ impl Store {
                 cx.notify();
             }
         }
+    }
+
+    /// The API's conversations as the encryption engine just listed them: the list the views draw, which the engine
+    /// reads back as what the person sees (Parts.shown).
+    pub fn conversations_listed(&mut self, list: Vec<Value>, cx: &mut Context<Self>) {
+        let parsed: Vec<crate::model::Conversation> = list.into_iter().filter_map(|c| serde_json::from_value(c).ok()).collect();
+        self.state.remember_conversation_statuses(&parsed);
+        self.state.conversations = parsed;
+        self.draw_conversations();
+        cx.notify();
+    }
+
+    /// The conversations as the views draw them, for the encryption engine (Parts.shown).
+    pub fn draw_conversations(&self) {
+        let drawn: Vec<Value> = self.state.conversations.iter().filter_map(|c| serde_json::to_value(c).ok()).collect();
+        crate::e2e::app::draw(&drawn);
+    }
+
+    /// The person's message the API took, by the nonce they sent it with: its conversation's list has the API's copy in
+    /// the place of the one being sent.
+    pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value, cx: &mut Context<Self>) {
+        self.state.dm_sent(conversation, nonce, message);
+        cx.notify();
     }
 
     /// A change this client made and the API took, applied as its gateway event will be (a Space saved or deleted from
@@ -500,6 +526,8 @@ impl Store {
                             Ok(c) => {
                                 st.remember_conversation_statuses(&c);
                                 st.conversations = c;
+                                let drawn: Vec<Value> = st.conversations.iter().filter_map(|c| serde_json::to_value(c).ok()).collect();
+                                crate::e2e::app::draw(&drawn);
                             }
                             Err(e) => log::error!("[WS] Failed to load conversations on READY: {e}"),
                         }

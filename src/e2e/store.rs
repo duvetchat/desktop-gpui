@@ -42,6 +42,8 @@ pub trait EngineStore: Send {
     fn read(&self, key: &str) -> Option<Value>;
     /// Keeps a JSON value under the key; null forgets it.
     fn write(&self, key: &str, value: Value);
+    /// Which record this is, for what a session holds beside it (legacy.rs): one user's.
+    fn scope(&self) -> String;
 }
 
 /// The app's record, in its storage.
@@ -64,6 +66,10 @@ impl EngineStore for PageStore {
         crate::storage::Storage::shared().get(&self.name(key)).and_then(|t| serde_json::from_str(&t).ok())
     }
 
+    fn scope(&self) -> String {
+        self.user.clone()
+    }
+
     fn write(&self, key: &str, value: Value) {
         if value.is_null() {
             crate::storage::Storage::shared().remove(&self.name(key));
@@ -75,13 +81,24 @@ impl EngineStore for PageStore {
 
 /// A test's record, in memory.
 #[cfg(test)]
-#[derive(Default)]
-pub struct MemoryStore(pub std::sync::Mutex<std::collections::HashMap<String, Value>>);
+pub struct MemoryStore(pub std::sync::Mutex<std::collections::HashMap<String, Value>>, u64);
+
+#[cfg(test)]
+impl Default for MemoryStore {
+    fn default() -> Self {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(Default::default(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+    }
+}
 
 #[cfg(test)]
 impl EngineStore for MemoryStore {
     fn read(&self, key: &str) -> Option<Value> {
         self.0.lock().unwrap().get(key).cloned()
+    }
+
+    fn scope(&self) -> String {
+        format!("test-{}", self.1)
     }
 
     fn write(&self, key: &str, value: Value) {

@@ -16,10 +16,10 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Tabs and split panes, the folded edge, the quick switcher
 - ✅ Now section, create room, invite people, room menus
 - ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
-- 🚧 Dragging rooms and categories in the column ([#94](https://github.com/duvetchat/desktop-gpui/pull/94))
-- 🚧 Dragging a room, a conversation or a tab into a pane, or onto its edges to split it ([#96](https://github.com/duvetchat/desktop-gpui/pull/96))
-- 🚧 The tab strip's drop: a tab moves between two (shown there while it's dragged), splits with the one it's dropped on the middle of; a room or a conversation opens between two tabs or beside one ([#98](https://github.com/duvetchat/desktop-gpui/pull/98))
-- 🚧 The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
+- ✅ Dragging rooms and categories in the column ([#94](https://github.com/duvetchat/desktop-gpui/pull/94))
+- ✅ Dragging a room, a conversation or a tab into a pane, or onto its edges to split it ([#96](https://github.com/duvetchat/desktop-gpui/pull/96))
+- ✅ The tab strip's drop: a tab moves between two (shown there while it's dragged), splits with the one it's dropped on the middle of; a room or a conversation opens between two tabs or beside one ([#98](https://github.com/duvetchat/desktop-gpui/pull/98))
+- ✅ The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
 
 ## 3. Chat
 
@@ -31,12 +31,12 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Bots' select menus ([#65](https://github.com/duvetchat/desktop-gpui/pull/65))
 - ✅ Bots' modals, and "used" headers on their replies ([#67](https://github.com/duvetchat/desktop-gpui/pull/67))
 - ✅ Emojis as Twemoji's pictures ([#75](https://github.com/duvetchat/desktop-gpui/pull/75))
-- 🚧 Code blocks: highlighting with Shiki's themes, line numbers, language, Copy ([#83](https://github.com/duvetchat/desktop-gpui/pull/83))
+- ✅ Code blocks: highlighting with Shiki's themes, line numbers, language, Copy ([#83](https://github.com/duvetchat/desktop-gpui/pull/83))
 - ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
-- 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume ([#100](https://github.com/duvetchat/desktop-gpui/pull/100))
-- 🚧 Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records ([#102](https://github.com/duvetchat/desktop-gpui/pull/102))
-- 🚧 Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume ([#104](https://github.com/duvetchat/desktop-gpui/pull/104))
-- 🚧 Playing videos in the app: MP4 (H.264, AAC) and WebM (VP8, Opus) in messages, embeds and components, an attachment's first picture as its poster, Chromium's controls (play, time, volume, full screen, ⋮ with Download and Playback speed, the timeline); other codecs go to the system's player ([#144](https://github.com/duvetchat/desktop-gpui/pull/144))
+- ✅ Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume ([#100](https://github.com/duvetchat/desktop-gpui/pull/100))
+- ✅ Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records ([#102](https://github.com/duvetchat/desktop-gpui/pull/102))
+- ✅ Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume ([#104](https://github.com/duvetchat/desktop-gpui/pull/104))
+- ✅ Playing videos in the app: MP4 (H.264, AAC) and WebM (VP8, Opus) in messages, embeds and components, an attachment's first picture as its poster, Chromium's controls (play, time, volume, full screen, ⋮ with Download and Playback speed, the timeline); other codecs go to the system's player ([#144](https://github.com/duvetchat/desktop-gpui/pull/144))
 
 ## 4. People
 
@@ -48,41 +48,42 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ My account, profile, appearance, notifications, app and media, language
 - ✅ Attachments, S3 buckets, storage transfers, developer (teams, apps, bots), licenses
 - ✅ Space settings: overview, roles, members, invites, bans, emojis, stickers, webhooks, storage, attachments
-- 🚧 Audio: each sound's volume, with preview ([#90](https://github.com/duvetchat/desktop-gpui/pull/90))
+- ✅ Audio: each sound's volume, with preview ([#90](https://github.com/duvetchat/desktop-gpui/pull/90))
 - 🚧 Voice and video: the microphone and its level test, noise suppression, the camera's select and preview box (its picture comes with cameras)
 - ⬜ Devices (with end-to-end encryption)
 
 ## 6. Voice and video
 
-- 🚧 Voice rooms over WebRTC: the room's view, joining and leaving, the microphone sent and everyone's voices played, mute and deafen, who speaks ([#112](https://github.com/duvetchat/desktop-gpui/pull/112))
-- 🚧 Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go ([#114](https://github.com/duvetchat/desktop-gpui/pull/114))
-- 🚧 Choosing the microphone: Settings' select and the panel's picker (the chevron, a right-click), switched while in voice ([#116](https://github.com/duvetchat/desktop-gpui/pull/116))
-- 🚧 The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face ([#118](https://github.com/duvetchat/desktop-gpui/pull/118))
-- 🚧 The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it ([#120](https://github.com/duvetchat/desktop-gpui/pull/120))
-- 🚧 The profile row's microphone and deafen (the picker, the output volume), the folded edge's voice buttons, the speaking ring on the user's face, muted when Speak is lost ([#122](https://github.com/duvetchat/desktop-gpui/pull/122))
-- 🚧 The ping: the round trip to the API every 3 s while in voice, in the signal's colour, bars and tooltip; the Now section leaves out the room the user is in ([#124](https://github.com/duvetchat/desktop-gpui/pull/124))
-- 🚧 The voice controls' pop-out window (Keep on top, Put back, its frame kept), the sidebar's row while it's out, and the mute and deafen shortcuts (Ctrl Shift M, Ctrl Shift D; ⇧⌘ on macOS) ([#132](https://github.com/duvetchat/desktop-gpui/pull/132))
-- 🚧 Others' cameras and screens: VP8 decoded and drawn on the tiles, a share on the stage (a press on a tile stages it), Watch stream and Stop watching (`watching` in VOICE_SYNC), the eye's count, Incoming video off, the panel's live mark ([#136](https://github.com/duvetchat/desktop-gpui/pull/136))
-- 🚧 Sending the camera: captured (kessel-video) at 640x360 and 30 fps, VP8 at 500 kbit/s on a sendonly transceiver named by its mid, keyframes on the gateway's request, the user's own picture mirrored, switching cameras, VOICE_VIDEO_REFUSED, Settings' live preview ([#138](https://github.com/duvetchat/desktop-gpui/pull/138))
-- 🚧 Sharing the screen: Screen only and Screen and audio from the button's menu, the system's picker (the portal, Windows', macOS's) or X11's first display, VP8 on a track of its own with a renegotiation, Stop sharing, the user's own screen on its tile, the sounds, VOICE_VIDEO_REFUSED ([#140](https://github.com/duvetchat/desktop-gpui/pull/140))
-- 🚧 The stream window (the user's own screen or the last one watched, while its view isn't on screen: dragged, a click opens the place, ✕ stops), the eye's list of who's watching, and the watched streams' 60 s grace ([#142](https://github.com/duvetchat/desktop-gpui/pull/142))
-- 🚧 Calls: placing, ringing (looped, quiet in do not disturb), Accept, Decline and Cancel on the call card, joining a call going on (the chat's banner, the Now section), leaving it, the call's place in the panel and the edge, a decline or a missed call said, across devices and sessions ([#126](https://github.com/duvetchat/desktop-gpui/pull/126))
-- 🚧 A call's stage above its chat (its tiles, its controls with the camera's options, folding), and "In a call" on its chat's row ([#128](https://github.com/duvetchat/desktop-gpui/pull/128))
-- 🚧 Who's typing outside the open chat: the dots (or the microphone) on tabs and room rows, a chat row's second line, tabs' tooltips; lists joined in the app's language ([#130](https://github.com/duvetchat/desktop-gpui/pull/130))
+- ✅ Voice rooms over WebRTC: the room's view, joining and leaving, the microphone sent and everyone's voices played, mute and deafen, who speaks ([#112](https://github.com/duvetchat/desktop-gpui/pull/112))
+- ✅ Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go ([#114](https://github.com/duvetchat/desktop-gpui/pull/114))
+- ✅ Choosing the microphone: Settings' select and the panel's picker (the chevron, a right-click), switched while in voice ([#116](https://github.com/duvetchat/desktop-gpui/pull/116))
+- ✅ The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face ([#118](https://github.com/duvetchat/desktop-gpui/pull/118))
+- ✅ The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it ([#120](https://github.com/duvetchat/desktop-gpui/pull/120))
+- ✅ The profile row's microphone and deafen (the picker, the output volume), the folded edge's voice buttons, the speaking ring on the user's face, muted when Speak is lost ([#122](https://github.com/duvetchat/desktop-gpui/pull/122))
+- ✅ The ping: the round trip to the API every 3 s while in voice, in the signal's colour, bars and tooltip; the Now section leaves out the room the user is in ([#124](https://github.com/duvetchat/desktop-gpui/pull/124))
+- ✅ The voice controls' pop-out window (Keep on top, Put back, its frame kept), the sidebar's row while it's out, and the mute and deafen shortcuts (Ctrl Shift M, Ctrl Shift D; ⇧⌘ on macOS) ([#132](https://github.com/duvetchat/desktop-gpui/pull/132))
+- ✅ Others' cameras and screens: VP8 decoded and drawn on the tiles, a share on the stage (a press on a tile stages it), Watch stream and Stop watching (`watching` in VOICE_SYNC), the eye's count, Incoming video off, the panel's live mark ([#136](https://github.com/duvetchat/desktop-gpui/pull/136))
+- ✅ Sending the camera: captured (kessel-video) at 640x360 and 30 fps, VP8 at 500 kbit/s on a sendonly transceiver named by its mid, keyframes on the gateway's request, the user's own picture mirrored, switching cameras, VOICE_VIDEO_REFUSED, Settings' live preview ([#138](https://github.com/duvetchat/desktop-gpui/pull/138))
+- ✅ Sharing the screen: Screen only and Screen and audio from the button's menu, the system's picker (the portal, Windows', macOS's) or X11's first display, VP8 on a track of its own with a renegotiation, Stop sharing, the user's own screen on its tile, the sounds, VOICE_VIDEO_REFUSED ([#140](https://github.com/duvetchat/desktop-gpui/pull/140))
+- ✅ The stream window (the user's own screen or the last one watched, while its view isn't on screen: dragged, a click opens the place, ✕ stops), the eye's list of who's watching, and the watched streams' 60 s grace ([#142](https://github.com/duvetchat/desktop-gpui/pull/142))
+- ✅ Calls: placing, ringing (looped, quiet in do not disturb), Accept, Decline and Cancel on the call card, joining a call going on (the chat's banner, the Now section), leaving it, the call's place in the panel and the edge, a decline or a missed call said, across devices and sessions ([#126](https://github.com/duvetchat/desktop-gpui/pull/126))
+- ✅ A call's stage above its chat (its tiles, its controls with the camera's options, folding), and "In a call" on its chat's row ([#128](https://github.com/duvetchat/desktop-gpui/pull/128))
+- ✅ Who's typing outside the open chat: the dots (or the microphone) on tabs and room rows, a chat row's second line, tabs' tooltips; lists joined in the app's language ([#130](https://github.com/duvetchat/desktop-gpui/pull/130))
 
 ## 7. Notifications, updates, encryption
 
 - ✅ Notification levels per Space, room and chat
-- 🚧 Duvet's notices and the notification sound ([#86](https://github.com/duvetchat/desktop-gpui/pull/86))
-- 🚧 The system's notifications (Windows toasts): the sender and the `duvet://` handler in the user's hive, the toast with the author's photo, the text with its spoilers hidden and the chat as its header; a click opens the message, handed to the running Duvet over its pipe ([#134](https://github.com/duvetchat/desktop-gpui/pull/134))
-- 🚧 Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times ([#106](https://github.com/duvetchat/desktop-gpui/pull/106))
-- 🚧 Spotify's activity: what it plays here (playerctl, AppleScript, Windows' media controls), while Activity Privacy lets it ([#108](https://github.com/duvetchat/desktop-gpui/pull/108))
-- 🚧 Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't ([#110](https://github.com/duvetchat/desktop-gpui/pull/110))
+- ✅ Duvet's notices and the notification sound ([#86](https://github.com/duvetchat/desktop-gpui/pull/86))
+- ✅ The system's notifications (Windows toasts): the sender and the `duvet://` handler in the user's hive, the toast with the author's photo, the text with its spoilers hidden and the chat as its header; a click opens the message, handed to the running Duvet over its pipe ([#134](https://github.com/duvetchat/desktop-gpui/pull/134))
+- ✅ Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times ([#106](https://github.com/duvetchat/desktop-gpui/pull/106))
+- ✅ Spotify's activity: what it plays here (playerctl, AppleScript, Windows' media controls), while Activity Privacy lets it ([#108](https://github.com/duvetchat/desktop-gpui/pull/108))
+- ✅ Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't ([#110](https://github.com/duvetchat/desktop-gpui/pull/110))
 - ⬜ Updates
-- 🚧 End-to-end encryption, the start: the core (duvetchat/e2e's C library at the commit the source pins, vendored with its SHA-256s), the engine's start (this device made and bound, the identity it holds, the inbox, the key packages), a first device's identity with its recovery key, the gate's bar for every state, the identify's device ([#146](https://github.com/duvetchat/desktop-gpui/pull/146))
-- 🚧 End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
-- 🚧 End-to-end encryption, approval by another device: the new device's QR (made again before its ten minutes end) and its code's way (its commitment to the other listed devices, its fingerprint, the code typed); the approving device's «Is this device yours?», its code and Confirm, its changes held until the new device's list is up ([#154](https://github.com/duvetchat/desktop-gpui/pull/154))
-- ⬜ End-to-end encryption, the rest: conversations' groups and messages, files, search, history, backups, contacts and safety numbers, Settings → Devices
+- ✅ End-to-end encryption, the start: the core (duvetchat/e2e's C library at the commit the source pins, vendored with its SHA-256s), the engine's start (this device made and bound, the identity it holds, the inbox, the key packages), a first device's identity with its recovery key, the gate's bar for every state, the identify's device ([#146](https://github.com/duvetchat/desktop-gpui/pull/146))
+- ✅ End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
+- ✅ End-to-end encryption, approval by another device: the new device's QR (made again before its ten minutes end) and its code's way (its commitment to the other listed devices, its fingerprint, the code typed); the approving device's «Is this device yours?», its code and Confirm, its changes held until the new device's list is up ([#154](https://github.com/duvetchat/desktop-gpui/pull/154))
+- 🚧 End-to-end encryption, conversations: each conversation's queue applied in order (its gaps read from the API), its group made, joined by welcome or external commit, restarted or let go as the API holds it; this device's commits kept until their answer; messages sent, edited and deleted through the core, drawn from what this device holds (loading, waiting, from before this device), call notices, members without a device and their catch-ups ([#158](https://github.com/duvetchat/desktop-gpui/pull/158))
+- ⬜ End-to-end encryption, the rest: a conversation's state bar (blocked, waiting, members changed, no device), files, search, history, backups, contacts and safety numbers, Settings → Devices
 
 ## Found by using it
 
@@ -94,4 +95,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ Reactions showing custom emojis' names, cropped card pictures, a lone link shown over its card, animated pictures stuck on their first frame ([#77](https://github.com/duvetchat/desktop-gpui/pull/77))
 - ✅ Shift+Home/End in one-line fields, Ctrl+Delete, Ctrl+Home/End in the message box, macOS's own text keys ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
 - ✅ Pasting a file copied in the file manager ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
-- 🚧 A thread's box as the chat's; right-click on a message; the More menu's place; a quote's markdown ([#81](https://github.com/duvetchat/desktop-gpui/pull/81))
+- ✅ A thread's box as the chat's; right-click on a message; the More menu's place; a quote's markdown ([#81](https://github.com/duvetchat/desktop-gpui/pull/81))

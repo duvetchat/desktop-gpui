@@ -19,6 +19,13 @@ fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
     R.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the engine says to the person, as error toasts the shell shows (an edit or a deletion refused for good).
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// What the engine hands the app, by the user it runs for.
 static OUT: OnceLock<smol::channel::Sender<(String, Out)>> = OnceLock::new();
 
@@ -36,6 +43,26 @@ pub fn init(cx: &mut App) {
                         super::store::keep_device(&user, &device);
                         crate::store::store(cx).update(cx, |s, _| s.name_device());
                     }
+                    Out::Messages { conversation, ids, through, deleted } => {
+                        super::content::changed(&conversation, ids.as_deref(), through, &deleted);
+                        cx.refresh_windows();
+                    }
+                    Out::Sent { conversation, nonce, message } => {
+                        super::content::sent(&conversation, &nonce, &message);
+                        crate::store::store(cx).update(cx, |s, cx| s.dm_sent(&conversation, &nonce, &message, cx));
+                    }
+                    Out::ChangeRefused { conversation, message, kind } => {
+                        log::warn!("[e2e] The API refused the {kind} of {message} in {conversation}");
+                        // Shown on this device alone, as an error toast.
+                        NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(crate::i18n::t(if kind == "edit" { "e2e_edit_refused" } else { "e2e_delete_refused" }));
+                        cx.refresh_windows();
+                    }
+                    Out::Listed(list) => crate::store::store(cx).update(cx, |s, cx| s.conversations_listed(list, cx)),
+                    Out::Rows(Some((conversation, ids, rows, through, joined))) => {
+                        super::content::take_rows(&conversation, &ids, rows, through, joined);
+                        cx.refresh_windows();
+                    }
+                    Out::Rows(None) => super::content::read_failed(),
                 })
                 .is_err();
             if gone {
@@ -44,6 +71,21 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The conversations as the views draw them (Parts.shown), which the store keeps current.
+fn drawings() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, super::engine::members::Drawn>> {
+    static D: OnceLock<Mutex<std::collections::HashMap<String, super::engine::members::Drawn>>> = OnceLock::new();
+    D.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The store's conversations, as the views draw them now.
+pub fn draw(conversations: &[Value]) {
+    *drawings() = conversations.iter().filter_map(|c| Some((c.get("id")?.as_str()?.to_string(), super::engine::members::Drawn::of(c)))).collect();
+}
+
+pub fn drawn(id: &str) -> Option<super::engine::members::Drawn> {
+    drawings().get(id).cloned()
 }
 
 /// What the views read: the engine's state, or starting before one runs.
@@ -65,6 +107,7 @@ fn start(user: &str) {
         let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
     }
     super::store::keep_user(user);
+    crate::chat::conversation::forget_opened();
     let (jobs, rx) = std::sync::mpsc::channel::<Job>();
     let shown = Arc::new(Mutex::new(Shown::default()));
     *r = Some(Running { user: user.to_string(), jobs: jobs.clone(), shown: shown.clone() });
@@ -92,8 +135,28 @@ fn start(user: &str) {
     }
 }
 
+/// The rows the views asked for, read in the engine's turn: each conversation's batch comes back as Out::Rows.
+pub fn read_rows(next: std::collections::HashMap<String, std::collections::HashSet<String>>) {
+    let Some(r) = running().as_ref().map(|r| (r.jobs.clone(), r.user.clone())) else {
+        super::content::read_failed();
+        return;
+    };
+    let (jobs, user) = r;
+    let _ = jobs.send(Box::new(move |e: &mut Engine| {
+        for (conversation, ids) in next {
+            let ids: Vec<String> = ids.into_iter().collect();
+            let rows = super::engine::content::shown_messages(&e.parts, &conversation, &ids);
+            let answer = rows.ok().map(|rows| (conversation.clone(), ids, rows, e.conversation_through(&conversation), e.conversation_joined(&conversation)));
+            if let Some(tx) = OUT.get() {
+                let _ = tx.try_send((user.clone(), Out::Rows(answer)));
+            }
+        }
+    }));
+}
+
 /// stopEngine: the user signed out; the core closes, and its database stays.
 pub fn stop() {
+    super::content::forget();
     if let Some(old) = running().take() {
         let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
     }
@@ -185,6 +248,50 @@ pub fn reset_identity() -> smol::channel::Receiver<Result<(), String>> {
 
 pub fn finish_setup() -> smol::channel::Receiver<Result<(), String>> {
     act(|e| e.finish_setup())
+}
+
+/// The person's message to a conversation, sent through the engine: the API's message, or none when it went already.
+pub fn send_message(out: super::engine::send::Outgoing) -> smol::channel::Receiver<Result<Option<Value>, String>> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(e.send_message(out).map_err(|err| {
+            log::error!("[e2e] A message wasn't sent: {err}");
+            match err.downcast_ref::<super::core::CoreError>() {
+                Some(c) => c.code.clone(),
+                None => crate::api::api_error(&err, "failed"),
+            }
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => {
+            let (tx, rx) = smol::channel::bounded(1);
+            let _ = tx.try_send(Err("not_ready".to_string()));
+            return rx;
+        }
+    }
+    rx
+}
+
+/// The person's Dismiss of a message that waits in a conversation, by the nonce they sent it with: the queue read
+/// first, a message it settles went.
+pub fn discard_message(conversation: &str, nonce: &str) {
+    let (conversation, nonce) = (conversation.to_string(), nonce.to_string());
+    let _ = act(move |e| e.discard_message(&conversation, &nonce, true).map(|_| ()));
+}
+
+/// The person opened a conversation: its group made, joined or applied, and who in it has no device.
+pub fn open_conversation(id: &str) {
+    let id = id.to_string();
+    let _ = act(move |e| {
+        if e.state().name() != "ready" {
+            return Ok(());
+        }
+        e.conversation_open(&id)?;
+        e.check_devices(&id)
+    });
 }
 
 pub fn begin_approval() -> smol::channel::Receiver<Result<(), String>> {

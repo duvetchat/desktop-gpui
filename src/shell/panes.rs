@@ -525,7 +525,7 @@ impl AppView {
                         let id = r.id.clone();
                         cx.defer(move |cx| store(cx).update(cx, |s, _| s.state.active_text_room = Some(id)));
                     }
-                    let chat = self.room_chat(space.clone(), &r.id, &r.name, on_screen, window, cx);
+                    let chat = self.room_chat(Some(space.clone()), &r.id, &r.name, on_screen, window, cx);
                     if column_open {
                         div().size_full().flex().child(div().min_w_0().flex_1().h_full().child(chat)).child(self.members_column(&space, Some(r.id.clone()), cx)).into_any_element()
                     } else {
@@ -541,7 +541,8 @@ impl AppView {
                     let in_call = st.active_call.as_ref().is_some_and(|a| a.conversation_id == c.id && a.state == crate::store::calls::CallState::Connected);
                     let stage = in_call.then(|| self.call_stage(c, cx));
                     let banner = self.call_banner(c, cx);
-                    let body = self.conversation_body(c, conv_column, cx);
+                    let on_screen = focused && !self.show_friends;
+                    let body = self.conversation_body(c, conv_column, on_screen, window, cx);
                     div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
                 }
                 None => div().flex_1().into_any_element(),
