@@ -67,6 +67,8 @@ enum Cmd {
     /// Settings → Audio's preview: one at a time, which a stop ends.
     Preview(Sound, f32),
     StopPreview,
+    /// The output, for a player of its own (a voice note's).
+    Output(Sender<Option<rodio::OutputStreamHandle>>),
 }
 
 /// The sound previewing now, which the player clears once it ends.
@@ -121,6 +123,9 @@ fn player() -> Option<&'static Sender<Cmd>> {
                                     *now = None;
                                 }
                             }
+                            Ok(Cmd::Output(back)) => {
+                                let _ = back.send(handle.clone());
+                            }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                         }
@@ -168,6 +173,14 @@ pub fn toggle_preview(sound: Sound) {
         *now = Some(sound);
     }
     let _ = tx.send(Cmd::Preview(sound, volume));
+}
+
+/// The system's output, which the sounds' thread keeps open: none without one.
+pub fn output() -> Option<rodio::OutputStreamHandle> {
+    let tx = player()?;
+    let (back, rx) = channel();
+    tx.send(Cmd::Output(back)).ok()?;
+    rx.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
 }
 
 /// The sound previewing now.

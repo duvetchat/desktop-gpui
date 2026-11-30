@@ -14,6 +14,7 @@ pub mod toast;
 pub mod tooltip;
 pub mod slider;
 pub mod twemoji;
+pub mod volume;
 
 use gpui::{Focusable,
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,

@@ -1,8 +1,8 @@
 //! MessageAttachments: a message's voice note, sticker or files. Pictures and videos fit in 360 × 380; two pictures
 //! or more tile as one grid, each cropped to its tile; a SPOILER_ file hides under a cover until a click.
 //!
-//! GPUI plays no audio or video: the players draw as the source's do, and their play button hands the file to the
-//! system (the voice phase brings playback in).
+//! A voice note plays in the app (chat/voice_notes.rs); an audio file's and a video's play buttons still hand the file to
+//! the system.
 use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
 
 use crate::chat::embeds::Place;
@@ -81,25 +81,126 @@ fn play_button(id: String, size: f32, icon: f32, src: String, th: &Theme) -> imp
         .child(ui::lucide("play", icon, th.c.on_accent))
 }
 
-/// VoiceNotePlayer.
-fn voice_note(a: &Attachment, th: &Theme) -> AnyElement {
-    div()
-        .w(px(300.))
-        .max_w_full()
+/// The author's name as a voice note's bar shows it: "" for one the app doesn't know.
+fn author_of(m: &GatewayMessage) -> String {
+    if let Some(u) = &m.user {
+        return u.name().to_string();
+    }
+    m.webhook_author.as_ref().and_then(|w| w.get("username")).and_then(|u| u.as_str()).unwrap_or_default().to_string()
+}
+
+/// The room's name, "" where there's none (a conversation), `None` for a room the app doesn't know.
+fn room_name(place: &Place, cx: &App) -> Option<String> {
+    let Some(room) = place.room else { return Some(String::new()) };
+    let st = &crate::store::store(cx).read(cx).state;
+    st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone())
+}
+
+/// VoiceNotePlayer: play or pause, the note's bars (lit up to where it is, a press on them seeks), its time, and its
+/// speed, which a click steps on. Its bars are made up from its URL until its analysis is in.
+fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> AnyElement {
+    use crate::chat::voice_notes as vn;
+    let compact = place.compact;
+    let src = src_of(a);
+    let id = a.id.clone();
+    let now = vn::note().filter(|n| n.attachment_id == id);
+    let analysis = vn::analysis(&id, &src);
+    let bars = analysis.as_ref().map(|a| a.bars.clone()).unwrap_or_else(|| crate::audio::decode::fallback_bars(&src, vn::BAR_COUNT));
+    let duration = now.as_ref().filter(|n| n.duration > 0.).map(|n| n.duration).or(analysis.as_ref().map(|a| a.duration)).unwrap_or(0.);
+    let playing = now.as_ref().is_some_and(|n| n.playing);
+    let current = now.as_ref().map(|n| n.current).unwrap_or(0.);
+    let progress = if duration > 0. { current / duration } else { 0. };
+    let lit = playing || current > 0.;
+    let author = author_of(m);
+    let channel = room_name(place, cx);
+    let play = {
+        let (id, src, author, channel) = (id.clone(), src.clone(), author.clone(), channel.clone());
+        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), None, at)
+    };
+    let size = if compact { 28. } else { 34. };
+    let button = {
+        let play = play.clone();
+        div()
+            .id(SharedString::from(format!("vn-{}", a.id)))
+            .size(px(size))
+            .flex_none()
+            .rounded_full()
+            .bg(th.c.accent)
+            .shadow(th.shadow.control.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.94))
+            .tooltip(ui::tooltip::tip(if playing { t("media_pause") } else { t("media_play") }, None))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                play(None);
+            })
+            .child(ui::lucide(if playing { "pause-filled" } else { "play-filled" }, if compact { 13. } else { 16. }, th.c.on_accent))
+    };
+    // The line seeks where it's pressed, from its own bounds.
+    let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
+    let mut line = div()
+        .id(SharedString::from(format!("vn-line-{}", a.id)))
+        .relative()
         .flex()
+        .flex_1()
+        .min_w_0()
+        .h(px(if compact { 20. } else { 24. }))
         .items_center()
-        .gap(px(10.))
-        .rounded(px(18.))
-        .py(px(7.))
-        .pl(px(7.))
-        .pr(px(10.))
-        .bg(th.c.card)
-        .shadow(th.shadow.raised.clone())
-        .child(play_button(format!("vn-{}", a.id), 34., 16., src_of(a), th))
-        .child(bars(40, 24., th.c.accent_text))
-        .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child("0:00"))
-        .child(div().flex_none().h(px(22.)).px(px(6.)).flex().items_center().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(1.))])))
-        .into_any_element()
+        .gap(px(2.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .child({
+            let bounds = bounds.clone();
+            gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full()
+        })
+        .on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
+            cx.stop_propagation();
+            if duration <= 0. {
+                return;
+            }
+            let b = bounds.get();
+            let ratio = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width).max(1.)).clamp(0., 1.) as f64;
+            play(Some(ratio * duration));
+        });
+    let n = bars.len().max(1);
+    for (i, h) in bars.iter().enumerate() {
+        let on = i as f64 / n as f64 <= progress && lit;
+        line = line.child(div().flex_1().min_h(px(4.)).h(relative(*h)).rounded_full().bg(th.c.accent_text).opacity(if on { 1. } else { 0.3 }));
+    }
+    let time = div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(crate::audio::decode::format_duration(if lit { current } else { duration }));
+    let mut player = div().bg(th.c.card).shadow(th.shadow.raised.clone()).flex().items_center().child(button).child(line).child(time);
+    player = if compact { player.min_w_0().gap(px(8.)).rounded(px(12.)).px(px(8.)).py(px(6.)) } else { player.w(px(300.)).max_w_full().gap(px(10.)).rounded(px(18.)).py(px(7.)).pl(px(7.)).pr(px(10.)) };
+    if !compact {
+        let rate = vn::rate_of(&id);
+        let hover = th.c.hover;
+        let hover_ink = th.c.ink;
+        let rid = id.clone();
+        player = player.child(
+            div()
+                .id(SharedString::from(format!("vn-rate-{}", a.id)))
+                .flex_none()
+                .h(px(22.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .rounded(radius::CHIP)
+                .cursor_pointer()
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(th.c.ink2)
+                .hover(move |s| s.bg(hover).text_color(hover_ink))
+                .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    vn::cycle_rate(&rid);
+                })
+                .child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(rate as f64))])),
+        );
+    }
+    player.into_any_element()
 }
 
 /// AudioFilePlayer.
@@ -269,7 +370,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
     let atts: Vec<&Attachment> = m.attachments.iter().flatten().collect();
     if m.kind == kind::VOICE {
         return Some(match atts.iter().find(|a| a.content_type.starts_with("audio/")) {
-            Some(a) if a.deleted_at.is_none() => voice_note(a, th),
+            Some(a) if a.deleted_at.is_none() => voice_note(a, m, place, th, cx),
             _ => div()
                 .h(px(48.))
                 .flex()

@@ -16,6 +16,7 @@ pub mod status_menu;
 pub mod prefs;
 pub mod sidebar;
 mod switcher;
+mod voice_note_bar;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -570,6 +571,8 @@ impl Render for AppView {
             });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
+        // The playback bar, at the docked sidebar's foot (the folded one has no profile row, and no bar).
+        let note_bar = std::cell::Cell::new(if docked { self.voice_note_bar(window, cx) } else { None });
         div()
             .size_full()
             .flex()
@@ -607,7 +610,7 @@ impl Render for AppView {
                 let accent_tint = th.c.accent_tint;
                 let dragging = self.resizing.is_some();
                 d.child(
-                    div().relative().w(px(width)).h_full().flex_none().child(self.sidebar(cx)).child(
+                    div().relative().w(px(width)).h_full().flex_none().child(self.sidebar(note_bar.take(), cx)).child(
                         // The sidebar's right edge resizes it.
                         div()
                             .id("sidebar-resize")
@@ -659,7 +662,7 @@ impl Render for AppView {
                                 this.schedule_nav_hide(cx);
                             }
                         }))
-                        .child(self.sidebar(cx))
+                        .child(self.sidebar(None, cx))
                 });
                 d.flex_col()
                     .child(self.title_strip(cx))
