@@ -425,6 +425,19 @@ impl AppView {
                 this.change_display_name(window, cx);
             }), cx));
         }
+        // Remove from group: a group's owner takes another member out, from the group's members (#423).
+        let group = room.as_ref().and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.kind == 2));
+        if let (Some(conv), Some((me_id, _))) = (group, me.as_ref()) {
+            if &conv.owner_id == me_id && person.id != *me_id {
+                let (conv, user, name) = (conv.id.clone(), person.id.clone(), person.name.clone());
+                groups[3].push(item("remove-from-group", "user-round-minus", t("people_remove_from_group"), true, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    let (conv, user) = (conv.clone(), user.clone());
+                    let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || crate::e2e::app::remove_member(&conv, &user).map(|_| None));
+                    this.confirm_action(tv("people_group_remove_confirm", &[("name", name.clone().into())]), t("people_remove_action"), t("people_remove_busy"), run, cx);
+                }), cx));
+            }
+        }
         if let Some((target, kick, ban)) = items.moderation.clone() {
             if kick {
                 let target = target.clone();

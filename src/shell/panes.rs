@@ -555,6 +555,10 @@ impl AppView {
             _ => self.empty_pane(&st, &th, cx),
         };
         let drop_target = self.pane_drop_target(&leaf.id, content, cx);
+        let group_items = match (menu_open, conv.as_ref()) {
+            (Some(_), Some(c)) => self.group_menu_items(c, cx),
+            _ => vec![],
+        };
         let menu_items = menu_open.map(|at| {
             let (h_leaf, v_leaf, c_leaf) = (leaf.id.clone(), leaf.id.clone(), leaf.id.clone());
             let mut items = vec![
@@ -564,6 +568,11 @@ impl AppView {
             if split {
                 items.push(menu::menu_separator(cx));
                 items.push(menu::menu_item("close-pane", Some("x"), t("shell_pane_close"), None, false, false, cx.listener(move |this, _, _, cx| this.close_pane(&c_leaf, cx)), cx));
+            }
+            // A group's Rename and Leave, in a section of their own after the splits (#368).
+            if !group_items.is_empty() {
+                items.push(menu::menu_separator(cx));
+                items.extend(group_items);
             }
             menu::menu_panel(point(at.x, at.y + px(14.)), Corner::TopRight, items, {
                 let view = cx.entity().downgrade();

@@ -3,6 +3,8 @@
 //! client without encryption 426 with no minimum (decisions 38 and 39), so the body says so (ConversationUnavailable,
 //! UpdateNotice's `no_e2e_here`), as the source's Linux app does before its `desktop-linux` entry.
 use std::collections::HashSet;
+
+use gpui::AppContext as _;
 use std::sync::{Mutex, OnceLock};
 
 use gpui::{
@@ -95,7 +97,7 @@ impl AppView {
         // A group's column where the pane has room for one; a DM's members, or a narrow pane's, in the popover.
         let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
         let column = (conv.kind == 2 && roomy).then_some(true);
-        row = row.child(self.members_button_of(members, column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, None, cx));
+        row = row.child(self.members_button_of(members, column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, Some(id.clone()), cx));
         row = row.child(ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("chat_pins_title"), None)));
         row = row.child(self.search_field(leaf, "", false, window, cx));
         if let Some(at) = call_open {
@@ -204,7 +206,7 @@ impl AppView {
             let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(div().min_w_0().flex_1().h_full().child(chat));
             if conv.kind == 2 && column_open {
                 let members = crate::chat::members::conversation_members(conv, &st);
-                body = body.child(self.members_column_of(members, None, None, cx));
+                body = body.child(self.members_column_of(members, None, Some(conv.id.clone()), cx));
             }
             return body.into_any_element();
         }
@@ -793,5 +795,74 @@ impl AppView {
             )
             .into_any_element(),
         )
+    }
+}
+
+impl AppView {
+    /// A group's items in its pane's More, after the pane's splits (groupActions): Rename for its owner, Leave for any
+    /// member. None for a DM.
+    pub(crate) fn group_menu_items(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let me = store(cx).read(cx).state.me().map(str::to_string);
+        if conv.kind != 2 {
+            return vec![];
+        }
+        let mut items = vec![];
+        if me.as_deref() == Some(conv.owner_id.as_str()) {
+            let (id, current) = (conv.id.clone(), conv.name.clone().unwrap_or_default());
+            items.push(menu::menu_item("group-rename", Some("pencil"), t("people_group_rename_menu"), None, false, false, cx.listener(move |this, _, window, cx| {
+                this.pane_menu = None;
+                this.rename_group(&id, &current, window, cx);
+            }), cx));
+        }
+        let id = conv.id.clone();
+        items.push(menu::menu_item("group-leave", Some("log-out"), t("people_group_leave_menu"), None, true, false, cx.listener(move |this, _, _, cx| {
+            this.pane_menu = None;
+            this.leave_group(&id, cx);
+        }), cx));
+        items
+    }
+
+    /// renameGroup: the name asked for from the one it has, selected; an unchanged or empty one asks nothing, and a
+    /// refusal is a toast with the API's error. CONVERSATION_UPDATE says so too, which can be missed.
+    fn rename_group(&mut self, id: &str, current: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, current_name) = (id.to_string(), current.to_string());
+        let answer: crate::shell::prompt::Answer = std::rc::Rc::new(move |_this, name, cx| {
+            let Some(name) = name.filter(|n| *n != current_name) else { return };
+            let id = id.clone();
+            cx.spawn(async move |this, cx| {
+                let path = format!("/api/users/@me/conversations/{id}");
+                let body = serde_json::json!({ "name": name });
+                let res = cx.background_spawn(async move { crate::api::request("PATCH", &path, Some(&body), crate::api::ANSWER_MS) }).await;
+                let _ = this.update(cx, |this, cx| match res {
+                    Ok(updated) => {
+                        let data = serde_json::json!({ "id": id, "name": updated.get("name"), "owner_id": updated.get("owner_id") });
+                        store(cx).update(cx, |s, cx| s.apply_local("CONVERSATION_UPDATE", &data, cx));
+                    }
+                    Err(e) => this.toast(crate::api::api_error(&e, &t("people_group_rename_failed")), crate::ui::toast::Kind::Error, cx),
+                });
+            })
+            .detach();
+        });
+        self.prompt_dialog(t("people_group_rename_prompt"), t("people_group_name_placeholder"), current.to_string(), answer, window, cx);
+    }
+
+    /// leaveGroup: "Leave the group?", whose refusal stays in the dialog in the app's words; done, the group goes here,
+    /// its call too, whatever the gateway has said (conversationLeft).
+    fn leave_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let conv = id.to_string();
+        let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || crate::e2e::app::leave_group(&conv).map(|_| None));
+        let id = id.to_string();
+        let then: crate::chat::actions::ConfirmThen = std::rc::Rc::new(move |_this, ok, cx| {
+            if !ok {
+                return;
+            }
+            let me = store(cx).read(cx).state.me().map(str::to_string).unwrap_or_default();
+            let data = serde_json::json!({ "conversation_id": id, "user_id": me });
+            store(cx).update(cx, |s, cx| s.apply_local("CONVERSATION_MEMBER_REMOVE", &data, cx));
+        });
+        self.confirm_action(t("people_group_leave_confirm"), t("people_group_leave_action"), t("people_group_leave_busy"), run, cx);
+        if let Some(c) = self.confirm.as_mut() {
+            c.then = Some(then);
+        }
     }
 }
