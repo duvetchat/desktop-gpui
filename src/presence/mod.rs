@@ -3,6 +3,7 @@
 //! to the gateway's limits, its images by URL made small inline ones (`images`). They go out as ACTIVITY_UPDATE once a
 //! second at most on a change (the last change never lost), again every 45 s while there are any (the gateway keeps
 //! them 2 minutes), and on each new session.
+pub mod discord;
 pub mod images;
 pub mod ipc;
 pub mod spotify;
@@ -141,6 +142,8 @@ pub fn init(cx: &mut App) {
             cx.background_executor().timer(UPDATE_EVERY).await;
             // Spotify's reader runs while Settings → Activity Privacy lets it.
             spotify::follow_setting();
+            // So is the games' pipe (Discord's).
+            discord::follow_setting();
             let changed = std::mem::take(&mut shared().dirty);
             let resend = last_resend.elapsed() >= RESEND_EVERY;
             if resend {

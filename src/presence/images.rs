@@ -119,14 +119,19 @@ fn is_web(url: &str) -> bool {
 /// fetchImageBytes: the bytes at an http(s) URL, or none when its answer isn't a 2xx within 10 s and 3 redirects (each
 /// to an http(s) URL too), or it has more than 4 MiB, or it's compressed (the host is asked for none).
 pub fn fetch_image_bytes(url: &str) -> Option<Vec<u8>> {
-    let agent = ureq::AgentBuilder::new().redirects(0).timeout(FETCH_TIMEOUT).build();
+    fetch_bytes(url, FETCH_TIMEOUT, MAX_SOURCE_BYTES)
+}
+
+/// The same fetch, within `timeout` and `max` bytes (Discord's API answers, discord.rs).
+pub fn fetch_bytes(url: &str, timeout: Duration, max: u64) -> Option<Vec<u8>> {
+    let agent = ureq::AgentBuilder::new().redirects(0).timeout(timeout).build();
     let started = Instant::now();
     let mut target = url.to_string();
     for redirects in 0..=MAX_REDIRECTS {
         if !is_web(&target) {
             return None;
         }
-        let left = FETCH_TIMEOUT.checked_sub(started.elapsed())?;
+        let left = timeout.checked_sub(started.elapsed())?;
         let res = match agent.get(&target).timeout(left).set("Accept-Encoding", "identity").call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => r,
@@ -141,12 +146,12 @@ pub fn fetch_image_bytes(url: &str) -> Option<Vec<u8>> {
             continue;
         }
         let encoding = res.header("content-encoding").map(|e| e.trim().to_ascii_lowercase());
-        if encoding.as_deref().is_some_and(|e| !e.is_empty() && e != "identity") || res.header("content-length").and_then(|l| l.parse::<u64>().ok()).is_some_and(|l| l > MAX_SOURCE_BYTES) {
+        if encoding.as_deref().is_some_and(|e| !e.is_empty() && e != "identity") || res.header("content-length").and_then(|l| l.parse::<u64>().ok()).is_some_and(|l| l > max) {
             return None;
         }
         let mut bytes = Vec::new();
-        res.into_reader().take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-        return (bytes.len() as u64 <= MAX_SOURCE_BYTES).then_some(bytes);
+        res.into_reader().take(max + 1).read_to_end(&mut bytes).ok()?;
+        return (bytes.len() as u64 <= max).then_some(bytes);
     }
     None
 }
