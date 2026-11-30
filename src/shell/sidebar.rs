@@ -44,10 +44,20 @@ pub fn space_icon(src: Option<String>, name: &str, size: f32, th: &Theme) -> Any
         .font_family(faces::SERIF)
         .font_weight(FontWeight::MEDIUM)
         .text_size(px((size * 0.46).round()))
-        .line_height(relative(1.))
-        .child(monogram(name));
-    if let Some(src) = src {
-        d = d.child(crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover).absolute().inset_0().size(px(size)));
+        .line_height(relative(1.));
+    // The monogram shows while the picture loads or when it fails, never under it: under a parent's opacity GPUI dims
+    // each layer on its own, and what's beneath shows through.
+    match src {
+        Some(src) => {
+            let (loading, failed) = (monogram(name), monogram(name));
+            d = d.child(
+                crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover)
+                    .size(px(size))
+                    .with_loading(move || div().size_full().flex().items_center().justify_center().child(loading.clone()).into_any_element())
+                    .with_fallback(move || div().size_full().flex().items_center().justify_center().child(failed.clone()).into_any_element()),
+            );
+        }
+        None => d = d.child(monogram(name)),
     }
     d.into_any_element()
 }

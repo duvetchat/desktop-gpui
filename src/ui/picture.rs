@@ -81,6 +81,20 @@ impl Asset for PictureLoader {
     fn load(source: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let client = cx.http_client();
         async move {
+            let res = load_picture(&source, client).await;
+            // A picture that doesn't load says why, as a browser's console would: its address without the query (an
+            // attachment's signature) and the reason.
+            if let Err(e) = &res {
+                log::warn!("[picture] {} wasn't drawn: {e}", source.src.split('?').next().unwrap_or(""));
+            }
+            res
+        }
+    }
+}
+
+async fn load_picture(source: &Sized, client: std::sync::Arc<dyn gpui::http_client::HttpClient>) -> Result<Arc<RenderImage>, ImageCacheError> {
+    {
+        {
             let bytes = match fetched(&source.src) {
                 Some(b) => b,
                 None => {

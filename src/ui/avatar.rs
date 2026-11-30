@@ -136,13 +136,23 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
 /// UserAvatar: the picture when there is one, the face otherwise, as a circle of `size`.
 pub fn avatar(id: impl Into<ElementId>, src: Option<String>, name: &str, size: f32) -> AnyElement {
     let id: ElementId = id.into();
-    let face = facehash(id.clone(), name, size);
-    let mut d = div().relative().size(px(size)).flex_none().rounded_full().overflow_hidden().child(face);
-    if let Some(src) = src {
-        // Drawn over the face once loaded; while it loads, or when it fails, the face shows.
-        d = d.child(crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover).absolute().inset_0().size(px(size)).rounded_full());
+    let d = div().relative().size(px(size)).flex_none().rounded_full().overflow_hidden();
+    match src {
+        // The face shows while the picture loads or when it fails, never under it: under a parent's opacity (an
+        // offline member's 60%) GPUI dims each layer on its own, and the face showed through the picture.
+        Some(src) => {
+            let (id2, name2, name3) = (id.clone(), name.to_string(), name.to_string());
+            d.child(
+                crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover)
+                    .size(px(size))
+                    .rounded_full()
+                    .with_loading(move || facehash(id.clone(), &name2, size))
+                    .with_fallback(move || facehash(id2.clone(), &name3, size)),
+            )
+            .into_any_element()
+        }
+        None => d.child(facehash(id, name, size)).into_any_element(),
     }
-    d.into_any_element()
 }
 
 #[cfg(test)]
