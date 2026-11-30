@@ -72,6 +72,17 @@ for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) 
 		await Bun.sleep(Number(step.slice(5)));
 		continue;
 	}
+	// "until:selector": waits (30 s at most) for an element to show, as a notice that comes at its own time.
+	if (step.startsWith("until:")) {
+		const selector = JSON.stringify(step.slice(6).replaceAll("_", " "));
+		for (let i = 0; i < 150; i++) {
+			const found = await send("Runtime.evaluate", { expression: `!!document.querySelector(${selector})`, returnByValue: true });
+			if (found?.result?.value) break;
+			await Bun.sleep(200);
+		}
+		await Bun.sleep(500);
+		continue;
+	}
 	if (step.startsWith("t:")) {
 		await send("Input.insertText", { text: step.slice(2).replaceAll("_", " ") });
 		await Bun.sleep(400);

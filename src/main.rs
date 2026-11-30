@@ -15,6 +15,7 @@ mod model;
 mod permissions;
 mod session;
 mod settings;
+mod sounds;
 mod shell;
 mod space_settings;
 mod store;

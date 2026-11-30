@@ -23,6 +23,33 @@ pub enum StoreEvent {
     Gateway(String),
     /// STORAGE_TRANSFER_UPDATE's transfer.
     Transfer(Value),
+    /// A message that may notify (notifyMessage), from its create or its mention.
+    Notify(crate::shell::notices::Notify),
+    /// A deleted message: its notice goes (dropMentionNotice).
+    NoticeGone(String),
+}
+
+/// What a gateway event hands the notifications: a message that may notify, or a deleted one.
+fn notify_of(kind: &str, data: &Value) -> Option<StoreEvent> {
+    let s = |k: &str| data.get(k).and_then(Value::as_str).map(str::to_string);
+    let notify = |room: Option<String>, conversation: Option<String>, id: Option<String>, author: Option<String>, mention: bool, message: Option<crate::chat::model::GatewayMessage>, notice: bool| {
+        id.map(|message_id| StoreEvent::Notify(crate::shell::notices::Notify { room, conversation, message_id, author, mention, message, notice }))
+    };
+    match kind {
+        "MESSAGE_CREATE" => {
+            let m = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()).ok()?;
+            notify(m.room_id.clone(), None, Some(m.id.clone()), m.author_id.clone(), false, Some(m), false)
+        }
+        "MENTION_CREATE" => notify(s("room_id"), None, s("message_id"), s("author_id"), true, None, false),
+        // A conversation's notices: a pin's (2), a call's (3), a shared history's (4).
+        "DM_MESSAGE_CREATE" => {
+            let notice = matches!(data.get("type").and_then(Value::as_u64), Some(2..=4));
+            notify(None, s("conversation_id"), s("id"), s("author_id"), false, None, notice)
+        }
+        "DM_MENTION_CREATE" => notify(None, s("conversation_id"), s("message_id"), s("author_id"), true, None, false),
+        "MESSAGE_DELETE" | "DM_MESSAGE_DELETE" => s("id").or_else(|| s("message_id")).map(StoreEvent::NoticeGone),
+        _ => None,
+    }
 }
 
 pub struct Store {
@@ -221,6 +248,9 @@ impl Store {
                 self.refresh_identify();
                 if kind == "STORAGE_TRANSFER_UPDATE" {
                     cx.emit(StoreEvent::Transfer(data.clone()));
+                }
+                if let Some(ev) = notify_of(&kind, &data) {
+                    cx.emit(ev);
                 }
                 cx.emit(StoreEvent::Gateway(kind));
                 cx.notify();

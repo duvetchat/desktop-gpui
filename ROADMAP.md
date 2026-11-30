@@ -55,7 +55,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 ## 7. Notifications, updates, encryption
 
 - ✅ Notification levels per Space, room and chat
-- ⬜ Duvet's notices and the system's notifications
+- 🚧 Duvet's notices and the notification sound ([#85](https://github.com/duvetchat/desktop-gpui/pull/85))
+- ⬜ The system's notifications (Windows toasts)
 - ⬜ Activities (rich presence, Spotify)
 - ⬜ Updates
 - ⬜ End-to-end encrypted conversations (the core, devices, backups, history); on this platform conversations say they aren't available yet, as the source's Linux app does
