@@ -89,6 +89,8 @@ pub struct DevForm {
     pub bot_banner: Option<Staged>,
     pub crop_app: Option<String>,
     pub saving_bot: bool,
+    /// The team the account's deletion named, opened once the teams load.
+    pub team_to_open: Option<String>,
 }
 
 impl AppView {
@@ -129,8 +131,14 @@ impl AppView {
                 }
                 match res {
                     Ok(teams) => {
+                        // The team the account's deletion named opens once the teams are in.
+                        let opening = this.dev().and_then(|d| d.team_to_open.take());
+                        let named = opening.and_then(|id| teams.iter().find(|k| k.id == id).cloned());
                         if let Some(d) = this.dev() {
                             d.teams = teams;
+                        }
+                        if let Some(team) = named {
+                            this.select_team(team, cx);
                         }
                     }
                     Err(e) => this.toast(crate::api::api_error(&e, &t("settings_teams_load_failed")), Kind::Error, cx),
@@ -292,16 +300,57 @@ impl AppView {
             return;
         }
         self.run_dev(move || crate::api::request("PATCH", &format!("/api/users/@me/teams/{}", team.id), Some(&json!({ "name": name })), crate::api::ANSWER_MS), "settings_team_save_failed", |this, v, _| {
-            if let (Ok(updated), Some(d)) = (serde_json::from_value::<Team>(v), this.dev()) {
-                for k in d.teams.iter_mut().filter(|k| k.id == updated.id) {
-                    *k = updated.clone();
+            if let Ok(updated) = serde_json::from_value::<Team>(v) {
+                this.team_changed(updated);
+                if let Some(d) = this.dev() {
+                    d.edit_team = None;
                 }
-                if d.selected.as_ref().is_some_and(|s| s.id == updated.id) {
-                    d.selected = Some(updated);
-                }
-                d.edit_team = None;
             }
         }, cx);
+    }
+
+    /// teamChanged: a team as saved, renamed or handed on, here or from elsewhere (TEAM_UPDATE): where it's listed and
+    /// open. Its new owner is an admin of it, as the API makes them.
+    pub(crate) fn team_changed(&mut self, team: Team) {
+        let Some(d) = self.dev() else { return };
+        for k in d.teams.iter_mut().filter(|k| k.id == team.id) {
+            *k = team.clone();
+        }
+        if d.selected.as_ref().is_none_or(|s| s.id != team.id) {
+            return;
+        }
+        for m in d.members.iter_mut().filter(|m| m.user_id == team.owner_id) {
+            m.role = 0;
+        }
+        d.selected = Some(team);
+    }
+
+    /// handleTransferTeam: asks, then hands the team to a member. A refusal (a member who hasn't verified their email,
+    /// above all) stays in the question, as the API says it.
+    fn transfer_team(&mut self, user: String, name: String, cx: &mut Context<Self>) {
+        let Some(team) = self.dev().and_then(|d| d.selected.clone()) else { return };
+        let saved: std::sync::Arc<std::sync::Mutex<Option<Team>>> = Default::default();
+        let (path, slot) = (format!("/api/users/@me/teams/{}/owner", team.id), saved.clone());
+        let done = tv("settings_team_transfer_done", &[("name", name.clone().into()), ("team", team.name.clone().into())]);
+        let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
+            let answer = crate::api::request("PUT", &path, Some(&json!({ "user_id": user })), crate::api::ANSWER_MS).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback")))?;
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_value::<Team>(answer).ok();
+            Ok(Some((done.clone(), Kind::Success)))
+        });
+        self.confirm_action(
+            tv("settings_team_transfer_confirm", &[("name", name.into()), ("team", team.name.clone().into())]),
+            t("settings_team_transfer"),
+            t("settings_team_transfer_busy"),
+            run,
+            cx,
+        );
+        if let Some(c) = self.confirm.as_mut() {
+            c.then = Some(std::rc::Rc::new(move |this, _, _| {
+                if let Some(team) = saved.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    this.team_changed(team);
+                }
+            }));
+        }
     }
 
     fn invite_member(&mut self, cx: &mut Context<Self>) {
@@ -703,7 +752,19 @@ impl AppView {
                     .py(px(8.))
                     .child(div().min_w_0().flex().items_center().gap(px(8.)).child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(m.username.clone())).when(m.role == 0, |d| d.child(recipes::tag(t("settings_team_admin"), th.c.secondary_fill, th.c.ink2))))
                     .when(owner && m.user_id != me, |d| {
-                        d.child(recipes::danger_icon_button(SharedString::from(format!("member-rm-{}", m.user_id)), "x", cx).size(px(26.)).tooltip(ui::tooltip::tip(t("settings_team_member_remove"), None)).on_click(cx.listener(move |this, _, _, cx| this.remove_member(uid.clone(), name.clone(), cx))))
+                        let (uid2, name2) = (uid.clone(), name.clone());
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    ui::icon_button(SharedString::from(format!("member-transfer-{}", m.user_id)), "crown", Size::Sm, false, false, cx.listener(move |this, _, _, cx| this.transfer_team(uid2.clone(), name2.clone(), cx)), cx)
+                                        .tooltip(ui::tooltip::tip(t("settings_team_transfer"), None)),
+                                )
+                                .child(recipes::danger_icon_button(SharedString::from(format!("member-rm-{}", m.user_id)), "x", cx).size(px(26.)).tooltip(ui::tooltip::tip(t("settings_team_member_remove"), None)).on_click(cx.listener(move |this, _, _, cx| this.remove_member(uid.clone(), name.clone(), cx)))),
+                        )
                     })
                     .into_any_element()
             })

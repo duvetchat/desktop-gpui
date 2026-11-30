@@ -14,6 +14,10 @@ pub struct GatewayUser {
     pub avatar: Option<String>,
     pub banner: Option<String>,
     pub custom: String,
+    /// The custom status (desktop#694, api#441): a line of text, and a Unicode emoji or a custom emoji's ID, each None
+    /// when there's none. An API or a gateway from before custom statuses leaves both out.
+    pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
     pub flags: i64,
     pub badges: i64,
     pub is_bot: bool,
@@ -296,6 +300,9 @@ pub struct MemberUser {
     pub avatar: Option<String>,
     pub banner: Option<String>,
     pub custom: Option<String>,
+    /// The custom status, each None when there's none.
+    pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
     pub badges: Option<i64>,
     pub is_bot: Option<bool>,
 }

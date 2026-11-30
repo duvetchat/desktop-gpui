@@ -631,7 +631,38 @@ pub fn also_removed() -> super::engine::devices::Drops {
 
 /// This device's data deleted (decision 13); the app signs out after.
 pub fn remove_this_device() -> Result<(), String> {
-    device_act(|e| e.remove_this_device())
+    device_act(|e| e.remove_this_device(false))
+}
+
+/// leaveStatements: the person's leave statement of each of these groups, signed by this device without leaving them,
+/// what the account's deletion carries (api#315). Its failure is the engine's error, `not_in_group` for a group this
+/// device can't leave.
+pub fn leave_statements(ids: Vec<String>) -> anyhow::Result<Vec<(String, String)>> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let ready = e.state().name() == "ready";
+        let _ = tx.try_send(if ready { e.leave_statements(&ids) } else { Err(super::core::CoreError::new("not_ready", "encryption isn't ready on this device").into()) });
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Err(super::core::CoreError::new("not_ready", "no engine runs").into()),
+    }
+    smol::block_on(rx.recv()).unwrap_or_else(|_| Err(anyhow::anyhow!("the engine stopped")))
+}
+
+/// accountDeleted: the account was deleted (api#315), so this device's data is of no use any more. Its device is
+/// forgotten at once, and the data goes as Remove this device deletes it, without asking the API; the app signs out
+/// after, whether it went or not.
+pub fn account_deleted(user: &str) {
+    super::store::forget_device(user);
+    if running().is_none() {
+        return;
+    }
+    if let Err(e) = device_act(|e| e.remove_this_device(true)) {
+        log::error!("[e2e] This device's data stays after the account's deletion: {e}");
+    }
 }
 
 /// The person's yes to the people its question named, in a conversation whose members changed.

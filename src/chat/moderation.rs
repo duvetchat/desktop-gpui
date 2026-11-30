@@ -78,6 +78,40 @@ impl AppView {
         );
     }
 
+    /// transferSpace: asks whether to hand the Space on to them (Transfer ownership, its owner's alone), then does. The
+    /// Space takes its new owner from the API's answer at once, as the SPACE_UPDATE that follows brings it to every
+    /// member; a refusal shows the API's reason in a toast.
+    pub(crate) fn transfer_space(&mut self, space_id: String, space_name: String, user: String, name: String, cx: &mut Context<Self>) {
+        let saved: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> = Default::default();
+        let (path, slot) = (format!("/api/spaces/{space_id}/owner"), saved.clone());
+        let (who, place) = (name.clone(), space_name.clone());
+        let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || {
+            let body = serde_json::json!({ "user_id": user });
+            Ok(Some(match crate::api::request("PUT", &path, Some(&body), crate::api::ANSWER_MS) {
+                Ok(space) => {
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(space);
+                    (tv("space_transfer_done", &[("name", who.clone().into()), ("space", place.clone().into())]), Kind::Success)
+                }
+                Err(e) => (crate::api::api_error(&e, &t("space_transfer_failed")), Kind::Error),
+            }))
+        });
+        self.confirm_action(
+            tv("space_transfer_confirm", &[("name", name.into()), ("space", space_name.into())]),
+            t("space_transfer"),
+            t("space_transfer_busy"),
+            run,
+            cx,
+        );
+        if let Some(c) = self.confirm.as_mut() {
+            c.then = Some(std::rc::Rc::new(move |_, _, cx| {
+                let Some(space) = saved.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+                let owner = space.get("owner_id").cloned().unwrap_or_default();
+                let update = serde_json::json!({ "id": space_id, "owner_id": owner });
+                crate::store::store(cx).update(cx, |s, cx| s.apply_local("SPACE_UPDATE", &update, cx));
+            }));
+        }
+    }
+
     /// banRequest: opens the ban's dialog for them, its reason empty and focused.
     pub(crate) fn ask_ban(&mut self, target: ModerationTarget, window: &mut Window, cx: &mut Context<Self>) {
         let reason = cx.new(|cx| {

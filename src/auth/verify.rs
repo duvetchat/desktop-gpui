@@ -73,7 +73,7 @@ impl Focusable for LinkPage {
 impl Render for LinkPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let go = |label: String, to: Route, cx: &mut Context<Self>| {
-            submit("way-on", label, false, cx).on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(to.clone())))).into_any_element()
+            submit("way-on", label, false, false, cx).on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(to.clone())))).into_any_element()
         };
         let (busy, done_title, done_text, failed_title) = match self.kind {
             Kind::Verify => ("auth_verify_busy", "auth_verify_done_title", "auth_verify_done_text", "auth_verify_failed_title"),

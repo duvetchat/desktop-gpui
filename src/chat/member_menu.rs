@@ -62,6 +62,8 @@ pub struct Items {
     /// The roles the user may give them or take, the highest first, and whether they hold each.
     pub roles: Vec<(GatewayRole, bool)>,
     pub display_name: bool,
+    /// Transfer ownership of the Space to them (canTransferSpace).
+    pub transfer: bool,
     pub moderation: Option<(ModerationTarget, bool, bool)>,
     pub staff: bool,
 }
@@ -101,6 +103,13 @@ pub fn can_verify(me: Option<&str>, person: &MenuPerson, ties: Ties) -> bool {
     me.is_some_and(|me| me != person.id) && !person.is_bot && (ties.friend || ties.shared)
 }
 
+/// canTransferSpace: whether the user (`me`) can hand the Space on to someone. Only its owner can, an Administrator
+/// neither (the API's rule), to another member the Space has loaded (their member ID) who is a person, as a bot can't
+/// own a Space. A member's menu offers it by this, and so do their details in Space settings → Members.
+pub fn can_transfer_space(me: Option<&str>, space: &Space, person: &MenuPerson) -> bool {
+    me.is_some_and(|me| space.owner_id == me && person.id != me) && person.member_id.is_some() && !person.is_bot
+}
+
 /// memberMenuItems.
 pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, profile: bool, mention: bool) -> Items {
     let me_id = me.map(|m| m.0);
@@ -135,6 +144,7 @@ pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: O
         },
         roles,
         display_name: own,
+        transfer: space.is_some_and(|sp| can_transfer_space(me_id, sp, person)),
         moderation: if other { space.and_then(|sp| moderation_of(sp, &person.id, person.member_id.as_deref(), &person.name)) } else { None },
         staff: me.is_some_and(|m| m.1) && person.flags.is_some(),
     }
@@ -464,6 +474,13 @@ impl AppView {
                 }), cx));
             }
         }
+        if let (true, Some(sp)) = (items.transfer, space.as_ref()) {
+            let (space_id, space_name, user, name) = (sp.id.clone(), sp.name.clone(), person.id.clone(), person.name.clone());
+            groups[3].push(item("transfer", "crown", t("space_transfer"), false, Rc::new(move |this, _, cx| {
+                this.close_menus(cx);
+                this.transfer_space(space_id.clone(), space_name.clone(), user.clone(), name.clone(), cx);
+            }), cx));
+        }
         if let Some((target, kick, ban)) = items.moderation.clone() {
             if kick {
                 let target = target.clone();
@@ -641,6 +658,21 @@ mod tests {
         assert!(bot.friend.is_none() && !bot.call && !bot.message);
         let own = member_menu_items(Some(("me", false)), &person("me", false), None, Ties::default(), false, true, false);
         assert!(own.display_name && own.friend.is_none() && own.moderation.is_none());
+    }
+
+    #[test]
+    fn only_the_spaces_owner_hands_it_on_to_another_person_it_has_loaded() {
+        let space = Space { id: "s".into(), owner_id: "me".into(), ..Default::default() };
+        let bob = person("bob", false);
+        assert!(can_transfer_space(Some("me"), &space, &bob));
+        assert!(member_menu_items(Some(("me", false)), &bob, Some(&space), Ties::default(), false, true, false).transfer);
+        // Not to themselves, a bot, or someone whose member ID the list doesn't know; nor by anyone but the owner.
+        assert!(!can_transfer_space(Some("me"), &space, &person("me", false)));
+        assert!(!can_transfer_space(Some("me"), &space, &person("helper", true)));
+        assert!(!can_transfer_space(Some("me"), &space, &MenuPerson { member_id: None, ..bob.clone() }));
+        assert!(!can_transfer_space(Some("carol"), &space, &bob));
+        assert!(!can_transfer_space(None, &space, &bob));
+        assert!(!member_menu_items(Some(("me", false)), &bob, None, Ties::default(), false, true, false).transfer);
     }
 
     #[test]

@@ -554,6 +554,8 @@ impl AppView {
             )
             .child(div().child(recipes::label(t("settings_username_label"), cx)).child(ui::field(&f.username, true, false, None, window, cx)));
         out.push(recipes::group(Some(t("settings_profile_title")), None, true, vec![fields.into_any_element()], cx));
+        // Delete: it signs this device's leave statements, which the engine does.
+        out.push(self.delete_account_box(cx));
         out
     }
 
@@ -659,7 +661,9 @@ impl AppView {
             .bg(th.c.sunk)
             .p(px(12.))
             .child(div().text_size(px(16.)).line_height(relative(1.15)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name))
-            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{username}")));
+            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(th.c.ink2).child(format!("@{username}")))
+            // The custom status under the @username, wrapping (desktop#694).
+            .children(crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(&st), 13., th.c.ink, &th, 0, false).map(|s| div().mt(px(6.)).line_height(relative(1.4)).child(s)));
         if me.badges & 1 != 0 {
             sunk = sunk.child(div().mt(px(8.)).flex().gap(px(4.)).child(img("badges/silly.webp").size(px(24.)).rounded(px(6.)).id("pc-badge").tooltip(ui::tooltip::tip(t("shell_badge_silly"), None))));
         }

@@ -90,6 +90,11 @@ pub struct CustomEmoji {
     pub space_id: String,
 }
 
+/// Every custom emoji the user's Spaces have, by ID, with its name: what a custom status reads once its picture is gone.
+pub fn emoji_names(st: &crate::store::state::State) -> std::collections::HashMap<String, String> {
+    custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect()
+}
+
 /// Every custom emoji the user's Spaces have (everyEmoji), from the store's lists.
 pub fn custom_emojis(st: &crate::store::state::State) -> Vec<CustomEmoji> {
     st.emojis

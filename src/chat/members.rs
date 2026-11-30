@@ -36,6 +36,9 @@ pub struct Member {
     pub roles: Vec<GatewayRole>,
     pub owner: bool,
     pub bot: bool,
+    /// Their custom status (customStatusOf), each None when they have none.
+    pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
 }
 
 /// gatewaySpaceToMembers: the Space's members as the lists draw them.
@@ -59,6 +62,8 @@ pub fn space_members(space: &Space, st: &State) -> Vec<Member> {
                 roles,
                 owner: u.id == space.owner_id,
                 bot: u.is_bot,
+                status_text: u.status_text.clone(),
+                status_emoji: u.status_emoji.clone(),
             })
         })
         .collect()
@@ -247,6 +252,7 @@ impl AppView {
         let online = members.iter().filter(|m| m.status != 0).count();
         let st = crate::store::store(cx).read(cx).state.clone();
         let now = crate::common::now_ms();
+        let emoji_names = crate::chat::emoji_data::emoji_names(&st);
         // Who's typing in the list's chat (typingNow): their avatar says it in place of their presence.
         let typers: Vec<crate::store::state::Typer> = room.as_ref().and_then(|r| st.typing.get(r)).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
         let mut list = div().id("members-list").min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
@@ -364,7 +370,12 @@ impl AppView {
                                 )
                                 // Clamped to one line, not a no-wrap ellipsis: GPUI 0.2.2 measures that before the row has a
                                 // width, and clips it there instead.
-                                .children(activity.map(|line| div().w_full().h(px(16.)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line)))
+                                // What they wrote of themselves, else what they're doing: one line, as the row's height
+                                // holds it (desktop#694).
+                                .children(match crate::chat::markdown::custom_status(m.status_text.as_deref(), m.status_emoji.as_deref(), &emoji_names, 11.5, th.c.ink2, &th, 0, true) {
+                                    Some(status) => Some(div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status).into_any_element()),
+                                    None => activity.map(|line| div().w_full().h(px(16.)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line).into_any_element()),
+                                })
                         }),
                 );
             }
@@ -478,6 +489,8 @@ pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Ve
             roles: vec![],
             owner: conv.kind == 2 && m.user_id == conv.owner_id,
             bot: m.user.is_bot.unwrap_or(false),
+            status_text: m.user.status_text.clone(),
+            status_emoji: m.user.status_emoji.clone(),
         })
         .collect()
 }

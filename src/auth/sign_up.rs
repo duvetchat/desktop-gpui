@@ -258,7 +258,7 @@ impl Render for SignUp {
                     .child(terms_line),
             )
             .child(
-                submit("sign-up", if busy { t("auth_sign_up_busy") } else { t("auth_sign_up_submit") }, busy || !can, cx)
+                submit("sign-up", if busy { t("auth_sign_up_busy") } else { t("auth_sign_up_submit") }, busy, !can, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             );
 

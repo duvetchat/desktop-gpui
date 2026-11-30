@@ -497,17 +497,7 @@ impl Engine {
             self.drop_conversation(id);
             return Ok(());
         };
-        let mut statement = None;
-        if has_mls(&conv) {
-            self.sync(id, false)?;
-            let held = self.held_group(id)?;
-            let generation = self.conversations.known.get(id).and_then(|c| mls_i(c, "generation")).or(mls_i(&conv, "generation")).unwrap_or(0);
-            if !held.is_some_and(|h| h.generation >= generation) {
-                return Err(CoreError::new("not_in_group", "this device isn't in the conversation's group: leave from another one").into());
-            }
-            let made = self.parts.core().handle(&json!({ "cmd": "leave", "conversation_id": id }))?;
-            statement = made.get("statement").and_then(Value::as_str).map(str::to_string);
-        }
+        let statement = self.leave_statement(&conv)?;
         if let Err(e) = api::leave(id, statement.as_deref()) {
             let status = status_of(&e);
             if !matches!(status, Some(403) | Some(404)) || self.fresh(id)?.is_some() {
@@ -516,6 +506,39 @@ impl Engine {
         }
         self.drop_conversation(id);
         Ok(())
+    }
+
+    /// The user's leave statement of each of these groups, signed as a leave signs it, without leaving: what the
+    /// account's deletion carries (api#315), which leaves them all at once. A conversation the user's list doesn't have,
+    /// or that has no group there, has none; a group this device isn't in refuses them all.
+    pub fn leave_statements(&mut self, ids: &[String]) -> anyhow::Result<Vec<(String, String)>> {
+        self.list()?;
+        let mut signed = vec![];
+        for id in ids {
+            let Some(conv) = self.conversations.known.get(id).cloned() else { continue };
+            if let Some(statement) = self.leave_statement(&conv)? {
+                signed.push((id.clone(), statement));
+            }
+        }
+        Ok(signed)
+    }
+
+    /// The user's statement leaving the conversation's group, none where it has none: of the group's generation and an
+    /// epoch it reached, so the queue goes first. The API takes it only from a device in the group as it is now: one out
+    /// of it, or on an older generation, says so (task 23's review, M6), and the user leaves from another device.
+    fn leave_statement(&mut self, conv: &Value) -> anyhow::Result<Option<String>> {
+        if !has_mls(conv) {
+            return Ok(None);
+        }
+        let id = conv.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.sync(&id, false)?;
+        let held = self.held_group(&id)?;
+        let generation = self.conversations.known.get(&id).and_then(|c| mls_i(c, "generation")).or(mls_i(conv, "generation")).unwrap_or(0);
+        if !held.is_some_and(|h| h.generation >= generation) {
+            return Err(CoreError::new("not_in_group", "this device isn't in the conversation's group: leave from another one").into());
+        }
+        let made = self.parts.core().handle(&json!({ "cmd": "leave", "conversation_id": id }))?;
+        Ok(made.get("statement").and_then(Value::as_str).map(str::to_string))
     }
 
     /// As the person opens the conversation, and once the core's members changed since: its members without a device,

@@ -3,6 +3,7 @@
 //! builder's tools) with a search over their names, and the page of the one picked under a toolbar that names it. The
 //! sheet comes back on the section viewed last.
 pub mod account;
+pub mod delete_account;
 pub mod devices;
 pub mod frame;
 pub mod developer;
@@ -127,6 +128,8 @@ pub struct Settings {
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<Section>,
     pub sign_out_open: bool,
+    /// Delete account's dialog, while it's open.
+    pub delete_account: Option<delete_account::DeleteAccount>,
 }
 
 impl AppView {
@@ -136,7 +139,7 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
         let app_media = app_media::AppMediaForm::new(cx);
-        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), voice: Default::default(), devices: Default::default(), loaded: None, sign_out_open: false });
+        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), voice: Default::default(), devices: Default::default(), loaded: None, sign_out_open: false, delete_account: None });
         cx.notify();
     }
 
@@ -272,12 +275,12 @@ impl AppView {
                 content,
                 bars,
                 close: Rc::new(|this: &mut AppView, cx: &mut Context<AppView>| this.close_settings(cx)),
-                escape_closes: Rc::new(|this: &AppView| this.settings.as_ref().is_some_and(|s| !s.sign_out_open)),
+                escape_closes: Rc::new(|this: &AppView| this.settings.as_ref().is_some_and(|s| !s.sign_out_open && s.delete_account.is_none())),
             },
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.voice_device_menu(cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).children(self.device_removal_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.voice_device_menu(cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).children(self.delete_account_view(window, cx)).children(self.device_removal_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).

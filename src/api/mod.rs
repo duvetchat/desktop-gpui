@@ -48,20 +48,7 @@ pub fn api_error(err: &anyhow::Error, fallback: &str) -> String {
     }
 }
 
-pub mod wording {
-    /// error-wording.ts's last rule: a text the app doesn't know keeps its words, with a capital first letter;
-    /// "internal server error" gives way to what the app was doing.
-    pub fn in_app_words(said: &str, fallback: &str) -> String {
-        if said.eq_ignore_ascii_case("internal server error") {
-            return fallback.to_string();
-        }
-        let mut c = said.chars();
-        match c.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-            None => fallback.to_string(),
-        }
-    }
-}
+pub mod wording;
 
 fn agent(ms: u64) -> ureq::Agent {
     ureq::AgentBuilder::new()

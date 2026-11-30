@@ -24,6 +24,8 @@ pub enum StoreEvent {
     Gateway(String),
     /// STORAGE_TRANSFER_UPDATE's transfer.
     Transfer(Value),
+    /// TEAM_UPDATE's team, as saved once its owner hands it on: Settings' Teams keep their own list.
+    TeamUpdate(Value),
     /// A message that may notify (notifyMessage), from its create or its mention.
     Notify(crate::shell::notices::Notify),
     /// A deleted message: its notice goes (dropMentionNotice).
@@ -399,6 +401,9 @@ impl Store {
                 self.refresh_identify();
                 if kind == "STORAGE_TRANSFER_UPDATE" {
                     cx.emit(StoreEvent::Transfer(data.clone()));
+                }
+                if kind == "TEAM_UPDATE" {
+                    cx.emit(StoreEvent::TeamUpdate(data.clone()));
                 }
                 if let Some(ev) = notify_of(&kind, &data) {
                     cx.emit(ev);

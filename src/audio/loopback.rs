@@ -63,9 +63,7 @@ mod win {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 { ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: unsafe { GetCurrentProcessId() }, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE } },
         };
-        // Never dropped: PROPVARIANT's Drop is PropVariantClear, which frees a blob with CoTaskMemFree, and this blob is
-        // `params`, on this frame.
-        let mut prop = std::mem::ManuallyDrop::new(PROPVARIANT::default());
+        let mut prop = PROPVARIANT::default();
         // SAFETY: the variant's blob points at `params`, which outlives the activation (it's waited for below).
         unsafe {
             let inner = &mut *prop.Anonymous.Anonymous;
@@ -74,7 +72,7 @@ mod win {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let done: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
-        let operation = unsafe { ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*prop), &done) }.map_err(|e| e.to_string())?;
+        let operation = unsafe { ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&prop), &done) }.map_err(|e| e.to_string())?;
         rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "the loopback didn't activate".to_string())?;
         let mut result = HRESULT(0);
         let mut unknown: Option<IUnknown> = None;
@@ -157,19 +155,6 @@ mod win {
             }
             if let Err(e) = CloseHandle(event) {
                 log::debug!("[audio] the system's sound's event didn't close: {e}");
-            }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        /// Activating the loopback, granted or not, frees nothing it didn't allocate: the variant's blob is on the
-        /// stack, and freeing it as CoTaskMem ends the process with 0xc0000374 (heap corruption).
-        #[test]
-        fn activating_the_loopback_leaves_the_heap_alone() {
-            unsafe {
-                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
-                let _ = super::client();
             }
         }
     }

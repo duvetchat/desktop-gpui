@@ -31,7 +31,17 @@ pub fn alert(parts: SheetParts, window: &Window, cx: &App) -> impl IntoElement {
     panel(parts, None::<fn(&mut Window, &mut App)>, window, cx)
 }
 
+/// The same sheet in the window's own layer, not a deferred one: what's drawn after it lies over it, pictures too (a
+/// deferred layer draws none), as the custom status dialog's emoji picker does. Nothing deferred may be open with it.
+pub fn sheet_in_place(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> gpui::AnyElement {
+    scrim(parts, Some(on_close), window, cx).into_any_element()
+}
+
 fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, window: &Window, cx: &App) -> impl IntoElement {
+    deferred(scrim(parts, on_close, window, cx)).with_priority(900)
+}
+
+fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, window: &Window, cx: &App) -> gpui::Stateful<gpui::Div> {
     let closable = on_close.is_some();
     let on_close = move |w: &mut Window, cx: &mut App| {
         if let Some(close) = &on_close {
@@ -89,8 +99,7 @@ fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
         .when(!parts.foot.is_empty(), |d| {
             d.child(div().mt(px(4.)).flex().flex_wrap().items_center().justify_end().gap(px(8.)).children(parts.foot))
         });
-    deferred(
-        div()
+    div()
             .id("sheet-scrim")
             .absolute()
             .top_0()
@@ -108,9 +117,7 @@ fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
                 }
             })
             .when(parts.close_outside, |d| d.on_click(move |_, w, cx| close_scrim(w, cx)))
-            .child(card),
-    )
-    .with_priority(900)
+            .child(card)
 }
 
 pub fn sheet_text(text: impl Into<SharedString>, cx: &App) -> Div {

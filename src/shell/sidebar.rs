@@ -346,6 +346,7 @@ impl AppView {
             };
             let id = conv.id.clone();
             let hover = th.c.sb_hover;
+            let emoji_names = crate::chat::emoji_data::emoji_names(st);
             let subtitle = if conv.kind == 2 { tv("shell_group_members", &[("count", conv.members.len().into())]) } else { t("shell_chat_kind_dm") };
             // DMSidebar: a conversation drags into a pane, to open there.
             let drag = crate::shell::room_drag::ChatDrag {
@@ -402,6 +403,13 @@ impl AppView {
                             } else if let Some(sentence) = crate::shell::typing::typing_sentence(&crate::shell::typing::typers_at(st, &conv.id, crate::common::now_ms())) {
                                 // Who's typing there, in the chosen ink.
                                 div().truncate().text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::MEDIUM).text_color(th.c.chosen_ink).child(sentence)
+                            } else if let Some(status) = (conv.kind == 1)
+                                .then(|| conv.members.iter().find(|m| Some(m.user_id.as_str()) != st.me()))
+                                .flatten()
+                                .and_then(|o| crate::chat::markdown::custom_status(o.user.status_text.as_deref(), o.user.status_emoji.as_deref(), &emoji_names, 12.5, if unread { th.c.ink } else { th.c.ink2 }, &th, 0, true))
+                            {
+                                // A DM's other person's custom status, in place of saying it's a direct message (desktop#694).
+                                div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status)
                             } else {
                                 div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)
                             }),
@@ -828,7 +836,13 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
-                            .child(div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(label)),
+                            // Do not disturb, else the custom status they set, else Online (desktop#694).
+                            .child(
+                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 11.5, th.c.ink2, &th, 0, true)).flatten() {
+                                    Some(status) => div().w_full().h(px(15.)).overflow_hidden().line_height(px(15.)).child(status),
+                                    None => div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
+                                },
+                            ),
                     )
                     .child(ui::lucide("chevrons-up-down", 14., th.c.ink2)),
             )
