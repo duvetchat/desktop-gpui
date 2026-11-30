@@ -64,7 +64,34 @@ pub fn open(out: smol::channel::Sender<Packet>) -> Result<Mic, String> {
     let stop2 = stop.clone();
     std::thread::Builder::new()
         .name("voice-encoder".into())
-        .spawn(move || encode(shared, stop2, out))
+        .spawn(move || encode(shared, stop2, out, true))
+        .map_err(|e| e.to_string())?;
+    Ok(Mic { stop })
+}
+
+/// Opens the system's sound while a screen is shared with its audio (audio/loopback.rs): encoded as the microphone is,
+/// without noise suppression, each packet to `out` until it's dropped. An error where it can't be captured.
+pub fn open_system_audio(out: smol::channel::Sender<Packet>) -> Result<Mic, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let shared = Arc::new(Shared { samples: Mutex::new(Vec::new()), rate: AtomicU32::new(crate::audio::loopback::RATE) });
+    {
+        let s = shared.clone();
+        crate::audio::loopback::open(
+            move |block| {
+                let mut out = s.samples.lock().unwrap_or_else(|e| e.into_inner());
+                out.extend_from_slice(block);
+                let len = out.len();
+                if len > 192_000 {
+                    out.drain(..len - 96_000);
+                }
+            },
+            stop.clone(),
+        )?;
+    }
+    let stop2 = stop.clone();
+    std::thread::Builder::new()
+        .name("screen-audio-encoder".into())
+        .spawn(move || encode(shared, stop2, out, false))
         .map_err(|e| e.to_string())?;
     Ok(Mic { stop })
 }
@@ -118,8 +145,9 @@ impl Resampler {
     }
 }
 
-fn encode(shared: Arc<Shared>, stop: Arc<AtomicBool>, out: smol::channel::Sender<Packet>) {
-    let Ok(mut enc) = OpusEncoder::new(48_000, 1, Application::Voip) else { return };
+/// `voice`: the microphone's, denoised as speech; else the system's sound, as music.
+fn encode(shared: Arc<Shared>, stop: Arc<AtomicBool>, out: smol::channel::Sender<Packet>, voice: bool) {
+    let Ok(mut enc) = OpusEncoder::new(48_000, 1, if voice { Application::Voip } else { Application::Audio }) else { return };
     let mut resampler = Resampler::new(shared.rate.load(Ordering::SeqCst) as f64, 48_000.);
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 4);
     let mut packet = vec![0u8; MAX_PACKET_BYTES];
@@ -134,7 +162,7 @@ fn encode(shared: Arc<Shared>, stop: Arc<AtomicBool>, out: smol::channel::Sender
         }
         while pending.len() >= FRAME {
             let mut frame: Vec<f32> = pending.drain(..FRAME).collect();
-            if NOISE_SUPPRESSION.load(Ordering::Relaxed) {
+            if voice && NOISE_SUPPRESSION.load(Ordering::Relaxed) {
                 // RNNoise reads 480-sample frames on the 16-bit scale.
                 for half in frame.chunks_mut(nnnoiseless::FRAME_SIZE) {
                     for (o, i) in scaled.iter_mut().zip(half.iter()) {

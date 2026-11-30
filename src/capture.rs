@@ -110,6 +110,28 @@ pub const SCREEN_WIDTH: u32 = 1920;
 pub const SCREEN_HEIGHT: u32 = 1080;
 pub const SCREEN_FPS: u32 = 30;
 
+/// The app's main window as Windows knows it (its HWND), for the screen picker to open over; 0 until it's noted.
+static PARENT_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Notes the window the screen picker opens over: Windows' picker can't open without one.
+pub fn note_window(window: &gpui::Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if PARENT_WINDOW.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        // The trait's: gpui's Window has a window_handle() of its own (its AnyWindowHandle).
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::Win32(w) = handle.as_raw() {
+                PARENT_WINDOW.store(w.hwnd.get() as u64, Ordering::SeqCst);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
 /// getDisplayMedia: the system's own picker where there is one (the portal on Wayland, Windows' and macOS's), else
 /// the first display X11 lists; then its capture. None when the picker was cancelled or nothing could be captured
 /// (said in the log only, as the source's console does). Blocks while the picker is open: call it off the UI thread.
@@ -122,13 +144,24 @@ pub fn open_screen(on: impl FnMut(Event) + Send + 'static) -> Option<Capture> {
     }
     let selection = if caps.system_picker {
         let (tx, rx) = std::sync::mpsc::channel();
-        backend.pick_screen(kessel_video::PickOptions::new(), Box::new(move |picked| {
+        // Windows' picker opens over the app's window, which it needs (the main window's HWND, noted as it draws).
+        let mut options = kessel_video::PickOptions::new();
+        let parent = PARENT_WINDOW.load(Ordering::SeqCst);
+        if parent != 0 {
+            options = options.with_parent_window(parent);
+        }
+        backend.pick_screen(options, Box::new(move |picked| {
             let _ = tx.send(picked);
         }));
         match rx.recv() {
             Ok(Ok(selection)) => selection,
+            // Cancelled: the person closed the picker. Anything else is a failure, said as one.
+            Ok(Err(VideoError::NotFound)) => {
+                log::info!("[video] no screen picked");
+                return None;
+            }
             Ok(Err(err)) => {
-                log::info!("[video] no screen picked: {err}");
+                log::warn!("[video] the screen picker failed: {err}");
                 return None;
             }
             Err(_) => return None,
