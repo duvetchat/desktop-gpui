@@ -103,6 +103,28 @@ pub struct GatewayMessage {
 }
 
 impl GatewayMessage {
+    /// messageText: its content, or a v2 message's text displays, one a line.
+    pub fn text(&self) -> String {
+        if self.flags.unwrap_or(0) & flags::IS_COMPONENTS_V2 == 0 {
+            return self.content.clone().unwrap_or_default();
+        }
+        fn walk(list: &[serde_json::Value], out: &mut Vec<String>) {
+            for c in list {
+                if c["type"].as_u64() == Some(10) {
+                    if let Some(t) = c["content"].as_str().filter(|t| !t.is_empty()) {
+                        out.push(t.to_string());
+                    }
+                }
+                if let Some(children) = c["components"].as_array() {
+                    walk(children, out);
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(self.components.as_deref().unwrap_or(&[]), &mut out);
+        out.join("\n")
+    }
+
     /// previewReplacesText: a message whose whole text is one link with a preview shows the preview alone.
     pub fn preview_replaces_text(&self) -> bool {
         self.embeds.as_ref().is_some_and(|e| !e.is_empty()) && is_lone_link(self.content.as_deref().unwrap_or(""))

@@ -2,6 +2,7 @@
 //! grid, whose top row is the window's title line, shared by the sidebar's header and the tab strip: the sidebar takes
 //! the first column top to bottom, the chat the rest.
 pub mod edge;
+pub mod notices;
 mod friends;
 mod now;
 pub mod pane;
@@ -120,6 +121,10 @@ pub struct AppView {
     pub(crate) modal_focus_first: bool,
     /// DefaultContextMenu, open where a right-click on a link, a picture or a video asked.
     pub(crate) default_menu: Option<crate::chat::default_menu::DefaultMenu>,
+    /// Duvet's notices of the messages that notify (MentionNotices), and what decides them.
+    pub(crate) notices: notices::Notices,
+    /// The window is focused.
+    pub(crate) window_active: bool,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -204,7 +209,7 @@ impl AppView {
             cx.notify();
         })
         .detach();
-        cx.subscribe_in(&s, window, |this, _, ev: &StoreEvent, _, cx| match ev {
+        cx.subscribe_in(&s, window, |this, _, ev: &StoreEvent, window, cx| match ev {
             StoreEvent::SignedOut => cx.emit(Navigate(Route::SignIn)),
             // Only who started a transfer gets it: when it's created, starts, moves and ends.
             StoreEvent::Transfer(data) => {
@@ -212,9 +217,18 @@ impl AppView {
                     this.transfer_set(tr, true, cx);
                 }
             }
+            StoreEvent::Notify(n) => this.take_notify(n.clone(), window, cx),
+            StoreEvent::NoticeGone(id) => {
+                this.notices.drop_message(id);
+                cx.notify();
+            }
             _ => {}
         })
         .detach();
+        // What waited for the first READY's lists (levelsComing).
+        cx.observe_in(&s, window, |this, _, window, cx| this.notify_waiting(window, cx)).detach();
+        // Whether the window is focused (pageVisible), which a notice waited for goes by.
+        cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
         s.update(cx, |s, cx| s.connect(cx));
         let friend_query = cx.new(|cx| TextInput::new(cx, t("people_friends_search")));
         let add_id = cx.new(|cx| TextInput::new(cx, t("people_friends_user_id")));
@@ -248,6 +262,8 @@ impl AppView {
             interaction_modal: None,
             modal_focus_first: false,
             default_menu: None,
+            notices: Default::default(),
+            window_active: window.is_window_active(),
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,
@@ -666,6 +682,7 @@ impl Render for AppView {
             .children(self.space_settings_view(window, cx))
             .children(self.room_settings_view(window, cx))
             .children(self.crop_view(window, cx))
+            .children(self.mention_notices_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }

@@ -818,6 +818,11 @@ pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th:
     div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
 }
 
+/// The same text on `lines` lines at most (a notice's two, line-clamp-2), wrapping, then cut with an ellipsis.
+pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize, lines: usize) -> AnyElement {
+    div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+}
+
 /// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
 fn copied_blocks() -> &'static std::sync::Mutex<HashMap<u64, std::time::Instant>> {
     static COPIED: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, std::time::Instant>>> = std::sync::OnceLock::new();
