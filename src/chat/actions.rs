@@ -67,7 +67,7 @@ pub type ConfirmThen = std::rc::Rc<dyn Fn(&mut AppView, bool, &mut Context<AppVi
 pub fn editable(m: &GatewayMessage, mine: bool) -> bool {
     mine && !m.content.as_deref().unwrap_or("").trim().is_empty()
         && m.kind != crate::chat::model::kind::VOICE
-        && m.sticker_attachment_id.is_none()
+        && !m.is_sticker()
         && m.flags.unwrap_or(0) & (crate::chat::model::flags::LOADING | crate::chat::model::flags::IS_COMPONENTS_V2) == 0
 }
 

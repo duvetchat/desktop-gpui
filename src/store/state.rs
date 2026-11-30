@@ -142,6 +142,8 @@ pub struct State {
     pub activities: BTreeMap<String, Value>,
     pub emojis: BTreeMap<String, Vec<Value>>,
     pub stickers: BTreeMap<String, Vec<Value>>,
+    /// The default stickers, which anyone may send anywhere (lists::default_stickers), each pack's in its order.
+    pub default_stickers: Vec<Value>,
     /// Invites to developer teams waiting on the user (pendingTeamInvites).
     pub team_invites: Vec<Value>,
     /// channelMessages: each room's loaded messages, oldest first, for the rooms a view loaded.

@@ -112,6 +112,9 @@ pub struct GatewayMessage {
     pub attachments: Option<Vec<Attachment>>,
     pub reactions: Option<Vec<MessageReaction>>,
     pub sticker_attachment_id: Option<String>,
+    /// The default sticker it is (`<pack>/<sticker>`), one the API ships, which anyone may send anywhere: a message has
+    /// one sticker at most, this or sticker_attachment_id.
+    pub default_sticker_id: Option<String>,
     pub pinned_at: Option<String>,
     pub flags: Option<u64>,
     pub components: Option<Vec<Value>>,
@@ -146,6 +149,17 @@ pub enum Held {
 }
 
 impl GatewayMessage {
+    /// Whether it's a sticker, a Space's or a default one.
+    pub fn is_sticker(&self) -> bool {
+        self.sticker_attachment_id.is_some() || self.default_sticker_id.is_some()
+    }
+
+    /// Its sticker as a send carries one (store::messages::Outgoing::sticker): a default sticker's ID, or a Space's
+    /// sticker's attachment ID.
+    pub fn sticker(&self) -> Option<String> {
+        self.default_sticker_id.clone().or_else(|| self.sticker_attachment_id.clone())
+    }
+
     /// messageText: its content, or a v2 message's text displays, one a line.
     pub fn text(&self) -> String {
         if self.flags.unwrap_or(0) & flags::IS_COMPONENTS_V2 == 0 {
