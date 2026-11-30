@@ -181,11 +181,17 @@ impl AppView {
         mode.notice = None;
         let data = commands::command_use(&mode.entry, used);
         let body = json!({ "type": 2, "room_id": room, "application_id": mode.app.id, "data": data });
+        let bot = &mode.app.bot;
+        let from = (bot.alias.clone().unwrap_or_else(|| bot.username.clone()), crate::common::avatar_url(bot.avatar.as_deref()));
         cx.notify();
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { crate::api::post("/api/interactions", Some(&body)) }).await;
             let _ = this.update(cx, |this, cx| {
+                // A modal it answers with opens, from the command's bot.
+                if let Ok(answer) = &res {
+                    this.modal_answer(answer, &room, None, from.clone(), cx);
+                }
                 let Some(view) = this.room_views.get_mut(&room) else { return };
                 match res {
                     Ok(_) => view.command = None,

@@ -254,6 +254,8 @@ impl AppView {
                     body: vec![body.into_any_element(), foot.into_any_element()],
                     foot: vec![],
                     width: 672.,
+                    lead: None,
+                    close_outside: true,
                 },
                 close,
                 window,

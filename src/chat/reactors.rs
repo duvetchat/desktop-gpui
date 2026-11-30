@@ -151,6 +151,8 @@ impl AppView {
                     body: vec![div().h(px(h)).min_h_0().flex().line_height(relative(1.3)).child(tabs).child(list).into_any_element()],
                     foot: vec![],
                     width: 460.,
+                    lead: None,
+                    close_outside: true,
                 },
                 move |_, cx| {
                     let _ = entity.update(cx, |this, cx| {

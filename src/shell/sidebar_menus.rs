@@ -262,7 +262,7 @@ impl AppView {
         let go = ui::button("create-room-go", t("shell_room_create"), Variant::Primary, Size::Md, empty || creating, cx).on_click(cx.listener(|this, _, _, cx| this.create_room(cx)));
         let view = cx.entity().downgrade();
         let sheet = ui::sheet::sheet(
-            ui::sheet::SheetParts { title: t("shell_room_create").into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400. },
+            ui::sheet::SheetParts { title: t("shell_room_create").into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400., lead: None, close_outside: true },
             move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.create_room = None;

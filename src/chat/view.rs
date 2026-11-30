@@ -700,6 +700,8 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
         body = body.child(reference_line(r, th));
+    } else if let Some(used) = &m.interaction_metadata {
+        body = body.child(interaction_line(used, &row.author, room, th));
     }
     if row.shape.first {
         body = body.child(
@@ -847,6 +849,8 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     }
     if let Some(r) = &m.referenced_message {
         column = column.child(reference_line(r, th));
+    } else if let Some(used) = &m.interaction_metadata {
+        column = column.child(interaction_line(used, &row.author, room, th));
     }
     column = column.children(message_content(row, room, names, seen, entity, th, cx));
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
@@ -1035,6 +1039,42 @@ pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &The
         .children(name.filter(|_| !deleted).map(|n| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(n)))
         .child(div().min_w_0().truncate().when(deleted, |d| d.italic()).child(text))
         .into_any_element()
+}
+
+/// MessageReference's other strip: who used the interaction this message answers, and what (its command, or the
+/// bot's name for a button or a menu). Each piece is its own item, so the name is never cut and only the command
+/// truncates; a click goes to the component's message.
+pub(crate) fn interaction_line(used: &serde_json::Value, bot: &str, room: &str, th: &Theme) -> AnyElement {
+    let user = &used["user"];
+    let by = user["alias"].as_str().or(user["username"].as_str()).unwrap_or("").to_string();
+    let what = used["name"].as_str().filter(|n| !n.is_empty()).map(|n| format!("/{n}")).unwrap_or_else(|| bot.to_string());
+    let target = used["interacted_message_id"].as_str().map(str::to_string);
+    let mut strip = div()
+        .id(SharedString::from(format!("used-{}-{}", used["id"].as_str().unwrap_or(""), room)))
+        .max_w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(4.))
+        .text_size(px(12.5))
+        .line_height(relative(1.3))
+        .text_color(th.c.ink2)
+        .child(ui::lucide("square-slash", 12., th.c.ink2).flex_none());
+    for piece in crate::i18n::rich(&tv("chat_interaction_used", &[("user", by.into()), ("command", what.into())])) {
+        strip = strip.child(match piece {
+            crate::i18n::Piece::Tag(tag, text) if tag == "who" => div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(text),
+            crate::i18n::Piece::Tag(_, text) => div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(text),
+            crate::i18n::Piece::Plain(text) => div().flex_none().child(text.trim().to_string()),
+        });
+    }
+    match target {
+        Some(id) => {
+            let (r, hover) = (room.to_string(), th.c.ink);
+            strip.cursor_pointer().hover(move |s| s.text_color(hover)).on_click(move |_, _, cx| store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx))).into_any_element()
+        }
+        None => strip.into_any_element(),
+    }
 }
 
 /// DeferredResponse: a bot's deferred answer, thinking for its 15 minutes, then said to have not responded.

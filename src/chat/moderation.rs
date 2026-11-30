@@ -195,6 +195,8 @@ impl AppView {
                     body,
                     foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()],
                     width: 440.,
+                    lead: None,
+                    close_outside: true,
                 },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
