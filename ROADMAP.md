@@ -123,3 +123,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ A voice room's people read «Unknown» until a page of the Space's members loads (the source loads the first page for them: keepVoicePeopleKnown) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
 - ✅ The window's place kept between starts (desktop#421, from before the pin) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
 - ✅ The on-device search of a conversation draws no sticker message: the source shows one whose row the device holds as an empty envelope with its sticker (search.ts' shownRow) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
+- ✅ The titles and the wordmark in Segoe UI on Windows: DirectWrite named the Fraunces files from their `STAT` table, now dropped ([#195](https://github.com/duvetchat/desktop-gpui/pull/195))
