@@ -35,7 +35,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
 - 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume
 - 🚧 Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records
-- ⬜ Playing audio files and videos in the app
+- 🚧 Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume
+- ⬜ Playing videos in the app
 
 ## 4. People
 

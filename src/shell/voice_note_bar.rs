@@ -3,7 +3,7 @@
 //! author) with its room and how far it is; its speed, the volume, and Stop. It draws nothing while nothing plays.
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative};
+use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, canvas, div, px, relative};
 
 use crate::audio::decode::format_duration;
 use crate::chat::voice_notes as vn;
@@ -13,7 +13,7 @@ use crate::theme::{radius, theme};
 use crate::ui;
 
 impl AppView {
-    pub(super) fn voice_note_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn voice_note_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let note = vn::note()?;
         let th = theme(cx).clone();
         let progress = if note.duration > 0. { (note.current / note.duration).clamp(0., 1.) } else { 0. };
@@ -82,7 +82,7 @@ impl AppView {
             .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", Arg::Num(rate as f64))]), None))
             .on_click(move |_, _, _| vn::cycle_rate(&rid))
             .child(tv("media_playback_rate", &[("rate", Arg::Num(rate as f64))]));
-        let volume = ui::volume::volume_control(SharedString::from("note-bar-volume"), vn::volume(), Rc::new(|v, _, _| vn::set_volume(v)), window, cx);
+        let volume = ui::volume::volume_control("note-bar-volume", vn::volume(), 80., Rc::new(|v, _, _| vn::set_volume(v)), cx);
         let stop = div()
             .id("note-bar-stop")
             .size(px(26.))

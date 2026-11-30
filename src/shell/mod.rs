@@ -578,7 +578,7 @@ impl Render for AppView {
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
         // The playback bar, at the docked sidebar's foot (the folded one has no profile row, and no bar).
-        let note_bar = std::cell::Cell::new(if docked { self.voice_note_bar(window, cx) } else { None });
+        let note_bar = std::cell::Cell::new(if docked { self.voice_note_bar(cx) } else { None });
         div()
             .size_full()
             .flex()
