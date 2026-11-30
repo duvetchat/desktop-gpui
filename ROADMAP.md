@@ -54,7 +54,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 6. Voice and video
 
-- ⬜ Voice rooms over WebRTC: join, mute, deafen, noise suppression
+- 🚧 Voice rooms over WebRTC: the room's view, joining and leaving, the microphone sent and everyone's voices played, mute and deafen, who speaks
+- ⬜ Voice's panel in the sidebar, its sounds as people come and go, the faces' mouths, noise suppression, choosing the microphone
 - ⬜ Cameras, screen sharing, the stream window and who's watching
 - ⬜ Calls: ring, accept, decline, the call card, across devices
 
@@ -65,7 +66,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ⬜ The system's notifications (Windows toasts)
 - 🚧 Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times ([#106](https://github.com/duvetchat/desktop-gpui/pull/106))
 - 🚧 Spotify's activity: what it plays here (playerctl, AppleScript, Windows' media controls), while Activity Privacy lets it ([#108](https://github.com/duvetchat/desktop-gpui/pull/108))
-- 🚧 Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't
+- 🚧 Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't ([#110](https://github.com/duvetchat/desktop-gpui/pull/110))
 - ⬜ Updates
 - ⬜ End-to-end encrypted conversations (the core, devices, backups, history); on this platform conversations say they aren't available yet, as the source's Linux app does
 

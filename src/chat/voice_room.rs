@@ -1,0 +1,255 @@
+//! VoiceChannelView: a voice room in a pane. Its people as tiles in a grid (one, two or three columns), each their face
+//! with the live ring and its glow while they speak, and a label of their name with their mute or deafen mark; no one
+//! there, the shy mascot and "No one connected". Over its foot floats a glass bar: before joining, the room's name, how
+//! many are there with their faces, and Join (locked without ViewChannels and JoinVoice); joined, the controls: the
+//! microphone, the sound, the camera and the screen (with their views, phase 6's video), and Leave.
+use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
+
+use crate::common::avatar_url;
+use crate::i18n::{t, tv};
+use crate::model::Space;
+use crate::permissions::{flag, has_permission};
+use crate::shell::AppView;
+use crate::theme::{Theme, faces, theme};
+use crate::ui;
+
+/// gridColumns.
+pub fn grid_columns(count: usize) -> usize {
+    match count {
+        0 | 1 => 1,
+        2..=4 => 2,
+        _ => 3,
+    }
+}
+
+/// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the call red.
+fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+    let (bg, ink) = if leave {
+        (th.c.danger, th.c.on_danger)
+    } else if pressed && danger {
+        (th.c.call_red, gpui::white())
+    } else if pressed {
+        (th.c.ink, th.c.bg)
+    } else {
+        (th.c.secondary_fill, th.c.ink)
+    };
+    let hover = th.c.hover;
+    div()
+        .id(SharedString::from(id.to_string()))
+        .h(px(38.))
+        .w(px(if leave { 54. } else { 44. }))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(12.))
+        .bg(bg)
+        .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
+        .when(!disabled, |d| d.cursor_pointer())
+        // The hover's wash over the fill (inset shadow of --duvet-hover in the source).
+        .relative()
+        .group(SharedString::from(format!("{id}-group")))
+        .when(!disabled && !pressed && !leave, |d| d.child(div().absolute().inset_0().rounded(px(12.)).invisible().group_hover(SharedString::from(format!("{id}-group")), move |s| s.visible().bg(hover))))
+        .when(leave, |d| d.hover(|s| s.opacity(0.94)))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(ui::lucide(icon, 18., ink))
+}
+
+impl AppView {
+    pub(crate) fn voice_room(&mut self, space: &Space, room_id: &str, room_name: &str, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let snap = crate::voice::snapshot();
+        let connected = snap.room.as_deref() == Some(room_id);
+        let room = space.rooms.iter().find(|r| r.id == room_id);
+        let can_join = room.is_some_and(|r| has_permission(space, r, flag::VIEW_CHANNELS | flag::JOIN_VOICE));
+        let can_speak = room.is_some_and(|r| has_permission(space, r, flag::SPEAK_IN_VOICE));
+        let people: Vec<_> = space.voice_states.iter().filter(|v| v.room_id == room_id).cloned().collect();
+        let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
+        // The tiles: each person's face, its ring lit while they speak.
+        let body: AnyElement = if people.is_empty() {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .text_color(th.c.ink2)
+                .child(div().mb(px(12.)).child(crate::auth::mascot::mascot(crate::auth_form::Mood::Shy, 0., th.mode, px(120.))))
+                .child(div().font_family(faces::SERIF).text_size(px(19.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_room_empty_title")))
+                .when(!connected, |d| d.child(div().text_size(px(13.)).child(t("call_room_empty_line"))))
+                .into_any_element()
+        } else {
+            let columns = grid_columns(people.len());
+            let rows = people.len().div_ceil(columns);
+            let mut grid = div().size_full().flex().flex_col().gap(px(10.));
+            for row in 0..rows {
+                let mut line = div().flex_1().min_h_0().flex().gap(px(10.));
+                for col in 0..columns {
+                    let Some(v) = people.get(row * columns + col) else {
+                        line = line.child(div().flex_1());
+                        continue;
+                    };
+                    let user = space.users.iter().find(|u| u.id == v.user_id);
+                    let name = user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person"));
+                    let src = user.and_then(|u| avatar_url(u.avatar.as_deref()));
+                    let speaking = !v.muted && (connected || me.as_deref() != Some(v.user_id.as_str())) && crate::voice::speaking(&v.user_id);
+                    let mark = if v.deafened {
+                        Some("headphone-off")
+                    } else if v.muted {
+                        Some("mic-off")
+                    } else {
+                        None
+                    };
+                    let mut face = div().rounded_full().child(ui::avatar::avatar(SharedString::from(format!("vt-{}", v.user_id)), src, &name, 84.));
+                    if speaking {
+                        face = face.relative().child(ui::ring(3., th.c.alive, px(42.)));
+                    }
+                    let mut tile = div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(20.))
+                        .bg(th.c.card)
+                        .shadow(th.shadow.raised.clone())
+                        .child(face)
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(10.))
+                                .left(px(10.))
+                                .max_w(relative(0.9))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(10.))
+                                .py(px(5.))
+                                .rounded(px(10.))
+                                .bg(th.c.media_scrim)
+                                .text_size(px(12.5))
+                                .line_height(relative(1.2))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(th.c.media_ink)
+                                .children(mark.map(|m| ui::lucide(m, 13., th.c.call_red_ink)))
+                                .child(div().truncate().child(name.clone())),
+                        );
+                    if speaking {
+                        tile = tile.child(ui::ring(2., th.c.alive, px(20.)));
+                    }
+                    line = line.child(tile);
+                }
+                grid = grid.child(line);
+            }
+            grid.into_any_element()
+        };
+        // The bar over the foot: who is there and Join, or the controls.
+        let bar = if connected {
+            let muted = snap.muted;
+            let deafened = snap.deafened;
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .p(px(6.))
+                .rounded(px(18.))
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(px(18.)).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .child(ui::ring(1., th.c.glass_edge, px(18.)).top_0().left_0().right_0().bottom_0())
+                .child(media_button("vr-mic", if muted { "mic-off" } else { "mic" }, if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
+                    if can_speak {
+                        crate::voice::toggle_mute();
+                    }
+                }))
+                .child(media_button("vr-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
+                .child(media_button("vr-camera", "video-off", t("call_camera_turn_on"), false, false, false, true, &th))
+                .child(media_button("vr-screen", "screen-share", t("call_share_screen"), false, false, false, true, &th))
+                .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(th.c.line))
+                .child(media_button("vr-leave", "phone-off", t("call_leave_voice_room"), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()))
+                .into_any_element()
+        } else {
+            let id = room_id.to_string();
+            let count = people.len();
+            let mut who = div().flex().items_center().gap(px(6.)).text_size(px(12.)).line_height(relative(1.2)).text_color(th.c.ink2);
+            who = if count == 0 {
+                who.child(t("call_room_empty"))
+            } else {
+                let faces: Vec<_> = people
+                    .iter()
+                    .take(3)
+                    .map(|v| {
+                        let user = space.users.iter().find(|u| u.id == v.user_id);
+                        let name = user.map(|u| u.name().to_string()).unwrap_or_default();
+                        div().size(px(18.)).flex_none().rounded_full().relative().ml(px(-4.)).child(ui::avatar::avatar(SharedString::from(format!("vf-{}", v.user_id)), user.and_then(|u| avatar_url(u.avatar.as_deref())), &name, 18.)).child(ui::ring(1.5, th.c.card, px(9.)))
+                    })
+                    .collect();
+                who.child(div().truncate().child(tv("call_people_in_room", &[("count", (count as i64).into())]))).child(div().flex().pl(px(4.)).children(faces))
+            };
+            let join = div()
+                .id("vr-join")
+                .flex_none()
+                .h(px(36.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(12.))
+                .bg(th.c.accent)
+                .shadow(th.shadow.control.clone())
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(th.c.on_accent)
+                .when(!can_join, |d| d.opacity(0.45).cursor_not_allowed())
+                .when(can_join, |d| d.cursor_pointer().hover(|s| s.opacity(0.94)))
+                .tooltip(ui::tooltip::tip(if can_join { t("call_join_room_tip") } else { t("call_cannot_join_room") }, None))
+                .on_click(move |_, _, _| {
+                    if can_join {
+                        crate::voice::join(&id);
+                    }
+                })
+                .child(ui::lucide(if can_join { "phone" } else { "lock" }, 15., th.c.on_accent))
+                .child(t("call_join_room"));
+            div()
+                .relative()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .py(px(8.))
+                .pr(px(8.))
+                .pl(px(16.))
+                .rounded(px(18.))
+                .bg(th.c.bg)
+                .child(div().absolute().inset_0().rounded(px(18.)).bg(th.c.glass))
+                .shadow(th.shadow.float.clone())
+                .child(ui::ring(1., th.c.glass_edge, px(18.)).top_0().left_0().right_0().bottom_0())
+                .child(div().relative().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().font_family(faces::SERIF).text_size(px(16.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room_name.to_string())).child(who))
+                .child(div().relative().child(join))
+                .into_any_element()
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(th.c.bg)
+            .child(div().flex_1().min_h_0().px(px(14.)).pt(px(14.)).pb(px(78.)).child(body))
+            .child(div().absolute().left_0().right_0().bottom(px(16.)).flex().justify_center().px(px(14.)).child(bar))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_has_one_two_or_three_columns() {
+        assert_eq!([0, 1, 2, 4, 5, 9].map(grid_columns), [1, 1, 2, 2, 3, 3]);
+    }
+}

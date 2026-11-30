@@ -551,6 +551,10 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Voice's notices (a join that couldn't connect, a voice moved to another device), as toasts.
+        for notice in crate::voice::take_notices() {
+            self.toast(notice, crate::ui::toast::Kind::Error, cx);
+        }
         let (ready, has_user) = {
             let st = &store(cx).read(cx).state;
             (st.friends_ready, st.current_user.is_some())

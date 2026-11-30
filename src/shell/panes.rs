@@ -522,6 +522,10 @@ impl AppView {
                 Some(c) => self.conversation_body(c, conv_column, cx),
                 None => div().flex_1().into_any_element(),
             },
+            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_VOICE => match st.space(&tab.space_id).cloned() {
+                Some(space) => self.voice_room(&space, &r.id, &r.name, window, cx),
+                None => div().flex_1().into_any_element(),
+            },
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
             _ => self.empty_pane(&st, &th, cx),
         };

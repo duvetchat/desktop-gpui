@@ -29,6 +29,7 @@ mod local_time;
 mod storage;
 mod theme;
 mod ui;
+mod voice;
 
 use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
 
@@ -45,6 +46,7 @@ fn main() {
         chat::highlight::init(cx);
         chat::voice_notes::init(cx);
         presence::init(cx);
+        voice::init(cx);
         // The window's first place (desktop#421): 70% × 75% of the display, between 1100×700 and 1440×920, centred.
         let display = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1440.), px(900.)));
         let w = (f32::from(display.width) * 0.7).clamp(1100., 1440.).min(f32::from(display.width));

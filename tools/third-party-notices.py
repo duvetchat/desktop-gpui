@@ -60,8 +60,21 @@ def crate_dir(name, version, path):
     return None
 
 
+def licence_files(d):
+    """A crate's licence files: LICENSE*, COPYING*, UNLICENSE*, and those in a LICENSES folder (REUSE's layout)."""
+    out = []
+    for f in os.listdir(d):
+        path = os.path.join(d, f)
+        if os.path.isdir(path):
+            if f.lower() == "licenses":
+                out += [os.path.join(f, g) for g in os.listdir(path) if os.path.isfile(os.path.join(path, g))]
+        elif re.match(r"(?i)^(licen[cs]e|copying|unlicense)", f):
+            out.append(f)
+    return sorted(out)
+
+
 def licence_text(d, licence, name):
-    files = sorted(f for f in os.listdir(d) if re.match(r"(?i)^(licen[cs]e|copying|unlicense)", f)) if d else []
+    files = licence_files(d) if d else []
     key = licence.lower().replace("-2.0", "").replace("-", "")
     pick = [f for f in files if key in f.lower().replace("-", "").replace("_", "")]
     if not pick and len(files) == 1:
