@@ -123,6 +123,24 @@ pub fn request(method: &str, path: &str, body: Option<&Value>, ms: u64) -> anyho
     }
 }
 
+/// A request with a raw body (a history package's part, a backup's day), blocking, with the session and the 401
+/// renewal `request` has.
+pub fn request_bytes(method: &str, path: &str, bytes: &[u8], ms: u64) -> anyhow::Result<Value> {
+    let url = format!("{}{}", host_url(), path);
+    let send = || with_session(agent(ms).request(method, &url)).set("Content-Type", "application/octet-stream").send_bytes(bytes);
+    let sent_with = Storage::shared().get("duvet_session_token");
+    match send() {
+        Err(ureq::Error::Status(401, _)) if sent_with.is_some() => {
+            let current = Storage::shared().get("duvet_session_token");
+            if current.is_none() || current == sent_with {
+                crate::session::refresh_session().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            }
+            read(send())
+        }
+        other => read(other),
+    }
+}
+
 /// A GET with another session's access token than the one in use (logInForAccount's look at who it is).
 pub fn get_as(path: &str, token: &str) -> anyhow::Result<Value> {
     let url = format!("{}{}", host_url(), path);

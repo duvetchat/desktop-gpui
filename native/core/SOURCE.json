@@ -1,0 +1,10 @@
+{
+	"repository": "duvetchat/e2e",
+	"commit": "74f50210d1871ea6ea368bde5a8326c872769e0a",
+	"files": {
+		"native/core/win-x64/duvet_e2e_ffi.dll": "c13b91c053111f401ac5b608003124f7d1610b92902323302452d61a9596252a",
+		"native/core/linux-x64/libduvet_e2e_ffi.so": "3afe55930199af21a363621e408744b7da82dee54f2459e87f1303b33f1f9e03",
+		"native/core/macos-arm64/libduvet_e2e_ffi.dylib": "8d5375a6fdbd89be9dc4b19d1db055660bb82d69b64aff70aaa494c693ca7ca2",
+		"native/core/THIRD-PARTY-NOTICES.txt": "3697431c0713918df16c872558c1f2e90b3e861e1d280926039582ef4c6f1f5a"
+	}
+}

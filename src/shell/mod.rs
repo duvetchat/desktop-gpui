@@ -23,6 +23,7 @@ pub(crate) mod typing;
 pub(crate) mod voice_panel;
 mod share_menu;
 pub(crate) mod stream_window;
+mod e2e_gate;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -146,6 +147,8 @@ pub struct AppView {
     pub(crate) share_menu: Option<share_menu::ShareMenu>,
     /// The stream window, the eye's list and the watched streams' grace.
     pub(crate) streams: stream_window::StreamState,
+    /// What the encryption gate keeps between frames.
+    pub(crate) gate: e2e_gate::GateState,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
@@ -315,6 +318,7 @@ impl AppView {
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
+            gate: Default::default(),
             menu_cameras: vec![],
             component_waits: HashMap::new(),
             component_select: None,
@@ -794,6 +798,7 @@ impl Render for AppView {
             .children(self.share_menu_view(cx))
             .children(self.eye_list_view(cx))
             .children(self.output_volume_view(window, cx))
+            .children(self.e2e_gate_view(window, cx))
             .children(self.video_full_screen_view(window, cx))
             .children(crate::media::element::menu_view(cx))
             .children(self.toasts_view(window, cx))

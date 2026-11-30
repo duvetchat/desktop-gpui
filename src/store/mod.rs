@@ -65,6 +65,8 @@ pub struct Store {
     gateway: Option<Handle>,
     last_seq: u64,
     fresh_session_wanted: bool,
+    /// The device the gateway session identified with (its READY's identify).
+    session_device: Option<String>,
     resume_probe: bool,
     /// When the gateway last said anything, and how long it had been quiet before that (a sleep).
     last_heard: Option<Instant>,
@@ -98,6 +100,7 @@ impl Store {
             gateway: None,
             last_seq: 0,
             fresh_session_wanted: false,
+            session_device: None,
             resume_probe: false,
             last_heard: None,
             silence_before_last: Duration::ZERO,
@@ -126,7 +129,7 @@ impl Store {
                 token: crate::session::token(),
                 platform: client_platform().into(),
                 client: duvet_client(),
-                device_id: None,
+                device_id: crate::e2e::store::identify_device(),
                 resume: None,
             });
             let incoming = handle.incoming.clone();
@@ -276,6 +279,20 @@ impl Store {
         }
     }
 
+    /// nameDevice: the engine registered this installation's device, or bound this session to it: every identify names
+    /// it from now on, and a gateway session identified without it starts again, once, to name it.
+    pub fn name_device(&mut self) {
+        let device = crate::e2e::store::identify_device();
+        if device.is_none() || device == self.session_device {
+            return;
+        }
+        self.want_fresh_session();
+        self.refresh_identify();
+        if let Some(g) = &self.gateway {
+            let _ = g.out.try_send(Outgoing::Reconnect);
+        }
+    }
+
     /// wantFreshSession: identify skips the resume until a READY comes.
     pub fn want_fresh_session(&mut self) {
         self.fresh_session_wanted = true;
@@ -292,6 +309,7 @@ impl Store {
         if let Some(g) = &self.gateway {
             if let Ok(mut id) = g.identify.lock() {
                 id.token = crate::session::token();
+                id.device_id = crate::e2e::store::identify_device();
                 id.resume = match (&self.state.ws_session_token, self.last_seq > 0 && !self.fresh_session_wanted) {
                     (Some(s), true) => Some((self.last_seq, s.clone())),
                     _ => None,
@@ -359,10 +377,11 @@ impl Store {
                     self.resume_probe = false;
                     self.last_seq = 0;
                     self.fresh_session_wanted = false;
-                    if let Some(u) = data.get("user").and_then(|u| u.get("id")).and_then(Value::as_str) {
-                        crate::storage::Storage::shared().set("duvet.e2e.lastUser", u);
-                    }
+                    // The device this session identified with: a READY after an identify that named it.
+                    self.session_device = self.gateway.as_ref().and_then(|g| g.identify.lock().ok().and_then(|i| i.device_id.clone()));
                 }
+                // The engine hears its events first: a DM's entry reaches the core before the views ask for its text.
+                crate::e2e::app::heard(&kind, &data);
                 self.state.silence_ms = self.silence_before_last.as_millis();
                 self.state.connection = self.connection;
                 let effects = self.state.apply(&kind, &data);
