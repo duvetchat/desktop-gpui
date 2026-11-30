@@ -75,3 +75,7 @@ xattr = { path = "vendor/xattr" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications"] }
+windows-registry = "0.5.3"

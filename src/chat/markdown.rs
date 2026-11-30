@@ -760,6 +760,25 @@ fn line_blocks(text: &str) -> Vec<Block> {
     out
 }
 
+/// noticeText: a notification's plain text, as renderMarkdownLine reads the message, each spoiler as ▮▮▮ so it hides
+/// what the message hides, its whitespace collapsed; None for none.
+pub fn notice_text(content: &str, names: &Names) -> Option<String> {
+    let mut out = String::new();
+    let mut in_spoiler = false;
+    for seg in inline(&line_text(content), names) {
+        let spoiler = seg.style & SPOILER != 0;
+        if spoiler && !in_spoiler {
+            out.push_str("▮▮▮");
+        }
+        in_spoiler = spoiler;
+        if !spoiler {
+            out.push_str(&seg.text);
+        }
+    }
+    let text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
 /// renderMarkdown: the message's text drawn, at the content's 16 px.
 /// renderMarkdownLine's text: a code block as inline code on one line (its whitespace collapsed), each line without
 /// its block marker (a heading's, subtext's, a quote's, a list's), the lines joined with spaces.
@@ -996,6 +1015,15 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_notifications_text_hides_its_spoilers() {
+        let names = Names::default();
+        assert_eq!(notice_text("look ||secret|| **now**", &names).as_deref(), Some("look ▮▮▮ now"));
+        assert_eq!(notice_text("# Title\n> quoted", &names).as_deref(), Some("Title quoted"));
+        assert_eq!(notice_text("   ", &names), None);
+    }
+
     use super::*;
 
     #[test]
