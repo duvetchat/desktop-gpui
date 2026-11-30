@@ -228,8 +228,9 @@ impl Engine {
     /// What this device knew of the backup goes, as it starts over.
     pub(super) fn backup_forget(&mut self) {
         let generation = self.backups.generation + 1;
-        let (quiet_at, quiet_waits) = (self.backups.quiet_at, self.backups.quiet_waits);
-        self.backups = Backups { generation, quiet_at, quiet_waits, ..Default::default() };
+        // The timers' turns go on from where they were, so one from before can't pass for a newer one.
+        let (quiet_at, quiet_waits, turns) = (self.backups.quiet_at, self.backups.quiet_waits, self.backups.turns);
+        self.backups = Backups { generation, quiet_at, quiet_waits, turns, ..Default::default() };
         self.backup_tell();
     }
 
