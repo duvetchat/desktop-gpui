@@ -396,7 +396,12 @@ impl AppView {
                             .flex_col()
                             .gap(px(1.))
                             .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).text_color(th.c.ink).font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM }).child(title))
-                            .child(div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)),
+                            // In the call this client is connected to there: "In a call", with its phone.
+                            .child(if st.active_call.as_ref().is_some_and(|c| c.state == crate::store::calls::CallState::Connected && c.conversation_id == conv.id) {
+                                div().min_w_0().flex().items_center().gap(px(4.)).text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.alive_text).child(ui::lucide("phone-call", 12., th.c.alive_text).flex_none()).child(div().truncate().child(t("shell_in_a_call")))
+                            } else {
+                                div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)
+                            }),
                     )
                     .when(mentions > 0, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
                     .when(mentions == 0 && unread, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(th.c.accent))),

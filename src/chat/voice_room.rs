@@ -246,20 +246,7 @@ impl AppView {
                                 .child(div().absolute().inset_0().rounded_l(px(3.)).rounded_r(px(12.)).invisible().group_hover("vr-camera-options", move |s| s.visible().bg(hover)))
                                 .child(gpui::canvas(|b, _, _| CAMERA_OPTIONS.set(b), |_, _, _, _| {}).absolute().size_full())
                                 .tooltip(ui::tooltip::tip(t("call_camera_options"), None))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.camera_menu = !this.camera_menu;
-                                    if this.camera_menu {
-                                        cx.spawn(async move |this, cx| {
-                                            let found = cx.background_spawn(async { crate::camera::cameras() }).await;
-                                            let _ = this.update(cx, |this, cx| {
-                                                this.menu_cameras = found;
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
-                                    }
-                                    cx.notify();
-                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_camera_menu(cx)))
                                 .child(ui::lucide("chevron-up", 12., th.c.ink))
                         }),
                 )
@@ -348,12 +335,273 @@ impl AppView {
     }
 }
 
+/// MediaButton's stage tone and shape (42 × 36, Leave 52): white at 14 % on the dark stage, whatever the theme; pressed,
+/// the call red (mute, deafen) or the stage's light fill.
+#[allow(clippy::too_many_arguments)]
+fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+    let (bg, ink) = if leave || (pressed && danger) {
+        (th.c.call_red, gpui::white())
+    } else if pressed {
+        (th.c.media_ink, th.c.stage)
+    } else {
+        (gpui::hsla(0., 0., 1., 0.14), th.c.media_ink)
+    };
+    div()
+        .id(SharedString::from(id.to_string()))
+        .h(px(36.))
+        .w(px(if leave { 52. } else { 42. }))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(12.))
+        .bg(bg)
+        .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
+        .when(!disabled, |d| d.cursor_pointer())
+        .when(!disabled && !pressed && !leave, |d| d.hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22))))
+        .when(leave, |d| d.hover(|s| s.opacity(0.94)))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(ui::lucide(icon, 18., ink))
+}
+
+/// A person in a call's voice: their ID, picture, name, and their mute and deafen.
+type CallPerson = (String, Option<String>, String, bool, bool);
+
+impl AppView {
+    /// VoiceChannelView in callMode: the call of a DM or group in place above its chat, a dark stage whatever the theme,
+    /// which folds to its bar alone. Its people in a row of tiles (180 × 136, their faces 64), then the bar: how the
+    /// call's connection is, the controls (the microphone, the sound, the camera, the screen, Leave call), and the fold.
+    pub(crate) fn call_stage(&mut self, conv: &crate::model::Conversation, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let snap = crate::voice::snapshot();
+        let me = st.current_user.clone();
+        let voice_live = snap.room.as_deref() == Some(conv.id.as_str());
+        let faces_only = crate::settings::app_media::voice_faces();
+        // Who's in the call's voice, the user's own mute and deafen as this client has them, at once; the user too
+        // while connected, before the gateway's echo.
+        let mut people: Vec<CallPerson> = st
+            .call_voice_states
+            .iter()
+            .filter(|v| v.room_id == conv.id)
+            .map(|v| {
+                let mine = me.as_ref().is_some_and(|u| u.id == v.user_id);
+                let m = conv.members.iter().find(|m| m.user_id == v.user_id);
+                let name = m.map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| v.user_id.chars().take(8).collect());
+                (v.user_id.clone(), m.and_then(|m| m.user.avatar.clone()), name, if mine { snap.muted } else { v.muted }, if mine { snap.deafened } else { v.deafened })
+            })
+            .collect();
+        if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.0 == u.id)) {
+            people.push((u.id.clone(), u.avatar.clone(), u.name().to_string(), snap.muted, snap.deafened));
+        }
+        let speaking_now: Vec<bool> = people.iter().map(|p| !p.3 && crate::voice::speaking(&p.0)).collect();
+        let last_speaker = speaking_now.iter().rposition(|s| *s);
+        // A call's tiles are a row: one column per tile.
+        let eyes = eyes_toward(people.len(), people.len().max(1), last_speaker);
+        let mut row = div().size_full().flex().items_center().justify_center().gap(px(14.)).overflow_hidden();
+        for (i, (id, avatar, name, muted, deafened)) in people.iter().enumerate() {
+            let speaking = speaking_now[i];
+            let src = if faces_only { None } else { avatar_url(avatar.as_deref()) };
+            let mark = if *deafened {
+                Some("headphone-off")
+            } else if *muted {
+                Some("mic-off")
+            } else {
+                None
+            };
+            let alive = th.c.alive;
+            let face = div()
+                .relative()
+                .rounded_full()
+                .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
+                .when(speaking, |d| {
+                    d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("ct-breath-{id}")), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
+                        let w = 3. + 9. * breath(t);
+                        d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(64. + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * breath(t))))
+                    }))
+                })
+                .child(ui::avatar::live_avatar(SharedString::from(format!("ct-{id}")), src, name, 64., crate::voice::amplitude(id), eyes[i]))
+                .when(speaking, |d| d.child(ui::ring(3., alive, px(32.))));
+            row = row.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(180.))
+                    .h(px(136.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(18.))
+                    .bg(gpui::hsla(0., 0., 1., 0.08))
+                    .when(speaking, |d| d.shadow(vec![gpui::BoxShadow { color: crate::theme::mix_alpha(alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }]))
+                    .child(ui::ring(1., gpui::hsla(0., 0., 1., 0.08), px(18.)).top_0().left_0().right_0().bottom_0())
+                    .when(speaking, |d| d.child(ui::ring(2., alive, px(18.))))
+                    .child(face)
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(10.))
+                            .left(px(10.))
+                            .max_w(px(160.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(10.))
+                            .bg(th.c.media_scrim)
+                            .text_size(px(12.5))
+                            .line_height(relative(1.2))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th.c.media_ink)
+                            .children(mark.map(|m| ui::lucide(m, 13., th.c.call_red_ink)))
+                            .child(div().truncate().child(name.clone())),
+                    ),
+            );
+        }
+        let connected = voice_live && snap.conn == crate::voice::Conn::Connected;
+        let status = match (voice_live, snap.conn) {
+            (true, crate::voice::Conn::Connected) => t("call_status_in_call"),
+            (true, crate::voice::Conn::Failed) => t("call_status_failed"),
+            _ => t("call_status_connecting"),
+        };
+        let (muted, deafened) = (snap.muted, snap.deafened);
+        let video_tip = if voice_live { None } else { Some(t("call_video_not_connected")) };
+        let controls = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(stage_button("cs-mic", if muted { "mic-off" } else { "mic" }, if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_mute()))
+            .child(stage_button("cs-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
+            // The camera, and its options' chevron, as a room's bar has them.
+            .child(
+                div()
+                    .flex()
+                    .gap(px(1.))
+                    .child(stage_button("cs-camera", "video-off", video_tip.clone().unwrap_or_else(|| t("call_camera_turn_on")), false, false, false, !voice_live, &th).rounded_r(px(3.)).on_click(move |_, _, _| {
+                        if voice_live {
+                            crate::voice::toggle_camera();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .id("cs-camera-options")
+                            .relative()
+                            .h(px(36.))
+                            .w(px(18.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_l(px(3.))
+                            .rounded_r(px(12.))
+                            .bg(gpui::hsla(0., 0., 1., 0.14))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
+                            .child(gpui::canvas(|b, _, _| CAMERA_OPTIONS.set(b), |_, _, _, _| {}).absolute().size_full())
+                            .tooltip(ui::tooltip::tip(t("call_camera_options"), None))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_camera_menu(cx)))
+                            .child(ui::lucide("chevron-up", 12., th.c.media_ink)),
+                    ),
+            )
+            .child(stage_button("cs-screen", "screen-share", video_tip.unwrap_or_else(|| t("call_share_screen")), false, false, false, true, &th))
+            .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(gpui::hsla(0., 0., 1., 0.14)))
+            .child(stage_button("cs-leave", "phone-off", t("call_leave_call"), false, false, true, false, &th).on_click(|_, _, cx| {
+                crate::store::store(cx).update(cx, |s, cx| {
+                    s.disconnect_voice();
+                    cx.notify();
+                })
+            }));
+        let folded = self.call_folded;
+        let bar = div()
+            .h(px(52.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pr(px(12.))
+            .pl(px(16.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(connected, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(th.c.alive)))
+                    .when(!connected, |d| d.child(ui::lucide("phone-call", 14., crate::theme::mix_alpha(th.c.media_ink, 0.7))))
+                    .child(div().truncate().child(status)),
+            )
+            .child(controls)
+            .child(
+                div().min_w_0().flex_1().flex().justify_end().child(
+                    div()
+                        .id("cs-fold")
+                        .size(px(32.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.14)))
+                        .tooltip(ui::tooltip::tip(if folded { t("call_show_call") } else { t("call_hide_call") }, None))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.call_folded = !this.call_folded;
+                            cx.notify();
+                        }))
+                        .child(ui::lucide(if folded { "chevron-down" } else { "chevron-up" }, 15., th.c.media_ink)),
+                ),
+            );
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(th.c.line)
+            .child(
+                div()
+                    .m(px(12.))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(px(20.))
+                    .bg(th.c.stage)
+                    .shadow(th.shadow.lifted.clone())
+                    .text_color(th.c.media_ink)
+                    .when(!folded, |d| d.child(div().h(px(184.)).flex().flex_col().gap(px(10.)).px(px(14.)).pt(px(14.)).child(row)))
+                    .child(bar),
+            )
+            .children(if voice_live && self.camera_menu { Some(self.camera_menu_view(cx)) } else { None })
+            .into_any_element()
+    }
+}
+
 thread_local! {
     /// The camera options' chevron, which their menu opens over.
     static CAMERA_OPTIONS: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
 }
 
 impl AppView {
+    /// The camera's options open (the cameras looked for again), or close.
+    fn toggle_camera_menu(&mut self, cx: &mut Context<Self>) {
+        self.camera_menu = !self.camera_menu;
+        if self.camera_menu {
+            cx.spawn(async move |this, cx| {
+                let found = cx.background_spawn(async { crate::camera::cameras() }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.menu_cameras = found;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     /// cameraOptions: "Camera", each one (the one picked ticked) or "No cameras found", then Incoming video, which
     /// keeps the menu open. Over the chevron, centred on it.
     fn camera_menu_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
