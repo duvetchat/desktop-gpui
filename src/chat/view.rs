@@ -391,10 +391,13 @@ impl AppView {
         let space_id = space.id.clone();
         let room_name_s = room_name.to_string();
         let intro_th = th.clone();
+        // Invite people, at the start of a room the user can make invites to.
+        let can_invite = space.rooms.iter().find(|r| r.id == room_id).is_some_and(|r| crate::permissions::has_permission(&space, r, crate::permissions::flag::CREATE_INVITES));
+        let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
         let list_el = list(list_state, move |ix, _window, cx| {
             let th = theme(cx).clone();
             if with_intro && ix == 0 {
-                return chat_intro(&room_name_s, &space_name, &intro_th).into_any_element();
+                return chat_intro(&room_name_s, &space_name, intro_invite.clone(), &intro_th).into_any_element();
             }
             let i = ix - usize::from(with_intro);
             match rows.get(i) {
@@ -540,8 +543,33 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
         .into_any_element()
 }
 
-/// ChatIntro: the chat's start, centred: its face, its name, its line.
-fn chat_intro(room: &str, space: &str, th: &Theme) -> impl IntoElement {
+/// ChatIntro: the chat's start, centred: its face, its name, its line; and Invite people (shell_invite_people) where the
+/// user may make invites to the room (Create Invites), which opens the invite dialog.
+fn chat_intro(room: &str, space: &str, invite: Option<(WeakEntity<AppView>, String, String, String)>, th: &Theme) -> impl IntoElement {
+    let invite_button = invite.map(|(view, space_id, room_id, name)| {
+        let (ink2, ink) = (th.c.ink2, th.c.ink);
+        div()
+            .id("intro-invite")
+            .mt(px(12.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(12.))
+            .rounded(px(12.))
+            .bg(th.c.card)
+            .shadow(th.shadow.raised.clone())
+            .text_size(px(13.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(ink2)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(ink))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.open_invite(&space_id, &room_id, &name, cx));
+            })
+            .child(ui::lucide("user-plus", 16., ink2))
+            .child(t("shell_invite_people"))
+    });
     div()
         .w_full()
         .mt(px(24.))
@@ -554,6 +582,7 @@ fn chat_intro(room: &str, space: &str, th: &Theme) -> impl IntoElement {
         .child(div().size(px(56.)).flex().items_center().justify_center().rounded(px(16.)).bg(th.c.card).shadow(th.shadow.raised.clone()).child(ui::lucide("hash", 28., th.c.ink2)))
         .child(div().mt(px(6.)).font_family(faces::SERIF).text_size(px(22.)).line_height(relative(1.15)).text_color(th.c.ink).child(format!("#{room}")))
         .child(div().text_size(px(12.5)).text_color(th.c.ink2).child(tv("shell_room_start_in_space", &[("room", room.into()), ("space", space.into())])))
+        .children(invite_button)
 }
 
 /// The list's loading skeleton: six rows of grey bars.
