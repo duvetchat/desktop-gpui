@@ -3,6 +3,7 @@
 //! the first column top to bottom, the chat the rest.
 pub mod edge;
 pub mod notices;
+pub mod room_drag;
 mod friends;
 mod now;
 pub mod pane;
@@ -125,6 +126,8 @@ pub struct AppView {
     pub(crate) notices: notices::Notices,
     /// The window is focused.
     pub(crate) window_active: bool,
+    /// The row a dragged room is over, and where (ChannelsSidebar's dropTargetIdx and dropPosition).
+    pub(crate) room_drag_over: Option<room_drag::DragOver>,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -264,6 +267,7 @@ impl AppView {
             default_menu: None,
             notices: Default::default(),
             window_active: window.is_window_active(),
+            room_drag_over: None,
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,

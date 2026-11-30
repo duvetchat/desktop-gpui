@@ -577,8 +577,14 @@ impl AppView {
         if rooms.is_empty() {
             tree = tree.child(div().px(px(12.)).py(px(6.)).text_color(th.c.ink2).text_size(px(13.)).child(t("shell_rooms_empty")));
         }
+        // The rows as the drag and drop counts them (sidebarItems).
+        let drag_rows = std::rc::Rc::new(crate::shell::room_drag::items(&rooms.iter().map(|r| (*r).clone()).collect::<Vec<_>>(), |id| self.space_tree.is_category_open(id)));
+        let index_of = |id: &str| drag_rows.iter().position(|i| i.id == id).unwrap_or(usize::MAX);
+        let can_move = |r: &GatewayRoom| has_permission(sp, r, flag::MANAGE_CHANNELS);
         for r in top {
-            tree = tree.child(self.room_row(sp, r, st, cx));
+            let row = self.room_row(sp, r, st, cx);
+            let row = self.drag_row(row, &sp.id, r, index_of(&r.id), can_move(r), drag_rows.clone(), cx);
+            tree = tree.child(row);
         }
         for c in cats {
             let open = self.space_tree.is_category_open(&c.id);
@@ -588,8 +594,7 @@ impl AppView {
             let unread = inside.iter().any(|r| r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || st.mention_counts.get(&r.id).copied().unwrap_or(0) > 0));
             let cid = c.id.clone();
             let ink = th.c.ink;
-            tree = tree.child(
-                div()
+            let header = div()
                     .id(SharedString::from(format!("cat-{}", c.id)))
                     .h(px(36.))
                     .w_full()
@@ -620,15 +625,20 @@ impl AppView {
                     .child(chevron(open, &th))
                     .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
                     .when(mentions > 0 && !open, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
-                    .when(mentions == 0 && unread && !open, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink))),
-            );
+                    .when(mentions == 0 && unread && !open, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)))
+                    .into_any_element();
+            let header = self.drag_row(header, &sp.id, c, index_of(&c.id), can_move(c), drag_rows.clone(), cx);
+            tree = tree.child(header);
             if open {
                 for r in inside {
-                    tree = tree.child(self.room_row(sp, r, st, cx));
+                    let row = self.room_row(sp, r, st, cx);
+                    let row = self.drag_row(row, &sp.id, r, index_of(&r.id), can_move(r), drag_rows.clone(), cx);
+                    tree = tree.child(row);
                 }
             }
         }
-        tree
+        let end = self.drag_end_strip(&sp.id, drag_rows.len(), cx);
+        tree.child(end)
     }
 
     fn room_row(&mut self, sp: &Space, r: &GatewayRoom, st: &State, cx: &mut Context<Self>) -> AnyElement {

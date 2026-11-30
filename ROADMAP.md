@@ -16,7 +16,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Tabs and split panes, the folded edge, the quick switcher
 - ✅ Now section, create room, invite people, room menus
 - ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
-- ⬜ Dragging rooms in the column
+- 🚧 Dragging rooms and categories in the column ([#94](https://github.com/duvetchat/desktop-gpui/pull/94))
+- ⬜ Dragging a room or a tab into a pane
 - 🚧 The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
 
 ## 3. Chat
