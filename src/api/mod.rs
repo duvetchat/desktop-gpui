@@ -25,6 +25,8 @@ pub struct ApiError {
     pub detail: String,
     /// The whole JSON answer, for the fields beside `error` (a 409's `files`, a 413's `missing_bytes`).
     pub body: Option<Value>,
+    /// What a refusal's Retry-After asks to wait, in milliseconds (its seconds).
+    pub retry_after_ms: Option<u64>,
 }
 
 impl std::fmt::Display for ApiError {
@@ -90,12 +92,13 @@ fn read(result: Result<ureq::Response, ureq::Error>) -> anyhow::Result<Value> {
             Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
         }
         Err(ureq::Error::Status(status, res)) => {
+            let retry_after_ms = res.header("Retry-After").and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.).map(|s| (s * 1000.) as u64);
             let text = res.into_string().unwrap_or_default();
             let body = serde_json::from_str::<Value>(&text).ok();
             let said = body.as_ref().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
-            Err(ApiError { status, said, detail: format!("Request failed with status code {status}"), body }.into())
+            Err(ApiError { status, said, detail: format!("Request failed with status code {status}"), body, retry_after_ms }.into())
         }
-        Err(err) => Err(ApiError { status: 0, said: None, detail: err.to_string(), body: None }.into()),
+        Err(err) => Err(ApiError { status: 0, said: None, detail: err.to_string(), body: None, retry_after_ms: None }.into()),
     }
 }
 

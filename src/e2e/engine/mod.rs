@@ -2,6 +2,7 @@
 //! out to the core, never opening or making anything itself. Its work goes one flow at a time, in the order it came
 //! (the source's turn): the start («Arranque», steps 1 to 7), the person's taps, and what the gateway's events ask for.
 //! It runs on a thread of its own, which owns the core; the views read the state it publishes.
+pub mod approval;
 pub mod bootstrap;
 pub mod identity;
 pub mod inbox;
@@ -150,11 +151,13 @@ pub struct Engine {
     /// A new device's setup that waits: starting over's (`reset`, its recovery key while it shows) or a first list's
     /// (`finishing`, with the devices it leaves out).
     setup: Option<Value>,
+    /// A new device's approval, and the approvals this device takes part in for the user's new ones (Task 26).
+    approvals: approval::Approvals,
 }
 
 impl Engine {
     pub fn new(parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None, approvals: Default::default() }
     }
 
     pub fn state(&self) -> EngineState {
@@ -177,8 +180,9 @@ impl Engine {
             }
         }
         let state = match state {
-            EngineState::Ready { rotation, approval, .. } => EngineState::Ready { keys_again: rotation.is_none() && self.keys_again, rotation, approval },
-            EngineState::NewDevice { .. } => EngineState::NewDevice { setup: self.setup.clone() },
+            // A ready one shows a new device's approval, none while a change of keys waits, which approves nothing.
+            EngineState::Ready { rotation, .. } => EngineState::Ready { keys_again: rotation.is_none() && self.keys_again, approval: if rotation.is_none() { self.approval_shown() } else { None }, rotation },
+            EngineState::NewDevice { .. } => EngineState::NewDevice { setup: self.setup.clone().or_else(|| self.approval_setup()) },
             s => s,
         };
         self.with_shown(|s| s.state = state);
@@ -194,6 +198,7 @@ impl Engine {
     }
 
     pub fn stop(&mut self) {
+        self.approvals_stop();
         self.stopped = true;
         self.retry = None;
         self.parts.core_mut().close();
@@ -364,7 +369,103 @@ impl Engine {
         if result? {
             observe_users(&self.parts, std::slice::from_ref(&self.parts.user))?;
         }
+        self.take_approvals()?;
+        self.release_hold()
+    }
+
+    /// The list of a device this one approved, up (the served list names it): this device's own changes go on, and the
+    /// questions of the new devices that waited for it are asked. At its IDENTITY_UPDATE and at each round of the
+    /// inbox, a READY's too.
+    fn release_hold(&mut self) -> anyhow::Result<()> {
+        if !self.approval_holds() {
+            return Ok(());
+        }
+        if let Some(served) = served_identity(&self.parts)? {
+            self.approval_listed(&served);
+        }
+        if !self.approval_holds() {
+            self.take_approvals()?;
+        }
         Ok(())
+    }
+
+    /// Which approvals this device takes part in: as a new one, or as one that may approve the user's new ones.
+    fn role(&self) -> Option<approval::Role> {
+        match self.state() {
+            EngineState::NewDevice { .. } if self.setup.is_none() => Some(approval::Role::New),
+            EngineState::Ready { rotation: None, .. } => Some(approval::Role::Approver),
+            _ => None,
+        }
+    }
+
+    /// The kept approval frames, by this device's role; a transfer that set it up lists it next.
+    fn take_approvals(&mut self) -> anyhow::Result<()> {
+        if !self.approvals_take(self.role())? {
+            return Ok(());
+        }
+        self.approval_end();
+        self.list_this_device(false)
+    }
+
+    /// The person sets this new device up: an approval's attempt begins, shown as its QR.
+    pub fn begin_approval(&mut self) -> anyhow::Result<()> {
+        if self.is_new() {
+            self.approval_begin()?;
+        }
+        Ok(())
+    }
+
+    /// The person's «Use a code instead»: an attempt by the code, its commitment to the user's listed devices.
+    pub fn use_code(&mut self) -> anyhow::Result<()> {
+        if self.is_new() {
+            self.approval_use_code()?;
+        }
+        Ok(())
+    }
+
+    /// The code the person typed, from the approving device's screen: accepted, a transfer kept for it is taken.
+    pub fn accept_code(&mut self, code: &str) -> anyhow::Result<()> {
+        if self.is_new() && self.approval_accept(code)? {
+            self.take_approvals()?;
+        }
+        Ok(())
+    }
+
+    /// The setup's sheet closed: the attempt shows no more, and no new QR is made.
+    pub fn end_approval(&mut self) {
+        self.approval_end();
+    }
+
+    /// The person's yes to «Is this device yours?», to the question they answered: this device offers to approve it.
+    /// Its identity replaced meanwhile, its inbox goes first, and the yes is tried again on that question alone.
+    pub fn approve_device(&mut self, device: &str, question: &str) -> anyhow::Result<()> {
+        if self.role() != Some(approval::Role::Approver) {
+            return Ok(());
+        }
+        if self.approval_approve(device, question)? {
+            self.inbox()?;
+            if self.role() != Some(approval::Role::Approver) || self.approval_approve(device, question)? {
+                return Ok(());
+            }
+        }
+        // A reveal kept from before the app started again: taken now.
+        self.approvals_take(Some(approval::Role::Approver)).map(|_| ())
+    }
+
+    /// The person's no: the new device's request goes, and another one waiting its turn is asked.
+    pub fn decline_device(&mut self, device: &str) -> anyhow::Result<()> {
+        self.approval_decline(device);
+        self.take_approvals()
+    }
+
+    /// The person's Confirm, once the new device accepted the code: the transfer goes, and this device's lists and
+    /// keys wait for the new device's list.
+    pub fn confirm_approval(&mut self, device: &str) -> anyhow::Result<()> {
+        if self.role() != Some(approval::Role::Approver) {
+            return Ok(());
+        }
+        self.approval_confirm(device)?;
+        self.take_approvals()
     }
 
     /// Steps 5 to 7: what the user's identity makes of this device, the inbox, then the key packages.
@@ -546,6 +647,8 @@ impl Engine {
         }
         recover::check_recovery_key(&self.parts, key)?;
         recover::recover_identity(&self.parts, key)?;
+        // One way per attempt: an approval under way is over.
+        self.approval_end();
         self.list_this_device(false)
     }
 
@@ -562,6 +665,7 @@ impl Engine {
             Err(e) if e.code == "refused" => return Ok(()),
             Err(e) => return Err(e.into()),
         };
+        self.approval_end();
         self.setup = Some(json!({ "way": "reset", "recoveryKey": made.recovery_key, "finishing": false }));
         self.made = Some(made);
         self.replaces = Some(replaces);
@@ -708,10 +812,15 @@ impl Engine {
                 // The user's own: another device changed the list or the keys, or published the identity this first
                 // device was to make, if it hasn't shown a key yet.
                 match self.state() {
-                    EngineState::Ready { .. } => match self.identity() {
-                        Ok(s) => self.set(s),
-                        Err(e) => log::error!("[e2e] The identity wasn't read again: {e}"),
-                    },
+                    EngineState::Ready { .. } => {
+                        match self.identity() {
+                            Ok(s) => self.set(s),
+                            Err(e) => log::error!("[e2e] The identity wasn't read again: {e}"),
+                        }
+                        if let Err(e) = self.release_hold() {
+                            log::error!("[e2e] The approvals wait for the inbox's next round: {e}");
+                        }
+                    }
                     EngineState::FirstDevice { recovery_key: None, .. } => {
                         if let Err(e) = self.still_first() {
                             log::error!("[e2e] The identity wasn't read again: {e}");

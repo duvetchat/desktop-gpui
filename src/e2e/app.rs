@@ -117,18 +117,26 @@ pub fn heard(kind: &str, data: &Value) {
 }
 
 /// A person's act in the engine's turn: its outcome, for the view that asked (an error's text when it failed).
-/// An act's failure: the core's code (with the field a `bad_command` names, `bad_command:recovery_key`), else
-/// `failed`.
+/// An act's failure: the core's code, with what it names after a colon (a `bad_command`'s field,
+/// `bad_command:recovery_key`; a `rule_violation`'s rule; a `not_found`'s what), else `failed`.
 pub fn act(work: impl FnOnce(&mut Engine) -> anyhow::Result<()> + Send + 'static) -> smol::channel::Receiver<Result<(), String>> {
     let (tx, rx) = smol::channel::bounded(1);
     let job: Job = Box::new(move |e: &mut Engine| {
         let _ = tx.try_send(work(e).map_err(|err| {
             log::error!("[e2e] What the person asked for failed: {err}");
             match err.downcast_ref::<super::core::CoreError>() {
-                Some(c) => match c.extra.get("field").and_then(Value::as_str) {
-                    Some(f) if c.code == "bad_command" => format!("bad_command:{f}"),
-                    _ => c.code.clone(),
-                },
+                Some(c) => {
+                    let named = match c.code.as_str() {
+                        "bad_command" => "field",
+                        "rule_violation" => "rule",
+                        "not_found" => "what",
+                        _ => "",
+                    };
+                    match c.extra.get(named).and_then(Value::as_str) {
+                        Some(f) => format!("{}:{f}", c.code),
+                        None => c.code.clone(),
+                    }
+                }
                 None => "failed".into(),
             }
         }));
@@ -177,4 +185,35 @@ pub fn reset_identity() -> smol::channel::Receiver<Result<(), String>> {
 
 pub fn finish_setup() -> smol::channel::Receiver<Result<(), String>> {
     act(|e| e.finish_setup())
+}
+
+pub fn begin_approval() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.begin_approval())
+}
+
+pub fn use_code() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.use_code())
+}
+
+pub fn accept_code(code: String) -> smol::channel::Receiver<Result<(), String>> {
+    act(move |e| e.accept_code(&code))
+}
+
+pub fn end_approval() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| {
+        e.end_approval();
+        Ok(())
+    })
+}
+
+pub fn approve_device(device: String, question: String) -> smol::channel::Receiver<Result<(), String>> {
+    act(move |e| e.approve_device(&device, &question))
+}
+
+pub fn decline_device(device: String) -> smol::channel::Receiver<Result<(), String>> {
+    act(move |e| e.decline_device(&device))
+}
+
+pub fn confirm_approval(device: String) -> smol::channel::Receiver<Result<(), String>> {
+    act(move |e| e.confirm_approval(&device))
 }

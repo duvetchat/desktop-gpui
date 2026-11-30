@@ -17,6 +17,11 @@ pub fn update_required(err: &anyhow::Error) -> Option<Option<String>> {
     (e.status == 426).then(|| e.body.as_ref().and_then(|b| b.get("minimum")).and_then(Value::as_str).map(str::to_string))
 }
 
+/// What a refusal's Retry-After asks to wait, in milliseconds.
+pub fn retry_after_ms(err: &anyhow::Error) -> Option<u64> {
+    err.downcast_ref::<ApiError>().and_then(|e| e.retry_after_ms)
+}
+
 /// The refusal's JSON body (a 409's fields).
 pub fn body_of(err: &anyhow::Error) -> Option<Value> {
     err.downcast_ref::<ApiError>().and_then(|e| e.body.clone())
@@ -221,8 +226,8 @@ pub fn download(url: &str, most: u64) -> anyhow::Result<Vec<u8>> {
                 std::thread::sleep(std::time::Duration::from_secs(secs.min(BUDGET_WAIT_MOST_S)));
                 waited += 1;
             }
-            Err(ureq::Error::Status(status, _)) => return Err(ApiError { status, said: None, detail: format!("Request failed with status {status}"), body: None }.into()),
-            Err(e) => return Err(ApiError { status: 0, said: None, detail: e.to_string(), body: None }.into()),
+            Err(ureq::Error::Status(status, _)) => return Err(ApiError { status, said: None, detail: format!("Request failed with status {status}"), body: None, retry_after_ms: None }.into()),
+            Err(e) => return Err(ApiError { status: 0, said: None, detail: e.to_string(), body: None, retry_after_ms: None }.into()),
         }
     }
 }
