@@ -1,5 +1,5 @@
 //! Capturing video through kessel-video: a camera opened as getUserMedia's would be (cameraConstraints: up to 640x360
-//! and 30 fps), its frames handed on as tight I420 from a thread of its own until the capture is dropped, which closes
+//! and 30 fps), or a screen as getDisplayMedia's, its frames handed on as tight I420 from a thread of its own until the capture is dropped, which closes
 //! the device (and turns its light off). `DUVET_FAKE_VIDEO` swaps the system for kessel-video's fake backend, whose
 //! camera draws a moving bar: the tests and the screenshots' stand-in for Chrome's fake devices.
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +73,18 @@ pub fn open_error(err: &VideoError) -> OpenError {
 /// openCamera: the camera picked, or the default one when that one is gone. Blocks while the device opens: call it
 /// off the UI thread.
 pub fn open_camera(id: &str, on: impl FnMut(Event) + Send + 'static) -> Result<Capture, OpenError> {
+    let (wake, waker) = waker();
+    let backend = backend();
+    let constraints = CaptureConstraints::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FPS);
+    let source = match backend.open_camera((!id.is_empty()).then_some(id), constraints.clone(), waker.clone()) {
+        Ok(s) => s,
+        Err(VideoError::NotFound) if !id.is_empty() => backend.open_camera(None, constraints, waker).map_err(|e| open_error(&e))?,
+        Err(e) => return Err(open_error(&e)),
+    };
+    start(source, backend, wake, "duvet-camera", on).ok_or(OpenError::Failed)
+}
+
+fn waker() -> (Arc<(Mutex<bool>, Condvar)>, kessel_video::Wake) {
     let wake = Arc::new((Mutex::new(false), Condvar::new()));
     let waker: kessel_video::Wake = {
         let wake = wake.clone();
@@ -82,24 +94,69 @@ pub fn open_camera(id: &str, on: impl FnMut(Event) + Send + 'static) -> Result<C
             cvar.notify_all();
         })
     };
-    let backend = backend();
-    let constraints = CaptureConstraints::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FPS);
-    let source = match backend.open_camera((!id.is_empty()).then_some(id), constraints.clone(), waker.clone()) {
-        Ok(s) => s,
-        Err(VideoError::NotFound) if !id.is_empty() => backend.open_camera(None, constraints, waker).map_err(|e| open_error(&e))?,
-        Err(e) => return Err(open_error(&e)),
-    };
+    (wake, waker)
+}
+
+fn start(source: Box<dyn FrameSource>, backend: Arc<dyn VideoBackend>, wake: Arc<(Mutex<bool>, Condvar)>, name: &str, on: impl FnMut(Event) + Send + 'static) -> Option<Capture> {
     let stop = Arc::new(AtomicBool::new(false));
     let capture = Capture { stop: stop.clone(), wake: wake.clone() };
-    std::thread::Builder::new().name("duvet-camera".into()).spawn(move || run(source, backend, stop, wake, on)).map_err(|_| OpenError::Failed)?;
-    Ok(capture)
+    std::thread::Builder::new().name(name.into()).spawn(move || run(source, backend, stop, wake, on)).ok()?;
+    Some(capture)
+}
+
+/// The size box and rate a screen is captured at: getDisplayMedia's own (the screen as it is, up to 30 fps), within
+/// 1920x1080.
+pub const SCREEN_WIDTH: u32 = 1920;
+pub const SCREEN_HEIGHT: u32 = 1080;
+pub const SCREEN_FPS: u32 = 30;
+
+/// getDisplayMedia: the system's own picker where there is one (the portal on Wayland, Windows' and macOS's), else
+/// the first display X11 lists; then its capture. None when the picker was cancelled or nothing could be captured
+/// (said in the log only, as the source's console does). Blocks while the picker is open: call it off the UI thread.
+pub fn open_screen(on: impl FnMut(Event) + Send + 'static) -> Option<Capture> {
+    let backend = backend();
+    let caps = backend.capabilities().screen;
+    if !caps.supported {
+        log::warn!("[video] screens can't be captured here");
+        return None;
+    }
+    let selection = if caps.system_picker {
+        let (tx, rx) = std::sync::mpsc::channel();
+        backend.pick_screen(kessel_video::PickOptions::new(), Box::new(move |picked| {
+            let _ = tx.send(picked);
+        }));
+        match rx.recv() {
+            Ok(Ok(selection)) => selection,
+            Ok(Err(err)) => {
+                log::info!("[video] no screen picked: {err}");
+                return None;
+            }
+            Err(_) => return None,
+        }
+    } else {
+        let listed = backend.screen_sources().unwrap_or_default();
+        let Some(first) = listed.iter().find(|s| s.kind == kessel_video::ScreenKind::Display).or(listed.first()) else {
+            log::warn!("[video] no screen to capture");
+            return None;
+        };
+        kessel_video::ScreenSelection::Listed(first.id.clone())
+    };
+    let (wake, waker) = waker();
+    let source = match backend.open_screen(&selection, CaptureConstraints::new(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_FPS), waker) {
+        Ok(s) => s,
+        Err(err) => {
+            log::warn!("[video] the screen didn't open: {err}");
+            return None;
+        }
+    };
+    start(source, backend, wake, "duvet-screen", on)
 }
 
 fn run(mut source: Box<dyn FrameSource>, backend: Arc<dyn VideoBackend>, stop: Arc<AtomicBool>, wake: Arc<(Mutex<bool>, Condvar)>, mut on: impl FnMut(Event)) {
     while !stop.load(Ordering::SeqCst) {
         while let Some(event) = source.try_event() {
             if matches!(event, SourceEvent::Ended(_) | SourceEvent::Error(_)) {
-                log::warn!("[video] the camera stopped: {event:?}");
+                log::warn!("[video] the capture stopped: {event:?}");
                 on(Event::Lost);
                 return;
             }

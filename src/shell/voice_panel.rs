@@ -14,6 +14,11 @@ use crate::ui;
 use crate::voice::Conn;
 
 /// MediaButton's panel shape: 30 tall, as wide as its cell; pressed mute and deafen in the call red.
+thread_local! {
+    /// The panel's share button, which its menu opens over.
+    static PANEL_SHARE: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+}
+
 fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
     let (bg, ink) = if pressed && danger {
         (th.c.call_red, gpui::white())
@@ -277,12 +282,23 @@ impl AppView {
             .child(div().flex().min_w_0().flex_grow().flex_basis(relative(0.)).w(relative(1.5 / 5.5)).child(mic))
             .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
             .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
-            .child(panel_button("vp-camera", if snap_camera { "video" } else { "video-off" }, camera_tip, snap_camera, false, !video_ready, &th).on_click(move |_, _, _| {
+            .child(panel_button("vp-camera", if snap_camera { "video" } else { "video-off" }, camera_tip.clone(), snap_camera, false, !video_ready, &th).on_click(move |_, _, _| {
                 if video_ready {
                     crate::voice::toggle_camera();
                 }
             }))
-            .child(panel_button("vp-screen", "screen-share", t("call_share_screen"), false, false, true, &th));
+            .child(if snap.screen {
+                panel_button("vp-screen", "screen-share-off", t("call_stop_sharing"), true, false, false, &th).on_click(|_, _, _| crate::voice::screen::stop())
+            } else {
+                // The system's own picker follows the menu: Duvet draws none.
+                panel_button("vp-screen", "screen-share", if video_ready { t("call_share_screen") } else { camera_tip.clone() }, false, false, !video_ready, &th)
+                    .child(gpui::canvas(|b, _, _| PANEL_SHARE.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if video_ready {
+                            this.open_share_menu(PANEL_SHARE.get(), false, cx);
+                        }
+                    }))
+            });
         let block = div().flex().flex_col().gap(px(8.)).child(status).child(controls);
         Some(if framed { block.p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()) } else { block }.into_any_element())
     }

@@ -10,6 +10,7 @@
 //! say who speaks. Muted, the mic sends nothing (replaceTrack(null)); deafened, nothing plays and the mic is muted.
 pub mod camera;
 mod keyframes;
+pub mod screen;
 pub mod mic;
 pub mod mixer;
 pub mod video;
@@ -56,6 +57,8 @@ pub struct Snapshot {
     pub deafened: bool,
     /// isCameraOn: the camera opened and sent.
     pub camera: bool,
+    /// isScreenSharing.
+    pub screen: bool,
 }
 
 #[derive(Default)]
@@ -81,6 +84,12 @@ struct Engine {
     /// The connection's camera sender, and the camera while it's on.
     camera_sending: Option<camera::Sending>,
     camera: Option<crate::capture::Capture>,
+    /// The camera's mid, for every offer's `tracks`.
+    camera_mid: Option<String>,
+    /// The screen being shared.
+    screen: Option<screen::Sharing>,
+    /// A renegotiation asked for before VOICE_JOINED's answer: it goes once the answer is in.
+    renegotiate_after_join: bool,
 }
 
 fn engine() -> std::sync::MutexGuard<'static, Engine> {
@@ -242,7 +251,7 @@ fn mouth_of(level: f32) -> f32 {
 
 /// sendVoiceSync: the whole voice state; a field left out would turn it off.
 fn sync(room: &str, snap: &Snapshot) {
-    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": snap.camera, "video_off": !incoming_video(), "watching": watching_now() })));
+    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": snap.screen, "camera": snap.camera, "video_off": !incoming_video(), "watching": watching_now() })));
 }
 
 /// watchedStreams: the screen shares the user watches in the voice they're in, in the order they were opened.
@@ -438,7 +447,11 @@ fn close(e: &mut Engine) {
     e.my_level = 0.;
     e.camera = None;
     e.camera_sending = None;
+    e.camera_mid = None;
     e.snap.camera = false;
+    e.screen = None;
+    e.snap.screen = false;
+    e.renegotiate_after_join = false;
     video::forget_all();
     WATCHING.lock().unwrap_or_else(|e| e.into_inner()).clear();
     e.output = None;
@@ -613,6 +626,20 @@ fn random_ssrc() -> u32 {
     ((x >> 32) as u32) ^ (x as u32)
 }
 
+/// trackLabels: which of this client's transceivers carries what, by mid (the camera's).
+fn track_labels(camera_mid: Option<&str>) -> Value {
+    match camera_mid {
+        Some(mid) => json!({ mid: "camera" }),
+        None => json!({}),
+    }
+}
+
+/// onnegotiationneeded: a track added or removed (the screen), offered again in the voice events' order, so it never
+/// crosses an answer or the gateway's own offer; before VOICE_JOINED's answer it waits for it.
+fn renegotiate() {
+    handle("LOCAL_RENEGOTIATE", Value::Null);
+}
+
 /// connectWebRTC: the connection, its tracks and its offer, then VOICE_JOIN and VOICE_SYNC.
 async fn connect(room: String, generation: u64) -> Result<(), String> {
     let mut media = MediaEngine::default();
@@ -664,16 +691,15 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
     let (camera_transceiver, camera_sending) = camera::add(&pc, generation).await?;
     let offer = pc.create_offer(None).await.map_err(|e| e.to_string())?;
     pc.set_local_description(offer.clone()).await.map_err(|e| e.to_string())?;
-    let tracks = match camera_transceiver.mid().await {
-        Ok(Some(mid)) => json!({ mid: "camera" }),
-        _ => json!({}),
-    };
+    let camera_mid = camera_transceiver.mid().await.ok().flatten();
+    let tracks = track_labels(camera_mid.as_deref());
     // A newer join (or a leave) came meanwhile: this connection goes.
     let snap = {
         let mut e = engine();
         if e.generation == generation {
             e.pc = Some(pc.clone());
             e.camera_sending = Some(camera_sending);
+            e.camera_mid = camera_mid;
             e.snap.conn = Conn::Connecting;
             Some(e.snap.clone())
         } else {
@@ -789,6 +815,9 @@ async fn process(kind: String, data: Value) {
                 for offer in waiting {
                     Box::pin(process("WEBRTC_RENEGOTIATE".into(), offer)).await;
                 }
+                if std::mem::take(&mut engine().renegotiate_after_join) {
+                    Box::pin(process("LOCAL_RENEGOTIATE".into(), Value::Null)).await;
+                }
                 out(Out::Sound(crate::sounds::Sound::JoinVc));
                 out(Out::Redraw);
             }
@@ -835,7 +864,40 @@ async fn process(kind: String, data: Value) {
                     let _ = pc.set_remote_description(answer).await;
                 }
             }
-            "VOICE_VIDEO_REFUSED" => camera::refused(&data),
+            "VOICE_VIDEO_REFUSED" => {
+                if data.get("kind").and_then(Value::as_str) == Some("screen") {
+                    screen::refused(&data);
+                } else {
+                    camera::refused(&data);
+                }
+            }
+            "LOCAL_RENEGOTIATE" => {
+                let (Some(pc), Some(room)) = (pc, room) else { return };
+                let (ready, labels) = {
+                    let mut e = engine();
+                    if !e.ready {
+                        e.renegotiate_after_join = true;
+                    }
+                    (e.ready, track_labels(e.camera_mid.as_deref()))
+                };
+                if !ready {
+                    return;
+                }
+                let offer = match pc.create_offer(None).await {
+                    Ok(o) => o,
+                    Err(err) => {
+                        log::warn!("[voice] no offer for the renegotiation: {err}");
+                        return;
+                    }
+                };
+                if let Err(err) = pc.set_local_description(offer.clone()).await {
+                    log::warn!("[voice] the renegotiation's offer didn't take: {err}");
+                    return;
+                }
+                if current(generation) {
+                    out(Out::Send("WEBRTC_RENEGOTIATE_OFFER", json!({ "room_id": room, "offer": offer, "tracks": labels })));
+                }
+            }
             "VOICE_SESSION_REPLACED" => {
                 // Only the room it's about: a newer join from another session, or the permission gone.
                 if data.get("room_id").and_then(Value::as_str) != room.as_deref() {
