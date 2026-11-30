@@ -22,6 +22,22 @@ pub struct SheetParts {
 }
 
 pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> impl IntoElement {
+    panel(parts, Some(on_close), window, cx)
+}
+
+/// Dialog.svelte's AlertDialog that only its buttons answer: no close button, and neither Esc nor a press outside
+/// closes it (escapeKeydownBehavior "ignore").
+pub fn alert(parts: SheetParts, window: &Window, cx: &App) -> impl IntoElement {
+    panel(parts, None::<fn(&mut Window, &mut App)>, window, cx)
+}
+
+fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, window: &Window, cx: &App) -> impl IntoElement {
+    let closable = on_close.is_some();
+    let on_close = move |w: &mut Window, cx: &mut App| {
+        if let Some(close) = &on_close {
+            close(w, cx);
+        }
+    };
     let th = theme(cx);
     let vp = window.viewport_size();
     let width = parts.width.min(f32::from(vp.width) - 48.);
@@ -64,7 +80,7 @@ pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone
                         .line_height(relative(1.2))
                         .child(parts.title),
                 )
-                .child(ui::icon_button("sheet-close", "x", Size::Md, false, false, move |_, w, cx| close_button(w, cx), cx)),
+                .when(closable, |d| d.child(ui::icon_button("sheet-close", "x", Size::Md, false, false, move |_, w, cx| close_button(w, cx), cx))),
         )
         .when_some(parts.description, |d, desc| {
             d.child(div().mt(px(-6.)).text_color(th.c.ink2).text_size(px(13.)).child(desc))

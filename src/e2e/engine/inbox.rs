@@ -75,6 +75,7 @@ pub fn take_inbox(p: &Parts, tries: &mut HashMap<String, u32>, hooks: &mut Hooks
         let id = id_of(message).to_string();
         let result = (|| -> anyhow::Result<Option<bool>> {
             if is_approval_frame(text) {
+                log::debug!("[e2e] an approval frame in the inbox, from {from_device}");
                 // Approvals are between the user's own devices.
                 return Ok(Some(from_user != p.user || keep(p, KEPT_APPROVALS, message)));
             }

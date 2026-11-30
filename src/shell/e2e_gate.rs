@@ -27,6 +27,58 @@ pub struct GateState {
     key_input: Option<gpui::Entity<TextInput>>,
     problem: Option<&'static str>,
     recovering: bool,
+    /// The approval's attempt on screen (its QR or its fingerprint): a new one is mounted anew, its field empty.
+    attempt_key: String,
+    code_input: Option<gpui::Entity<TextInput>>,
+    code_busy: bool,
+    code_problem: Option<&'static str>,
+    /// The approving device's question: whether a step runs, and whether the last one failed.
+    approval_busy: bool,
+    approval_failed: bool,
+}
+
+/// codeProblem (ApprovalNew): what an approval's step that failed says, by what failed.
+fn code_problem(code: &str) -> &'static str {
+    match code {
+        "rule_violation:code_mismatch" => "e2e_code_mismatch",
+        "not_found:approver" => "e2e_no_approver",
+        "list_changed" => "e2e_setup_again",
+        c if c.starts_with("not_found") => "e2e_approval_over",
+        _ => "e2e_setup_failed",
+    }
+}
+
+/// QrCode: the code of `text` (the core's `qr`, which Android scans), its dark modules black behind white rows of
+/// the light ones and the four modules of quiet zone, so it reads as dark on light in either theme.
+fn qr_svg(text: &str) -> Option<String> {
+    const QUIET: usize = 4;
+    let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?;
+    let size = code.width();
+    let colors = code.to_colors();
+    let side = size + 2 * QUIET;
+    let light = |x: usize, y: usize| {
+        if x < QUIET || y < QUIET || x >= QUIET + size || y >= QUIET + size {
+            return true;
+        }
+        colors[(y - QUIET) * size + (x - QUIET)] == qrcode::Color::Light
+    };
+    let mut path = String::new();
+    for y in 0..side {
+        let mut x = 0;
+        while x < side {
+            if !light(x, y) {
+                x += 1;
+                continue;
+            }
+            let mut run = 1;
+            while x + run < side && light(x + run, y) {
+                run += 1;
+            }
+            path.push_str(&format!("M{x} {y}h{run}v1h-{run}z"));
+            x += run;
+        }
+    }
+    Some(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" shape-rendering="crispEdges"><rect width="{side}" height="{side}" fill="#000"/><path fill="#fff" d="{path}"/></svg>"##))
 }
 
 /// recoveryProblem: what a recovery that failed says, by what failed; nothing for the person's no.
@@ -67,9 +119,12 @@ impl AppView {
                 self.confirm_action(t("e2e_start_over_confirm"), label.clone(), label, go, cx);
             }
             Run::OpenSetup => {
+                // The person's Set up opens it, and its attempt begins (its QR).
                 self.gate.setup_open = true;
                 self.gate.problem = None;
+                self.gate.code_problem = None;
                 cx.notify();
+                self.begin_attempt(cx);
             }
             Run::MakeIdentity | Run::TryAgain | Run::FinishSetup => {
                 if self.gate.busy {
@@ -115,6 +170,7 @@ impl AppView {
                         (text, Some((t("e2e_finish"), Run::FinishSetup)))
                     }
                     Some("reset") => (t("e2e_reset_finish"), Some((t("e2e_finish"), Run::FinishSetup))),
+                    // An attempt whose sheet was closed shows the bar again.
                     // Its sheet open, the bar that opens it would only lie over it.
                     _ if self.gate.setup_open => return None,
                     _ => (t("e2e_new_device"), Some((t("e2e_set_up"), Run::OpenSetup))),
@@ -145,9 +201,19 @@ impl AppView {
             }
         }
         // The setup's sheet, while the device is a new one that may begin a way.
-        let new_without_setup = matches!(&state, EngineState::NewDevice { setup: None });
-        if !new_without_setup {
+        let may_begin = match &state {
+            EngineState::NewDevice { setup: None } => true,
+            EngineState::NewDevice { setup: Some(s) } => matches!(s.get("way").and_then(|w| w.as_str()), Some("qr") | Some("code")),
+            _ => false,
+        };
+        if !may_begin {
             self.gate.setup_open = false;
+        }
+        // A new device's request to be approved, until its transfer went.
+        if let EngineState::Ready { approval: Some(approval), .. } = &state {
+            if approval.get("step").and_then(|s| s.as_str()) != Some("confirmed") {
+                return Some(self.approval_view(approval.clone(), window, cx));
+            }
         }
         if self.gate.setup_open {
             return Some(self.setup_view(window, cx));
@@ -296,7 +362,7 @@ impl AppView {
         if failed {
             foot.push(
                 ui::button("e2e-key-later", t("e2e_recovery_later"), Variant::Secondary, Size::Md, busy, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|_, _, _, cx| {
                         let rx = crate::e2e::app::upload_later();
                         cx.spawn(async move |this, cx| {
                             let _ = rx.recv().await;
@@ -409,18 +475,238 @@ impl AppView {
             .child(heading(t("e2e_setup_start_over_heading")))
             .child(div().text_size(px(13.)).line_height(relative(1.45)).text_color(th.c.ink2).child(t("e2e_start_over_line")))
             .child(div().flex().child(start_over));
+        let approve_section = div().flex().flex_col().gap(px(8.)).child(heading(t("e2e_setup_approve_heading"))).child(self.attempt_view(window, cx));
         let view = cx.entity().downgrade();
         ui::sheet::sheet(
-            ui::sheet::SheetParts { title: SharedString::from(t("e2e_setup_title")), description: None, body: vec![key_section.into_any_element(), over_section.into_any_element()], foot: vec![], width: 440., lead: None, close_outside: true },
+            ui::sheet::SheetParts { title: SharedString::from(t("e2e_setup_title")), description: None, body: vec![key_section.into_any_element(), approve_section.into_any_element(), over_section.into_any_element()], foot: vec![], width: 440., lead: None, close_outside: true },
             move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
+                    // Closed, the attempt shows no more, and no new QR is made.
                     this.gate.setup_open = false;
                     cx.notify();
+                    let rx = crate::e2e::app::end_approval();
+                    cx.spawn(async move |_, _| {
+                        if let Ok(Err(e)) = rx.recv().await {
+                            log::error!("[e2e] The attempt didn't end: {e}");
+                        }
+                    })
+                    .detach();
                 });
             },
             window,
             cx,
         )
         .into_any_element()
+    }
+
+    /// An attempt begins (its QR), where there's none: as the sheet opens, or the person's "Approve from another device".
+    fn begin_attempt(&mut self, cx: &mut Context<Self>) {
+        let rx = crate::e2e::app::begin_approval();
+        cx.spawn(async move |this, cx| {
+            let done = rx.recv().await.unwrap_or(Err("failed".into()));
+            let _ = this.update(cx, |this, cx| {
+                if let Err(code) = done {
+                    this.gate.code_problem = Some(code_problem(&code));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// An approval step of the new device's, its outcome said under it.
+    fn attempt_step(&mut self, rx: smol::channel::Receiver<Result<(), String>>, cx: &mut Context<Self>) {
+        self.gate.code_busy = true;
+        self.gate.code_problem = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = rx.recv().await.unwrap_or(Err("failed".into()));
+            let _ = this.update(cx, |this, cx| {
+                this.gate.code_busy = false;
+                if let Err(code) = done {
+                    this.gate.code_problem = Some(code_problem(&code));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// ApprovalNew: the attempt's QR, which a phone scans, or, with «Use a code instead», the fingerprint of what it
+    /// asks, which the approving device shows too, then, once that device offered, an empty field for the six digits
+    /// it shows. With no attempt, a button begins one.
+    fn attempt_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let setup = match crate::e2e::app::state() {
+            EngineState::NewDevice { setup: Some(s) } if matches!(s.get("way").and_then(|w| w.as_str()), Some("qr") | Some("code")) => Some(s),
+            _ => None,
+        };
+        let Some(setup) = setup else {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().child(ui::button("e2e-approve-begin", t("e2e_setup_approve_begin"), Variant::Secondary, Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| this.begin_attempt(cx)))))
+                .when_some(self.gate.code_problem, |d, p| d.child(div().text_size(px(13.)).text_color(th.c.danger).child(t(p))))
+                .into_any_element();
+        };
+        let s = |k: &str| setup.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let b = |k: &str| setup.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        // Each attempt mounted anew: its field empty, what the one before said gone.
+        let key = if s("way") == "code" { s("fingerprint") } else { s("qr") };
+        if self.gate.attempt_key != key {
+            self.gate.attempt_key = key;
+            self.gate.code_input = None;
+            self.gate.code_problem = None;
+        }
+        let busy = self.gate.code_busy;
+        let mut col = div().flex().flex_col().items_center().gap(px(12.));
+        if s("way") == "qr" {
+            let qr = qr_svg(&s("qr")).map(|svg| div().size(px(192.)).flex_none().rounded(px(8.)).overflow_hidden().child(crate::ui::svg_image::svg_image(&svg).size(px(192.))));
+            col = col
+                .when_some(qr, |d, q| d.child(q))
+                .child(div().text_size(px(13.)).text_color(th.c.ink2).text_center().child(t("e2e_setup_qr_line")))
+                .child(ui::button("e2e-use-code", t("e2e_use_code"), Variant::Secondary, Size::Sm, busy, cx).on_click(cx.listener(|this, _, _, cx| {
+                    if !this.gate.code_busy {
+                        this.attempt_step(crate::e2e::app::use_code(), cx);
+                    }
+                })));
+        } else {
+            // Its fingerprints show here, in the app's own window: no page or script draws in it (the source's
+            // browser wording, as only the Electrobun app had a box of Bun's besides its page).
+            col = col
+                .child(div().font_family(faces::MONO).text_size(px(15.)).text_color(th.c.ink).child(tv("e2e_code_fingerprint", &[("fingerprint", s("fingerprint").into())])))
+                .child(div().text_size(px(13.)).text_color(th.c.ink2).text_center().child(t("e2e_code_fingerprint_line")));
+            if b("accepted") {
+                col = col.child(div().text_size(px(13.5)).text_color(th.c.ink).text_center().child(t("e2e_code_accepted")));
+            } else if b("offered") {
+                let input = match &self.gate.code_input {
+                    Some(i) => i.clone(),
+                    None => {
+                        let i = cx.new(|cx| TextInput::new(cx, ""));
+                        cx.subscribe(&i, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+                        self.gate.code_input = Some(i.clone());
+                        i
+                    }
+                };
+                let code = input.read(cx).text().to_string();
+                let six = code.len() == 6 && code.bytes().all(|c| c.is_ascii_digit());
+                let accept = ui::button("e2e-code-accept", t("e2e_code_accept"), Variant::Primary, Size::Sm, busy || !six, cx).on_click(cx.listener(|this, _, _, cx| {
+                    let Some(input) = this.gate.code_input.clone() else { return };
+                    let code = input.read(cx).text().to_string();
+                    if this.gate.code_busy || !(code.len() == 6 && code.bytes().all(|c| c.is_ascii_digit())) {
+                        return;
+                    }
+                    this.attempt_step(crate::e2e::app::accept_code(code), cx);
+                }));
+                let mismatch = self.gate.code_problem == Some("e2e_code_mismatch");
+                col = col.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("e2e_code_label")))
+                        .child(ui::field(&input, busy, mismatch, None, window, cx).font_family(faces::MONO).text_size(px(18.)))
+                        .child(div().text_size(px(12.5)).text_color(th.c.ink2).child(t("e2e_approval_code_hint")))
+                        .child(div().flex().justify_end().child(accept)),
+                );
+            } else {
+                col = col.child(div().text_size(px(13.)).text_color(th.c.ink2).text_center().child(t("e2e_code_waiting")));
+            }
+        }
+        col.when_some(self.gate.code_problem, |d, p| d.child(div().text_size(px(13.)).text_color(th.c.danger).text_center().child(t(p)))).into_any_element()
+    }
+
+    /// An approving device's step, its failure said in the dialog; the person's no isn't one.
+    fn approval_step(&mut self, rx: smol::channel::Receiver<Result<(), String>>, cx: &mut Context<Self>) {
+        if self.gate.approval_busy {
+            return;
+        }
+        self.gate.approval_busy = true;
+        self.gate.approval_failed = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = rx.recv().await.unwrap_or(Err("failed".into()));
+            let _ = this.update(cx, |this, cx| {
+                this.gate.approval_busy = false;
+                if let Err(code) = done {
+                    if code != "refused" {
+                        log::error!("[e2e] The approval's step failed: {code}");
+                        this.gate.approval_failed = true;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// ApprovalPrompt in its dialog: what a device of the person's says of a new one that asks to be approved: the
+    /// fingerprint its screen shows, with a yes and a no before anything is offered; then the code to type into it, and
+    /// when to confirm. Its name is the device's own word, on a line of its own, never in the title.
+    fn approval_view(&mut self, approval: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let s = |k: &str| approval.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let step = s("step");
+        let device = s("device");
+        let question = s("question");
+        let busy = self.gate.approval_busy;
+        let line = |text: String, color: gpui::Hsla, size: f32| div().text_size(px(size)).line_height(relative(1.4)).text_color(color).child(text);
+        let mut body: Vec<AnyElement> = Vec::new();
+        if step == "asked" {
+            body.push(line(t("e2e_approval_asks"), th.c.ink, 13.5).font_family(faces::CONTENT).into_any_element());
+            if approval.get("unfinished").and_then(|v| v.as_bool()) == Some(true) {
+                body.push(line(t("e2e_approval_unfinished"), th.c.ink2, 13.).into_any_element());
+            }
+        }
+        if step == "ended" {
+            let said = if s("ended") == "listed" { t("e2e_approval_listed") } else { t("e2e_approval_over_here") };
+            body.push(line(said, th.c.ink, 13.5).into_any_element());
+        } else {
+            body.push(div().font_family(faces::MONO).text_size(px(15.)).text_color(th.c.ink).child(tv("e2e_code_fingerprint", &[("fingerprint", s("fingerprint").into())])).into_any_element());
+            body.push(line(t("e2e_approval_fingerprint_line"), th.c.ink2, 12.5).into_any_element());
+            if !s("name").is_empty() {
+                body.push(line(tv("e2e_approval_name", &[("name", s("name").into())]), th.c.ink2, 12.5).into_any_element());
+            }
+        }
+        if step == "offered" {
+            body.push(line(t("e2e_approval_waiting"), th.c.ink2, 13.).into_any_element());
+        } else if step == "code" {
+            body.push(line(t("e2e_approval_code"), th.c.ink2, 13.).into_any_element());
+            body.push(div().flex().justify_center().font_family(faces::MONO).text_size(px(28.)).text_color(th.c.ink).child(s("code")).into_any_element());
+            body.push(line(t("e2e_approval_confirm_after"), th.c.ink, 13.).font_weight(FontWeight::MEDIUM).into_any_element());
+        }
+        if self.gate.approval_failed {
+            body.push(line(t("e2e_approval_failed"), th.c.danger, 13.).into_any_element());
+        }
+        let mut foot: Vec<AnyElement> = vec![div().flex_1().into_any_element()];
+        let decline = {
+            let device = device.clone();
+            move |this: &mut AppView, cx: &mut Context<AppView>| this.approval_step(crate::e2e::app::decline_device(device.clone()), cx)
+        };
+        match step.as_str() {
+            "asked" => {
+                let no = decline.clone();
+                foot.push(ui::button("e2e-approval-no", t("e2e_approval_no"), Variant::Quiet, Size::Md, busy, cx).on_click(cx.listener(move |this, _, _, cx| no(this, cx))).into_any_element());
+                let (d, q) = (device.clone(), question.clone());
+                foot.push(ui::button("e2e-approval-yes", t("e2e_approval_yes"), Variant::Primary, Size::Md, busy, cx).on_click(cx.listener(move |this, _, _, cx| this.approval_step(crate::e2e::app::approve_device(d.clone(), q.clone()), cx))).into_any_element());
+            }
+            "ended" => {
+                let close = decline.clone();
+                foot.push(ui::button("e2e-approval-close", t("e2e_approval_close"), Variant::Primary, Size::Md, busy, cx).on_click(cx.listener(move |this, _, _, cx| close(this, cx))).into_any_element());
+            }
+            _ => {
+                let cancel = decline.clone();
+                foot.push(ui::button("e2e-approval-cancel", t("e2e_cancel"), Variant::Quiet, Size::Md, busy, cx).on_click(cx.listener(move |this, _, _, cx| cancel(this, cx))).into_any_element());
+                if step == "code" {
+                    let d = device.clone();
+                    foot.push(ui::button("e2e-approval-confirm", t("e2e_approval_confirm"), Variant::Primary, Size::Md, busy, cx).on_click(cx.listener(move |this, _, _, cx| this.approval_step(crate::e2e::app::confirm_approval(d.clone()), cx))).into_any_element());
+                }
+            }
+        }
+        let title = if step == "asked" { t("e2e_approval_ask") } else { t("e2e_approval_title") };
+        // Esc and a press outside answer nothing: only its buttons do.
+        ui::sheet::alert(ui::sheet::SheetParts { title: SharedString::from(title), description: None, body, foot, width: 400., lead: None, close_outside: false }, window, cx).into_any_element()
     }
 }
