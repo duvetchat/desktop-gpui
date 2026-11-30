@@ -119,9 +119,11 @@ impl AppView {
     pub(super) fn now_section(&mut self, st: &State, cx: &mut Context<Self>) -> Option<Div> {
         let th = theme(cx).clone();
         let me = st.me().map(str::to_string);
-        // Calls going on that the column offers to join: not one in the conversation the focused pane shows.
+        // joinableCalls: calls going on that the column offers to join; not the one this client shows (the call card's,
+        // or the one it's in), nor one in the conversation the focused pane shows.
         let open_conv = self.active_tab().filter(|t| t.is_conversation()).map(|t| t.channel_id.clone());
-        let calls: Vec<String> = st.conversations_with_calls.iter().filter(|id| Some(*id) != open_conv.as_ref()).cloned().collect();
+        let shown = st.active_call.as_ref().map(|c| c.conversation_id.clone());
+        let calls: Vec<String> = st.conversations_with_calls.iter().filter(|id| Some(*id) != open_conv.as_ref() && Some(*id) != shown.as_ref()).cloned().collect();
         let requests = if self.show_friends { vec![] } else { st.pending.clone() };
         let invites = st.team_invites.clone();
         // The voice rooms of the user's Spaces with people in them, those they can join; not the one they're in, which
@@ -176,7 +178,16 @@ impl AppView {
                                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(crate::theme::mix_alpha(th.c.alive, 0.14)).child(ui::lucide("phone", 16., th.c.alive_text)))
                                 .child(card_text(name, t("shell_now_call_going_on"), &th)),
                         )
-                        .child(ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx)),
+                        .child({
+                            let (join, members) = (id.clone(), st.conversations.iter().find(|c| &c.id == id).map(|c| c.members.iter().map(|m| m.user_id.clone()).collect::<Vec<_>>()).unwrap_or_default());
+                            ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx).on_click(cx.listener(move |_, _, _, cx| {
+                                let (join, members) = (join.clone(), members.clone());
+                                crate::store::store(cx).update(cx, |s, cx| {
+                                    s.join_conversation_call(&join, members);
+                                    cx.notify();
+                                });
+                            }))
+                        }),
                 );
             }
             for req in &requests {

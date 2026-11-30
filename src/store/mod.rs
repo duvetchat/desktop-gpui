@@ -1,6 +1,7 @@
 //! The store: the app's state as a GPUI entity (lib/stores.svelte.ts), fed by the gateway connection
 //! (lib/api/ws/connection.ts) and the API. Views read `State` and are told of each change with `cx.notify()`.
 pub mod bans;
+pub mod calls;
 pub mod member_pages;
 pub mod messages;
 pub mod state;
@@ -29,6 +30,8 @@ pub enum StoreEvent {
     NoticeGone(String),
     /// A voice event with its data, for the voice engine (VoiceChat's handlers).
     Voice(String, Value),
+    /// A notice for the user, as a toast.
+    Toast(String),
 }
 
 /// The events VoiceChat takes (connection.ts hands them on).
@@ -164,6 +167,115 @@ impl Store {
         }
     }
 
+    /// placeCall (startConversationCall): CALL_INITIATE, and "Calling…" until someone answers. Nothing while the user is
+    /// in a call, places one or one rings them, nor while their own call there still rings from another device. A
+    /// video call rings as any call: the camera turns on as its voice joins.
+    pub fn start_call(&mut self, conversation: &str, member_ids: Vec<String>, video: bool) {
+        use crate::store::calls::{ActiveCall, CallState, calling_from_another_device};
+        let Some(me) = self.state.current_user.clone() else { return };
+        if self.state.active_call.is_some() || calling_from_another_device(conversation, &self.state.own_calls_ringing, None) {
+            return;
+        }
+        self.state.placed_call = Some((conversation.to_string(), member_ids.clone(), self.connection, false));
+        self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conversation, "member_ids": member_ids }));
+        self.state.active_call = Some(ActiveCall {
+            conversation_id: conversation.to_string(),
+            initiator_id: me.id.clone(),
+            initiator_name: me.name().to_string(),
+            initiator_avatar: me.avatar.clone(),
+            state: CallState::Calling,
+            member_ids,
+            video,
+        });
+        self.state.conversations_with_calls.insert(conversation.to_string());
+    }
+
+    /// acceptCall: a CALL_ACCEPT, kept until the gateway's CALL_ACCEPTED for this user answers it.
+    fn send_accept(&mut self, conversation: &str) {
+        self.state.pending_accept = Some((conversation.to_string(), self.connection));
+        self.send("CALL_ACCEPT", serde_json::json!({ "conversation_id": conversation }));
+    }
+
+    /// The call card's Accept: the call answered, and its voice joined.
+    pub fn accept_call(&mut self) {
+        let Some(conv) = self.state.active_call.as_ref().map(|c| c.conversation_id.clone()) else { return };
+        self.send_accept(&conv);
+        if let Some(c) = self.state.active_call.as_mut() {
+            c.state = crate::store::calls::CallState::Connected;
+        }
+        crate::voice::join(&conv);
+    }
+
+    /// The call card's Decline.
+    pub fn decline_call(&mut self) {
+        let Some(conv) = self.state.active_call.take().map(|c| c.conversation_id) else { return };
+        self.send("CALL_DECLINE", serde_json::json!({ "conversation_id": conv }));
+    }
+
+    /// cancelCall: the call this client places stops ringing; the gateway decides the rest.
+    pub fn cancel_call(&mut self) {
+        let Some(conv) = self.state.active_call.take().map(|c| c.conversation_id) else { return };
+        self.send("CALL_CANCEL", serde_json::json!({ "conversation_id": conv }));
+        self.state.own_calls_ringing.remove(&conv);
+        if self.state.placed_call.as_ref().is_some_and(|(c, ..)| *c == conv) {
+            self.state.placed_call = None;
+        }
+    }
+
+    /// joinConversationCall: joins the call going on in a conversation (its banner's Join).
+    pub fn join_conversation_call(&mut self, conversation: &str, member_ids: Vec<String>) {
+        use crate::store::calls::{ActiveCall, CallState};
+        let Some(me) = self.state.current_user.clone() else { return };
+        self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conversation, "member_ids": member_ids }));
+        self.send_accept(conversation);
+        self.state.active_call = Some(ActiveCall {
+            conversation_id: conversation.to_string(),
+            initiator_id: me.id.clone(),
+            initiator_name: me.name().to_string(),
+            initiator_avatar: me.avatar.clone(),
+            state: CallState::Connected,
+            member_ids,
+            video: false,
+        });
+        crate::voice::join(conversation);
+    }
+
+    /// disconnectVoice: leaves the voice room or the call the user is in; a call's CALL_LEAVE first, its others staying
+    /// in it.
+    pub fn disconnect_voice(&mut self) {
+        if let Some(c) = self.state.active_call.clone().filter(|c| c.state == crate::store::calls::CallState::Connected) {
+            if crate::voice::snapshot().room.as_deref() == Some(c.conversation_id.as_str()) {
+                self.send("CALL_LEAVE", serde_json::json!({ "conversation_id": c.conversation_id }));
+                self.state.active_call = None;
+                let me = self.state.me().map(str::to_string);
+                self.state.call_voice_states.retain(|v| !(v.room_id == c.conversation_id && Some(v.user_id.as_str()) == me.as_deref()));
+            }
+        }
+        crate::voice::leave();
+    }
+
+    /// sendAgain: a CALL_ACCEPT or CALL_INITIATE that went out on an earlier connection, for the call this client is
+    /// still in or places, goes again on the session now known (resumed, or READY's).
+    fn resend_calls(&mut self) {
+        use crate::store::calls::CallState;
+        let call = self.state.active_call.clone();
+        if let Some((conv, on)) = self.state.pending_accept.clone() {
+            if call.as_ref().map(|c| &c.conversation_id) != Some(&conv) {
+                self.state.pending_accept = None;
+            } else if on != self.connection {
+                self.send_accept(&conv);
+            }
+        }
+        if let Some((conv, members, on, answered)) = self.state.placed_call.clone() {
+            if call.as_ref().is_none_or(|c| c.conversation_id != conv || c.state != CallState::Calling) {
+                self.state.placed_call = None;
+            } else if !answered && on != self.connection {
+                self.state.placed_call = Some((conv.clone(), members.clone(), self.connection, false));
+                self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conv, "member_ids": members }));
+            }
+        }
+    }
+
     /// wantFreshSession: identify skips the resume until a READY comes.
     pub fn want_fresh_session(&mut self) {
         self.fresh_session_wanted = true;
@@ -205,6 +317,7 @@ impl Store {
                 // No READY before it: the session resumed, and its replay has been handled.
                 if self.resume_probe {
                     self.resume_probe = false;
+                    self.resend_calls();
                     cx.emit(StoreEvent::Gateway("RESUMED".into()));
                 }
             }
@@ -250,11 +363,17 @@ impl Store {
                         crate::storage::Storage::shared().set("duvet.e2e.lastUser", u);
                     }
                 }
+                self.state.silence_ms = self.silence_before_last.as_millis();
+                self.state.connection = self.connection;
                 let effects = self.state.apply(&kind, &data);
                 for fx in effects {
                     self.run(fx, cx);
                 }
                 self.after_event(&kind, &data);
+                if kind == "READY" {
+                    // A CALL_ACCEPT the old session may never have got goes to this one, for a call that goes on.
+                    self.resend_calls();
+                }
                 self.refresh_identify();
                 if kind == "STORAGE_TRANSFER_UPDATE" {
                     cx.emit(StoreEvent::Transfer(data.clone()));
@@ -314,6 +433,13 @@ impl Store {
             Effect::VoiceComeOrGo { room, joined } => {
                 if crate::voice::snapshot().room.as_deref() == Some(room.as_str()) {
                     crate::sounds::play(if joined { crate::sounds::Sound::JoinVc } else { crate::sounds::Sound::LeaveVc });
+                }
+            }
+            Effect::Toast(text) => cx.emit(StoreEvent::Toast(text)),
+            Effect::JoinCallVoice(conv) => crate::voice::join(&conv),
+            Effect::LeaveCallVoice(conv) => {
+                if crate::voice::snapshot().room.as_deref() == Some(conv.as_str()) {
+                    crate::voice::leave();
                 }
             }
             Effect::LoadLists => {

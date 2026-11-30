@@ -17,6 +17,7 @@ pub mod prefs;
 pub mod sidebar;
 mod switcher;
 mod voice_note_bar;
+mod call_card;
 pub(crate) mod voice_panel;
 
 use std::collections::{BTreeMap, HashMap};
@@ -246,6 +247,7 @@ impl AppView {
                 this.notices.drop_message(id);
                 cx.notify();
             }
+            StoreEvent::Toast(text) => this.toast(text.clone(), crate::ui::toast::Kind::Info, cx),
             _ => {}
         })
         .detach();
@@ -574,6 +576,7 @@ impl Render for AppView {
         }
         let (ready, has_user) = {
             let st = &store(cx).read(cx).state;
+            self.keep_call_ringing(st);
             (st.friends_ready, st.current_user.is_some())
         };
         if !(ready && has_user) {
@@ -727,6 +730,7 @@ impl Render for AppView {
             .children(self.space_settings_view(window, cx))
             .children(self.room_settings_view(window, cx))
             .children(self.crop_view(window, cx))
+            .children(self.call_card_view(window, cx))
             .children(self.mention_notices_view(window, cx))
             .children(self.mic_menu_view(cx))
             .children(self.output_volume_view(window, cx))

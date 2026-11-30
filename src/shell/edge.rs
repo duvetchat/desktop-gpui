@@ -142,12 +142,16 @@ impl AppView {
         if let Some(room_id) = snap.room.clone() {
             let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room_id));
             let room = space.and_then(|s| s.rooms.iter().find(|r| r.id == room_id));
-            let place = match (room, space) {
-                (Some(r), Some(s)) => format!("{} · {}", r.name, s.name),
+            let call = if space.is_none() { st.conversations.iter().find(|c| c.id == room_id) } else { None };
+            let place = match (room, space, call) {
+                (Some(r), Some(s), _) => format!("{} · {}", r.name, s.name),
+                (_, _, Some(c)) => crate::shell::pane::conversation_title(c, st.me()),
                 _ => String::new(),
             };
             let live = snap.conn == crate::voice::Conn::Connected;
+            let is_call = call.is_some();
             let title = match snap.conn {
+                crate::voice::Conn::Connected if is_call => t("call_status_in_call"),
                 crate::voice::Conn::Connected => t("call_status_voice_connected"),
                 crate::voice::Conn::Failed => t("call_status_failed"),
                 _ => t("call_status_connecting"),
@@ -155,10 +159,19 @@ impl AppView {
             let (space_id, open_room) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone());
             col = col
                 .child(
-                    media_square_ink("edge-place", "signal-high", [title, place].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx))),
+                    media_square_ink("edge-place", if is_call { "phone-call" } else { "signal-high" }, [title, place].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if is_call {
+                                this.open_conversation(&open_room, crate::shell::pane::OpenHow::Here, cx)
+                            } else {
+                                this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx)
+                            }
+                        })),
                 )
-                .child(media_square("edge-leave", "phone-off", format!("{} · {}", t("call_disconnect"), crate::voice::ping_label()), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()));
+                .child(media_square("edge-leave", "phone-off", if is_call { format!("{} · {}", t("call_leave_call"), t("call_status_in_call")) } else { format!("{} · {}", t("call_disconnect"), crate::voice::ping_label()) }, false, false, true, false, &th).on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
+                        s.disconnect_voice();
+                        cx.notify();
+                    })));
         }
         let muted = snap.muted;
         col = col

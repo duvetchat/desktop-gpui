@@ -528,7 +528,12 @@ impl AppView {
                 None => self.room_start(&r.name, None, &th),
             },
             (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
-                Some(c) => self.conversation_body(c, conv_column, cx),
+                // The call going on there, above the messages: its banner's Join, or the call itself (callStage).
+                Some(c) => {
+                    let banner = self.call_banner(c, cx);
+                    let body = self.conversation_body(c, conv_column, cx);
+                    div().flex_1().min_h_0().flex().flex_col().children(banner).child(div().flex_1().min_h_0().child(body)).into_any_element()
+                }
                 None => div().flex_1().into_any_element(),
             },
             (Some(tab), Some(r)) if r.kind == crate::model::ROOM_VOICE => match st.space(&tab.space_id).cloned() {

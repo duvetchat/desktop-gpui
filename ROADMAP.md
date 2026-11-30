@@ -60,10 +60,11 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face ([#118](https://github.com/duvetchat/desktop-gpui/pull/118))
 - 🚧 The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it ([#120](https://github.com/duvetchat/desktop-gpui/pull/120))
 - 🚧 The profile row's microphone and deafen (the picker, the output volume), the folded edge's voice buttons, the speaking ring on the user's face, muted when Speak is lost ([#122](https://github.com/duvetchat/desktop-gpui/pull/122))
-- 🚧 The ping: the round trip to the API every 3 s while in voice, in the signal's colour, bars and tooltip; the Now section leaves out the room the user is in
+- 🚧 The ping: the round trip to the API every 3 s while in voice, in the signal's colour, bars and tooltip; the Now section leaves out the room the user is in ([#124](https://github.com/duvetchat/desktop-gpui/pull/124))
 - ⬜ The voice controls' pop-out window
 - ⬜ Cameras, screen sharing, the stream window and who's watching
-- ⬜ Calls: ring, accept, decline, the call card, across devices
+- 🚧 Calls: placing, ringing (looped, quiet in do not disturb), Accept, Decline and Cancel on the call card, joining a call going on (the chat's banner, the Now section), leaving it, the call's place in the panel and the edge, a decline or a missed call said, across devices and sessions
+- ⬜ A call's stage above its chat (its tiles, its controls, folding)
 
 ## 7. Notifications, updates, encryption
 

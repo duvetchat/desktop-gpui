@@ -26,6 +26,12 @@ pub enum Effect {
     MentionCounts,
     /// Someone came into a voice room or left it: its sound plays when it's the room the user is in voice in.
     VoiceComeOrGo { room: String, joined: bool },
+    /// A notice for the user (a call missed during another, a decline).
+    Toast(String),
+    /// The call's voice joins: the call was answered, or READY says it was.
+    JoinCallVoice(String),
+    /// The call's voice goes, where this client is in it: the call ended, or the user left its group.
+    LeaveCallVoice(String),
 }
 
 /// Someone typing, or recording a voice note, in a chat.
@@ -131,6 +137,21 @@ pub struct State {
     expected_spaces: Option<HashSet<String>>,
     received_spaces: HashSet<String>,
     pub conversations_with_calls: HashSet<String>,
+    /// activeCall: the call this client shows (ringing, placed, or connected).
+    pub active_call: Option<crate::store::calls::ActiveCall>,
+    /// ownCallsRinging: the user's own calls still ringing the others, which their other devices show as calling.
+    pub own_calls_ringing: HashSet<String>,
+    /// callVoiceStates: who is in the voice of each call this client knows of, by conversation (room_id).
+    pub call_voice_states: Vec<crate::model::GatewayVoiceState>,
+    /// The CALL_INITIATE of the call this client places, until the gateway shows it has the call: its conversation,
+    /// whom it rings, the connection it went out on and whether its answer came (placedCall).
+    pub placed_call: Option<(String, Vec<String>, u64, bool)>,
+    /// The CALL_ACCEPT waiting for this user's CALL_ACCEPTED, and the connection it went out on (pendingAccept).
+    pub pending_accept: Option<(String, u64)>,
+    /// How long the gateway had been silent before the event being applied, and the connection it came on (set by the
+    /// store before each event).
+    pub silence_ms: u128,
+    pub connection: u64,
 }
 
 fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
@@ -258,8 +279,9 @@ impl State {
                 self.unread_conversations = r.unread_convs.clone().unwrap_or_default().into_iter().collect();
                 self.last_read_convs = r.last_read_convs.clone();
                 self.last_msg_convs = r.last_msg_convs.clone().unwrap_or_default();
-                let calls = r.active_calls.clone().unwrap_or_default();
-                self.conversations_with_calls = calls.iter().map(|c| c.conversation_id.clone()).collect();
+                let calls: Vec<crate::store::calls::ListedCall> = data.get("active_calls").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                let _ = &r.active_calls;
+                fx.extend(self.calls_on_ready(&calls));
                 self.spaces.clear();
                 self.friends_ready = false;
                 self.all_spaces_ready = false;
@@ -681,6 +703,24 @@ impl State {
                 let b = |k: &str| data.get(k).and_then(Value::as_bool).unwrap_or(false);
                 let joined = b("joined");
                 let watching: Vec<String> = data.get("watching").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                // Who is in each call the user knows of; joins and leaves sound only in the call this client shows.
+                let in_shown = self.active_call.as_ref().is_some_and(|c| c.conversation_id == room);
+                if in_shown || self.conversations_with_calls.contains(&room) {
+                    let at = self.call_voice_states.iter().position(|v| v.room_id == room && v.user_id == user);
+                    let me = self.me().map(str::to_string);
+                    if in_shown && me.as_deref() != Some(user.as_str()) && (!joined || at.is_none()) {
+                        fx.push(Effect::VoiceComeOrGo { room: room.clone(), joined });
+                    }
+                    if joined {
+                        let state = crate::model::GatewayVoiceState { room_id: room.clone(), user_id: user.clone(), muted: b("muted"), deafened: b("deafened"), screen_sharing: b("screen_sharing"), camera: b("camera"), version: version.unwrap_or(0), watching: watching.clone() };
+                        match at {
+                            Some(i) => self.call_voice_states[i] = state,
+                            None => self.call_voice_states.push(state),
+                        }
+                    } else if let Some(i) = at {
+                        self.call_voice_states.remove(i);
+                    }
+                }
                 if let Some(space) = self.spaces.iter_mut().find(|sp| sp.rooms.iter().any(|r| r.id == room)) {
                     let at = space.voice_states.iter().position(|v| v.room_id == room && v.user_id == user);
                     if joined {
@@ -731,6 +771,90 @@ impl State {
                         m.reactions = Some(r);
                     }
                 }
+            }
+            "CALL_INCOMING" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                let name = s(data, "initiator_name").unwrap_or_default();
+                self.conversations_with_calls.insert(conv.clone());
+                if let Some(text) = crate::store::calls::missed_notice(self.active_call.as_ref(), &conv, &name) {
+                    fx.push(Effect::Toast(text));
+                }
+                if self.active_call.is_none() {
+                    self.active_call = Some(crate::store::calls::ActiveCall {
+                        conversation_id: conv,
+                        initiator_id: s(data, "initiator_id").unwrap_or_default(),
+                        initiator_name: name,
+                        initiator_avatar: s(data, "initiator_avatar"),
+                        state: crate::store::calls::CallState::Ringing,
+                        member_ids: vec![],
+                        video: false,
+                    });
+                }
+            }
+            // The user started a call, here or on another device: it rings none of theirs.
+            "CALL_OUTGOING" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                self.conversations_with_calls.insert(conv.clone());
+                self.own_calls_ringing.insert(conv.clone());
+                self.gateway_has_call(&conv);
+            }
+            // A call goes on without ringing the user: it stops ringing here, and shows with who is in it.
+            "CALL_ONGOING" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                self.conversations_with_calls.insert(conv.clone());
+                let states: Vec<crate::model::GatewayVoiceState> = data.get("voice_states").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                self.call_voice_states.retain(|v| v.room_id != conv);
+                self.call_voice_states.extend(states.into_iter().map(|mut v| {
+                    v.room_id = conv.clone();
+                    v
+                }));
+                if crate::store::calls::ongoing_action(self.active_call.as_ref(), &conv).is_some() {
+                    self.active_call = None;
+                }
+            }
+            "CALL_ACCEPTED" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                let by = s(data, "user_id").unwrap_or_default();
+                let me = self.me().map(str::to_string);
+                if me.as_deref() == Some(by.as_str()) && self.pending_accept.as_ref().is_some_and(|(c, _)| *c == conv) {
+                    self.pending_accept = None;
+                }
+                self.own_calls_ringing.remove(&conv);
+                match crate::store::calls::accepted_action(self.active_call.as_ref(), &conv, &by, me.as_deref()) {
+                    Some(crate::store::calls::Act::Join) => {
+                        if let Some(c) = self.active_call.as_mut() {
+                            c.state = crate::store::calls::CallState::Connected;
+                        }
+                        fx.push(Effect::JoinCallVoice(conv));
+                    }
+                    Some(crate::store::calls::Act::Dismiss) => self.active_call = None,
+                    None => {}
+                }
+            }
+            "CALL_DECLINED" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                let by = s(data, "user_id").unwrap_or_default();
+                self.gateway_has_call(&conv);
+                let me = self.me().map(str::to_string);
+                let name = self.conversations.iter().find(|c| c.id == conv).and_then(|c| c.members.iter().find(|m| m.user_id == by)).map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()));
+                if let Some(text) = crate::store::calls::declined_notice(self.active_call.as_ref(), &conv, &by, me.as_deref(), name.as_deref()) {
+                    fx.push(Effect::Toast(text));
+                }
+                if crate::store::calls::declined_action(self.active_call.as_ref(), &conv, &by, me.as_deref()).is_some() {
+                    self.active_call = None;
+                }
+            }
+            // A call's voice that moved to another device takes the call there: this client is out of it, and can join
+            // it again from its conversation.
+            "VOICE_SESSION_REPLACED" => {
+                let room = s(data, "room_id").unwrap_or_default();
+                if self.active_call.as_ref().is_some_and(|c| c.conversation_id == room) && crate::voice::snapshot().room.as_deref() == Some(room.as_str()) {
+                    self.active_call = None;
+                }
+            }
+            "CALL_ENDED" => {
+                let conv = s(data, "conversation_id").unwrap_or_default();
+                fx.extend(self.call_over(&conv));
             }
             "TEAM_INVITE_CREATE" => {
                 self.team_invites.push(data.clone());
@@ -839,7 +963,7 @@ impl State {
                 let conv = s(data, "conversation_id").unwrap_or_default();
                 let user = s(data, "user_id").unwrap_or_default();
                 if Some(user.as_str()) == self.me() {
-                    self.conversation_left(&conv);
+                    fx.extend(self.conversation_left(&conv));
                 } else {
                     for c in self.conversations.iter_mut().filter(|c| c.id == conv) {
                         c.members.retain(|m| m.user_id != user);
@@ -867,10 +991,10 @@ impl State {
         }
     }
 
-    /// conversationLeft: the group goes from the list (its tabs close with it).
-    pub fn conversation_left(&mut self, id: &str) {
+    /// conversationLeft: the group goes from the list (its tabs close with it), and its call ends here at once.
+    pub fn conversation_left(&mut self, id: &str) -> Vec<Effect> {
         self.conversations.retain(|c| c.id != id);
-        self.conversations_with_calls.remove(id);
+        let fx = self.call_over(id);
         // conversationCallsGone: its calls leave the history, and stay out of the page on its way.
         if let Some(gone) = self.calls_on_the_way.as_mut() {
             gone.conversations.insert(id.to_string());
@@ -878,6 +1002,88 @@ impl State {
         if let Some(list) = self.call_history.as_mut() {
             list.calls.retain(|c| c.conversation_id.as_deref() != Some(id));
         }
+        fx
+    }
+
+    /// callOver: the call in that conversation is over, or it is for the user, who left its group: whatever it rang,
+    /// placed or connected here ends.
+    pub fn call_over(&mut self, id: &str) -> Vec<Effect> {
+        if self.pending_accept.as_ref().is_some_and(|(c, _)| c == id) {
+            self.pending_accept = None;
+        }
+        if self.placed_call.as_ref().is_some_and(|(c, ..)| c == id) {
+            self.placed_call = None;
+        }
+        self.conversations_with_calls.remove(id);
+        self.own_calls_ringing.remove(id);
+        self.call_voice_states.retain(|v| v.room_id != id);
+        if self.active_call.as_ref().is_some_and(|c| c.conversation_id == id) {
+            self.active_call = None;
+            return vec![Effect::LeaveCallVoice(id.to_string())];
+        }
+        vec![]
+    }
+
+    /// The gateway has the call in this conversation: if it's the one this client places, its CALL_INITIATE got there.
+    fn gateway_has_call(&mut self, id: &str) {
+        if let Some(p) = self.placed_call.as_mut().filter(|(c, ..)| c == id) {
+            p.3 = true;
+        }
+    }
+
+    /// Whether this client's CALL_INITIATE or CALL_ACCEPT for that conversation's call went out on the open connection.
+    fn sent_on_this_connection(&self, id: &str) -> bool {
+        self.placed_call.as_ref().is_some_and(|(c, _, on, _)| c == id && *on == self.connection) || self.pending_accept.as_ref().is_some_and(|(c, on)| c == id && *on == self.connection)
+    }
+
+    /// READY's calls: those going on and who is in each, the user's own still ringing the others, and what becomes of
+    /// the call this client shows (callOnReady), then one still ringing the user rings here.
+    fn calls_on_ready(&mut self, listed: &[crate::store::calls::ListedCall]) -> Vec<Effect> {
+        use crate::store::calls::{ActiveCall, CallState, OnReady, on_ready, own_ringing_on_ready, to_ring_on_ready};
+        let mut fx = vec![];
+        let me = self.me().map(str::to_string).unwrap_or_default();
+        self.conversations_with_calls = listed.iter().map(|c| c.conversation_id.clone()).collect();
+        self.own_calls_ringing = own_ringing_on_ready(listed, &me).into_iter().collect();
+        self.call_voice_states = listed.iter().flat_map(|c| c.voice_states.clone().unwrap_or_default().into_iter().map(|mut v| {
+            v.room_id = c.conversation_id.clone();
+            v
+        })).collect();
+        let own = self.active_call.clone();
+        let sent_here = own.as_ref().is_some_and(|c| self.sent_on_this_connection(&c.conversation_id));
+        match (own, on_ready(self.active_call.as_ref(), listed, self.silence_ms, sent_here)) {
+            (Some(c), Some(OnReady::End)) => {
+                self.active_call = None;
+                fx.push(Effect::LeaveCallVoice(c.conversation_id));
+            }
+            (Some(c), Some(OnReady::Keep)) => {
+                self.conversations_with_calls.insert(c.conversation_id);
+            }
+            (_, Some(OnReady::Dismiss)) => self.active_call = None,
+            (Some(c), Some(OnReady::Join)) => {
+                if let Some(a) = self.active_call.as_mut() {
+                    a.state = CallState::Connected;
+                }
+                fx.push(Effect::JoinCallVoice(c.conversation_id));
+            }
+            _ => {}
+        }
+        if self.active_call.is_none() {
+            if let Some(r) = to_ring_on_ready(listed) {
+                self.active_call = Some(ActiveCall {
+                    conversation_id: r.conversation_id.clone(),
+                    initiator_id: r.initiator_id.clone(),
+                    initiator_name: r.initiator_name.clone().unwrap_or_default(),
+                    initiator_avatar: r.initiator_avatar.clone(),
+                    state: CallState::Ringing,
+                    member_ids: vec![],
+                    video: false,
+                });
+            }
+        }
+        for c in listed {
+            self.gateway_has_call(&c.conversation_id);
+        }
+        fx
     }
 
     /// The Spaces in the gateway's order, for the column.
