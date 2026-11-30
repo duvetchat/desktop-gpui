@@ -61,11 +61,22 @@ pub fn effective_volume(sound: Sound) -> f32 {
     effective_volume_in(saved.as_ref(), sound)
 }
 
-fn player() -> Option<&'static Sender<(Sound, f32)>> {
-    static PLAYER: OnceLock<Option<Sender<(Sound, f32)>>> = OnceLock::new();
+/// What the player thread is asked to do.
+enum Cmd {
+    Play(Sound, f32),
+    /// Settings → Audio's preview: one at a time, which a stop ends.
+    Preview(Sound, f32),
+    StopPreview,
+}
+
+/// The sound previewing now, which the player clears once it ends.
+static PREVIEWING: std::sync::Mutex<Option<Sound>> = std::sync::Mutex::new(None);
+
+fn player() -> Option<&'static Sender<Cmd>> {
+    static PLAYER: OnceLock<Option<Sender<Cmd>>> = OnceLock::new();
     PLAYER
         .get_or_init(|| {
-            let (tx, rx) = channel::<(Sound, f32)>();
+            let (tx, rx) = channel::<Cmd>();
             std::thread::Builder::new()
                 .name("sounds".into())
                 .spawn(move || {
@@ -77,22 +88,47 @@ fn player() -> Option<&'static Sender<(Sound, f32)>> {
                             None
                         }
                     };
-                    while let Ok((sound, volume)) = rx.recv() {
-                        let Some(handle) = handle.as_ref() else { continue };
-                        let source = match rodio::Decoder::new(std::io::Cursor::new(sound.bytes())) {
-                            Ok(s) => s,
-                            Err(e) => {
-                                log::warn!("[sounds] {} didn't decode: {e}", sound.key());
-                                continue;
+                    let sink_of = |sound: Sound, volume: f32| -> Option<rodio::Sink> {
+                        let handle = handle.as_ref()?;
+                        let source = rodio::Decoder::new(std::io::Cursor::new(sound.bytes())).map_err(|e| log::warn!("[sounds] {} didn't decode: {e}", sound.key())).ok()?;
+                        let sink = rodio::Sink::try_new(handle).map_err(|e| log::warn!("[sounds] {} didn't play: {e}", sound.key())).ok()?;
+                        sink.set_volume(volume);
+                        sink.append(source);
+                        Some(sink)
+                    };
+                    let mut preview: Option<rodio::Sink> = None;
+                    loop {
+                        match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                            Ok(Cmd::Play(sound, volume)) => {
+                                if let Some(sink) = sink_of(sound, volume) {
+                                    sink.detach();
+                                }
                             }
-                        };
-                        match rodio::Sink::try_new(handle) {
-                            Ok(sink) => {
-                                sink.set_volume(volume);
-                                sink.append(source);
-                                sink.detach();
+                            Ok(Cmd::Preview(sound, volume)) => {
+                                if let Some(p) = preview.take() {
+                                    p.stop();
+                                }
+                                preview = sink_of(sound, volume);
+                                if let Ok(mut now) = PREVIEWING.lock() {
+                                    *now = preview.as_ref().map(|_| sound);
+                                }
                             }
-                            Err(e) => log::warn!("[sounds] {} didn't play: {e}", sound.key()),
+                            Ok(Cmd::StopPreview) => {
+                                if let Some(p) = preview.take() {
+                                    p.stop();
+                                }
+                                if let Ok(mut now) = PREVIEWING.lock() {
+                                    *now = None;
+                                }
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                        if preview.as_ref().is_some_and(rodio::Sink::empty) {
+                            preview = None;
+                            if let Ok(mut now) = PREVIEWING.lock() {
+                                *now = None;
+                            }
                         }
                     }
                 })
@@ -109,9 +145,59 @@ pub fn play(sound: Sound) {
         return;
     }
     if let Some(tx) = player() {
-        let _ = tx.send((sound, volume));
+        let _ = tx.send(Cmd::Play(sound, volume));
     }
 }
+
+/// togglePreview: a sound's preview, or its stop when it's the one playing; one at a time. At 0 nothing plays.
+pub fn toggle_preview(sound: Sound) {
+    let Some(tx) = player() else { return };
+    if previewing() == Some(sound) {
+        let _ = tx.send(Cmd::StopPreview);
+        if let Ok(mut now) = PREVIEWING.lock() {
+            *now = None;
+        }
+        return;
+    }
+    let volume = effective_volume(sound);
+    if volume <= 0. {
+        let _ = tx.send(Cmd::StopPreview);
+        return;
+    }
+    if let Ok(mut now) = PREVIEWING.lock() {
+        *now = Some(sound);
+    }
+    let _ = tx.send(Cmd::Preview(sound, volume));
+}
+
+/// The sound previewing now.
+pub fn previewing() -> Option<Sound> {
+    PREVIEWING.lock().ok().and_then(|p| *p)
+}
+
+/// The saved volumes (0 to 200, 100 for one that's missing): the master's, then each sound's.
+pub fn volume(key: &str) -> f64 {
+    let saved = crate::storage::Storage::shared().get(AUDIO_SETTINGS_KEY).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    volume_of(saved.as_ref(), key)
+}
+
+/// set and setMaster: a volume saved, kept between 0 and 200, the others as they were.
+pub fn set_volume(key: &str, value: f64) {
+    let storage = crate::storage::Storage::shared();
+    let mut saved = storage.get(AUDIO_SETTINGS_KEY).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    saved[key] = serde_json::json!(value.clamp(0., 200.));
+    storage.set(AUDIO_SETTINGS_KEY, &saved.to_string());
+}
+
+/// The sounds Settings → Audio lists, each with its label.
+pub const SOUNDS: [(Sound, &str); 6] = [
+    (Sound::Notification, "settings_sound_notification"),
+    (Sound::JoinVc, "settings_sound_join_voice"),
+    (Sound::LeaveVc, "settings_sound_leave_voice"),
+    (Sound::VoiceCalling, "settings_sound_incoming_call"),
+    (Sound::ScreenSharingOn, "settings_sound_screen_share_on"),
+    (Sound::ScreenSharingOff, "settings_sound_screen_share_off"),
+];
 
 #[cfg(test)]
 mod tests {

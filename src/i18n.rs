@@ -601,6 +601,22 @@ fn decimal_mark() -> char {
 }
 
 /// formatFileSize: bytes whole, KB with one decimal, MB with two, in the locale's words.
+/// A whole percent in the locale's way, as Intl's percent style writes it: 42%, 42 % (French with a narrow no-break
+/// space; German, Spanish, Finnish and Russian with a no-break space).
+pub fn format_percent_in(locale: &str, value: f64) -> String {
+    let n = value.round() as i64;
+    match locale.split('-').next().unwrap_or("") {
+        "fr" => format!("{n}\u{202f}%"),
+        "de" | "es" | "fi" | "ru" => format!("{n}\u{a0}%"),
+        _ => format!("{n}%"),
+    }
+}
+
+/// A whole percent in the app's language.
+pub fn format_percent(value: f64) -> String {
+    format_percent_in(&locale(), value)
+}
+
 pub fn format_file_size(bytes: u64) -> String {
     let fixed = |n: f64, d: usize| format!("{n:.d$}").replace('.', &decimal_mark().to_string());
     if bytes < 1024 {

@@ -5,6 +5,7 @@
 pub mod account;
 pub mod frame;
 pub mod developer;
+mod audio;
 pub mod app_media;
 pub mod files;
 pub mod transfers;
@@ -240,6 +241,7 @@ impl AppView {
             Section::Attachments => self.attachments_section(cx),
             Section::Buckets => self.buckets_section(window, cx),
             Section::Developer => self.developer_section(window, cx),
+            Section::Audio => self.audio_section(window, cx),
             _ => vec![],
         };
         let bars = self.settings_bars(cx);
