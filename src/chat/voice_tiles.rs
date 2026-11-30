@@ -253,12 +253,35 @@ impl AppView {
                     if !local && !small {
                         let sharer = person.id.clone();
                         let hover = th.c.call_red;
+                        // Over someone else's stream, in the tile's corner: full screen, then Stop (desktop#697). The
+                        // user's own share has neither: full screen, it would show itself inside itself.
+                        let full = person.id.clone();
+                        let corner = div().absolute().top(px(10.)).right(px(10.)).flex().items_center().gap(px(6.));
+                        let corner = corner
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("full-screen-{key}")))
+                                        .size(px(26.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(10.))
+                                        .bg(th.c.media_scrim)
+                                        .invisible()
+                                        .group_hover(SharedString::from(format!("tile-{key}")), |s| s.visible())
+                                        .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
+                                        .cursor_pointer()
+                                        .tooltip(ui::tooltip::tip(t("call_full_screen"), None))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.enter_stream_full_screen(&full, cx);
+                                        }))
+                                        .child(ui::lucide("maximize", 13., th.c.media_ink)),
+                                );
                         content.push(
+                            corner.child(
                             div()
                                 .id(SharedString::from(format!("stop-watching-{key}")))
-                                .absolute()
-                                .top(px(10.))
-                                .right(px(10.))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -279,8 +302,9 @@ impl AppView {
                                     cx.notify();
                                 }))
                                 .child(ui::lucide("screen-share-off", 13., th.c.media_ink))
-                                .child(t("call_stop_watching_short"))
-                                .into_any_element(),
+                                .child(t("call_stop_watching_short")),
+                            )
+                            .into_any_element(),
                         );
                     }
                 } else {
