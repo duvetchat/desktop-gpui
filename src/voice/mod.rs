@@ -184,6 +184,24 @@ fn ready(data: &Value, me: Option<String>) {
     e.me = me;
 }
 
+/// The gateway's candidate, as VoiceChat reads it: the gateway sends it as the JSON of the candidate in a string,
+/// which is parsed; an object is taken as it is.
+pub fn gateway_candidate(data: &Value) -> Option<RTCIceCandidateInit> {
+    let c = data.get("candidate")?;
+    match c {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        other => serde_json::from_value(other.clone()).ok(),
+    }
+}
+
+/// A candidate of the gateway's, added to the connection: one it refuses is logged.
+async fn add_candidate(pc: &Arc<dyn PeerConnection>, c: RTCIceCandidateInit) {
+    log::debug!("[voice] the gateway's candidate: {}", c.candidate);
+    if let Err(err) = pc.add_ice_candidate(c).await {
+        log::warn!("[voice] the gateway's candidate didn't take: {err}");
+    }
+}
+
 /// An ICE server as a browser takes one: `urls` a string or a list, with its username and credential.
 pub fn ice_server(v: &Value) -> Option<RTCIceServer> {
     let urls = match v.get("urls")? {
@@ -541,6 +559,7 @@ impl PeerConnectionEventHandler for Handler {
             return;
         }
         if let Ok(init) = event.candidate.to_json() {
+            log::debug!("[voice] this side's candidate: {}", init.candidate);
             out(Out::Send("WEBRTC_ICE_CANDIDATE", json!({ "room_id": self.room, "candidate": init })));
         }
     }
@@ -793,6 +812,9 @@ async fn process(kind: String, data: Value) {
             "VOICE_JOINED" => {
                 let Some(pc) = pc else { return };
                 let Ok(answer) = serde_json::from_value::<RTCSessionDescription>(data.get("answer").cloned().unwrap_or(Value::Null)) else { return };
+                for line in answer.sdp.lines().filter(|l| l.starts_with("a=candidate")) {
+                    log::debug!("[voice] the answer's candidate: {line}");
+                }
                 if let Err(err) = pc.set_remote_description(answer).await {
                     log::warn!("[voice] the answer didn't take: {err}");
                     return;
@@ -808,7 +830,7 @@ async fn process(kind: String, data: Value) {
                     std::mem::take(&mut e.pending)
                 };
                 for c in pending {
-                    let _ = pc.add_ice_candidate(c).await;
+                    add_candidate(&pc, c).await;
                 }
                 let waiting: Vec<Value> = {
                     let mut d = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
@@ -841,7 +863,10 @@ async fn process(kind: String, data: Value) {
             }
             "WEBRTC_ICE_CANDIDATE" => {
                 let Some(pc) = pc else { return };
-                let Ok(c) = serde_json::from_value::<RTCIceCandidateInit>(data.get("candidate").cloned().unwrap_or(Value::Null)) else { return };
+                let Some(c) = gateway_candidate(&data) else {
+                    log::warn!("[voice] a candidate of the gateway's that doesn't read: {data}");
+                    return;
+                };
                 let ready = {
                     let mut e = engine();
                     if !e.ready {
@@ -850,7 +875,7 @@ async fn process(kind: String, data: Value) {
                     e.ready
                 };
                 if ready {
-                    let _ = pc.add_ice_candidate(c).await;
+                    add_candidate(&pc, c).await;
                 }
             }
             "WEBRTC_RENEGOTIATE" => {
@@ -957,6 +982,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_gateways_candidates_read_as_text_or_object() {
+        let line = "candidate:1 1 udp 2130706431 45.77.6.83 50000 typ host";
+        let text = json!({ "room_id": "r", "candidate": json!({ "candidate": line, "sdpMid": "0", "sdpMLineIndex": 0 }).to_string() });
+        assert_eq!(gateway_candidate(&text).unwrap().candidate, line);
+        let object = json!({ "candidate": { "candidate": line, "sdpMid": "0", "sdpMLineIndex": 0 } });
+        assert_eq!(gateway_candidate(&object).unwrap().candidate, line);
+        assert!(gateway_candidate(&json!({ "candidate": "not json" })).is_none());
+    }
 
     #[test]
     fn ice_servers_read_as_a_browser_takes_them() {
