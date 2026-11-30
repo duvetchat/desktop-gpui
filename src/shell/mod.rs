@@ -600,7 +600,7 @@ impl Render for AppView {
         stream_window::next_frame();
         // The video frames no longer drawn let go of their textures.
         self.shown_frames.sweep();
-        for frame in std::mem::take(&mut self.shown_frames.to_drop) {
+        for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
             let _ = window.drop_image(frame);
         }
         // The message a toast's click opens (takeClickedMessage), once the app is up.
@@ -672,6 +672,13 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                // Esc leaves a video's full screen.
+                if ev.keystroke.key == "escape" && crate::media::element::full_screen().is_some() {
+                    crate::media::element::leave_full_screen();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if this.voice_key(ev, cx) {
                     cx.stop_propagation();
                 }
@@ -787,12 +794,24 @@ impl Render for AppView {
             .children(self.share_menu_view(cx))
             .children(self.eye_list_view(cx))
             .children(self.output_volume_view(window, cx))
+            .children(self.video_full_screen_view(window, cx))
+            .children(crate::media::element::menu_view(cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }
 }
 
 impl AppView {
+    /// A video at full screen: the window's whole, black around it, its controls with Exit full screen.
+    fn video_full_screen_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (key, url, muted) = crate::media::element::full_screen()?;
+        let th = theme(cx).clone();
+        let vp = window.viewport_size();
+        let size = (f32::from(vp.width), f32::from(vp.height));
+        let el = crate::media::element::video(crate::media::element::VideoSpec { key, url, poster: None, preload: true, muted, fit: gpui::ObjectFit::Contain, radius: px(0.), size }, true, &th, cx);
+        Some(gpui::deferred(div().id("video-full-screen").occlude().absolute().inset_0().bg(gpui::black()).child(el)).with_priority(950).into_any_element())
+    }
+
     fn reveal_nav(&mut self, cx: &mut Context<Self>) {
         self.nav_hide_turn += 1;
         if !self.nav_revealed {

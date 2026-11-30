@@ -28,6 +28,7 @@ mod i18n;
 mod i18n_units;
 mod licenses;
 mod local_time;
+mod media;
 mod storage;
 mod theme;
 mod toasts;
@@ -64,6 +65,7 @@ fn main() {
         store::init(cx);
         chat::highlight::init(cx);
         chat::voice_notes::init(cx);
+        media::player::init(cx);
         presence::init(cx);
         voice::init(cx);
         // A link handed over by a later start: the window comes forward and its view opens it.
