@@ -102,6 +102,9 @@ pub enum Out {
     /// A batch of rows the views asked for (content.rs), with how far its queue is applied and its leaf's number; none
     /// when it couldn't be read.
     Rows(Option<(String, Vec<String>, Vec<Value>, Option<Option<i64>>, Option<i64>)>),
+    /// What the engine tells of the user's devices, each once (decisions 13 and 52): one added to their account
+    /// (`added`), or one not seen in 45 days, by its name.
+    Device { added: bool, name: String },
 }
 
 /// The engine's parts (EngineParts): its core, its record, the session's user and this installation's name.
@@ -536,6 +539,9 @@ impl Engine {
         if let Err(e) = self.conversations_renew() {
             log::error!("[e2e] The leaf renewals wait for tomorrow's: {e}");
         }
+        if let Err(e) = self.tell_inactive() {
+            log::error!("[e2e] The devices weren't read: {e}");
+        }
         if !self.daily {
             self.daily = true;
             self.every_day();
@@ -571,6 +577,9 @@ impl Engine {
                 if let Err(err) = e.conversations_renew() {
                     log::error!("[e2e] The leaf renewals wait for tomorrow's: {err}");
                 }
+            }
+            if let Err(err) = e.tell_inactive() {
+                log::error!("[e2e] The devices weren't read: {err}");
             }
         }));
     }
@@ -890,6 +899,15 @@ impl Engine {
             "DEVICE_REMOVE" => {
                 if own(data.get("device_id").and_then(Value::as_str), &self.device) {
                     self.set(EngineState::Removed);
+                }
+            }
+            "DEVICE_ADD" => {
+                // What it is, kept for a list that may drop it once the API no longer lists it (#575, N-M7).
+                devices::know_devices(self.parts.store.as_ref(), std::slice::from_ref(data));
+                // Its registration, then its listing: told once, and never of this installation's own device.
+                let id = data.get("id").and_then(Value::as_str).unwrap_or_default();
+                if self.self_device.as_deref() != Some(id) && devices::added_to_tell(self.parts.store.as_ref(), id) {
+                    (self.out)(Out::Device { added: true, name: data.get("name").and_then(Value::as_str).unwrap_or_default().to_string() });
                 }
             }
             "IDENTITY_UPDATE" => {

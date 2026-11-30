@@ -376,6 +376,20 @@ pub fn stuck_rotation(relisted: bool, gone: &[String]) -> Value {
 }
 
 impl Engine {
+    /// The user's devices not seen in 45 days, each told of once, on a device that can take them off (ready).
+    pub(super) fn tell_inactive(&mut self) -> anyhow::Result<()> {
+        if self.state().name() != "ready" {
+            return Ok(());
+        }
+        let devices = api::devices()?.as_array().cloned().unwrap_or_default();
+        know_devices(self.parts.store.as_ref(), &devices);
+        let now = crate::common::now_ms() as i64;
+        for device in inactive_to_tell(self.parts.store.as_ref(), &devices, now) {
+            (self.out)(super::Out::Device { added: false, name: s(&device, "name").to_string() });
+        }
+        Ok(())
+    }
+
     fn hold_for_approval(&self) -> anyhow::Result<()> {
         if self.approval_holds() {
             return Err(CoreError::new("approval_waits", "a device this one approved hasn't put up its list yet").into());

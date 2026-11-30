@@ -622,6 +622,9 @@ impl Render for AppView {
         for notice in crate::voice::take_notices().into_iter().chain(crate::e2e::app::take_notices()) {
             self.toast(notice, crate::ui::toast::Kind::Error, cx);
         }
+        for notice in crate::e2e::app::take_device_notices() {
+            self.toast_with(notice, crate::ui::toast::Kind::Info, std::time::Duration::from_secs(10), None, cx);
+        }
         let (ready, has_user) = {
             let st = &store(cx).read(cx).state;
             self.keep_call_ringing(st);

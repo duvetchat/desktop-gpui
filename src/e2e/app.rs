@@ -21,6 +21,12 @@ fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
 
 /// What the engine says to the person, as error toasts the shell shows (an edit or a deletion refused for good).
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DEVICE_NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What the engine told of the user's devices (tellOfDevice), each a 10 s info toast, in the notices' words.
+pub fn take_device_notices() -> Vec<String> {
+    std::mem::take(&mut *DEVICE_NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
 
 pub fn take_notices() -> Vec<String> {
     std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
@@ -63,6 +69,11 @@ pub fn init(cx: &mut App) {
                         cx.refresh_windows();
                     }
                     Out::Rows(None) => super::content::read_failed(),
+                    Out::Device { added, name } => {
+                        let words = if added { crate::i18n::tv("e2e_device_added", &[("name", name.into())]) } else { crate::i18n::tv("e2e_inactive_warning", &[("device", name.into())]) };
+                        DEVICE_NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(words);
+                        cx.refresh_windows();
+                    }
                 })
                 .is_err();
             if gone {
