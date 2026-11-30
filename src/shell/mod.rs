@@ -200,6 +200,8 @@ pub struct AppView {
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
+    /// The Add people sheet of a group, open.
+    pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     pub(crate) sidebar_menu: Option<crate::shell::sidebar_menus::SidebarMenu>,
     pub(crate) create_room: Option<crate::shell::sidebar_menus::CreateRoom>,
     pub(crate) invite: Option<crate::shell::invite::Invite>,
@@ -353,6 +355,7 @@ impl AppView {
             calls_popover: None,
             members_popover: None,
             new_chat: None,
+            add_member: None,
             sidebar_menu: None,
             create_room: None,
             invite: None,
@@ -783,6 +786,7 @@ impl Render for AppView {
             .children(self.default_menu_view(cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
+            .children(self.add_member_view(window, cx))
             .children(self.create_room_view(window, cx))
             .children(self.invite_view(window, cx))
             .children(self.sidebar_menu_view(window, cx))

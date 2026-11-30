@@ -105,6 +105,31 @@ pub fn button(
     disabled: bool,
     cx: &App,
 ) -> gpui::Stateful<Div> {
+    button_with(id, None, label, variant, size, disabled, cx)
+}
+
+/// buttonClass(variant, size) with a 16 px lucide icon before its label, in its ink.
+pub fn icon_label_button(
+    id: impl Into<ElementId>,
+    icon: &str,
+    label: impl Into<SharedString>,
+    variant: Variant,
+    size: Size,
+    disabled: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    button_with(id, Some(icon), label, variant, size, disabled, cx)
+}
+
+fn button_with(
+    id: impl Into<ElementId>,
+    icon: Option<&str>,
+    label: impl Into<SharedString>,
+    variant: Variant,
+    size: Size,
+    disabled: bool,
+    cx: &App,
+) -> gpui::Stateful<Div> {
     let t = theme(cx);
     let (bg, ink, shadow) = match variant {
         Variant::Primary => (Some(t.c.accent), t.c.on_accent, t.shadow.control.clone()),
@@ -126,6 +151,7 @@ pub fn button(
         .font_family(faces::SANS)
         .text_color(ink)
         .when(!disabled, |d| d.shadow(shadow))
+        .when_some(icon, |d, name| d.child(lucide(name, 16., ink)))
         .child(label.into());
     b = match size {
         Size::Md => b.h(px(34.)).rounded(radius::CONTROL).px(px(14.)).text_size(px(13.)),

@@ -83,6 +83,10 @@ impl AppView {
             row = row.child(
                 action(format!("add-people-{id}"), &th)
                     .tooltip(ui::tooltip::tip(t("people_group_add_people"), None))
+                    .on_click({
+                        let id = id.clone();
+                        cx.listener(move |this, _, _, cx| this.open_add_member(&id, cx))
+                    })
                     .child(ui::lucide("user-plus", 16., th.c.ink2))
                     .child(t("people_group_bar_add")),
             );
@@ -236,12 +240,13 @@ impl AppView {
 /// they typed. A row that's neither numbered, nor a notice, nor the person's own being sent draws nothing (#575), and
 /// one from before the user joined the conversation that this device doesn't hold goes (Ruling 15). The rows it reads
 /// are asked for.
-pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat::model::GatewayMessage>, me: Option<&str>) {
+pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat::model::GatewayMessage>, me: Option<&str>) -> bool {
     use crate::chat::model::Held;
     let id = conv.id.as_str();
     let user = me.unwrap_or_default();
     let joined_as = conv.members.iter().find(|m| Some(m.user_id.as_str()) == me).map(|m| m.id.clone());
     let typed = |m: &crate::chat::model::GatewayMessage| crate::e2e::content::typed(id, &m.id, &m.author(), user);
+    let mut before_joining = false;
     messages.retain(|m| {
         let numbered = m.seq.is_some();
         let notice = matches!(m.kind, 2..=4);
@@ -250,10 +255,12 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
             return false;
         }
         // Ruling 15: an encrypted row from before the user joined, which this device doesn't hold.
-        match (&joined_as, numbered) {
+        let kept = match (&joined_as, numbered) {
             (Some(joined), true) => m.id.as_str() > joined.as_str() || crate::e2e::content::held_row(id, &m.id).flatten().is_some(),
             _ => true,
-        }
+        };
+        before_joining |= !kept;
+        kept
     });
     let through = crate::e2e::content::through(id);
     let leaf = crate::e2e::content::joined(id);
@@ -303,30 +310,211 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
         m.held = if loading { Held::Loading } else { Held::Waiting { before_device: leaf.is_some_and(|j| (seq as i64) < j) } };
     }
     crate::e2e::content::want(id, wanted);
+    before_joining
 }
 
-/// The start of a conversation: a DM's with the other person's name, a group's.
-pub(crate) fn intro_line(conv: &Conversation, st: &crate::store::state::State) -> String {
-    if conv.kind == 2 {
-        return t("people_conversation_start_group");
+/// ConversationView's olderHeld: by conversation, the oldest numbered row loaded it was asked for, and the answer once
+/// it came (whether this device holds an older row, which the list pages on to past the before-joining notice).
+fn older_held() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, (i64, Option<bool>)>> {
+    static O: OnceLock<Mutex<std::collections::HashMap<String, (i64, Option<bool>)>>> = OnceLock::new();
+    O.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the conversation's list pages on past the notice of what's from before the user joined: only while the
+/// device holds a row older than its oldest numbered one (I4: a member who left and came back holds their messages from
+/// before). Asked of the engine as the oldest changes; until it answers, no.
+pub(crate) fn pages_past_joining(view: gpui::WeakEntity<AppView>, conversation: &str, oldest: Option<i64>, cx: &mut Context<AppView>) -> bool {
+    let Some(oldest) = oldest else { return false };
+    if let Some((seq, answer)) = older_held().get(conversation) {
+        if *seq == oldest {
+            return answer.unwrap_or(false);
+        }
     }
-    let me = st.me();
-    let other = conv.members.iter().find(|m| Some(m.user_id.as_str()) != me);
-    let name = other.map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_default();
-    crate::i18n::tv("people_conversation_start_dm", &[("name", name.into())])
+    older_held().insert(conversation.to_string(), (oldest, None));
+    let rx = crate::e2e::app::held_before(conversation, oldest);
+    let conv = conversation.to_string();
+    cx.spawn(async move |_, cx| {
+        let held = rx.recv().await.unwrap_or(false);
+        if let Some(entry) = older_held().get_mut(&conv).filter(|(seq, _)| *seq == oldest) {
+            entry.1 = Some(held);
+        }
+        let _ = view.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+    false
 }
 
-/// ChatIntro of a conversation: its name, and its start's line.
-pub(crate) fn conversation_intro(title: &str, line: &str, th: &crate::theme::Theme) -> AnyElement {
+/// What a conversation's start shows (ConversationView's people() and ConversationStart).
+pub(crate) struct Intro {
+    pub id: String,
+    pub title: String,
+    /// A DM's other person: their ID, avatar and @username, status and whether they're only on their phone.
+    pub other: Option<(String, Option<String>, String, u8, bool)>,
+    /// A group's faces: the others, four at most.
+    pub faces: Vec<(String, Option<String>, String)>,
+    /// The others' usernames, for a group's line.
+    pub names: Vec<String>,
+    /// The other person's first activity: whether it's listening, and its line.
+    pub activity: Option<(bool, String)>,
+    /// The Spaces shared with the other person: their ID, icon and name.
+    pub shared: Vec<(String, Option<String>, String)>,
+    pub add_people: bool,
+    /// Call, unless a call goes on there (its banner has Join): whether it's offered disabled.
+    pub call: Option<bool>,
+    /// The day the messages from before end-to-end encryption were deleted, for a conversation from before it.
+    pub cutover: Option<String>,
+    pub before_joining: bool,
+}
+
+pub(crate) fn intro(conv: &Conversation, st: &crate::store::state::State, before_joining: bool) -> Intro {
+    let me = st.me();
+    let others: Vec<&crate::model::ConversationMember> = conv.members.iter().filter(|m| Some(m.user_id.as_str()) != me).collect();
+    let other = if conv.kind == 2 { None } else { others.first().copied() };
+    let activity = other.and_then(|o| crate::activity::shown_now(st.activities.get(&o.user_id)).first().map(crate::activity::activity_line));
+    let shared = other
+        .map(|o| st.spaces.iter().filter(|sp| sp.members.iter().any(|m| m.user_id == o.user_id)).map(|sp| (sp.id.clone(), sp.icon.as_deref().and_then(|i| crate::common::avatar_url(Some(i))), sp.name.clone())).collect())
+        .unwrap_or_default();
+    let ongoing = st.conversations_with_calls.contains(&conv.id);
+    let waits = crate::store::calls::calling_from_another_device(&conv.id, &st.own_calls_ringing, st.active_call.as_ref());
+    let cutover = (conv.legacy == Some(true))
+        .then(|| crate::e2e::app::shown().cutover_at)
+        .flatten()
+        .and_then(|at| crate::i18n::parse_rfc3339(&at))
+        .map(|secs| crate::i18n::tv("e2e_cutover", &[("date", crate::i18n::format_date_long(crate::i18n::local_date(secs)).into())]));
+    Intro {
+        id: conv.id.clone(),
+        title: crate::shell::pane::conversation_title(conv, me),
+        other: other.map(|o| (o.user_id.clone(), o.user.avatar.clone(), o.user.username.clone(), st.status_of(&o.user_id), st.mobile_only(&o.user_id))),
+        faces: others.iter().take(4).map(|m| (m.user_id.clone(), m.user.avatar.clone(), m.user.username.clone())).collect(),
+        names: others.iter().map(|m| m.user.username.clone()).collect(),
+        activity,
+        shared,
+        add_people: conv.kind == 2 && me == Some(conv.owner_id.as_str()),
+        call: (!ongoing).then_some(st.active_call.is_some() || waits),
+        cutover,
+        before_joining,
+    }
+}
+
+
+/// ChatIntro of a conversation: a DM's other person (their avatar, @username, status and activity, the start's line,
+/// the Spaces shared with them), a group's faces and people; then Add people for a group's owner and Call while no call
+/// goes on there; then what its encryption says (ConversationStart): when the messages from before it went, and that
+/// those from before the user joined aren't on this device.
+pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>, th: &crate::theme::Theme, cx: &gpui::App) -> AnyElement {
+    let face: AnyElement = match &intro.other {
+        Some((id, avatar, _, _, _)) => ui::avatar::avatar(SharedString::from(format!("intro-{id}")), crate::common::avatar_url(avatar.as_deref()), &intro.title, 64.),
+        None => {
+            let n = intro.faces.len();
+            div()
+                .relative()
+                .h(px(48.))
+                .w(px(if n == 0 { 0. } else { 48. + 36. * (n - 1) as f32 }))
+                .children(intro.faces.iter().enumerate().map(|(i, (id, avatar, name))| {
+                    div().absolute().top_0().left(px(36. * i as f32)).size(px(48.)).rounded_full().child(ui::avatar::avatar(SharedString::from(format!("intro-face-{id}")), crate::common::avatar_url(avatar.as_deref()), name, 48.)).child(ui::ring(4., th.c.bg, px(24.)))
+                }))
+                .into_any_element()
+        }
+    };
+    let mut lines = div().max_w_full().flex().flex_col().items_center().gap(px(4.)).text_size(px(12.5)).text_color(th.c.ink2).text_center();
+    match &intro.other {
+        Some((_, _, username, status, mobile_only)) => {
+            let status_key = match status {
+                1 => "online",
+                2 => "dnd",
+                _ => "offline",
+            };
+            let mut row = div().flex().flex_wrap().items_center().justify_center().gap_x(px(12.)).gap_y(px(4.));
+            if !username.is_empty() {
+                row = row.child(format!("@{username}"));
+            }
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(*status == 1, |d| d.child(crate::shell::sidebar::status_dot(1, *mobile_only, 8., 0., th.c.bg, th)))
+                    .child(crate::i18n::tv("people_conversation_status", &[("status", status_key.into())])),
+            );
+            if let Some((listening, text)) = &intro.activity {
+                row = row.child(crate::i18n::tv("people_conversation_activity", &[("kind", (if *listening { "listening" } else { "playing" }).into()), ("text", text.clone().into())]));
+            }
+            lines = lines.child(row).child(crate::i18n::tv("people_conversation_start_dm", &[("name", intro.title.clone().into())]));
+        }
+        None => {
+            lines = lines.child(crate::i18n::format_conjunction(&intro.names)).child(t("people_conversation_start_group"));
+        }
+    }
+    let mut actions = div().mt(px(8.)).flex().flex_wrap().items_center().justify_center().gap(px(8.));
+    // pillClass with the Space's icon first.
+    for (id, icon, name) in &intro.shared {
+        actions = actions.child(
+            div()
+                .id(SharedString::from(format!("intro-space-{id}")))
+                .h(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .pl(px(4.))
+                .pr(px(11.))
+                .rounded(crate::theme::radius::TILE)
+                .bg(th.c.pill)
+                .shadow(th.shadow.raised.clone())
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(th.c.ink)
+                .child(crate::shell::sidebar::space_icon(icon.clone(), name, 20., th))
+                .child(name.clone()),
+        );
+    }
+    if intro.add_people {
+        let (v, id) = (view.clone(), intro.id.clone());
+        actions = actions.child(ui::icon_label_button(SharedString::from(format!("intro-add-{}", intro.id)), "user-plus", t("people_group_add_people"), ui::Variant::Secondary, ui::Size::Md, false, cx).on_click(move |_, _, cx| {
+            let _ = v.update(cx, |this, cx| this.open_add_member(&id, cx));
+        }));
+    }
+    if let Some(disabled) = intro.call {
+        let (v, id) = (view.clone(), intro.id.clone());
+        actions = actions.child(ui::icon_label_button(SharedString::from(format!("intro-call-{}", intro.id)), "phone", t("people_conversation_call"), ui::Variant::Primary, ui::Size::Md, disabled, cx).when(!disabled, |b| {
+            b.on_click(move |_, _, cx| {
+                let _ = v.update(cx, |this, cx| this.start_conversation_call(&id, false, cx));
+            })
+        }));
+    }
+    let start = (intro.cutover.is_some() || intro.before_joining).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .px(px(24.))
+            .pb(px(16.))
+            .text_center()
+            .text_size(px(12.5))
+            .text_color(th.c.ink2)
+            .children(intro.cutover.clone())
+            .when(intro.before_joining, |d| d.child(t("e2e_before_joining")))
+    });
     div()
-        .px(px(28.))
-        .pt(px(28.))
-        .pb(px(16.))
+        .w_full()
         .flex()
         .flex_col()
-        .gap(px(4.))
-        .child(div().font_family(crate::theme::faces::SERIF).text_size(px(22.)).text_color(th.c.ink).child(title.to_string()))
-        .child(div().text_size(px(12.5)).text_color(th.c.ink2).child(line.to_string()))
+        .child(
+            div()
+                .w_full()
+                .mt(px(24.))
+                .mb(px(18.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .px(px(16.))
+                .child(face)
+                .child(div().mt(px(6.)).max_w_full().truncate().font_family(crate::theme::faces::SERIF).text_size(px(22.)).line_height(relative(1.15)).text_color(th.c.ink).child(intro.title.clone()))
+                .child(lines.child(actions)),
+        )
+        .children(start)
         .into_any_element()
 }
 
@@ -474,5 +662,136 @@ impl AppView {
             });
         })
         .detach();
+    }
+}
+
+/// The Add people sheet: the friends who aren't in the group yet, each a button that adds them.
+pub struct AddMember {
+    pub conversation: String,
+    pub eligible: Vec<crate::model::GatewayUser>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl AppView {
+    /// openAddMemberModal: the friends not in the group; a full group (decision 17) says so before anything is asked.
+    pub(crate) fn open_add_member(&mut self, conversation: &str, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        let Some(conv) = st.conversations.iter().find(|c| c.id == conversation) else { return };
+        let me = st.me();
+        let eligible = st.friends.iter().map(|f| f.other(me)).filter(|u| !conv.members.iter().any(|m| m.user_id == u.id)).collect();
+        let full = conv.members.len() >= crate::shell::new_chat::MAX_MEMBERS;
+        self.add_member = Some(AddMember { conversation: conversation.to_string(), eligible, busy: false, error: full.then(|| t("e2e_group_full")) });
+        cx.notify();
+    }
+
+    fn handle_add_member(&mut self, user: &str, cx: &mut Context<Self>) {
+        let Some(am) = self.add_member.as_mut() else { return };
+        if am.busy {
+            return;
+        }
+        am.busy = true;
+        am.error = None;
+        let conversation = am.conversation.clone();
+        let rx = crate::e2e::app::add_member(&conversation, user);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = rx.recv().await.unwrap_or_else(|_| Err(t("people_group_add_member_failed")));
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    // onMemberAdded: the member in the conversation's list, which CONVERSATION_MEMBER_ADD says too.
+                    Ok(member) => {
+                        if let Ok(member) = serde_json::from_value::<crate::model::ConversationMember>(member) {
+                            store(cx).update(cx, |s, cx| {
+                                s.state.member_added(&conversation, member);
+                                cx.notify();
+                            });
+                        }
+                        if this.add_member.as_ref().is_some_and(|a| a.conversation == conversation) {
+                            this.add_member = None;
+                        }
+                    }
+                    Err(words) => {
+                        if let Some(am) = this.add_member.as_mut().filter(|a| a.conversation == conversation) {
+                            am.busy = false;
+                            am.error = Some(words);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn add_member_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let am = self.add_member.as_ref()?;
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let full = st.conversations.iter().find(|c| c.id == am.conversation).is_some_and(|c| c.members.len() >= crate::shell::new_chat::MAX_MEMBERS);
+        let disabled = am.busy || full;
+        let mut body: Vec<AnyElement> = vec![];
+        if am.eligible.is_empty() {
+            body.push(div().py(px(16.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(t("people_group_no_friends_left")).into_any_element());
+        } else {
+            let mut list = div().id("add-member-friends").max_h(px(256.)).overflow_y_scroll().flex().flex_col().gap(px(2.)).py(px(4.));
+            for u in &am.eligible {
+                let name = u.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| u.username.clone());
+                let hover = th.c.hover;
+                let uid = u.id.clone();
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("add-member-{}", u.id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(11.))
+                        .when(disabled, |d| d.opacity(0.45))
+                        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| this.handle_add_member(&uid, cx))))
+                        .child(ui::avatar::avatar(SharedString::from(format!("add-member-av-{}", u.id)), crate::common::avatar_url(u.avatar.as_deref()), &name, 32.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name))
+                                .child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(format!("@{}", u.username))),
+                        ),
+                );
+            }
+            body.push(list.into_any_element());
+        }
+        if let Some(error) = &am.error {
+            body.push(div().px(px(12.)).py(px(8.)).rounded(px(10.)).bg(crate::theme::mix_alpha(th.c.danger, 0.12)).text_size(px(13.)).line_height(relative(1.35)).text_color(th.c.danger).child(error.clone()).into_any_element());
+        }
+        let cancel = ui::button("add-member-cancel", t("dialog_cancel"), ui::Variant::Quiet, ui::Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| {
+            this.add_member = None;
+            cx.notify();
+        }));
+        let view = cx.entity().downgrade();
+        Some(
+            ui::sheet::sheet(
+                ui::sheet::SheetParts {
+                    title: t("people_group_add_people_title").into(),
+                    description: None,
+                    body,
+                    foot: vec![div().flex_1().into_any_element(), cancel.into_any_element()],
+                    width: 400.,
+                    lead: None,
+                    close_outside: true,
+                },
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.add_member = None;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
     }
 }

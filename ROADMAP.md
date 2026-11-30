@@ -83,7 +83,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
 - ✅ End-to-end encryption, approval by another device: the new device's QR (made again before its ten minutes end) and its code's way (its commitment to the other listed devices, its fingerprint, the code typed); the approving device's «Is this device yours?», its code and Confirm, its changes held until the new device's list is up ([#154](https://github.com/duvetchat/desktop-gpui/pull/154))
 - 🚧 End-to-end encryption, conversations: each conversation's queue applied in order (its gaps read from the API), its group made, joined by welcome or external commit, restarted or let go as the API holds it; this device's commits kept until their answer; messages sent, edited and deleted through the core, drawn from what this device holds (loading, waiting, from before this device), call notices, members without a device and their catch-ups ([#158](https://github.com/duvetchat/desktop-gpui/pull/158))
-- ⬜ End-to-end encryption, the rest: a conversation's state bar (blocked, waiting, members changed, no device), files, search, history, backups, contacts and safety numbers, Settings → Devices
+- 🚧 End-to-end encryption, a conversation's state over its box: blocked and its restart, waiting, members changed and the yes, no device ([#160](https://github.com/duvetchat/desktop-gpui/pull/160))
+- 🚧 Conversations: their start as the source draws it, ConversationStart (the cutover's day, from before joining) and Add people through the engine ([#162](https://github.com/duvetchat/desktop-gpui/pull/162))
+- ⬜ End-to-end encryption, the rest: files, search, history, backups, contacts and safety numbers, Settings → Devices, removing members and leaving through the engine
 
 ## Found by using it
 

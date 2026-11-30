@@ -324,6 +324,53 @@ pub fn restart_group(conversation: &str, leaving: Vec<String>) -> Result<Vec<Str
     smol::block_on(rx.recv()).unwrap_or_else(|_| Err(crate::i18n::t("e2e_restart_refused")))
 }
 
+/// heldBeforeEncrypted: whether this device holds a row of the conversation older than this number, so its list pages on
+/// past the notice of what's from before the user joined (I4). False without an engine, or when the core can't say.
+pub fn held_before(conversation: &str, seq: i64) -> smol::channel::Receiver<bool> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let conversation = conversation.to_string();
+    let none = tx.clone();
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let held = super::engine::content::held_before(&e.parts, &conversation, seq).unwrap_or_else(|err| {
+            log::warn!("[e2e] Whether older rows are held: {err}");
+            false
+        });
+        let _ = tx.try_send(held);
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => {
+            let _ = none.try_send(false);
+        }
+    }
+    rx
+}
+
+/// The owner's addition (handleAddMember): one commit of exactly that user through the engine, whose devices come in
+/// by its welcome. The member the API answers, or the refusal in the app's words.
+pub fn add_member(conversation: &str, user: &str) -> smol::channel::Receiver<Result<Value, String>> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let (conversation, user) = (conversation.to_string(), user.to_string());
+    let none = tx.clone();
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(e.conversation_add(&conversation, &user).map_err(|err| {
+            log::error!("[e2e] An addition failed: {err}");
+            refusal_words(&err, &crate::i18n::t("people_group_add_member_failed"))
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => {
+            let _ = none.try_send(Err(crate::i18n::t("e2e_not_ready")));
+        }
+    }
+    rx
+}
+
 /// The person's yes to the people its question named, in a conversation whose members changed.
 pub fn accept_members(conversation: &str, people: Value) -> smol::channel::Receiver<Result<(), String>> {
     let conversation = conversation.to_string();
