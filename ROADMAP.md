@@ -49,8 +49,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Attachments, S3 buckets, storage transfers, developer (teams, apps, bots), licenses
 - ✅ Space settings: overview, roles, members, invites, bans, emojis, stickers, webhooks, storage, attachments
 - ✅ Audio: each sound's volume, with preview ([#90](https://github.com/duvetchat/desktop-gpui/pull/90))
-- 🚧 Voice and video: the microphone and its level test, noise suppression, the camera's select and preview box (its picture comes with cameras)
-- ⬜ Devices (with end-to-end encryption)
+- ✅ Voice and video: the microphone and its level test, noise suppression, the camera's select and its live preview ([#138](https://github.com/duvetchat/desktop-gpui/pull/138))
+- ✅ Devices (with end-to-end encryption) ([#168](https://github.com/duvetchat/desktop-gpui/pull/168))
 
 ## 6. Voice and video
 
@@ -82,15 +82,16 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ End-to-end encryption, the start: the core (duvetchat/e2e's C library at the commit the source pins, vendored with its SHA-256s), the engine's start (this device made and bound, the identity it holds, the inbox, the key packages), a first device's identity with its recovery key, the gate's bar for every state, the identify's device ([#146](https://github.com/duvetchat/desktop-gpui/pull/146))
 - ✅ End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
 - ✅ End-to-end encryption, approval by another device: the new device's QR (made again before its ten minutes end) and its code's way (its commitment to the other listed devices, its fingerprint, the code typed); the approving device's «Is this device yours?», its code and Confirm, its changes held until the new device's list is up ([#154](https://github.com/duvetchat/desktop-gpui/pull/154))
-- 🚧 End-to-end encryption, conversations: each conversation's queue applied in order (its gaps read from the API), its group made, joined by welcome or external commit, restarted or let go as the API holds it; this device's commits kept until their answer; messages sent, edited and deleted through the core, drawn from what this device holds (loading, waiting, from before this device), call notices, members without a device and their catch-ups ([#158](https://github.com/duvetchat/desktop-gpui/pull/158))
-- 🚧 End-to-end encryption, a conversation's state over its box: blocked and its restart, waiting, members changed and the yes, no device ([#160](https://github.com/duvetchat/desktop-gpui/pull/160))
-- 🚧 Conversations: their start as the source draws it, ConversationStart (the cutover's day, from before joining) and Add people through the engine ([#162](https://github.com/duvetchat/desktop-gpui/pull/162))
-- 🚧 Groups: Rename, Leave and Remove from group, through the engine ([#166](https://github.com/duvetchat/desktop-gpui/pull/166))
-- 🚧 Settings → Devices: removing a device (with new keys for a lost one), changing the keys, deleting this device's data, and the device notices ([#168](https://github.com/duvetchat/desktop-gpui/pull/168))
+- ✅ End-to-end encryption, conversations: each conversation's queue applied in order (its gaps read from the API), its group made, joined by welcome or external commit, restarted or let go as the API holds it; this device's commits kept until their answer; messages sent, edited and deleted through the core, drawn from what this device holds (loading, waiting, from before this device), call notices, members without a device and their catch-ups ([#158](https://github.com/duvetchat/desktop-gpui/pull/158))
+- ✅ End-to-end encryption, a conversation's state over its box: blocked and its restart, waiting, members changed and the yes, no device ([#160](https://github.com/duvetchat/desktop-gpui/pull/160))
+- ✅ Conversations: their start as the source draws it, ConversationStart (the cutover's day, from before joining) and Add people through the engine ([#162](https://github.com/duvetchat/desktop-gpui/pull/162))
+- ✅ Groups: Rename, Leave and Remove from group, through the engine ([#166](https://github.com/duvetchat/desktop-gpui/pull/166))
+- ✅ Settings → Devices: removing a device (with new keys for a lost one), changing the keys, deleting this device's data, and the device notices ([#168](https://github.com/duvetchat/desktop-gpui/pull/168))
 - ✅ Contacts and security numbers: verifying a contact, a changed key's notice, the person's yes before sending after a verified contact's key changed; a conversation's edits, deletions, pins, reactions, threads and typing on its own routes ([#170](https://github.com/duvetchat/desktop-gpui/pull/170))
-- 🚧 Encrypted conversations' files: sealed as they go, each under a key of its own, opened by this device's core as they show ([#172](https://github.com/duvetchat/desktop-gpui/pull/172))
-- 🚧 Encrypted conversations' search: on this device, or through the API without words; search everywhere adds this device's conversations ([#174](https://github.com/duvetchat/desktop-gpui/pull/174))
+- ✅ Encrypted conversations' files: sealed as they go, each under a key of its own, opened by this device's core as they show ([#172](https://github.com/duvetchat/desktop-gpui/pull/172))
+- ✅ Encrypted conversations' search: on this device, or through the API without words; search everywhere adds this device's conversations ([#174](https://github.com/duvetchat/desktop-gpui/pull/174))
 - 🚧 Shared histories: Share history from a member's menu, the packages offered (Add to this device, Dismiss) or taken in by themselves (catch-ups), the notice and «shared by» ([#176](https://github.com/duvetchat/desktop-gpui/pull/176))
+- 🚧 Encrypted conversations' pins: Pin message for every member, the pins' text from this device, a notice's Delete for a DM's members and a group's owner ([#180](https://github.com/duvetchat/desktop-gpui/pull/180))
 - 🚧 The encrypted backup: a pass once the app is quiet a minute (at the latest every 30 minutes, or as a UTC day ends), a new device's restore with its bar, each ended day up and confirmed, another device's copy taken in first, the move to a new key, a full storage's pause and a day too large set aside; Settings → Devices says how it is ([#178](https://github.com/duvetchat/desktop-gpui/pull/178))
 
 ## Found by using it
