@@ -25,10 +25,14 @@ pub mod flag {
     pub const VIDEO: u32 = 1 << 18;
     pub const KICK_MEMBERS: u32 = 1 << 19;
     pub const BAN_MEMBERS: u32 = 1 << 20;
+    /// Muting and deafening in voice a member ranked below one's highest role (canModerate, desktop#672).
+    pub const MUTE_MEMBERS: u32 = 1 << 21;
+    /// Moving to another voice room, or disconnecting, a member ranked below (canModerate).
+    pub const MOVE_MEMBERS: u32 = 1 << 22;
 }
 
 /// ALL_PERMISSIONS: each flag with its name's and description's message keys, in the role editor's order.
-pub const ALL: [(u32, &str, &str); 21] = [
+pub const ALL: [(u32, &str, &str); 23] = [
     (flag::ADMINISTRATOR, "perm_administrator", "perm_administrator_description"),
     (flag::VIEW_CHANNELS, "perm_view_rooms", "perm_view_rooms_description"),
     (flag::SEND_MESSAGES, "perm_send_messages", "perm_send_messages_description"),
@@ -50,6 +54,8 @@ pub const ALL: [(u32, &str, &str); 21] = [
     (flag::VIDEO, "perm_video", "perm_video_description"),
     (flag::KICK_MEMBERS, "perm_kick_members", "perm_kick_members_description"),
     (flag::BAN_MEMBERS, "perm_ban_members", "perm_ban_members_description"),
+    (flag::MUTE_MEMBERS, "perm_mute_members", "perm_mute_members_description"),
+    (flag::MOVE_MEMBERS, "perm_move_members", "perm_move_members_description"),
 ];
 
 const OVERWRITE_ROLE: i64 = 0;
@@ -142,6 +148,17 @@ pub fn room_permissions(space: &Space, room: &GatewayRoom) -> u32 {
         apply(o.deny_flags as u32, o.allow_flags as u32);
     }
     if perms & flag::VIEW_CHANNELS != 0 { perms } else { 0 }
+}
+
+/// canJoinVoiceAs: whether the member `user` may join a voice room, after the overwrites (JoinVoice, which takes
+/// ViewChannels), as the API checks a move, which takes a room both the moderator and the member can join.
+pub fn can_join_voice_as(space: &Space, room: &GatewayRoom, user: &str) -> bool {
+    let mut as_them = space.clone();
+    let mut member = space.member.clone().unwrap_or_default();
+    member.user_id = user.to_string();
+    member.space_id = space.id.clone();
+    as_them.member = Some(member);
+    room_permissions(&as_them, room) & flag::JOIN_VOICE != 0
 }
 
 pub fn can_view_room(space: &Space, room: &GatewayRoom) -> bool {

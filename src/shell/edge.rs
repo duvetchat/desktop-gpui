@@ -173,16 +173,18 @@ impl AppView {
                         cx.notify();
                     })));
         }
-        let muted = snap.muted;
+        let muted = snap.muted || snap.server_muted;
+        let can_speak = can_speak && !snap.server_muted;
+        let deafened = snap.deafened || snap.server_deafened;
         col = col
             .child(
-                media_square("edge-mute", if muted { "mic-off" } else { "mic" }, if !can_speak { t("call_cannot_speak") } else if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
+                media_square("edge-mute", if muted { "mic-off" } else { "mic" }, if snap.server_muted { t("call_server_muted") } else if !can_speak { t("call_cannot_speak") } else if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
                     if can_speak {
                         crate::voice::toggle_mute();
                     }
                 }),
             )
-            .child(media_square("edge-deafen", if snap.deafened { "headphone-off" } else { "headphones" }, if snap.deafened { t("call_undeafen") } else { t("call_deafen") }, snap.deafened, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()));
+            .child(media_square("edge-deafen", if deafened { "headphone-off" } else { "headphones" }, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, snap.server_deafened, &th).on_click(|_, _, _| crate::voice::toggle_deafen()));
         if snap.room.is_some() {
             let noise = crate::voice::noise_suppression();
             col = col.child(media_square("edge-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()));
