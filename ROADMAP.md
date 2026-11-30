@@ -33,7 +33,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Emojis as Twemoji's pictures ([#75](https://github.com/duvetchat/desktop-gpui/pull/75))
 - 🚧 Code blocks: highlighting with Shiki's themes, line numbers, language, Copy ([#83](https://github.com/duvetchat/desktop-gpui/pull/83))
 - ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
-- ⬜ Voice notes: recording and playback; playing audio and video in the app
+- 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume
+- ⬜ Recording voice notes; playing audio files and videos in the app
 
 ## 4. People
 

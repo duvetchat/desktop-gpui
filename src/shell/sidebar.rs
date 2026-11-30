@@ -185,7 +185,7 @@ pub fn conversation_title(conv: &Conversation, me: Option<&str>) -> String {
 }
 
 impl AppView {
-    pub(super) fn sidebar(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sidebar(&mut self, note_bar: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let filter = self.sidebar_prefs.filter;
@@ -260,6 +260,7 @@ impl AppView {
             .pb(px(10.))
             .border_t_1()
             .border_color(th.c.sb_edge)
+            .children(note_bar)
             .when(docked, |d| d.child(self.profile_row(&st, cx)))
             .child(self.filter_switch(&st, cx));
         div()

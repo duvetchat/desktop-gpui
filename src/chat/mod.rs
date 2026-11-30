@@ -28,3 +28,4 @@ pub mod component_select;
 pub mod default_menu;
 pub mod interaction_modal;
 pub mod view;
+pub mod voice_notes;
