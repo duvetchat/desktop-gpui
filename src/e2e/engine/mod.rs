@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod commits;
 pub mod content;
 pub mod deviceless;
+pub mod devices;
 pub mod failures;
 pub mod groups;
 pub mod identity;
@@ -174,6 +175,10 @@ pub struct Engine {
     pinned: Option<String>,
     tries: HashMap<String, u32>,
     keys_again: bool,
+    /// What rotate_keys answered, until it's uploaded (its recovery key shows meanwhile).
+    keys: Option<Value>,
+    /// A change of keys that can't finish, with the devices gone it can go on without.
+    stuck: Option<Vec<String>>,
     relisted: bool,
     replaces: Option<String>,
     /// A new device's setup that waits: starting over's (`reset`, its recovery key while it shows) or a first list's
@@ -190,7 +195,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default() }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default() }
     }
 
     pub fn state(&self) -> EngineState {
@@ -378,8 +383,14 @@ impl Engine {
         self.tries = tries;
         let state = state?;
         if state.name() == "ready" && core_status(&self.parts)?.waiting_upload.as_deref() == Some("rotate_keys") {
-            return Ok(EngineState::Ready { rotation: Some(json!({ "recoveryKey": null })), approval: None, keys_again: false });
+            let key = self.keys.as_ref().and_then(|k| k.get("recovery_key")).cloned().unwrap_or(Value::Null);
+            // One another device's change made impossible, as the record says after a restart too, is said at once.
+            let stuck = key.is_null() && (self.stuck.is_some() || self.relisted);
+            let rotation = if stuck { self.stuck_rotation_now() } else { json!({ "recoveryKey": key }) };
+            return Ok(EngineState::Ready { rotation: Some(rotation), approval: None, keys_again: false });
         }
+        self.keys = None;
+        self.stuck = None;
         if self.relisted {
             self.relisted = false;
             self.parts.store.write(RELISTED, Value::Null);
@@ -594,6 +605,9 @@ impl Engine {
     /// The person saved the recovery key: the identity goes up, and only once the API took it is it confirmed. A refusal
     /// or a lost answer fails, the key still shown, and the same bytes go next time.
     pub fn key_saved(&mut self) -> anyhow::Result<()> {
+        if self.keys.is_some() && self.state().name() == "ready" {
+            return self.keys_saved();
+        }
         if self.state().name() == "new_device" && self.setup_way() == Some("reset") {
             return self.reset_saved();
         }
@@ -625,6 +639,10 @@ impl Engine {
 
     /// The key's sheet closed after its upload failed: the upload waits for Finish, which brings the same key back.
     pub fn upload_later(&mut self) {
+        // New keys too: their change waits for Finish, which brings the same ones back.
+        if self.keys_later() {
+            return;
+        }
         // Starting over's: its upload waits for Finish, which brings the same identity and key back.
         if self.state().name() == "new_device" && self.setup_way() == Some("reset") && self.setup.as_ref().and_then(|s| s.get("recoveryKey")).is_some_and(|k| !k.is_null()) {
             self.made = None;

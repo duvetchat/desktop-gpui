@@ -3,6 +3,7 @@
 //! builder's tools) with a search over their names, and the page of the one picked under a toolbar that names it. The
 //! sheet comes back on the section viewed last.
 pub mod account;
+pub mod devices;
 pub mod frame;
 pub mod developer;
 mod audio;
@@ -33,6 +34,7 @@ pub use account::AccountForm;
 pub enum Section {
     Account,
     Security,
+    Devices,
     Activity,
     Appearance,
     Language,
@@ -49,6 +51,7 @@ impl Section {
         t(match self {
             Section::Account => "settings_section_account",
             Section::Security => "settings_section_security",
+            Section::Devices => "e2e_devices",
             Section::Activity => "settings_section_activity",
             Section::Appearance => "settings_section_appearance",
             Section::Language => "settings_language_title",
@@ -65,6 +68,7 @@ impl Section {
         match self {
             Section::Account => "user",
             Section::Security => "shield",
+            Section::Devices => "monitor-smartphone",
             Section::Activity => "activity",
             Section::Appearance => "palette",
             Section::Language => "languages",
@@ -82,6 +86,7 @@ impl Section {
         match self {
             Section::Account => 0x5e6380,
             Section::Security => 0x2f9e62,
+            Section::Devices => 0x7a5af8,
             Section::Activity => 0xe44fcb,
             Section::Appearance => 0x2f4cff,
             Section::Language => 0x0e8fd6,
@@ -95,12 +100,12 @@ impl Section {
     }
 }
 
-/// The side panel's groups, each with its title's key. Devices comes with the encryption engine, which this build
-/// doesn't have yet; Activity privacy is the desktop app's.
+/// The side panel's groups, each with its title's key. Devices is the encryption engine's, which the app's own window
+/// has; Activity privacy is the desktop app's.
 pub fn section_groups() -> Vec<(&'static str, Vec<Section>)> {
     use Section::*;
     vec![
-        ("settings_group_account", vec![Account, Security, Activity]),
+        ("settings_group_account", vec![Account, Security, Devices, Activity]),
         ("settings_group_app_media", vec![Appearance, Language, Audio, VoiceVideo, Licenses]),
         ("settings_group_files", vec![Attachments, Buckets]),
         ("settings_group_developer", vec![Developer]),
@@ -118,6 +123,7 @@ pub struct Settings {
     pub files: files::FilesForm,
     pub dev: developer::DevForm,
     pub voice: voice_video::VoiceVideoForm,
+    pub devices: devices::DevicesForm,
     /// The section whose data was last asked for, so a section loads as it opens.
     pub loaded: Option<Section>,
     pub sign_out_open: bool,
@@ -130,7 +136,7 @@ impl AppView {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let account = AccountForm::new(cx);
         let app_media = app_media::AppMediaForm::new(cx);
-        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), voice: Default::default(), loaded: None, sign_out_open: false });
+        self.settings = Some(Settings { query, account, app_media, files: files::FilesForm::new(), dev: Default::default(), voice: Default::default(), devices: Default::default(), loaded: None, sign_out_open: false });
         cx.notify();
     }
 
@@ -150,6 +156,7 @@ impl AppView {
             }
             match active_now {
                 Section::VoiceVideo => self.open_voice_video(cx),
+                Section::Devices => self.load_devices(cx),
                 Section::Attachments => {
                     self.load_attachments(&files::Owner::Me, cx);
                     self.watch_transfers(&files::Owner::Me, cx);
@@ -230,6 +237,7 @@ impl AppView {
                 if let Some(s) = this.settings.as_mut() {
                     s.sign_out_open = true;
                 }
+                this.load_devices(cx);
                 cx.notify();
             }))
             .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(ui::lucide("log-out", 16., th.c.danger)))
@@ -239,6 +247,7 @@ impl AppView {
         let content = match active {
             Section::Account => self.account_section(window, cx),
             Section::Security => self.security_section(window, cx),
+            Section::Devices => self.devices_section(cx),
             Section::Appearance => self.appearance_section(window, cx),
             Section::Language => self.language_section(cx),
             Section::Activity => self.activity_section(cx),
@@ -268,7 +277,7 @@ impl AppView {
             window,
             cx,
         );
-        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.voice_device_menu(cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).into_any_element())
+        Some(div().absolute().top_0().left_0().child(sheet).children(self.language_menu(window, cx)).children(self.voice_device_menu(cx)).children(self.location_menu(&files::Owner::Me, cx)).children(self.files_dialogs(&files::Owner::Me, window, cx)).children(self.transfer_dialogs(window, cx)).children(self.sign_out_view(window, cx)).children(self.device_removal_view(window, cx)).into_any_element())
     }
 
     /// The sign-out dialog: signing out keeps this device and its data (decision 13).
@@ -286,12 +295,18 @@ impl AppView {
             });
         };
         let cancel_close = close.clone();
+        // Signing out keeps this device and its data (decision 13); deleting them is the dialog's other way out, which
+        // asks first with what it loses.
+        let mut body = vec![ui::sheet::sheet_text(t("settings_sign_out_text"), cx).into_any_element()];
+        if crate::e2e::engine::devices::has_device_data(&crate::e2e::app::state()) {
+            body.push(ui::button("sign-out-delete-device", t("e2e_delete_device"), ui::Variant::Danger, Size::Md, false, cx).w_full().on_click(cx.listener(|this, _, _, cx| this.ask_to_delete_this_device(cx))).into_any_element());
+        }
         let foot = vec![
             ui::button("sign-out-cancel", t("settings_cancel"), ui::Variant::Quiet, Size::Md, false, cx).on_click(move |_, w, cx| cancel_close(w, cx)).into_any_element(),
             ui::button("sign-out-confirm", t("settings_sign_out"), ui::Variant::Primary, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))).into_any_element(),
         ];
         Some(
-            ui::sheet::sheet(ui::sheet::SheetParts { title: t("settings_sign_out_title").into(), description: None, body: vec![ui::sheet::sheet_text(t("settings_sign_out_text"), cx).into_any_element()], foot, width: 440., lead: None, close_outside: true }, close, window, cx)
+            ui::sheet::sheet(ui::sheet::SheetParts { title: t("settings_sign_out_title").into(), description: None, body, foot, width: 440., lead: None, close_outside: true }, close, window, cx)
                 .into_any_element(),
         )
     }
