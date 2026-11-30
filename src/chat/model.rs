@@ -78,6 +78,8 @@ pub struct GatewayMessage {
     pub id: String,
     pub seq: Option<u64>,
     pub room_id: Option<String>,
+    /// A conversation's message: its conversation (its list is kept under it, as a room's under the room).
+    pub conversation_id: Option<String>,
     /// Null for a webhook's messages, which carry webhook_id instead.
     pub author_id: Option<String>,
     pub webhook_id: Option<String>,
@@ -100,6 +102,20 @@ pub struct GatewayMessage {
     pub call: Option<Value>,
     /// The webhook's own name and avatar, as the message was sent.
     pub webhook_author: Option<Value>,
+    /// A conversation's message as this device holds it (heldText): its text shown, loading, or waiting for its copy.
+    #[serde(skip)]
+    pub held: Held,
+}
+
+/// What a conversation's encrypted message draws (heldText): its text (the core's, or the person's own as typed);
+/// loading while the engine hasn't applied or read it; waiting while this device doesn't hold it (`before_device`: it
+/// was sent before this device came in, #643).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Held {
+    #[default]
+    Shown,
+    Loading,
+    Waiting { before_device: bool },
 }
 
 impl GatewayMessage {

@@ -249,6 +249,43 @@ pub fn finish_setup() -> smol::channel::Receiver<Result<(), String>> {
     act(|e| e.finish_setup())
 }
 
+/// The person's message to a conversation, sent through the engine: the API's message, or none when it went already.
+pub fn send_message(out: super::engine::send::Outgoing) -> smol::channel::Receiver<Result<Option<Value>, String>> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(e.send_message(out).map_err(|err| {
+            log::error!("[e2e] A message wasn't sent: {err}");
+            match err.downcast_ref::<super::core::CoreError>() {
+                Some(c) => c.code.clone(),
+                None => crate::api::api_error(&err, "failed"),
+            }
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => {
+            let (tx, rx) = smol::channel::bounded(1);
+            let _ = tx.try_send(Err("not_ready".to_string()));
+            return rx;
+        }
+    }
+    rx
+}
+
+/// The person opened a conversation: its group made, joined or applied, and who in it has no device.
+pub fn open_conversation(id: &str) {
+    let id = id.to_string();
+    let _ = act(move |e| {
+        if e.state().name() != "ready" {
+            return Ok(());
+        }
+        e.conversation_open(&id)?;
+        e.check_devices(&id)
+    });
+}
+
 pub fn begin_approval() -> smol::channel::Receiver<Result<(), String>> {
     act(|e| e.begin_approval())
 }

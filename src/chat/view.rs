@@ -1011,6 +1011,25 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
                 body.push(crate::chat::actions::editor(ed, entity, th, cx));
             }
         }
+    } else if m.held == crate::chat::model::Held::Loading {
+        // A conversation's message the engine hasn't applied or read yet: neither empty nor waiting.
+        let bar = div().h(px(16.)).w(px(160.)).rounded_full().bg(th.c.ink.opacity(0.1));
+        body.push(if row.bubbles { div().px(px(12.)).py(px(8.)).rounded(crate::theme::radius::CARD).bg(th.c.card).child(bar).into_any_element() } else { div().py(px(2.)).child(bar).into_any_element() });
+    } else if let crate::chat::model::Held::Waiting { before_device } = m.held {
+        // WaitingMessage: a conversation's message this device doesn't hold yet, or from before it joined the group.
+        let detail = t(if before_device { "e2e_before_device_detail" } else { "e2e_waiting_detail" });
+        let line = div()
+            .id(SharedString::from(format!("waiting-{}", m.id)))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .italic()
+            .text_color(th.c.ink2)
+            .child(ui::lucide("clock", 14., th.c.ink2))
+            .child(t(if before_device { "e2e_before_device" } else { "e2e_waiting" }))
+            .tooltip(ui::tooltip::tip(detail, None));
+        body.push(if row.bubbles { div().px(px(12.)).py(px(8.)).rounded(crate::theme::radius::CARD).bg(th.c.card).child(line).into_any_element() } else { line.into_any_element() });
     } else if m.kind == kind::VOICE || m.sticker_attachment_id.is_some() {
         body.extend(crate::chat::attachments::attachments(m, &place, th, cx));
     } else if flags & crate::chat::model::flags::LOADING != 0 {

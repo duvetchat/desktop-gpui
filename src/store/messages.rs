@@ -19,6 +19,12 @@ const ACK_INTERVAL: Duration = Duration::from_millis(3000);
 fn page(path: &str) -> anyhow::Result<Vec<GatewayMessage>> {
     let v = api::request("GET", path, None, ANSWER_MS)?;
     let mut list: Vec<GatewayMessage> = serde_json::from_value(v)?;
+    // A conversation's messages are kept under it, as a room's under the room.
+    for m in list.iter_mut() {
+        if m.room_id.is_none() {
+            m.room_id = m.conversation_id.clone();
+        }
+    }
     // UUIDv7s sort by time: the list keeps the oldest first.
     list.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(list)
@@ -45,6 +51,20 @@ fn acks() -> &'static Mutex<HashMap<String, AckState>> {
 }
 
 impl Store {
+    /// Whether a chat is a conversation (its messages under /api/users/@me/conversations), not a room.
+    pub fn is_conversation(&self, chat: &str) -> bool {
+        self.state.conversations.iter().any(|c| c.id == chat)
+    }
+
+    /// The chat's routes: a conversation's or a room's.
+    fn chat_base(&self, chat: &str) -> String {
+        if self.is_conversation(chat) {
+            format!("/api/users/@me/conversations/{chat}")
+        } else {
+            format!("/api/rooms/{chat}")
+        }
+    }
+
     /// The room's first page, unless it's loaded or on its way; a failed one is asked again.
     pub fn load_room(&mut self, room: &str, cx: &mut Context<Self>) {
         let entry = self.state.room_messages.entry(room.to_string()).or_insert_with(|| RoomList { has_more: true, ..Default::default() });
@@ -53,10 +73,11 @@ impl Store {
         }
         entry.loading = true;
         entry.failed = false;
+        let base = self.chat_base(room);
         let room = room.to_string();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/messages?count={PAGE}");
+            let path = format!("{base}/messages?count={PAGE}");
             let got = cx.background_spawn(async move { page(&path) }).await;
             let _ = this.update(cx, |this, cx| {
                 let list = this.state.room_messages.entry(room.clone()).or_default();
@@ -102,9 +123,10 @@ impl Store {
         }
         let Some(oldest) = list.messages.iter().find(|m| !m.is_pending()).map(|m| m.id.clone()) else { return };
         list.loading = true;
+        let base = self.chat_base(room);
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/messages?count={PAGE}&before={oldest}");
+            let path = format!("{base}/messages?count={PAGE}&before={oldest}");
             let got = cx.background_spawn(async move { page(&path) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(list) = this.state.room_messages.get_mut(&room) else { return };
@@ -136,14 +158,18 @@ impl Store {
                 return;
             }
         }
+        let (base, conversation) = (self.chat_base(room), self.is_conversation(room));
         let (room, message) = (room.to_string(), message.to_string());
         cx.spawn(async move |this, cx| {
-            let (r, m) = (room.clone(), message.clone());
+            let m = message.clone();
             let got = cx
                 .background_spawn(async move {
-                    let anchor: GatewayMessage = serde_json::from_value(api::request("GET", &format!("/api/rooms/{r}/messages/{m}"), None, 10_000)?)?;
-                    let above = page(&format!("/api/rooms/{r}/messages?count={PAGE}&before={}", anchor.id))?;
-                    let below = page(&format!("/api/rooms/{r}/messages?count={PAGE}&after={}&order=asc", anchor.id))?;
+                    let mut anchor: GatewayMessage = serde_json::from_value(api::request("GET", &format!("{base}/messages/{m}"), None, 10_000)?)?;
+                    if anchor.room_id.is_none() {
+                        anchor.room_id = anchor.conversation_id.clone();
+                    }
+                    let above = page(&format!("{base}/messages?count={PAGE}&before={}", anchor.id))?;
+                    let below = page(&if conversation { format!("{base}/messages/after?count={PAGE}&after={}", anchor.id) } else { format!("{base}/messages?count={PAGE}&after={}&order=asc", anchor.id) })?;
                     anyhow::Ok((anchor, above, below))
                 })
                 .await;
@@ -195,6 +221,7 @@ impl Store {
     /// The next page below a jump's, from the newest message its pages loaded (loadedBelowTo); a failed one is asked
     /// again 2 s later, never taken for the end.
     pub fn load_newer(&mut self, room: &str, cx: &mut Context<Self>) {
+        let (base, conversation) = (self.chat_base(room), self.is_conversation(room));
         let Some(list) = self.state.room_messages.get_mut(room) else { return };
         if !list.has_more_below || list.loading_below || list.loaded_below_to.is_empty() {
             return;
@@ -203,7 +230,7 @@ impl Store {
         let from = list.loaded_below_to.clone();
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
-            let path = format!("/api/rooms/{room}/messages?count={PAGE}&after={from}&order=asc");
+            let path = if conversation { format!("{base}/messages/after?count={PAGE}&after={from}") } else { format!("{base}/messages?count={PAGE}&after={from}&order=asc") };
             let got = cx.background_spawn(async move { page(&path) }).await;
             let failed = got.is_err();
             if failed {
@@ -278,6 +305,9 @@ impl Store {
         self.failed_nonces.remove(&nonce);
         self.retry_data.insert(nonce.clone(), (room.to_string(), out.clone()));
         cx.notify();
+        if self.is_conversation(room) {
+            return self.send_conversation_with(room, nonce, out, cx);
+        }
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
             let path = format!("/api/rooms/{room}/messages");
@@ -333,6 +363,48 @@ impl Store {
         .detach();
     }
 
+    /// A conversation's message, sent through the encryption engine (ConversationView's send): only the core keeps its
+    /// text, and the text the person typed shows until the core's row is there.
+    fn send_conversation_with(&mut self, conversation: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {
+        crate::e2e::content::keep_typed(conversation, &nonce, &out.content);
+        let mut clear = serde_json::Map::new();
+        if let Some((id, mention)) = &out.reply_to {
+            clear.insert("message_reference".into(), json!({ "type": 0, "message_id": id }));
+            clear.insert("allowed_mentions".into(), json!({ "replied_user": mention }));
+        }
+        if let Some(sticker) = &out.sticker {
+            clear.insert("sticker_attachment_id".into(), json!(sticker));
+        }
+        let text = (!out.content.is_empty()).then(|| out.content.clone());
+        let rx = crate::e2e::app::send_message(crate::e2e::engine::send::Outgoing { conversation: conversation.to_string(), nonce: nonce.clone(), text, clear });
+        let conversation = conversation.to_string();
+        cx.spawn(async move |this, cx| {
+            let got = rx.recv().await.unwrap_or(Err("failed".into()));
+            let _ = this.update(cx, |this, cx| {
+                match got {
+                    Ok(sent) => {
+                        this.retry_data.remove(&nonce);
+                        match sent {
+                            Some(message) => this.state.dm_sent(&conversation, &nonce, &message),
+                            // It went already: its copy shows in its place.
+                            None => {
+                                if let Some(list) = this.state.room_messages.get_mut(&conversation) {
+                                    list.messages.retain(|m| m.id != nonce);
+                                }
+                            }
+                        }
+                    }
+                    Err(code) => {
+                        log::warn!("[messages] send to conversation {conversation}: {code}");
+                        this.failed_nonces.insert(nonce.clone());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// A failed send's Dismiss: its copy leaves the list.
     pub fn dismiss_failed(&mut self, room: &str, nonce: &str, cx: &mut Context<Self>) {
         if let Some(list) = self.state.room_messages.get_mut(room) {
@@ -377,6 +449,7 @@ impl Store {
             st.waiting = true;
             st.sent_at.map(|at| ACK_INTERVAL.saturating_sub(at.elapsed())).unwrap_or_default()
         };
+        let base = self.chat_base(room);
         let room = room.to_string();
         cx.background_spawn(async move {
             smol::Timer::after(wait).await;
@@ -393,7 +466,7 @@ impl Store {
                     _ => return,
                 }
             };
-            if let Err(e) = api::request("POST", &format!("/api/rooms/{room}/ack"), Some(&json!({ "message_id": id })), ANSWER_MS) {
+            if let Err(e) = api::request("POST", &format!("{base}/ack"), Some(&json!({ "message_id": id })), ANSWER_MS) {
                 log::error!("[ack] failed for room={room} msg={id}: {e}");
             }
         })
