@@ -5,7 +5,8 @@
 //! draws a frame between press and release (GPUI's InteractiveText listens for the release only once the press has been
 //! drawn); `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
 //! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`); `clip:path` offers that PNG on the
-//! clipboard (wlr-data-control), served until vpointer ends.
+//! clipboard (wlr-data-control), served until vpointer ends; `cliptext:path` offers that file's text as plain text (a
+//! file manager's copied files, as a list of `file://` URIs).
 use std::{thread::sleep, time::Duration};
 
 use wayland_client::{
@@ -125,6 +126,16 @@ fn main() {
     for step in &args[2..] {
         if let Some(ms) = step.strip_prefix("wait:") {
             sleep(Duration::from_millis(ms.parse().unwrap_or(0)));
+            continue;
+        }
+        if let Some(path) = step.strip_prefix("cliptext:") {
+            match std::fs::read(path) {
+                Ok(bytes) => match wl_clipboard_rs::copy::Options::new().copy(wl_clipboard_rs::copy::Source::Bytes(bytes.into()), wl_clipboard_rs::copy::MimeType::Text) {
+                    Ok(()) => eprintln!("vpointer: {path}'s text is on the clipboard"),
+                    Err(e) => eprintln!("vpointer: the clipboard refused {path}: {e}"),
+                },
+                Err(e) => eprintln!("vpointer: {path} wasn't read: {e}"),
+            }
             continue;
         }
         if let Some(path) = step.strip_prefix("clip:") {
