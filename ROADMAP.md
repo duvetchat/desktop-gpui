@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `dceeb98` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `0de2e86` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `dceeb98` (version 1.2.13), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `0de2e86` (version 1.2.14), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -108,6 +108,7 @@ The source's commits from `4844d6f` to `dceeb98` (version 1.2.13), each checked 
 - ✅ Default stickers: the API's packs in the picker, sent and drawn in rooms and conversations, a conversation's only beside an empty envelope, a message's text beside its sticker (desktop#703; builds on yuzucchii's #84) ([#192](https://github.com/duvetchat/desktop-gpui/pull/192))
 - ✅ The core at 8896128, and a start takes its marks of another group's welcome (desktop#709) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
 - ✅ The bio read and sent as `bio`, null when there's none, as the API names it since api#466 (desktop#733) ([#199](https://github.com/duvetchat/desktop-gpui/pull/199))
+- ✅ Version 1.2.14 in `X-Duvet-Client` and the identify, and the port's own 0.2.1 ([#201](https://github.com/duvetchat/desktop-gpui/pull/201))
 
 ## Found by using it
 
