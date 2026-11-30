@@ -119,8 +119,12 @@ pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, view: &WeakEntity<A
     let (view, room, space, msg) = (view.clone(), room.to_string(), space.to_string(), m.clone());
     Some(move |ev: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
         if msg.is_notice() {
+            // canDeleteNotices: a room's Manage Messages; in a conversation, a group's owner, or either member of a DM.
             let st = store(cx).read(cx).state.clone();
-            let can = st.space(&space).and_then(|sp| sp.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::MANAGE_MESSAGES))).unwrap_or(false);
+            let can = match st.conversations.iter().find(|c| c.id == room) {
+                Some(c) => c.kind != 2 || st.me() == Some(c.owner_id.as_str()),
+                None => st.space(&space).and_then(|sp| sp.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::MANAGE_MESSAGES))).unwrap_or(false),
+            };
             if !can {
                 return;
             }
@@ -545,7 +549,9 @@ impl AppView {
             let can = |f: u32| {
                 sp.as_ref().is_some_and(|s| s.rooms.iter().find(|x| x.id == room).is_some_and(|rm| crate::permissions::has_permission(s, rm, f)))
             };
-            if can(crate::permissions::flag::PIN_MESSAGES) {
+            // canPin: in a conversation every member; in a room, Pin Messages.
+            let in_conversation = st.conversations.iter().any(|c| c.id == room);
+            if in_conversation || can(crate::permissions::flag::PIN_MESSAGES) {
                 let (r, msg) = (room.clone(), m.clone());
                 let pinned = m.pinned_at.is_some();
                 items.push(menu::menu_item("msg-pin", Some(if pinned { "pin-off" } else { "pin" }), if pinned { t("chat_unpin") } else { t("chat_pin") }, None, false, false, cx.listener(move |this, _, _, cx| this.toggle_pin(&r, &msg, cx)), cx));

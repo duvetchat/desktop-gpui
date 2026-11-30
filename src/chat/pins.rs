@@ -174,9 +174,24 @@ impl AppView {
         let st = store(cx).read(cx).state.clone();
         let room = p.room.clone();
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
-        let can_pin = space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(s, r, crate::permissions::flag::PIN_MESSAGES))).unwrap_or(false);
+        // A conversation's pins: every member may unpin, and its pins draw as the list does, their text this device's
+        // core's (a pin the conversation doesn't draw isn't listed, #575).
+        let conversation = st.conversations.iter().find(|c| c.id == room).cloned();
+        let can_pin = conversation.is_some() || space.as_ref().and_then(|s| s.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(s, r, crate::permissions::flag::PIN_MESSAGES))).unwrap_or(false);
+        let shown_list: Vec<GatewayMessage> = match &conversation {
+            Some(c) => {
+                let mut list = p.list.clone();
+                crate::chat::conversation::with_held_text(c, &mut list, st.me());
+                list
+            }
+            None => p.list.clone(),
+        };
+        let place = if conversation.is_some() { "chat" } else { "room" };
         let names = Names {
-            users: space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+            users: match &conversation {
+                Some(c) => c.members.iter().map(|m| (m.user_id.clone(), m.user.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| m.user.username.clone()))).collect(),
+                None => space.as_ref().map(|s| crate::chat::members::space_members(s, &st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+            },
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
@@ -188,11 +203,11 @@ impl AppView {
         let mut list = div().id("pins-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
         if let Some(f) = &p.failure {
             list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
-        } else if p.list.is_empty() {
-            let words = if p.loading { t("chat_pins_loading") } else { crate::i18n::tv("chat_pins_empty", &[("place", "room".into())]) };
+        } else if shown_list.is_empty() {
+            let words = if p.loading { t("chat_pins_loading") } else { crate::i18n::tv("chat_pins_empty", &[("place", place.into())]) };
             list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(words));
         }
-        for m in &p.list {
+        for m in &shown_list {
             let hover = th.c.hover;
             let (r1, r2, id1, id2) = (room.clone(), room.clone(), m.id.clone(), m.id.clone());
             let group = SharedString::from(format!("pin-{}", m.id));
