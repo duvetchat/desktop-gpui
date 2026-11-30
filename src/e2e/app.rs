@@ -169,6 +169,7 @@ pub fn read_rows(next: std::collections::HashMap<String, std::collections::HashS
 /// stopEngine: the user signed out; the core closes, and its database stays.
 pub fn stop() {
     super::content::forget();
+    super::decrypted::forget();
     if let Some(old) = running().take() {
         let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
     }
@@ -317,6 +318,7 @@ pub fn unsent_words(err: &anyhow::Error) -> String {
             "too_large" => Some("e2e_too_long"),
             "other_members" => Some("e2e_members_changed"),
             "other_tab" => Some("e2e_other_tab"),
+            "files_gone" => Some("e2e_files_gone"),
             "key_changed" => {
                 let users: Vec<String> = core.extra.get("users").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(str::to_string)).collect()).unwrap_or_default();
                 return crate::i18n::tv("e2e_key_changed_verified", &[("name", crate::i18n::format_conjunction(&users).into())]);
@@ -390,6 +392,20 @@ pub fn close_key_change(user: &str, change: &str) {
 /// The person's yes to sending, the changes they were shown known.
 pub fn confirm_key_changes(shown: Vec<(String, String)>) {
     ask((), move |e| e.confirm_key_changes(&shown));
+}
+
+/// A file's sealed bytes opened by this device's core, in the engine's turn (a caller off the main thread).
+pub fn open_file(key: &str, id: &str, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let (key, id, sealed) = (key.to_string(), id.to_string(), sealed.to_vec());
+    ask(Err(anyhow::anyhow!("no engine runs")), move |e| super::files::open_bytes(&e.parts.core(), &key, &id, &sealed))
+}
+
+/// The views read again: something they show changed outside the engine's own turns (a file opened).
+pub fn poke() {
+    let user = running().as_ref().map(|r| r.user.clone());
+    if let (Some(tx), Some(user)) = (OUT.get(), user) {
+        let _ = tx.try_send((user, Out::Changed));
+    }
 }
 
 /// The person's Dismiss of a message that waits in a conversation, by the nonce they sent it with: the queue read

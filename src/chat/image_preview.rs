@@ -114,6 +114,11 @@ impl AppView {
         let (fw, fh) = (w * fit, h * fit);
         let picture = match (&p.turned, p.turns) {
             (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())).id("preview-turned"),
+            // A conversation's picture: the bytes this device's core opened.
+            _ if p.src.starts_with("sealed:") => match crate::e2e::decrypted::image_of_src(&p.src) {
+                Some(image) => crate::ui::picture::picture_bytes(image, fw, fh, ObjectFit::Contain),
+                None => img(ImageSource::from(SharedString::from(""))).id("preview-sealed"),
+            },
             // Zoomed past the fitted box, the picture whole; the fitted one shows while it loads.
             _ if p.scale > 1. => {
                 let src = p.src.clone();

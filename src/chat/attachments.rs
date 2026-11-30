@@ -3,7 +3,7 @@
 //!
 //! A voice note plays in the app (chat/voice_notes.rs); an audio file's and a video's play buttons still hand the file to
 //! the system.
-use gpui::{AnimationExt, AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
+use gpui::{AppContext as _, AnimationExt, AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
 
 use crate::chat::embeds::Place;
 use crate::chat::model::{Attachment, GatewayMessage, kind};
@@ -43,6 +43,9 @@ pub fn box_of(a: &Attachment, max_w: f64, max_h: f64) -> (f32, f32) {
 }
 
 fn src_of(a: &Attachment) -> String {
+    if a.sealed.is_some() {
+        return crate::e2e::decrypted::src_of(&a.id);
+    }
     format!("{}{}", crate::common::host_url(), a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id)))
 }
 
@@ -343,6 +346,9 @@ fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui:
 }
 
 fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, (bw, bh): (f32, f32), th: &Theme) -> AnyElement {
+    if let Some(sealed) = a.sealed.as_ref() {
+        return sealed_picture(sealed, fit, round, hidden, (bw, bh), th);
+    }
     div()
         .relative()
         .size_full()
@@ -352,6 +358,80 @@ fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, (b
         .when(matches!(fit, ObjectFit::Cover), |d| d.overflow_hidden())
         .child(crate::ui::picture::picture(src_of(a), bw, bh, fit).size_full().rounded(round).when(hidden, |i| i.opacity(0.)))
         .into_any_element()
+}
+
+/// What a sealed file's failure says (SealedFile's failure): altered, a download that failed, or unavailable.
+fn sealed_failure(reason: crate::e2e::files::FileFailure) -> String {
+    use crate::e2e::files::FileFailure::*;
+    t(match reason {
+        Hash => "e2e_file_altered",
+        Download => "e2e_file_download_failed",
+        _ => "e2e_file_unavailable",
+    })
+}
+
+/// A conversation's picture (SealedFile): opened by itself as it shows, its thumbnail meanwhile (the one inside its
+/// message, a JPEG or a PNG whose header says 320 px a side at most), then the picture its own bytes are; a failure says
+/// why. Bytes that aren't a picture's are no picture.
+fn sealed_picture(sealed: &crate::chat::model::SealedAttachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, (bw, bh): (f32, f32), th: &Theme) -> AnyElement {
+    use crate::e2e::decrypted::{State, open, state};
+    open(&sealed.openable());
+    let base = div().relative().size_full().rounded(round).bg(th.c.secondary_fill).when(matches!(fit, ObjectFit::Cover), |d| d.overflow_hidden());
+    match state(&sealed.file.id) {
+        Some(State::Ready { image: Some(image), .. }) => base.child(crate::ui::picture::picture_bytes(image, bw, bh, fit).size_full().rounded(round).when(hidden, |i| i.opacity(0.))).into_any_element(),
+        Some(State::Failed(reason)) => base.flex().items_center().justify_center().p(px(12.)).text_center().text_size(px(12.5)).text_color(th.c.ink2).child(sealed_failure(reason)).into_any_element(),
+        Some(State::Ready { image: None, .. }) => base.flex().items_center().justify_center().text_size(px(12.5)).text_color(th.c.ink2).child(t("e2e_file_unavailable")).into_any_element(),
+        _ => {
+            let thumb = sealed
+                .file
+                .thumbnail
+                .as_deref()
+                .and_then(crate::e2e::cbor::canonical_bytes)
+                .filter(|b| crate::e2e::files::thumbnail_drawn(b))
+                .map(|b| {
+                    let fmt = if crate::e2e::files::sniff_type(&b) == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
+                    std::sync::Arc::new(gpui::Image::from_bytes(fmt, b))
+                });
+            match thumb {
+                Some(image) => base.child(crate::ui::picture::picture_bytes(image, bw, bh, fit).size_full().rounded(round).opacity(if hidden { 0. } else { 0.6 })).into_any_element(),
+                None => base.flex().items_center().justify_center().child(ui::spinner(SharedString::from(format!("sealed-{}", sealed.file.id)), 18., th.c.line, th.c.ink2)).into_any_element(),
+            }
+        }
+    }
+}
+
+/// A conversation's file to save (SealedFile's "file"): opened on a click, then saved to the Downloads folder as its
+/// cleaned name, never opened; the card says how far it is or why it failed.
+fn save_sealed(sealed: &crate::chat::model::SealedAttachment, place: &Place) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
+    let (file, name, entity) = (sealed.openable(), sealed.file.name.clone(), place.entity.clone());
+    move |_, _, cx| {
+        let (file, name, entity) = (file.clone(), name.clone(), entity.clone());
+        cx.spawn(async move |cx| {
+            let saved = cx
+                .background_spawn(async move {
+                    let bytes = crate::e2e::decrypted::bytes_blocking(&file).map_err(|r| sealed_failure(r))?;
+                    let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+                    let mut path = dir.join(&name);
+                    let (stem, ext) = match name.rsplit_once('.') {
+                        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+                        _ => (name.clone(), String::new()),
+                    };
+                    let mut n = 1;
+                    while path.exists() {
+                        path = dir.join(format!("{stem} ({n}){ext}"));
+                        n += 1;
+                    }
+                    std::fs::write(&path, bytes.as_ref()).map_err(|e| e.to_string())?;
+                    Ok::<_, String>(path)
+                })
+                .await;
+            let _ = entity.update(cx, |this, cx| match saved {
+                Ok(path) => cx.reveal_path(&path),
+                Err(words) => this.toast(words, crate::ui::toast::Kind::Error, cx),
+            });
+        })
+        .detach();
+    }
 }
 
 /// The pictures' grid: two side by side, three as one large and two small, more in two columns of squares.
@@ -418,7 +498,10 @@ fn file_card(a: &Attachment, name: &str, hidden: bool, place: &Place, th: &Theme
                 .shadow(th.shadow.raised.clone())
                 .hover(|s| s.shadow(th.shadow.lifted.clone()))
                 .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&src))
+                .map(|d| match a.sealed.as_ref() {
+                    Some(sealed) => d.on_click(save_sealed(sealed, place)),
+                    None => d.on_click(move |_, _, cx| cx.open_url(&src)),
+                })
                 .when(hidden, |d| d.opacity(0.))
                 .child(div().size(px(40.)).flex_none().rounded(radius::ROW).bg(th.c.secondary_fill).flex().items_center().justify_center().child(ui::lucide("file-text", 20., th.c.accent_text)))
                 .child(
@@ -554,7 +637,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .shadow(th.shadow.raised.clone())
                     .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src.clone()))
                     // preload's default: its first picture loads as it shows.
-                    .child(crate::media::element::video(crate::media::element::VideoSpec { key: format!("file-{}", a.id), url: src, poster: None, preload: !hidden, muted: false, fit: ObjectFit::Contain, radius: radius::CARD, size: (w, h) }, false, th, cx))
+                    .child(crate::media::element::video(crate::media::element::VideoSpec { key: format!("file-{}", a.id), url: src, poster: None, preload: !hidden && a.sealed.is_none(), muted: false, fit: ObjectFit::Contain, radius: radius::CARD, size: (w, h) }, false, th, cx))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("audio/") {

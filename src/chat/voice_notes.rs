@@ -239,6 +239,10 @@ fn leave_turn() {
 
 /// The note's samples: fetched whole (`?stream=1`, through the API, as the source reads it) and decoded.
 fn load(src: &str) -> Result<Arc<Audio>, String> {
+    // A conversation's voice note or audio file: its bytes as this device's core opened them.
+    if let Some(bytes) = crate::e2e::decrypted::bytes_of_src(src) {
+        return Ok(Arc::new(decode::decode_any(bytes?)?));
+    }
     let url = if src.contains('?') { format!("{src}&stream=1") } else { format!("{src}?stream=1") };
     let res = ureq::get(&url).timeout(Duration::from_secs(60)).call().map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();

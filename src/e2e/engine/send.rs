@@ -38,6 +38,8 @@ pub struct Outgoing {
     pub text: Option<String>,
     /// What goes in the clear: message_reference, allowed_mentions, sticker_attachment_id.
     pub clear: Map<String, Value>,
+    /// The person's files, sealed as the message is made.
+    pub files: Vec<crate::e2e::files::OutgoingFile>,
 }
 
 /// An edit or a deletion of the person's: its bytes, sent again as they are until an answer comes, while the group is
@@ -86,6 +88,9 @@ pub struct Sends {
     remakes: HashMap<String, String>,
     refused: HashSet<String>,
     turns: u64,
+    /// The sealed bytes of each message's files, by the nonce the person sent it with, until it goes: in memory only,
+    /// so a message whose files the app no longer has after a start can only go (FilesGone).
+    sealed: HashMap<String, crate::e2e::files::SealedFiles>,
 }
 
 /// Whom a message's text names: each `<@id>` outside code, once, 20 at most.
@@ -301,7 +306,13 @@ impl Engine {
             let mut kept = Value::Object(out.clear.clone());
             kept["conversation_id"] = json!(id);
             self.keep_send(&nonce, kept);
-            match self.encrypt(&id, &nonce, out.text.as_deref(), &[]) {
+            // Its files sealed, each under a key of its own, before the message is made of what they are.
+            let files = if out.files.is_empty() { None } else { Some(crate::e2e::files::SealedFiles::of(&self.parts.core(), &out.files)?) };
+            let attachments = files.as_ref().map(|f| f.attachments.clone()).unwrap_or_default();
+            if let Some(files) = files {
+                self.sends.sealed.insert(nonce.clone(), files);
+            }
+            match self.encrypt(&id, &nonce, out.text.as_deref(), &attachments) {
                 Ok(_) => None,
                 // Its copy came back from the queue: it went.
                 Err(e) if core_err(&e).is_some_and(|c| c.code == "exists") => {
@@ -551,7 +562,17 @@ impl Engine {
                 sent[k] = v.clone();
             }
         }
-        let message = match api::send_message(id, &sent, vec![]) {
+        // Its files' sealed bytes, as this run sealed them: a message with files this run doesn't have can only go.
+        let first_nonce = kept.get("first").and_then(Value::as_str).unwrap_or(&nonce).to_string();
+        let mut blobs = vec![];
+        if !attachments.is_empty() {
+            let Some(files) = self.sends.sealed.get(&first_nonce).or_else(|| self.sends.sealed.get(&nonce)) else {
+                return Err(CoreError::new("files_gone", "this message's files aren't on this device any more").into());
+            };
+            sent["attachment_ids"] = json!(files.ids);
+            blobs = files.blobs.clone();
+        }
+        let message = match api::send_message(id, &sent, blobs) {
             Ok(m) => m,
             Err(e) => {
                 if let Some(ms) = paused(&e) {
@@ -570,6 +591,8 @@ impl Engine {
             }
         }
         let first = kept.get("first").and_then(Value::as_str).unwrap_or(&nonce).to_string();
+        self.sends.sealed.remove(&first);
+        self.sends.sealed.remove(&nonce);
         self.forget_send(&nonce);
         self.sends.refused.remove(&first);
         let message_id = message.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
