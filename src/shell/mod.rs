@@ -22,6 +22,7 @@ pub(crate) mod media_window;
 pub(crate) mod typing;
 pub(crate) mod voice_panel;
 mod share_menu;
+pub(crate) mod stream_window;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -143,6 +144,8 @@ pub struct AppView {
     pub(crate) camera_menu: bool,
     /// The screen-share button's menu, while it's open.
     pub(crate) share_menu: Option<share_menu::ShareMenu>,
+    /// The stream window, the eye's list and the watched streams' grace.
+    pub(crate) streams: stream_window::StreamState,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
@@ -311,6 +314,7 @@ impl AppView {
             shown_frames: Default::default(),
             camera_menu: false,
             share_menu: None,
+            streams: Default::default(),
             menu_cameras: vec![],
             component_waits: HashMap::new(),
             component_select: None,
@@ -593,6 +597,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.main_bounds = Some(window.bounds());
+        stream_window::next_frame();
         // The video frames no longer drawn let go of their textures.
         self.shown_frames.sweep();
         for frame in std::mem::take(&mut self.shown_frames.to_drop) {
@@ -775,10 +780,12 @@ impl Render for AppView {
             .children(self.space_settings_view(window, cx))
             .children(self.room_settings_view(window, cx))
             .children(self.crop_view(window, cx))
+            .children(self.stream_window_view(window, cx))
             .children(self.call_card_view(window, cx))
             .children(self.mention_notices_view(window, cx))
             .children(self.mic_menu_view(cx))
             .children(self.share_menu_view(cx))
+            .children(self.eye_list_view(cx))
             .children(self.output_volume_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()

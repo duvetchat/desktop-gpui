@@ -292,25 +292,15 @@ impl AppView {
                 let me_watching = crate::voice::watching();
                 let states: Vec<(String, Vec<String>)> = people.iter().map(|p| (p.id.clone(), p.watching.clone())).collect();
                 let viewers = voice_stage::viewers_of(&person.id, &states, me.as_deref().filter(|_| connected).map(|m| (m, me_watching.as_slice())));
-                content.push(
-                    div()
-                        .absolute()
-                        .top(px(10.))
-                        .left(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(10.))
-                        .bg(th.c.media_scrim)
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(th.c.media_ink)
-                        .child(ui::lucide("eye", 13., th.c.media_ink))
-                        .child(format!("{}", viewers.len()))
-                        .into_any_element(),
-                );
+                let named: Vec<crate::shell::stream_window::Person> = viewers
+                    .iter()
+                    .map(|id| match people.iter().find(|p| &p.id == id) {
+                        Some(p) => crate::shell::stream_window::Person { id: p.id.clone(), name: p.name.clone(), avatar: p.avatar.clone() },
+                        None => crate::shell::stream_window::Person { id: id.clone(), name: crate::i18n::t("shell_unknown_person"), avatar: None },
+                    })
+                    .collect();
+                let badge = self.eye_badge(&key, named, me.clone(), cx);
+                content.push(div().absolute().top(px(10.)).left(px(10.)).child(badge).into_any_element());
             }
         }
         let mark = if person.deafened {
