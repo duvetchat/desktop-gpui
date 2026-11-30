@@ -126,6 +126,8 @@ pub struct AppView {
     pub(crate) mics_loaded: bool,
     /// The profile row's Audio output popover, open.
     pub(crate) output_menu: bool,
+    /// A call's stage folded to its bar alone.
+    pub(crate) call_folded: bool,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -288,6 +290,7 @@ impl AppView {
             mics: vec![],
             mics_loaded: false,
             output_menu: false,
+            call_folded: false,
             camera_menu: false,
             menu_cameras: vec![],
             component_waits: HashMap::new(),

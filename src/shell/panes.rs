@@ -530,9 +530,12 @@ impl AppView {
             (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
                 // The call going on there, above the messages: its banner's Join, or the call itself (callStage).
                 Some(c) => {
+                    // isInCall: the call this client is connected to, here.
+                    let in_call = st.active_call.as_ref().is_some_and(|a| a.conversation_id == c.id && a.state == crate::store::calls::CallState::Connected);
+                    let stage = in_call.then(|| self.call_stage(c, cx));
                     let banner = self.call_banner(c, cx);
                     let body = self.conversation_body(c, conv_column, cx);
-                    div().flex_1().min_h_0().flex().flex_col().children(banner).child(div().flex_1().min_h_0().child(body)).into_any_element()
+                    div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
                 }
                 None => div().flex_1().into_any_element(),
             },

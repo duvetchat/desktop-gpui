@@ -63,8 +63,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 The ping: the round trip to the API every 3 s while in voice, in the signal's colour, bars and tooltip; the Now section leaves out the room the user is in ([#124](https://github.com/duvetchat/desktop-gpui/pull/124))
 - ⬜ The voice controls' pop-out window
 - ⬜ Cameras, screen sharing, the stream window and who's watching
-- 🚧 Calls: placing, ringing (looped, quiet in do not disturb), Accept, Decline and Cancel on the call card, joining a call going on (the chat's banner, the Now section), leaving it, the call's place in the panel and the edge, a decline or a missed call said, across devices and sessions
-- ⬜ A call's stage above its chat (its tiles, its controls, folding)
+- 🚧 Calls: placing, ringing (looped, quiet in do not disturb), Accept, Decline and Cancel on the call card, joining a call going on (the chat's banner, the Now section), leaving it, the call's place in the panel and the edge, a decline or a missed call said, across devices and sessions ([#126](https://github.com/duvetchat/desktop-gpui/pull/126))
+- 🚧 A call's stage above its chat (its tiles, its controls with the camera's options, folding), and "In a call" on its chat's row
+- ⬜ Who's typing outside the open chat: the marks on tabs and room rows, a chat row's second line
 
 ## 7. Notifications, updates, encryption
 
