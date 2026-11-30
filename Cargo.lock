@@ -1820,6 +1820,7 @@ dependencies = [
  "opus-pure",
  "picture-shrink",
  "qrcode",
+ "raw-window-handle",
  "resvg",
  "rodio",
  "rtc",
