@@ -19,6 +19,13 @@ fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
     R.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the engine says to the person, as error toasts the shell shows (an edit or a deletion refused for good).
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// What the engine hands the app, by the user it runs for.
 static OUT: OnceLock<smol::channel::Sender<(String, Out)>> = OnceLock::new();
 
@@ -36,6 +43,26 @@ pub fn init(cx: &mut App) {
                         super::store::keep_device(&user, &device);
                         crate::store::store(cx).update(cx, |s, _| s.name_device());
                     }
+                    Out::Messages { conversation, ids, through, deleted } => {
+                        super::content::changed(&conversation, ids.as_deref(), through, &deleted);
+                        cx.refresh_windows();
+                    }
+                    Out::Sent { conversation, nonce, message } => {
+                        super::content::sent(&conversation, &nonce, &message);
+                        crate::store::store(cx).update(cx, |s, cx| s.dm_sent(&conversation, &nonce, &message, cx));
+                    }
+                    Out::ChangeRefused { conversation, message, kind } => {
+                        log::warn!("[e2e] The API refused the {kind} of {message} in {conversation}");
+                        // Shown on this device alone, as an error toast.
+                        NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(crate::i18n::t(if kind == "edit" { "e2e_edit_refused" } else { "e2e_delete_refused" }));
+                        cx.refresh_windows();
+                    }
+                    Out::Listed(list) => crate::store::store(cx).update(cx, |s, cx| s.conversations_listed(list, cx)),
+                    Out::Rows(Some((conversation, ids, rows, through, joined))) => {
+                        super::content::take_rows(&conversation, &ids, rows, through, joined);
+                        cx.refresh_windows();
+                    }
+                    Out::Rows(None) => super::content::read_failed(),
                 })
                 .is_err();
             if gone {
@@ -44,6 +71,21 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The conversations as the views draw them (Parts.shown), which the store keeps current.
+fn drawings() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, super::engine::members::Drawn>> {
+    static D: OnceLock<Mutex<std::collections::HashMap<String, super::engine::members::Drawn>>> = OnceLock::new();
+    D.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The store's conversations, as the views draw them now.
+pub fn draw(conversations: &[Value]) {
+    *drawings() = conversations.iter().filter_map(|c| Some((c.get("id")?.as_str()?.to_string(), super::engine::members::Drawn::of(c)))).collect();
+}
+
+pub fn drawn(id: &str) -> Option<super::engine::members::Drawn> {
+    drawings().get(id).cloned()
 }
 
 /// What the views read: the engine's state, or starting before one runs.
@@ -92,8 +134,28 @@ fn start(user: &str) {
     }
 }
 
+/// The rows the views asked for, read in the engine's turn: each conversation's batch comes back as Out::Rows.
+pub fn read_rows(next: std::collections::HashMap<String, std::collections::HashSet<String>>) {
+    let Some(r) = running().as_ref().map(|r| (r.jobs.clone(), r.user.clone())) else {
+        super::content::read_failed();
+        return;
+    };
+    let (jobs, user) = r;
+    let _ = jobs.send(Box::new(move |e: &mut Engine| {
+        for (conversation, ids) in next {
+            let ids: Vec<String> = ids.into_iter().collect();
+            let rows = super::engine::content::shown_messages(&e.parts, &conversation, &ids);
+            let answer = rows.ok().map(|rows| (conversation.clone(), ids, rows, e.conversation_through(&conversation), e.conversation_joined(&conversation)));
+            if let Some(tx) = OUT.get() {
+                let _ = tx.try_send((user.clone(), Out::Rows(answer)));
+            }
+        }
+    }));
+}
+
 /// stopEngine: the user signed out; the core closes, and its database stays.
 pub fn stop() {
+    super::content::forget();
     if let Some(old) = running().take() {
         let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
     }

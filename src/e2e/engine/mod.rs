@@ -4,11 +4,20 @@
 //! It runs on a thread of its own, which owns the core; the views read the state it publishes.
 pub mod approval;
 pub mod bootstrap;
+pub mod commits;
+pub mod content;
+pub mod deviceless;
+pub mod failures;
+pub mod groups;
 pub mod identity;
 pub mod inbox;
 pub mod key_packages;
+pub mod legacy;
+pub mod members;
 pub mod recover;
+pub mod send;
 pub mod start_over;
+pub mod sync;
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashMap;
@@ -66,11 +75,13 @@ pub struct Shown {
     pub cutover_at: Option<String>,
     pub server_key_changed: bool,
     pub key_storage: Option<String>,
+    /// What each conversation says over its message box of its group (sync.rs' ConversationState).
+    pub conversations: HashMap<String, Value>,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None }
+        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new() }
     }
 }
 
@@ -78,6 +89,18 @@ impl Default for Shown {
 pub enum Out {
     Registered(String),
     Changed,
+    /// A conversation's messages changed on this device (`ids`: these; none: all of them), how far its queue is applied
+    /// moved (`through`), or these were deleted: the views read them again.
+    Messages { conversation: String, ids: Option<Vec<String>>, through: Option<Option<i64>>, deleted: Vec<String> },
+    /// The person's message the API took, by the nonce they sent it with.
+    Sent { conversation: String, nonce: String, message: Value },
+    /// An edit or a deletion the API refused for good.
+    ChangeRefused { conversation: String, message: String, kind: &'static str },
+    /// The API's conversations, as the engine just listed them: the views take them too.
+    Listed(Vec<Value>),
+    /// A batch of rows the views asked for (content.rs), with how far its queue is applied and its leaf's number; none
+    /// when it couldn't be read.
+    Rows(Option<(String, Vec<String>, Vec<Value>, Option<Option<i64>>, Option<i64>)>),
 }
 
 /// The engine's parts (EngineParts): its core, its record, the session's user and this installation's name.
@@ -101,6 +124,11 @@ impl Parts {
 
     pub fn core_mut(&self) -> RefMut<'_, Core> {
         self.core.borrow_mut()
+    }
+
+    /// The conversation as the views draw it now (Parts.shown), none while they don't.
+    pub fn drawn(&self, id: &str) -> Option<members::Drawn> {
+        crate::e2e::app::drawn(id)
     }
 }
 
@@ -153,11 +181,16 @@ pub struct Engine {
     setup: Option<Value>,
     /// A new device's approval, and the approvals this device takes part in for the user's new ones (Task 26).
     approvals: approval::Approvals,
+    /// The conversations' queues and groups, what's sent to them, the failures to report and the catch-ups due.
+    conversations: sync::Conversations,
+    sends: send::Sends,
+    failures: failures::Failures,
+    catch_ups: deviceless::CatchUps,
 }
 
 impl Engine {
     pub fn new(parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None, approvals: Default::default() }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default() }
     }
 
     pub fn state(&self) -> EngineState {
@@ -255,6 +288,7 @@ impl Engine {
         let cutover = config.get("cutover_at").and_then(Value::as_str).map(str::to_string);
         let pinned = pinned_sender(self.parts.store.as_ref(), &served, self.pinned.as_deref());
         let changed = pinned != served;
+        self.conversations_start(&pinned);
         self.pinned = Some(pinned);
         self.with_shown(|s| {
             s.cutover_at = cutover;
@@ -475,12 +509,22 @@ impl Engine {
         if state.name() == "new_device" && self.first_list_waits()? {
             return self.list_this_device(false);
         }
+        // The core's records of the groups it let go, taken back before anything can bring a group back (#594).
+        if state.name() == "ready" {
+            self.take_back_forgotten()?;
+        }
         self.set(state);
         self.inbox()?;
         if self.state().name() != "ready" {
             return Ok(());
         }
+        self.conversations_all()?;
+        // What waits to be sent goes once the queues are applied, before anything new.
+        self.resend_all();
         self.key_packages()?;
+        if let Err(e) = self.conversations_renew() {
+            log::error!("[e2e] The leaf renewals wait for tomorrow's: {e}");
+        }
         if !self.daily {
             self.daily = true;
             self.every_day();
@@ -511,6 +555,11 @@ impl Engine {
             e.every_day();
             if let Err(err) = e.key_packages() {
                 log::error!("[e2e] The key packages wait for tomorrow's upload: {err}");
+            }
+            if e.state().name() == "ready" {
+                if let Err(err) = e.conversations_renew() {
+                    log::error!("[e2e] The leaf renewals wait for tomorrow's: {err}");
+                }
             }
         }));
     }
@@ -614,6 +663,7 @@ impl Engine {
         self.setup = None;
         self.device = None;
         self.tries.clear();
+        self.conversations_forget();
         self.set(EngineState::Starting);
         self.boot();
         // Not before the session is bound to the new device: it would end with the old one.
@@ -775,6 +825,10 @@ impl Engine {
     /// #heard: the gateway's events.
     pub fn heard(&mut self, kind: &str, data: &Value) {
         let own = |d: Option<&str>, me: &Option<String>| d.is_some() && d == me.as_deref();
+        // A conversation's entries only while ready: before, the queue has them all, which the start reads.
+        if self.state().name() == "ready" {
+            self.conversation_heard(kind, data);
+        }
         match kind {
             "READY" => {
                 if self.retry.is_some() {
@@ -784,8 +838,23 @@ impl Engine {
                     if let Err(e) = self.inbox() {
                         log::error!("[e2e] The inbox waits for its next round: {e}");
                     }
+                    if self.state().name() == "ready" {
+                        if let Err(e) = self.conversations_all() {
+                            log::error!("[e2e] The conversations wait for the next READY: {e}");
+                        }
+                        // What waits to be sent goes once the queues are applied.
+                        self.resend_all();
+                    }
                 }
             }
+            "CONVERSATION_UPDATE" => {
+                if let (Some(id), "ready") = (data.get("id").and_then(Value::as_str), self.state().name()) {
+                    if let Err(e) = self.conversation_changed(id) {
+                        log::error!("[e2e] A conversation's change waits for its next turn: {e}");
+                    }
+                }
+            }
+            "DM_MESSAGE_CREATE" => self.sends_heard(data),
             "DEVICE_MESSAGE" => {
                 if own(data.get("device_id").and_then(Value::as_str), &self.device) {
                     if let Err(e) = self.inbox() {
@@ -806,7 +875,15 @@ impl Engine {
                 }
             }
             "IDENTITY_UPDATE" => {
-                if data.get("user_id").and_then(Value::as_str) != Some(self.parts.user.as_str()) {
+                if let Some(user) = data.get("user_id").and_then(Value::as_str).filter(|u| *u != self.parts.user) {
+                    // Another user's: observed as the API serves them now, and whether they have a device may have
+                    // changed, which their conversations tell the core.
+                    if self.state().name() == "ready" {
+                        if let Err(e) = identity::observe_users(&self.parts, &[user.to_string()]) {
+                            log::warn!("[e2e] A contact whose identity changed wasn't observed: {e}");
+                        }
+                        self.conversations_identity_changed(user);
+                    }
                     return;
                 }
                 // The user's own: another device changed the list or the keys, or published the identity this first
@@ -819,6 +896,11 @@ impl Engine {
                         }
                         if let Err(e) = self.release_hold() {
                             log::error!("[e2e] The approvals wait for the inbox's next round: {e}");
+                        }
+                        if self.state().name() == "ready" {
+                            if let Err(e) = self.conversations_all() {
+                                log::error!("[e2e] The conversations wait for the next READY: {e}");
+                            }
                         }
                     }
                     EngineState::FirstDevice { recovery_key: None, .. } => {

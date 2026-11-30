@@ -64,6 +64,24 @@ pub struct RoomList {
     pub highlighted: Option<String>,
 }
 
+impl State {
+    /// The person's message the API took, by the nonce they sent it with (sendFollowed, a conversation's onSent): its
+    /// list has the API's copy in the place of the one being sent, or after the newest when none shows.
+    pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value) {
+        let Ok(mut sent) = serde_json::from_value::<crate::chat::model::GatewayMessage>(message.clone()) else { return };
+        sent.room_id = Some(conversation.to_string());
+        let Some(list) = self.room_messages.get_mut(conversation) else { return };
+        if list.messages.iter().any(|m| m.id == sent.id) {
+            list.messages.retain(|m| m.nonce.as_deref() != Some(nonce) || m.id == sent.id);
+            return;
+        }
+        match list.messages.iter().position(|m| m.nonce.as_deref() == Some(nonce)) {
+            Some(at) => list.messages[at] = sent,
+            None => list.messages.push(sent),
+        }
+    }
+}
+
 /// deletedReference: what's left of a reference once its message is deleted.
 fn deleted_reference(r: &crate::chat::model::ReferencedMessage) -> crate::chat::model::ReferencedMessage {
     crate::chat::model::ReferencedMessage { kind: r.kind, message_id: r.message_id.clone(), room_id: r.room_id.clone(), space_id: r.space_id.clone(), mention_author: r.mention_author, ..Default::default() }
