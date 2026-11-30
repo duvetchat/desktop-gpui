@@ -381,6 +381,18 @@ impl AppView {
                 }
             }), cx));
         }
+        // Share history: with a person who's a member of the conversation the menu opened in (Task 30).
+        let in_conversation = room.as_ref().and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.members.iter().any(|m| m.user_id == person.id)));
+        if let (Some(conv), Some((me_id, _))) = (in_conversation, me.as_ref()) {
+            if person.id != *me_id && !person.is_bot {
+                let (conv, user, name) = (conv.id.clone(), person.id.clone(), person.name.clone());
+                groups[0].push(item("share-history", "history", t("e2e_share_history"), false, Rc::new(move |this, _, cx| {
+                    this.close_menus(cx);
+                    this.members_popover = None;
+                    this.open_share_history(&conv, &user, &name, cx);
+                }), cx));
+            }
+        }
         // Their security number, to compare and verify, while this device's encrypted conversations are ready.
         if crate::e2e::app::state().name() == "ready" && can_verify(me.as_ref().map(|(id, _)| id.as_str()), &person, ties) {
             let (user, name) = (person.id.clone(), person.name.clone());

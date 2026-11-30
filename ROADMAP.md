@@ -87,7 +87,11 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Conversations: their start as the source draws it, ConversationStart (the cutover's day, from before joining) and Add people through the engine ([#162](https://github.com/duvetchat/desktop-gpui/pull/162))
 - 🚧 Groups: Rename, Leave and Remove from group, through the engine ([#166](https://github.com/duvetchat/desktop-gpui/pull/166))
 - 🚧 Settings → Devices: removing a device (with new keys for a lost one), changing the keys, deleting this device's data, and the device notices ([#168](https://github.com/duvetchat/desktop-gpui/pull/168))
-- ⬜ End-to-end encryption, the rest: files, search, history shares, backups, contacts and safety numbers
+- ✅ Contacts and security numbers: verifying a contact, a changed key's notice, the person's yes before sending after a verified contact's key changed; a conversation's edits, deletions, pins, reactions, threads and typing on its own routes ([#170](https://github.com/duvetchat/desktop-gpui/pull/170))
+- 🚧 Encrypted conversations' files: sealed as they go, each under a key of its own, opened by this device's core as they show ([#172](https://github.com/duvetchat/desktop-gpui/pull/172))
+- 🚧 Encrypted conversations' search: on this device, or through the API without words; search everywhere adds this device's conversations ([#174](https://github.com/duvetchat/desktop-gpui/pull/174))
+- 🚧 Shared histories: Share history from a member's menu, the packages offered (Add to this device, Dismiss) or taken in by themselves (catch-ups), the notice and «shared by» ([#176](https://github.com/duvetchat/desktop-gpui/pull/176))
+- ⬜ End-to-end encryption, the rest: the encrypted backup
 
 ## Found by using it
 

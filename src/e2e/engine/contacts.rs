@@ -318,6 +318,7 @@ impl Engine {
             if e.state().name() == "ready" {
                 e.resend_all();
             }
+            e.shares_again();
         }));
         (self.out)(Out::Changed);
     }

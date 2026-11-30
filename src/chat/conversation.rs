@@ -332,6 +332,7 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
                 m.kind = crate::chat::model::kind::VOICE;
             }
             m.attachments = (!files.is_empty()).then_some(files);
+            m.shared_by = row.get("shared_by").and_then(|v| v.as_str()).map(str::to_string);
             if let Some(edited) = row.get("edited_at").and_then(|e| e.as_i64()) {
                 m.updated_at = crate::i18n::iso_utc(edited.div_euclid(1000));
             }
@@ -1125,4 +1126,246 @@ impl AppView {
 /// VerifiedMark: a verified contact's shield, in the alive ink.
 pub(crate) fn verified_mark(th: &crate::theme::Theme) -> gpui::Svg {
     ui::lucide("shield-check", 16., th.c.alive_text)
+}
+
+/// What the share dialog says of a share once answered (sharing.ts' outcomeLine; `name`: whom it went to): nothing when
+/// it went whole; that it was cut, from when the member gets every message; why it didn't go.
+pub(crate) fn share_outcome_line(outcome: &crate::e2e::engine::history::ShareOutcome, name: &str) -> Option<String> {
+    use crate::e2e::engine::history::ShareOutcome;
+    match outcome {
+        ShareOutcome::Sent { truncated: false, .. } => None,
+        ShareOutcome::Sent { start, .. } => {
+            let tm = crate::local_time::local_tm(start.div_euclid(1000));
+            let date = crate::i18n::format_date_long((tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32));
+            Some(crate::i18n::tv("e2e_share_history_truncated", &[("name", name.to_string().into()), ("date", date.into())]))
+        }
+        ShareOutcome::Limit { retry_after_ms } => {
+            // formatRelativeTime(minutes, "minute"), in English's words.
+            let minutes = retry_after_ms.div_ceil(60_000).max(1);
+            let when = if minutes == 1 { "in 1 minute".to_string() } else { format!("in {minutes} minutes") };
+            Some(crate::i18n::tv("e2e_share_history_limit", &[("when", when.into())]))
+        }
+        ShareOutcome::NoDevice => Some(crate::i18n::tv("e2e_share_history_no_device", &[("name", name.to_string().into())])),
+        ShareOutcome::Refused { error } => Some(error.clone().unwrap_or_else(|| t("e2e_share_history_failed"))),
+    }
+}
+
+/// Each range's words (sharing.ts' RANGE_WORDS): the dialog's choices.
+fn range_words(range: &str) -> String {
+    t(match range {
+        "day" => "e2e_range_day",
+        "week" => "e2e_range_week",
+        "month" => "e2e_range_month",
+        _ => "e2e_range_all",
+    })
+}
+
+/// The share dialog (ShareHistoryDialog): with whom, how far back, and what it said once answered (`done` once it went
+/// cut, so nothing more is offered).
+pub struct ShareAsk {
+    pub conversation: String,
+    pub user: String,
+    pub name: String,
+    pub range: &'static str,
+    pub sharing: bool,
+    pub said: Option<(String, bool)>,
+}
+
+impl AppView {
+    /// A member menu's Share history: how far back, then the share, on the person's tap alone.
+    pub(crate) fn open_share_history(&mut self, conversation: &str, user: &str, name: &str, cx: &mut Context<Self>) {
+        self.share_ask = Some(ShareAsk { conversation: conversation.into(), user: user.into(), name: name.into(), range: "week", sharing: false, said: None });
+        cx.notify();
+    }
+
+    /// Share: once the API took it the dialog closes (its notice shows in the chat), unless it was cut; one that didn't
+    /// go says why, and Share goes again.
+    fn share_history_now(&mut self, cx: &mut Context<Self>) {
+        let ready = crate::e2e::app::state().name() == "ready";
+        let Some(ask) = self.share_ask.as_mut().filter(|a| !a.sharing && ready) else { return };
+        ask.sharing = true;
+        ask.said = None;
+        let (conversation, user, name, range) = (ask.conversation.clone(), ask.user.clone(), ask.name.clone(), ask.range);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (c, u) = (conversation.clone(), user.clone());
+            let got = cx.background_spawn(async move { crate::e2e::app::share_history(&c, &u, range) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(ask) = this.share_ask.as_mut().filter(|a| a.conversation == conversation && a.user == user) else { return };
+                ask.sharing = false;
+                match got {
+                    Ok(outcome) => match share_outcome_line(&outcome, &name) {
+                        None => this.share_ask = None,
+                        Some(text) => ask.said = Some((text, matches!(outcome, crate::e2e::engine::history::ShareOutcome::Sent { .. }))),
+                    },
+                    Err(words) => ask.said = Some((words, false)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn share_history_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ask = self.share_ask.as_ref()?;
+        let th = theme(cx).clone();
+        let ready = crate::e2e::app::state().name() == "ready";
+        let (sharing, done) = (ask.sharing, ask.said.as_ref().is_some_and(|s| s.1));
+        let locked = sharing || done;
+        let mut list = div().flex().flex_col().gap(px(4.));
+        for range in crate::e2e::engine::history::RANGES {
+            let checked = ask.range == range;
+            let words = range_words(range);
+            let mut chars = words.chars();
+            let label: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+            let (hover, ink) = (crate::theme::mix_alpha(th.c.ink, 0.05), th.c.ink);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("share-range-{range}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(12.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(px(14.))
+                    .text_color(ink)
+                    .when(checked, |d| d.bg(crate::theme::mix_alpha(th.c.ink, 0.1)))
+                    .when(locked, |d| d.opacity(0.5))
+                    .when(!locked, |d| {
+                        d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(a) = this.share_ask.as_mut() {
+                                a.range = range;
+                                cx.notify();
+                            }
+                        }))
+                    })
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .border(px(2.))
+                            .border_color(if checked { th.c.accent } else { th.c.line })
+                            .when(checked, |d| d.child(div().size(px(8.)).rounded_full().bg(th.c.accent))),
+                    )
+                    .child(label),
+            );
+        }
+        let mut body = vec![list.into_any_element()];
+        let note = |text: String, quiet: bool| div().text_size(px(13.)).line_height(relative(1.35)).text_color(if quiet { th.c.ink2 } else { th.c.danger }).child(text).into_any_element();
+        if let Some((text, done)) = &ask.said {
+            body.push(note(text.clone(), *done));
+        } else if !ready {
+            body.push(note(t("e2e_not_ready"), false));
+        }
+        let mut foot = vec![div().flex_1().into_any_element()];
+        if !done {
+            foot.push(
+                ui::button("share-cancel", t("e2e_cancel"), ui::Variant::Quiet, ui::Size::Md, sharing, cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.share_ask.as_ref().is_some_and(|a| a.sharing) {
+                            this.share_ask = None;
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+            );
+            let label = if sharing { t("e2e_share_history_sharing") } else { t("e2e_share_history_send") };
+            foot.push(ui::button("share-send", label, ui::Variant::Primary, ui::Size::Md, sharing || !ready, cx).on_click(cx.listener(|this, _, _, cx| this.share_history_now(cx))).into_any_element());
+        }
+        let view = cx.entity().downgrade();
+        Some(
+            ui::sheet::sheet(
+                ui::sheet::SheetParts {
+                    title: crate::i18n::tv("e2e_share_history_with", &[("name", ask.name.clone().into())]).into(),
+                    description: Some(crate::i18n::tv("e2e_share_history_line", &[("name", ask.name.clone().into())]).into()),
+                    body,
+                    foot,
+                    width: 440.,
+                    lead: None,
+                    close_outside: !sharing,
+                },
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        // While the share is on its way it doesn't close: its answer says how it went.
+                        if !this.share_ask.as_ref().is_some_and(|a| a.sharing) {
+                            this.share_ask = None;
+                            cx.notify();
+                        }
+                    });
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// SharedHistoryOffer: what other members shared of the conversation's history with this person, over its message
+    /// box, the engine's newest three: who shared how far back, Add to this device (on the person's word alone, Ruling
+    /// 22) and Dismiss. One that didn't come in says so, and can be asked again.
+    pub(crate) fn shared_offers(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let th = theme(cx).clone();
+        let offers = crate::e2e::app::shown().offers.get(&conv.id).cloned().unwrap_or_default();
+        offers
+            .into_iter()
+            .map(|offer| {
+                let name = conv.members.iter().find(|m| m.user_id == offer.from_user_id).map(|m| m.user.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| offer.from_user_id.chars().take(8).collect());
+                let mut text = crate::i18n::tv("e2e_shared_with_you", &[("a", name.into()), ("range", offer.range.clone().unwrap_or_else(|| "all".into()).into())]);
+                if self.offers_failed.contains(&offer.share_id) {
+                    text = format!("{text} {}", t("e2e_shared_add_failed"));
+                }
+                let adding = self.offers_adding.contains(&offer.share_id);
+                let (add_id, dismiss_id) = (offer.share_id.clone(), offer.share_id.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(6.))
+                    .pb(px(8.))
+                    .text_size(px(12.5))
+                    .line_height(relative(1.3))
+                    .text_color(th.c.ink2)
+                    .child(div().min_w_0().flex_1().child(text))
+                    .child(ui::button(SharedString::from(format!("offer-add-{}", offer.share_id)), t("e2e_shared_add"), ui::Variant::Primary, ui::Size::Sm, adding, cx).when(!adding, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| this.add_shared(&add_id, cx)))
+                    }))
+                    .child(ui::button(SharedString::from(format!("offer-dismiss-{}", offer.share_id)), t("e2e_dismiss"), ui::Variant::Quiet, ui::Size::Sm, adding, cx).when(!adding, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.offers_failed.remove(&dismiss_id);
+                            crate::e2e::app::dismiss_shared(&dismiss_id);
+                            cx.notify();
+                        }))
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Add to this device: the package comes in, and the engine has the conversation's rows read again.
+    fn add_shared(&mut self, share: &str, cx: &mut Context<Self>) {
+        if !self.offers_adding.insert(share.to_string()) {
+            return;
+        }
+        self.offers_failed.remove(share);
+        cx.notify();
+        let share = share.to_string();
+        cx.spawn(async move |this, cx| {
+            let s = share.clone();
+            let got = cx.background_spawn(async move { crate::e2e::app::import_shared(&s) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.offers_adding.remove(&share);
+                if let Err(e) = got {
+                    log::error!("[e2e] A shared history didn't come in: {e}");
+                    this.offers_failed.insert(share.clone());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }

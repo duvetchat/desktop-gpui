@@ -8,6 +8,7 @@ pub mod commits;
 pub mod contacts;
 pub mod content;
 pub mod deviceless;
+pub mod history;
 pub mod devices;
 pub mod failures;
 pub mod groups;
@@ -81,11 +82,13 @@ pub struct Shown {
     pub conversations: HashMap<String, Value>,
     /// The person's contacts: their changed keys, and whom they verified (contacts.rs).
     pub contacts: contacts::ContactsShown,
+    /// What each conversation offers of the history its members shared, its newest three (history.rs).
+    pub offers: HashMap<String, Vec<history::SharedOffer>>,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new(), contacts: Default::default() }
+        Self { state: EngineState::Starting, cutover_at: None, server_key_changed: false, key_storage: None, conversations: HashMap::new(), contacts: Default::default(), offers: HashMap::new() }
     }
 }
 
@@ -197,6 +200,9 @@ pub struct Engine {
     sends: send::Sends,
     failures: failures::Failures,
     catch_ups: deviceless::CatchUps,
+    /// The person's shares of a conversation's history going up, and the packages this device is handed (Task 30).
+    shares: history::Shares,
+    received: history::Received,
     /// The person's contacts, and what the core answered of each user observed since they last took it.
     contacts: contacts::Contacts,
     seen: Arc<Mutex<Vec<(String, Value)>>>,
@@ -212,7 +218,7 @@ impl Engine {
             let shown_now = contacts.shown();
             shown.lock().unwrap_or_else(|e| e.into_inner()).contacts = shown_now;
         }
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default(), contacts, seen }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, keys: None, stuck: None, relisted: false, replaces: None, setup: None, approvals: Default::default(), conversations: Default::default(), sends: Default::default(), failures: Default::default(), catch_ups: Default::default(), shares: Default::default(), received: Default::default(), contacts, seen }
     }
 
     pub fn state(&self) -> EngineState {
@@ -240,7 +246,13 @@ impl Engine {
             EngineState::NewDevice { .. } => EngineState::NewDevice { setup: self.setup.clone().or_else(|| self.approval_setup()) },
             s => s,
         };
+        let was_ready = self.state().name() == "ready";
+        let ready = state.name() == "ready";
         self.with_shown(|s| s.state = state);
+        // Ready again: the packages that came meanwhile are offered, or come in, now.
+        if ready && !was_ready {
+            self.received_again();
+        }
     }
 
     /// Runs `job` after `delay`, in the turn.
@@ -254,6 +266,7 @@ impl Engine {
 
     pub fn stop(&mut self) {
         self.approvals_stop();
+        self.history_stop();
         self.stopped = true;
         self.retry = None;
         self.parts.core_mut().close();
@@ -394,7 +407,7 @@ impl Engine {
         let mut tries = std::mem::take(&mut self.tries);
         let parts = &self.parts;
         let mut take = || -> anyhow::Result<()> {
-            inbox::take_inbox(parts, &mut tries, &mut inbox::Hooks { on_key: &mut |_| true, relisted: &mut || {}, failed_direct: &mut || {} }).map(|_| ())
+            inbox::take_inbox(parts, &mut tries, &mut inbox::Hooks { on_key: &mut |k| history::key_came(parts, k), relisted: &mut || {}, failed_direct: &mut || {} }).map(|_| ())
         };
         let state = identity_state(parts, &mut take);
         self.tries = tries;
@@ -422,8 +435,21 @@ impl Engine {
         }
         let mut tries = std::mem::take(&mut self.tries);
         let mut relisted = false;
-        let result = inbox::take_inbox(&self.parts, &mut tries, &mut inbox::Hooks { on_key: &mut |_| true, relisted: &mut || relisted = true, failed_direct: &mut || {} });
+        let mut keys = vec![];
+        let parts = &self.parts;
+        let result = inbox::take_inbox(parts, &mut tries, &mut inbox::Hooks {
+            on_key: &mut |k| {
+                let holds = history::key_came(parts, k);
+                if let Some(id) = k.get("share_id").and_then(Value::as_str) {
+                    keys.push(id.to_string());
+                }
+                holds
+            },
+            relisted: &mut || relisted = true,
+            failed_direct: &mut || {},
+        });
         self.tries = tries;
+        self.received_keys(keys);
         if relisted {
             self.relisted = true;
             self.parts.store.write(RELISTED, json!(true));
@@ -551,6 +577,8 @@ impl Engine {
         self.conversations_all()?;
         // What waits to be sent goes once the queues are applied, before anything new.
         self.resend_all();
+        // The packages of history for this device, now that its groups are in (Task 30).
+        self.received_listed_logged();
         self.key_packages()?;
         if let Err(e) = self.conversations_renew() {
             log::error!("[e2e] The leaf renewals wait for tomorrow's: {e}");
@@ -888,6 +916,8 @@ impl Engine {
                         }
                         // What waits to be sent goes once the queues are applied.
                         self.resend_all();
+                        // The packages for this device: some may have come, or gone, meanwhile.
+                        self.received_listed_logged();
                     }
                 }
             }
@@ -899,6 +929,7 @@ impl Engine {
                 }
             }
             "DM_MESSAGE_CREATE" => self.sends_heard(data),
+            "HISTORY_SHARE_CREATE" => self.received_heard(data),
             "DEVICE_MESSAGE" => {
                 if own(data.get("device_id").and_then(Value::as_str), &self.device) {
                     if let Err(e) = self.inbox() {

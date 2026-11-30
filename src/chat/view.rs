@@ -482,6 +482,7 @@ impl AppView {
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let key_notices = conversation.as_ref().map(|c| self.key_change_notices(c, cx)).unwrap_or_default();
         let state_bar = conversation.as_ref().and_then(|c| self.conversation_state_bar(c, cx));
+        let offers = conversation.as_ref().map(|c| self.shared_offers(c, cx)).unwrap_or_default();
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
         let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));
@@ -500,6 +501,7 @@ impl AppView {
                     .children(typing_line)
                     .children(key_notices)
                     .children(state_bar)
+                    .children(offers)
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
@@ -662,6 +664,24 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     }
 }
 
+/// A notice's line, centred between the rows (a pin's, a shared history's).
+fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
+    div()
+        .my(px(12.))
+        .px(px(40.))
+        .py(px(4.))
+        .rounded(px(12.))
+        .when(row.highlighted, |d| d.bg(th.c.accent_tint))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .text_size(px(12.5))
+        .line_height(relative(1.3))
+        .text_color(th.c.ink2)
+}
+
 fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
@@ -705,9 +725,23 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
         return col.child(call_notice_row(m, room, th, cx)).into_any_element();
     }
-    if m.is_notice() {
+    // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
+    if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
+        let to = share.get("to_user_id").and_then(|v| v.as_str()).unwrap_or_default();
+        let range = share.get("range").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let me = store(cx).read(cx).state.me().map(str::to_string);
+        let line = if me.as_deref() == Some(to) {
+            tv("e2e_shared_with_you", &[("a", row.author.clone().into()), ("range", range.into())])
+        } else {
+            let b = names.users.get(to).cloned().unwrap_or_else(|| to.chars().take(8).collect());
+            tv("e2e_shared", &[("a", row.author.clone().into()), ("range", range.into()), ("b", b.into())])
+        };
+        return col.child(notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))).into_any_element();
+    }
+    if m.is_notice() && m.kind != kind::HISTORY_SHARE {
+        let place = if m.conversation_id.is_some() { "chat" } else { "room" };
         let line = match m.kind {
-            kind::PIN_NOTICE => tv("chat_pin_notice", &[("name", row.author.clone().into()), ("place", "room".into())]),
+            kind::PIN_NOTICE => tv("chat_pin_notice", &[("name", row.author.clone().into()), ("place", place.into())]),
             _ => String::new(),
         };
         // Its name, the pinned message (a jump to it) and the pins list (it opens), each a piece of the line.
@@ -755,19 +789,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         }
         return col
             .child(
-                div()
-                    .my(px(12.))
-                    .px(px(40.))
-                    .py(px(4.))
-                    .rounded(px(12.))
-                    .when(row.highlighted, |d| d.bg(th.c.accent_tint))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .text_size(px(12.5))
-                    .line_height(relative(1.3))
-                    .text_color(th.c.ink2)
+                notice_shell(row, th)
                     .child(ui::lucide("pin", 14., th.c.ink2))
                     .child(pieces)
                     .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))),
@@ -1156,6 +1178,11 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
                         .into_any_element(),
                 );
             }
+        }
+        if let Some(by) = &m.shared_by {
+            // A conversation's message a shared history brought to this device.
+            let name = names.users.get(by).cloned().unwrap_or_else(|| by.chars().take(8).collect());
+            body.push(div().px(px(4.)).text_size(px(11.)).text_color(th.c.ink2).child(tv("e2e_shared_by", &[("name", name.into())])).into_any_element());
         }
         for (i, e) in m.embeds.iter().flatten().enumerate() {
             body.extend(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
