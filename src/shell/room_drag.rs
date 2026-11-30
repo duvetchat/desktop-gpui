@@ -33,13 +33,37 @@ pub struct Item {
     pub parent: Option<String>,
 }
 
-/// What's being dragged: a room or a category of a Space.
+/// What's being dragged: a room or a category of a Space's column, a conversation of the column, or a pane's tab. A
+/// room, a conversation or a tab opens in a pane it's dropped on (`tab`); a room or a category moves in its Space's
+/// column only for whoever may move it (`reorder`).
 #[derive(Clone, Debug)]
-pub struct RoomDrag {
+pub struct ChatDrag {
     pub space: String,
     pub room: String,
     pub name: String,
     pub category: bool,
+    pub reorder: bool,
+    pub tab: Option<crate::shell::pane::Tab>,
+    /// The pane a dragged tab is in.
+    pub source_leaf: Option<String>,
+}
+
+/// The chat being dragged, which GPUI keeps to itself: noted as its drag starts, read only while a drag is on.
+static CURRENT: std::sync::Mutex<Option<ChatDrag>> = std::sync::Mutex::new(None);
+
+/// Notes a drag as it starts (its view's constructor calls it).
+pub fn started(drag: &ChatDrag) {
+    if let Ok(mut c) = CURRENT.lock() {
+        *c = Some(drag.clone());
+    }
+}
+
+/// The chat being dragged now, if a drag is on.
+pub fn current(cx: &gpui::App) -> Option<ChatDrag> {
+    if !cx.has_active_drag() {
+        return None;
+    }
+    CURRENT.lock().ok().and_then(|c| c.clone())
 }
 
 /// The row a drag is over (its index, `items.len()` for past the last), and where.
@@ -177,18 +201,33 @@ impl AppView {
     pub(crate) fn drag_row(&mut self, inner: gpui::AnyElement, space: &str, room: &GatewayRoom, index: usize, can_drag: bool, rows: Rc<Vec<Item>>, cx: &mut Context<Self>) -> gpui::AnyElement {
         use gpui::{InteractiveElement, StatefulInteractiveElement};
         let th = theme(cx).clone();
-        let over = self.room_drag_over.clone().filter(|o| o.space == space && o.index == index && cx.has_active_drag());
+        let over = self.room_drag_over.clone().filter(|o| o.space == space && o.index == index && current(cx).is_some_and(|d| d.reorder));
         let category = room.kind == ROOM_CATEGORY;
-        let drag = RoomDrag { space: space.to_string(), room: room.id.clone(), name: room.name.clone(), category };
+        let tab = (!category).then(|| crate::shell::pane::Tab {
+            channel_id: room.id.clone(),
+            channel_name: room.name.clone(),
+            channel_type: if room.kind == crate::model::ROOM_VOICE { "voice" } else { "text" }.into(),
+            space_id: space.to_string(),
+            kind: None,
+        });
+        let drag = ChatDrag { space: space.to_string(), room: room.id.clone(), name: room.name.clone(), category, reorder: can_drag, tab, source_leaf: None };
         let sp = space.to_string();
         let sp2 = space.to_string();
         let rows2 = rows.clone();
         let mut row = div()
             .id(SharedString::from(format!("drag-{}", room.id)))
             .relative()
-            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<RoomDrag>, _, cx| {
+            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ChatDrag>, _, cx| {
                 let d = ev.drag(cx).clone();
-                if d.space != sp || !ev.bounds.contains(&ev.event.position) {
+                if !d.reorder || d.space != sp {
+                    return;
+                }
+                // Off this row, its line goes (the pointer left it, maybe for a pane).
+                if !ev.bounds.contains(&ev.event.position) {
+                    if this.room_drag_over.as_ref().is_some_and(|o| o.space == sp && o.index == index) {
+                        this.room_drag_over = None;
+                        cx.notify();
+                    }
                     return;
                 }
                 let y = f32::from(ev.event.position.y - ev.bounds.origin.y);
@@ -198,14 +237,21 @@ impl AppView {
                     cx.notify();
                 }
             }))
-            .on_drop(cx.listener(move |this, d: &RoomDrag, _, cx| {
+            .on_drop(cx.listener(move |this, d: &ChatDrag, _, cx| {
+                if !d.reorder {
+                    return;
+                }
                 let Some(o) = this.room_drag_over.clone().filter(|o| o.space == sp2) else { return };
                 let _ = &rows2;
                 this.drop_room(d, o.index, o.pos, cx);
             }))
             .child(inner);
-        if can_drag {
-            row = row.on_drag(drag, |d, _, _, cx| cx.new(|_| RoomDragView { name: d.name.clone().into(), category: d.category }));
+        // Anyone drags a room into a pane; a category only moves, for whoever may move it.
+        if can_drag || !category {
+            row = row.on_drag(drag, |d, _, _, cx| {
+                started(d);
+                cx.new(|_| RoomDragView { name: d.name.clone().into(), category: d.category })
+            });
         }
         if let Some(o) = over {
             let bar = |top: bool| {
@@ -225,16 +271,24 @@ impl AppView {
     pub(crate) fn drag_end_strip(&mut self, space: &str, count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         use gpui::{InteractiveElement, StatefulInteractiveElement};
         let th = theme(cx).clone();
-        let lit = self.room_drag_over.as_ref().is_some_and(|o| o.space == space && o.index == count) && cx.has_active_drag();
+        let reordering = current(cx).is_some_and(|d| d.reorder && d.space == space);
+        let lit = self.room_drag_over.as_ref().is_some_and(|o| o.space == space && o.index == count) && reordering;
         let (sp, sp2) = (space.to_string(), space.to_string());
         div()
             .id(SharedString::from(format!("drag-end-{space}")))
-            .h(px(if cx.has_active_drag() { 24. } else { 0. }))
+            .h(px(if reordering { 24. } else { 0. }))
             .rounded(px(4.))
             .when(lit, |d| d.bg(th.c.accent_tint))
-            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<RoomDrag>, _, cx| {
+            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ChatDrag>, _, cx| {
                 let d = ev.drag(cx);
-                if d.space != sp || !ev.bounds.contains(&ev.event.position) {
+                if !d.reorder || d.space != sp {
+                    return;
+                }
+                if !ev.bounds.contains(&ev.event.position) {
+                    if this.room_drag_over.as_ref().is_some_and(|o| o.space == sp && o.index == count) {
+                        this.room_drag_over = None;
+                        cx.notify();
+                    }
                     return;
                 }
                 let next = Some(DragOver { space: sp.clone(), index: count, pos: DropPos::Below });
@@ -243,16 +297,101 @@ impl AppView {
                     cx.notify();
                 }
             }))
-            .on_drop(cx.listener(move |this, d: &RoomDrag, _, cx| {
-                if d.space == sp2 {
+            .on_drop(cx.listener(move |this, d: &ChatDrag, _, cx| {
+                if d.reorder && d.space == sp2 {
                     this.drop_room(d, count, DropPos::Below, cx);
                 }
             }))
             .into_any_element()
     }
 
+    /// PaneView's content as a place to drop a chat: a room or a conversation from the column, or a tab. While one is
+    /// over it, a tint covers it and a ring shows the zone a drop opens it in (an edge splits the pane there, the middle
+    /// opens it in this pane), with what the drop does.
+    pub(crate) fn pane_drop_target(&mut self, leaf: &str, content: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use gpui::{InteractiveElement, StatefulInteractiveElement};
+        let th = theme(cx).clone();
+        let over = current(cx).filter(|d| d.tab.is_some()).and(self.pane_drop.clone().filter(|(l, _)| l == leaf));
+        let (l1, l2) = (leaf.to_string(), leaf.to_string());
+        let mut target = div()
+            .id(SharedString::from(format!("pane-drop-{leaf}")))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .overflow_hidden()
+            .on_drag_move(cx.listener(move |this, ev: &gpui::DragMoveEvent<ChatDrag>, _, cx| {
+                if ev.drag(cx).tab.is_none() {
+                    return;
+                }
+                if !ev.bounds.contains(&ev.event.position) {
+                    if this.pane_drop.as_ref().is_some_and(|(l, _)| *l == l1) {
+                        this.pane_drop = None;
+                        cx.notify();
+                    }
+                    return;
+                }
+                let b = ev.bounds;
+                let x = f32::from(ev.event.position.x - b.origin.x) / f32::from(b.size.width).max(1.);
+                let y = f32::from(ev.event.position.y - b.origin.y) / f32::from(b.size.height).max(1.);
+                let next = Some((l1.clone(), crate::shell::pane::zone_at(x, y)));
+                if this.pane_drop != next {
+                    this.pane_drop = next;
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(move |this, d: &ChatDrag, _, cx| {
+                let zone = this.pane_drop.take().filter(|(l, _)| *l == l2).and_then(|(_, z)| z);
+                let Some(tab) = d.tab.clone() else { return };
+                let Some((root, focus)) = crate::shell::pane::drop_in_pane(&this.root, &l2, &tab, d.source_leaf.as_deref(), zone) else {
+                    cx.notify();
+                    return;
+                };
+                this.show_friends = false;
+                let focused = focus.unwrap_or_else(|| this.focused.clone());
+                this.set_panes(root, focused, cx);
+            }))
+            .child(content);
+        if let Some((_, zone)) = over {
+            use crate::shell::pane::Zone;
+            let ring = div().absolute().flex().items_center().justify_center().rounded(px(18.)).bg(th.c.accent_tint).child(crate::ui::ring(2., th.c.accent, px(18.)).top_0().left_0().right_0().bottom_0());
+            let ring = match zone {
+                Some(Zone::Left) => ring.top(px(10.)).bottom(px(10.)).left(px(10.)).right(gpui::relative(0.75)),
+                Some(Zone::Right) => ring.top(px(10.)).bottom(px(10.)).right(px(10.)).left(gpui::relative(0.75)),
+                Some(Zone::Top) => ring.left(px(10.)).right(px(10.)).top(px(10.)).bottom(gpui::relative(0.75)),
+                Some(Zone::Bottom) => ring.left(px(10.)).right(px(10.)).bottom(px(10.)).top(gpui::relative(0.75)),
+                None => ring.top(px(10.)).bottom(px(10.)).left(px(10.)).right(px(10.)),
+            };
+            let (icon, key) = match zone {
+                Some(Zone::Top) => ("rows-2", "top"),
+                Some(Zone::Bottom) => ("rows-2", "bottom"),
+                Some(Zone::Left) => ("columns-2", "left"),
+                Some(Zone::Right) => ("columns-2", "right"),
+                None => ("app-window", "middle"),
+            };
+            let label = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(12.))
+                .bg(th.c.card)
+                .shadow(th.shadow.float.clone())
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(th.c.accent_text)
+                .whitespace_nowrap()
+                .child(crate::ui::lucide(icon, 16., th.c.accent_text))
+                .child(crate::i18n::tv("shell_split_drop", &[("zone", key.into())]));
+            target = target.child(div().absolute().inset_0().bg(crate::theme::mix_alpha(th.c.accent_tint, 0.4)).child(ring.child(label)));
+        }
+        target.into_any_element()
+    }
+
     /// handleDrop: the room's new place sent to the API; a refusal says so.
-    pub(crate) fn drop_room(&mut self, drag: &RoomDrag, target: usize, pos: DropPos, cx: &mut Context<Self>) {
+    pub(crate) fn drop_room(&mut self, drag: &ChatDrag, target: usize, pos: DropPos, cx: &mut Context<Self>) {
         self.room_drag_over = None;
         let st = crate::store::store(cx).read(cx).state.clone();
         let Some(space) = st.space(&drag.space) else { return };

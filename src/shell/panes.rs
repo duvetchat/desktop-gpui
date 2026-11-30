@@ -160,7 +160,21 @@ impl AppView {
                 this.close_tabs(std::slice::from_ref(&close_id), cx);
             }))
             .child(ui::lucide("x", 12., th.c.ink2));
+        // A tab drags to another pane, or to an edge of its own, which splits it (TabBar's drag).
+        let drag = crate::shell::room_drag::ChatDrag {
+            space: tab.space_id.clone(),
+            room: tab.channel_id.clone(),
+            name: title.clone(),
+            category: false,
+            reorder: false,
+            tab: Some(tab.clone()),
+            source_leaf: Some(self.focused.clone()),
+        };
         d.tooltip(ui::tooltip::tip(tip, None))
+            .on_drag(drag, |d, _, _, cx| {
+                crate::shell::room_drag::started(d);
+                cx.new(|_| crate::shell::room_drag::RoomDragView { name: d.name.clone().into(), category: false })
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tabs(std::slice::from_ref(&middle_id), cx)))
             .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, 12., true, st, th)))
@@ -368,6 +382,7 @@ impl AppView {
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
             _ => self.empty_pane(&st, &th, cx),
         };
+        let drop_target = self.pane_drop_target(&leaf.id, content, cx);
         let menu_items = menu_open.map(|at| {
             let (h_leaf, v_leaf, c_leaf) = (leaf.id.clone(), leaf.id.clone(), leaf.id.clone());
             let mut items = vec![
@@ -409,7 +424,7 @@ impl AppView {
                 }),
             )
             .child(bar)
-            .child(div().relative().flex_1().min_h_0().min_w_0().flex().overflow_hidden().child(content))
+            .child(drop_target)
             .when(split && focused, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.4), px(0.)).top_0().left_0().right_0().bottom_0()))
             .children(menu_items)
             .into_any_element()
