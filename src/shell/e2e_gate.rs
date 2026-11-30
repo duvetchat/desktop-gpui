@@ -99,6 +99,11 @@ fn lockable_keyring() -> bool {
 
 #[derive(Clone, Copy)]
 enum Run {
+    /// New keys, asked first naming what the new list drops (askForNewKeys).
+    NewKeys,
+    /// Finish of a change of keys that waits.
+    FinishKeys,
+    FinishWithout,
     MakeIdentity,
     StartOver,
     TryAgain,
@@ -109,6 +114,9 @@ enum Run {
 impl AppView {
     fn gate_run(&mut self, run: Run, cx: &mut Context<Self>) {
         match run {
+            Run::NewKeys => self.ask_to_change_keys(cx),
+            Run::FinishKeys => self.run_device_act(crate::settings::devices::DeviceAct::Finish, cx),
+            Run::FinishWithout => self.run_device_act(crate::settings::devices::DeviceAct::FinishWithout, cx),
             Run::StartOver => {
                 // Starting over deletes the database: the person says yes to that first.
                 let go: crate::chat::actions::ConfirmRun = std::sync::Arc::new(|| smol::block_on(crate::e2e::app::start_over().recv()).unwrap_or(Ok(())).map(|_| None));
@@ -152,13 +160,27 @@ impl AppView {
     /// The bar for a state: its text, and its button's label and act.
     fn gate_bar(&self, state: &EngineState, server_key_changed: bool) -> Option<(String, Option<(String, Run)>)> {
         Some(match state {
-            EngineState::Ready { rotation: None, .. } => {
+            EngineState::Ready { rotation: None, keys_again, .. } => {
+                // After a change of keys that went on without devices, one of them may hold the keys still (e2e#49).
+                if *keys_again {
+                    return Some((t("e2e_keys_again"), Some((t("e2e_change_keys"), Run::NewKeys))));
+                }
                 if !server_key_changed {
                     return None;
                 }
                 (t("e2e_server_key_changed"), None)
             }
-            EngineState::Ready { .. } => return None,
+            EngineState::Ready { rotation: Some(rotation), .. } => {
+                if rotation.get("recoveryKey").is_some_and(|k| !k.is_null()) {
+                    return None;
+                }
+                if rotation.get("stuck").is_none() {
+                    return Some((t("e2e_rotation_finish"), Some((t("e2e_finish"), Run::FinishKeys))));
+                }
+                // A change that can't finish says why, and what to do: going on without the devices gone.
+                let gone = rotation.get("gone").and_then(|g| g.as_array()).is_some_and(|g| !g.is_empty()) && rotation.get("relisted").is_none();
+                (crate::settings::devices::stuck_text(rotation), gone.then(|| (t("e2e_finish_without"), Run::FinishWithout)))
+            }
             EngineState::FirstDevice { finishing: true, .. } => (t("e2e_first_device_finish"), Some((t("e2e_finish"), Run::MakeIdentity))),
             EngineState::FirstDevice { .. } => (t("e2e_first_device"), Some((t("e2e_set_up"), Run::MakeIdentity))),
             EngineState::NewDevice { setup } => {
@@ -193,6 +215,12 @@ impl AppView {
         let state = shown.state.clone();
         if let EngineState::FirstDevice { recovery_key: Some(key), .. } = &state {
             return Some(self.recovery_key_view(key.clone(), window, cx));
+        }
+        // A change of keys' new recovery key, which the person saves before anything goes up.
+        if let EngineState::Ready { rotation: Some(rotation), .. } = &state {
+            if let Some(key) = rotation.get("recoveryKey").and_then(|k| k.as_str()) {
+                return Some(self.recovery_key_view(key.to_string(), window, cx));
+            }
         }
         // Starting over's recovery key, as a first device's.
         if let EngineState::NewDevice { setup: Some(setup) } = &state {
@@ -402,7 +430,7 @@ impl AppView {
                 .into_any_element(),
         );
         ui::sheet::sheet(
-            ui::sheet::SheetParts { title: SharedString::from(t("e2e_recovery_title")), description: Some(t("e2e_recovery_why").into()), body, foot, width: 440., lead: None, close_outside: false },
+            ui::sheet::SheetParts { title: SharedString::from(t("e2e_recovery_title")), description: Some(if crate::e2e::app::state().name() == "ready" { t("e2e_rotation_why") } else { t("e2e_recovery_why") }.into()), body, foot, width: 440., lead: None, close_outside: false },
             |_, _| {},
             window,
             cx,

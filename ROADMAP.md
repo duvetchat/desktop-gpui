@@ -85,7 +85,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 End-to-end encryption, conversations: each conversation's queue applied in order (its gaps read from the API), its group made, joined by welcome or external commit, restarted or let go as the API holds it; this device's commits kept until their answer; messages sent, edited and deleted through the core, drawn from what this device holds (loading, waiting, from before this device), call notices, members without a device and their catch-ups ([#158](https://github.com/duvetchat/desktop-gpui/pull/158))
 - 🚧 End-to-end encryption, a conversation's state over its box: blocked and its restart, waiting, members changed and the yes, no device ([#160](https://github.com/duvetchat/desktop-gpui/pull/160))
 - 🚧 Conversations: their start as the source draws it, ConversationStart (the cutover's day, from before joining) and Add people through the engine ([#162](https://github.com/duvetchat/desktop-gpui/pull/162))
-- ⬜ End-to-end encryption, the rest: files, search, history, backups, contacts and safety numbers, Settings → Devices, removing members and leaving through the engine
+- 🚧 Groups: Rename, Leave and Remove from group, through the engine ([#166](https://github.com/duvetchat/desktop-gpui/pull/166))
+- 🚧 Settings → Devices: removing a device (with new keys for a lost one), changing the keys, deleting this device's data, and the device notices ([#168](https://github.com/duvetchat/desktop-gpui/pull/168))
+- ⬜ End-to-end encryption, the rest: files, search, history shares, backups, contacts and safety numbers
 
 ## Found by using it
 

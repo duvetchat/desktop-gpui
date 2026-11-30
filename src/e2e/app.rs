@@ -21,6 +21,12 @@ fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
 
 /// What the engine says to the person, as error toasts the shell shows (an edit or a deletion refused for good).
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DEVICE_NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// What the engine told of the user's devices (tellOfDevice), each a 10 s info toast, in the notices' words.
+pub fn take_device_notices() -> Vec<String> {
+    std::mem::take(&mut *DEVICE_NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
 
 pub fn take_notices() -> Vec<String> {
     std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
@@ -63,6 +69,11 @@ pub fn init(cx: &mut App) {
                         cx.refresh_windows();
                     }
                     Out::Rows(None) => super::content::read_failed(),
+                    Out::Device { added, name } => {
+                        let words = if added { crate::i18n::tv("e2e_device_added", &[("name", name.into())]) } else { crate::i18n::tv("e2e_inactive_warning", &[("device", name.into())]) };
+                        DEVICE_NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(words);
+                        cx.refresh_windows();
+                    }
                 })
                 .is_err();
             if gone {
@@ -400,6 +411,84 @@ pub fn remove_member(conversation: &str, user: &str) -> Result<(), String> {
 pub fn leave_group(conversation: &str) -> Result<(), String> {
     let conversation = conversation.to_string();
     member_change("e2e_leave_failed", move |e| e.conversation_leave(&conversation))
+}
+
+/// What a removal or a change of keys that failed says (removalProblem): while a device this one approved sets up, why
+/// it waits; a list that would leave out a device the person wasn't shown; a device this one approved that never
+/// finished, as the API or the core refuses it; anything else, the API's words.
+pub fn removal_problem(err: &anyhow::Error) -> String {
+    if let Some(core) = err.downcast_ref::<super::core::CoreError>() {
+        match core.code.as_str() {
+            "approval_waits" => return crate::i18n::t("e2e_approval_waits"),
+            "devices_changed" => return crate::i18n::t("e2e_device_remove_changed"),
+            "bad_command" if core.extra.get("field").and_then(Value::as_str) == Some("certificates") => return crate::i18n::t("e2e_device_unfinished"),
+            _ => {}
+        }
+    }
+    if err.downcast_ref::<crate::api::ApiError>().and_then(|e| e.said.as_deref()).is_some_and(|said| said.contains("has no certificate of this identity")) {
+        return crate::i18n::t("e2e_device_unfinished");
+    }
+    crate::api::api_error(err, &crate::i18n::t("e2e_device_action_failed"))
+}
+
+/// A device act in the engine's turn, blocking its caller (a dialog's run, off the main thread), with its refusal in
+/// words (removal_problem); a code a caller acts on rides first, before a colon (`devices_changed:`).
+fn device_act(work: impl FnOnce(&mut Engine) -> anyhow::Result<()> + Send + 'static) -> Result<(), String> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(work(e).map_err(|err| {
+            log::error!("[e2e] A device's act failed: {err}");
+            let changed = err.downcast_ref::<super::core::CoreError>().is_some_and(|c| c.code == "devices_changed");
+            format!("{}{}", if changed { "devices_changed:" } else { "" }, removal_problem(&err))
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Err(crate::i18n::t("e2e_not_ready")),
+    }
+    smol::block_on(rx.recv()).unwrap_or_else(|_| Err(crate::i18n::t("e2e_device_action_failed")))
+}
+
+/// Takes another device off the account (Settings → Devices), with new keys for one that was lost (`change_keys`).
+pub fn remove_device(device: &str, change_keys: bool, named: Vec<String>) -> Result<(), String> {
+    let device = device.to_string();
+    device_act(move |e| e.remove_device_act(&device, change_keys, &named))
+}
+
+/// Change security keys, or Finish of a change made before the app closed.
+pub fn change_keys(named: Vec<String>) -> Result<(), String> {
+    device_act(move |e| e.change_keys(&named))
+}
+
+/// A change of keys that can't finish, gone on with without the devices another device took off.
+pub fn finish_keys_without() -> Result<(), String> {
+    device_act(|e| e.finish_keys_without())
+}
+
+/// What the next list or change of keys leaves out beside what's asked; none when it can't be told.
+pub fn also_removed() -> super::engine::devices::Drops {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let drops = e.also_removed().unwrap_or_else(|err| {
+            log::error!("[e2e] What the next list leaves out wasn't read: {err}");
+            Default::default()
+        });
+        let _ = tx.try_send(drops);
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Default::default(),
+    }
+    smol::block_on(rx.recv()).unwrap_or_default()
+}
+
+/// This device's data deleted (decision 13); the app signs out after.
+pub fn remove_this_device() -> Result<(), String> {
+    device_act(|e| e.remove_this_device())
 }
 
 /// The person's yes to the people its question named, in a conversation whose members changed.
