@@ -121,7 +121,8 @@ pub fn note_window(window: &gpui::Window) {
         if PARENT_WINDOW.load(Ordering::Relaxed) != 0 {
             return;
         }
-        if let Ok(handle) = window.window_handle() {
+        // The trait's: gpui's Window has a window_handle() of its own (its AnyWindowHandle).
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
             if let RawWindowHandle::Win32(w) = handle.as_raw() {
                 PARENT_WINDOW.store(w.hwnd.get() as u64, Ordering::SeqCst);
             }
