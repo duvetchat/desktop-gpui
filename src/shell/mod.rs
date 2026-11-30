@@ -17,7 +17,7 @@ pub mod prefs;
 pub mod sidebar;
 mod switcher;
 mod voice_note_bar;
-mod voice_panel;
+pub(crate) mod voice_panel;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -118,6 +118,11 @@ pub struct AppView {
     pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
     /// A redraw a second on, while a profile shows activity times.
     pub(crate) activity_tick: bool,
+    /// The microphone picker open at the voice panel: where, and the corner it hangs from.
+    pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
+    /// The microphones as the last look found them, and whether one was made.
+    pub(crate) mics: Vec<crate::audio::input::Microphone>,
+    pub(crate) mics_loaded: bool,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
     /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
@@ -272,6 +277,9 @@ impl AppView {
             sent_notices: HashMap::new(),
             recordings: HashMap::new(),
             activity_tick: false,
+            mic_menu: None,
+            mics: vec![],
+            mics_loaded: false,
             component_waits: HashMap::new(),
             component_select: None,
             select_shown: HashMap::new(),

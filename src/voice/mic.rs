@@ -1,11 +1,10 @@
-//! The microphone while voice is on: the system's default input, mixed to mono, resampled to 48 kHz and encoded as
+//! The microphone while voice is on: the one picked (the system's default unless another was), mixed to mono, resampled to 48 kHz and encoded as
 //! Opus every 20 ms (as a browser's track would send it), each packet handed on with its level, for the speaking ring.
 //! One thread owns the input stream (cpal's can't cross threads), another encodes.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus_pure::{Application, MAX_PACKET_BYTES, OpusEncoder};
 
 /// A frame: 20 ms at 48 kHz.
@@ -71,31 +70,17 @@ pub fn open(out: smol::channel::Sender<Packet>) -> Result<Mic, String> {
 }
 
 fn stream(shared: &Arc<Shared>) -> Result<cpal::Stream, String> {
-    let device = cpal::default_host().default_input_device().ok_or("no microphone")?;
-    let config = device.default_input_config().map_err(|e| e.to_string())?;
-    shared.rate.store(config.sample_rate().0, Ordering::SeqCst);
-    let channels = config.channels().max(1) as usize;
-    let err = |e: cpal::StreamError| log::warn!("[voice] the microphone: {e}");
-    fn push<T: Copy>(shared: &Shared, data: &[T], channels: usize, f: impl Fn(T) -> f32) {
-        let mut out = shared.samples.lock().unwrap_or_else(|e| e.into_inner());
-        out.extend(data.chunks(channels).map(|c| c.iter().map(|s| f(*s)).sum::<f32>() / channels as f32));
+    let s = shared.clone();
+    let (stream, rate) = crate::audio::input::open(&crate::audio::input::chosen(), move |block| {
+        let mut out = s.samples.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend_from_slice(block);
         // A stall never builds up a delay: past a second waiting, the oldest goes.
         let len = out.len();
         if len > 192_000 {
             out.drain(..len - 96_000);
         }
-    }
-    let cfg: cpal::StreamConfig = config.clone().into();
-    let s = shared.clone();
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => device.build_input_stream(&cfg, move |d: &[f32], _: &_| push(&s, d, channels, |v| v), err, None),
-        cpal::SampleFormat::I16 => device.build_input_stream(&cfg, move |d: &[i16], _: &_| push(&s, d, channels, |v| v as f32 / 32768.), err, None),
-        cpal::SampleFormat::U16 => device.build_input_stream(&cfg, move |d: &[u16], _: &_| push(&s, d, channels, |v| (v as f32 - 32768.) / 32768.), err, None),
-        cpal::SampleFormat::I32 => device.build_input_stream(&cfg, move |d: &[i32], _: &_| push(&s, d, channels, |v| v as f32 / 2_147_483_648.), err, None),
-        other => return Err(format!("the microphone's format ({other}) isn't one the app reads")),
-    }
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
+    })?;
+    shared.rate.store(rate, Ordering::SeqCst);
     Ok(stream)
 }
 
