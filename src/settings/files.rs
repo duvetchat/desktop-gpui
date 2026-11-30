@@ -91,9 +91,12 @@ fn usage_tone(percent: u32, th: &crate::theme::Theme) -> gpui::Hsla {
     }
 }
 
-/// isImageAttachment.
+/// isImageAttachment: a picture the app draws. An SVG, or any type with XML, isn't: the API serves it as a download,
+/// never inline (its streamedFileHeaders), so it shows as a file (desktop#673).
 pub fn is_image(content_type: &str) -> bool {
-    content_type.to_lowercase().starts_with("image/")
+    let kind = content_type.to_lowercase();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    kind.starts_with("image/") && !kind.contains("xml") && !kind.contains("svg")
 }
 
 const TEXT_TYPES: [&str; 11] = ["application/json", "application/ld+json", "application/xml", "application/xhtml+xml", "application/javascript", "application/x-javascript", "application/typescript", "application/x-yaml", "application/yaml", "application/toml", "application/sql"];
@@ -1282,5 +1285,10 @@ mod tests {
         assert!(!is_text("", ".env"));
         assert!(!is_text("", "archive.zip"));
         assert!(is_image("IMAGE/PNG"));
+        assert!(is_image("image/png; charset=binary"));
+        assert!(!is_image("image/svg+xml"));
+        assert!(!is_image("IMAGE/SVG+XML; charset=utf-8"));
+        assert!(!is_image("image/x-xml"));
+        assert!(!is_image("text/plain"));
     }
 }

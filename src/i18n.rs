@@ -644,6 +644,45 @@ mod tests {
         assert_eq!(format_conjunction_in("zh-CN", &abc), "A、B和C");
     }
 
+    /// Whether `text` has `word` as a whole word (no letter on either side), and, with `after`, right after a character
+    /// it takes and a space.
+    fn has_word(text: &str, word: &str, after: Option<fn(char) -> bool>) -> bool {
+        let lower = text.to_lowercase();
+        let (hay, word) = if after.is_some() { (text.to_string(), word.to_string()) } else { (lower, word.to_lowercase()) };
+        hay.match_indices(&word).any(|(i, _)| {
+            let before = hay[..i].chars().rev().collect::<Vec<_>>();
+            let next = hay[i + word.len()..].chars().next();
+            let whole = !before.first().is_some_and(|c| c.is_alphabetic()) && !next.is_some_and(|c| c.is_alphabetic());
+            match after {
+                Some(takes) => whole && before.first() == Some(&' ') && before.get(1).is_some_and(|c| takes(*c)),
+                None => whole,
+            }
+        })
+    }
+
+    /// The first pass spoke formally, and its move to the informal you left formal words behind (desktop#563). Spanish's
+    /// su, le and ustedes can't be caught so: they're also the third person, and ustedes Latin America's plural you.
+    #[test]
+    fn the_reader_is_addressed_as_the_glossary_says() {
+        let all = tables();
+        // Spain says vosotros to more than one person, so ustedes is formal there.
+        for (locale, words) in [("es", &["usted"][..]), ("es-ES", &["usted", "ustedes"][..])] {
+            let found: Vec<&String> = all[locale].iter().filter(|(_, m)| words.iter().any(|w| has_word(m, w, None))).map(|(k, _)| k).collect();
+            assert!(found.is_empty(), "{locale}: {found:?}");
+        }
+        // German writes the formal you with a capital and sie and ihr in lower case: one after a lower-case word, a comma
+        // or a semicolon is the formal one.
+        let takes: fn(char) -> bool = |c| c.is_lowercase() || c == ',' || c == ';';
+        let formal = ["Sie", "Ihnen", "Ihr", "Ihre", "Ihrem", "Ihren", "Ihrer", "Ihres"];
+        assert!(has_word("Wählen Sie eine Datei", "Sie", Some(takes)));
+        assert!(has_word("Gespeichert; Ihre Datei", "Ihre", Some(takes)));
+        assert!(!has_word("Fertig. Sie ist da", "Sie", Some(takes)));
+        assert!(!has_word("die Siedlung", "Sie", Some(takes)));
+        assert!(has_word("¿Usted?", "usted", None) && !has_word("ustedes", "usted", None));
+        let found: Vec<&String> = all["de"].iter().filter(|(_, m)| formal.iter().any(|w| has_word(m, w, Some(takes)))).map(|(k, _)| k).collect();
+        assert!(found.is_empty(), "de: {found:?}");
+    }
+
     #[test]
     fn english_resolves() {
         assert_eq!(t("auth_sign_in"), "Sign in");

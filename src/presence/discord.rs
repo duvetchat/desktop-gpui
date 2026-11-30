@@ -239,13 +239,9 @@ fn find_discord() -> Option<Stream> {
     (1..=9).find_map(|n| pipe_name(n).and_then(Stream::connect).ok()).filter(|s| s.set_nonblocking(true).is_ok())
 }
 
-/// freeToListen: nothing answers on discord-ipc-0. A socket file nothing listens on (a process that ended left it)
-/// counts as free; a Windows pipe that refuses still has connections open, and doesn't.
+/// freeToListen on discord-ipc-0 (ipc.rs's, a second at most).
 fn free_to_listen() -> bool {
-    match pipe_name(0).and_then(Stream::connect) {
-        Ok(_) => false,
-        Err(e) => e.kind() == ErrorKind::NotFound || (!cfg!(windows) && e.kind() == ErrorKind::ConnectionRefused),
-    }
+    pipe_name(0).map(|n| ipc::free_to_listen(n, !cfg!(windows))).unwrap_or(false)
 }
 
 /// The pipe while it's wanted: its stop, and the connections answered here (which Discord coming up ends).

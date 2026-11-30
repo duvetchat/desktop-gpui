@@ -166,10 +166,8 @@ impl AppView {
                     if let Some(n) = json["name"].as_str() {
                         parts.push(Part::Text("name".into(), n.into()));
                     }
-                    for key in ["description", "locale"] {
-                        if let Some(v) = json[key].as_str() {
-                            parts.push(Part::Text(key.into(), v.into()));
-                        }
+                    for (key, value) in form_texts(&json) {
+                        parts.push(Part::Text(key.into(), value));
                     }
                     let (banner_remove, icon_remove) = (matches!(banner, Some(Staged::Remove)), matches!(icon, Some(Staged::Remove)));
                     for (field, staged) in [("banner", banner), ("icon", icon)] {
@@ -522,6 +520,15 @@ impl AppView {
     }
 }
 
+/// The description and the locale in the form a save with a new image sends: a cleared one goes empty, which the API
+/// clears as it does a JSON null (desktop#698, api#448); one the body leaves out stays out, which the API keeps.
+fn form_texts(json: &Value) -> Vec<(&'static str, String)> {
+    ["description", "locale"]
+        .into_iter()
+        .filter_map(|key| json.get(key).map(|v| (key, v.as_str().unwrap_or_default().to_string())))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,6 +537,15 @@ mod tests {
     fn an_empty_description_or_locale_is_cleared() {
         let body = save_parts("Club", "", "", None);
         assert_eq!(body, json!({ "name": "Club", "description": null, "locale": null }));
+    }
+
+    #[test]
+    fn a_form_sends_a_cleared_description_or_locale_empty() {
+        let texts = form_texts(&save_parts("Club", "", "", None));
+        assert_eq!(texts, vec![("description", String::new()), ("locale", String::new())]);
+        let texts = form_texts(&save_parts("Club", "About", "en", None));
+        assert_eq!(texts, vec![("description", "About".to_string()), ("locale", "en".to_string())]);
+        assert!(form_texts(&json!({ "name": "Club" })).is_empty());
     }
 
     #[test]

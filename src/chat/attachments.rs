@@ -576,7 +576,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         return None;
     }
     let (max_w, max_h) = if place.compact { (320., 240.) } else { (360., 380.) };
-    let pictures: Vec<&Attachment> = atts.iter().copied().filter(|a| a.content_type.starts_with("image/") && !a.pending && a.deleted_at.is_none()).collect();
+    let pictures: Vec<&Attachment> = atts.iter().copied().filter(|a| crate::settings::files::is_image(&a.content_type) && !a.pending && a.deleted_at.is_none()).collect();
     let tiled = if pictures.len() >= 2 { pictures } else { vec![] };
     let mut col = div().flex().flex_col().gap(px(4.)).max_w_full();
     if !tiled.is_empty() {
@@ -609,7 +609,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .child(div().opacity(0.6).child(ui::lucide("trash-2", 18., th.c.ink2)))
                     .child(div().text_size(px(12.)).child(t("chat_attachment_deleted"))),
             );
-        } else if a.content_type.starts_with("image/") {
+        } else if crate::settings::files::is_image(&a.content_type) {
             let (w, h) = box_of(a, max_w, max_h);
             col = col.child(
                 div()

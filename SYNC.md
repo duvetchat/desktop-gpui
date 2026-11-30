@@ -1,0 +1,104 @@
+# Sync with desktop-electrobun `dev`
+
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `4897190` (dev,
+2026-11-30, version 1.2.13): 70 in all, the 24 merges into `dev`, the 3 merges inside a pull request, and the 43
+commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+
+**Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
+
+## Fixes and follow-ups, found before the list
+
+A commit that fixes or finishes another is ported with it, in the same pull request.
+
+| Commit | Fixes or finishes |
+|---|---|
+| 4292e60 (#604) | c74f4af: its test of a stale socket |
+| e6c6e7a (#563) | be0cae8: the same formality pass, French and Spanish |
+| b342e5d (#672) | 5193abd: a voice that goes before it joins takes its move's camera |
+| 71ac88a (#694) | 9d64c53: a status that's only a gone custom emoji reads `:emoji:` |
+| ff395ea (#694) | 9d64c53: a status's custom emoji is retried as a message's |
+| 1ec24d7 | 55591bd: the full screen takes the focus |
+| 2c12a71 | 55591bd: the window's place isn't kept during a stream's full screen |
+| c4038f8 | 55591bd: a stream's drag ends when its handle goes |
+| 42ad3d9 | 55591bd: a page that loads leaves the full screen |
+| 2e64ed9 | 489a287: default stickers keep up with the API's packs |
+| 9069df4 | 489a287: a conversation's sticker only beside an empty envelope |
+| d941894 | 489a287: a message with text beside its sticker shows its text |
+| 413f87a (#709) | 3c30a04: a start takes the core's marks of another group's welcome |
+| c8df875 (#714) | b923e0a (#698): the other half of clearing a Space's description, the event's |
+| b7f2f2d (merge in #697) | 55591bd against dev: the call stage's height beside `tilesWithMenu`, the `call_server_*` words |
+
+## The commits
+
+| # | Commit | PR | Kind | What | Status |
+|---|---|---|---|---|---|
+| 1 | f50fa6c | #669 | version | 1.2.3 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 2 | 218e787 | merge #670 | merge | f50fa6c | ✅ #184, with the version |
+| 3 | 1abfe8a | #674 | tests | the live tests' gateway sends heartbeats; a failed wait shows what each device holds | ➖ the port has no live tests against a stack |
+| 4 | c0bcbc5 | merge #675 | merge | 1abfe8a | ➖ with #3 |
+| 5 | ccbb5df | #673 | app | an SVG is a file, not a picture (`isImageAttachment`) | ✅ #184 |
+| 6 | 57fa6af | merge #676 | merge | ccbb5df | ✅ #184 |
+| 7 | 8328029 | #377 | app, translations | a common password's refusal says so; the reset form stays | ⬜ |
+| 8 | bf88aba | merge #677 | merge | 8328029 | ⬜ with #7 |
+| 9 | 932f53c | #678 | version | 1.2.4 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 10 | 87b1acf | merge #679 | merge | 932f53c | ✅ #184, with the version |
+| 11 | cf69d43 | #680 | app, translations | transfer a Space or a Team; TEAM_UPDATE | ⬜ |
+| 12 | f2df36c | merge #682 | merge | cf69d43 | ⬜ with #11 |
+| 13 | ea01826 | #683 | version | 1.2.5 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 14 | e41f6c3 | merge #684 | merge | ea01826 | ✅ #184, with the version |
+| 15 | 1df9522 | #379 | app, translations | delete the account | ⬜ |
+| 16 | faca7bc | merge #686 | merge | 1df9522 | ⬜ with #15 |
+| 17 | 75af4ef | #687 | version | 1.2.6 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 18 | 433fea3 | merge #688 | merge | 75af4ef | ✅ #184, with the version |
+| 19 | c74f4af | #604 | app | Duvet's own pipes checked as Discord's: within a second, held when undecided | ✅ #184 |
+| 20 | 4e259dc | #653 | CI, app | a canary built on Windows or Linux is Duvet Canary | ➖ no installer or shortcuts: the port ships one executable a system, and has no canary channel |
+| 21 | be0cae8 | #563 | translations | German loses its formal Sie | ✅ #184, with its test |
+| 22 | a124b57 | #564 | docs | the messages README: how translations are reviewed | ➖ the port carries the messages, not their README |
+| 23 | e6c6e7a | #563 | translations | French tu, a Spanish subjunctive (finishes #21) | ✅ #184 |
+| 24 | 4292e60 | #604 | tests | the stale-socket test (fixes #19) | ✅ #184 (a real socket file left behind, `free_to_listen_tells_…`) |
+| 25 | 6f5631f | merge #690 | merge | c74f4af, 4e259dc, be0cae8, a124b57, e6c6e7a, 4292e60 | ✅ #184, its commits as marked |
+| 26 | 9c8d2e2 | #691 | version | 1.2.7 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 27 | b65aa9a | merge #692 | merge | 9c8d2e2 | ✅ #184, with the version |
+| 28 | 55591bd | #697 | app | streams: the loader goes once it plays, full screen, the stream window and the call stage sized by the user | ⬜ |
+| 29 | 9d64c53 | #694 | app, translations | custom status | ⬜ |
+| 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ⬜ |
+| 31 | b923e0a | #698 | app | a Space saved with a new image sends a cleared description or locale | ✅ #184 |
+| 32 | 489a287 | #703 | app | default stickers | ⬜ (desktop-gpui#84) |
+| 33 | b342e5d | #672 | app | fixes #30 | ⬜ with #30 |
+| 34 | 71ac88a | #694 | app | fixes #29 | ⬜ with #29 |
+| 35 | ff395ea | #694 | app | fixes #29 | ⬜ with #29 |
+| 36 | 1ec24d7 | #697 | app | fixes #28 | ⬜ with #28 |
+| 37 | 2c12a71 | #697 | app | fixes #28 | ⬜ with #28 |
+| 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ⬜ with #29–#31, #33–#35 |
+| 39 | 6471f10 | #700 | version | 1.2.8 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 40 | 0389990 | merge #701 | merge | 6471f10 | ✅ #184, with the version |
+| 41 | c4038f8 | #697 | app | fixes #28 | ⬜ with #28 |
+| 42 | 42ad3d9 | #697 | app | fixes #28 | ⬜ with #28 |
+| 43 | b7f2f2d | merge in #697 | merge | dev into the branch: the call stage's height beside `tilesWithMenu`, `call_server_*` | ⬜ with #28 |
+| 44 | dc29c9c | merge in #697 | merge | dev into the branch, no conflict | ⬜ with #28 |
+| 45 | 2e64ed9 | #703 | app | fixes #32 | ⬜ with #32 |
+| 46 | d0e920e | #704 | CI | the web deploy builds on GitHub's runner | ➖ the port has no web build |
+| 47 | f30b93e | merge #705 | merge | d0e920e | ➖ with #46 |
+| 48 | 30c0bb3 | #706 | version | 1.2.9 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 49 | f5e590b | merge #707 | merge | 30c0bb3 | ✅ #184, with the version |
+| 50 | 743d412 | merge #697 | merge | 55591bd and its fixes | ⬜ with #28 |
+| 51 | daf269d | #712 | version | 1.2.10 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 52 | efb935f | merge #713 | merge | daf269d | ✅ #184, with the version |
+| 53 | 3c30a04 | #709 | app | the core pinned at 8896128 | ⬜ |
+| 54 | 413f87a | #709 | app | a start takes the core's marks (finishes #53) | ⬜ with #53 |
+| 55 | f318e29 | merge #711 | merge | 3c30a04, 413f87a | ⬜ with #53 |
+| 56 | c8df875 | #714 | app | SPACE_UPDATE clears a description (finishes #31) | ✅ already: the port's SPACE_UPDATE took a null description as cleared |
+| 57 | ce7564e | #716 | CI | the release's title is its version | ➖ already: the port's release.yml titles the release with its version |
+| 58 | 36bdd86 | merge #717 | merge | c8df875, ce7564e | ✅ its commits as marked (nothing to port) |
+| 59 | 4a26b49 | #718 | version | 1.2.11 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 60 | d68236d | merge #719 | merge | 4a26b49 | ✅ #184, with the version |
+| 61 | 9069df4 | #703 | app | fixes #32 | ⬜ with #32 |
+| 62 | d941894 | #703 | app | fixes #32 | ⬜ with #32 |
+| 63 | 4ad1650 | merge in #703 | merge | dev into the branch, no conflict | ⬜ with #32 |
+| 64 | a9bdf3f | merge #703 | merge | 489a287 and its fixes | ⬜ with #32 |
+| 65 | 6652451 | #724 | version | 1.2.12 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 66 | 931bea2 | merge #725 | merge | 6652451 | ✅ #184, with the version |
+| 67 | ccc6c41 | #722 | app | a thread leaves out the pin notice of its own messages | ✅ #184 |
+| 68 | eacc21c | merge #727 | merge | ccc6c41 | ✅ #184 |
+| 69 | 8bdb4c0 | #728 | version | 1.2.13 | ✅ #184 (`APP_VERSION` 1.2.13) |
+| 70 | 4897190 | merge #729 | merge | 8bdb4c0 | ✅ #184, with the version |

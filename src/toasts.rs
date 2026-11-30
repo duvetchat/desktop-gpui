@@ -222,8 +222,14 @@ mod windows_toasts {
                 return false;
             }
         }
-        // Listening first, so a click while the registry is written reaches this Duvet.
-        match ListenerOptions::new().name(name).create_sync() {
+        // Another Duvet of this channel that runs keeps the pipe, as the IPC pipe, and so does one that didn't say in
+        // time (desktop#188, #604). Listening first, so a click while the registry is written reaches this Duvet.
+        let listened = if !crate::presence::ipc::free_to_listen(name.clone().into_owned(), false) {
+            Err(std::io::Error::other("another Duvet holds it"))
+        } else {
+            ListenerOptions::new().name(name).create_sync()
+        };
+        match listened {
             Ok(listener) => {
                 std::thread::spawn(move || {
                     for conn in listener.incoming().flatten() {

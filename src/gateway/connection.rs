@@ -273,7 +273,7 @@ mod tests {
         let s = IdentifyState {
             token: Some("t".into()),
             platform: "desktop".into(),
-            client: "desktop-linux/1.2.2".into(),
+            client: "desktop-linux/1.2.13".into(),
             resume: Some((7, "s".into())),
             ..Default::default()
         };

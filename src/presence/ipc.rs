@@ -22,6 +22,33 @@ use super::{clear, fit_activity, images, show};
 /// MAX_LINE_LENGTH: a line of 64 KiB of UTF-8.
 pub const MAX_LINE: usize = 64 << 10;
 
+/// CONNECT_MS: how long a pipe's answer is waited for before it's taken for held.
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// freeToListen: whether Duvet may listen on `name`, as it asks of every pipe it listens on (its IPC pipe, the
+/// notifications' click pipe, discord-ipc-0): a connection to it fails because it isn't there, or, for a socket file,
+/// because nothing listens on it (a process that ended left it). A Windows pipe that refuses still has connections
+/// open, with no one listening (its owner letting go of it). Anything else, no answer within a second included (a
+/// Windows pipe keeps a connection waiting for one of its instances, 30 s at most: desktop#604), is taken for held.
+pub fn free_to_listen(name: interprocess::local_socket::Name<'static>, socket_file: bool) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("pipe-check".into()).spawn(move || {
+        let _ = tx.send(Stream::connect(name).map(drop).map_err(|e| e.kind()));
+    });
+    if spawned.is_err() {
+        return false;
+    }
+    match rx.recv_timeout(CONNECT_WAIT) {
+        Ok(Err(kind)) => free_after(kind, socket_file),
+        _ => false,
+    }
+}
+
+/// What a failed connection says of the pipe: free when it isn't there, or when it's a socket file nothing listens on.
+fn free_after(kind: std::io::ErrorKind, socket_file: bool) -> bool {
+    kind == std::io::ErrorKind::NotFound || (socket_file && kind == std::io::ErrorKind::ConnectionRefused)
+}
+
 /// The runtime directory a socket goes in, as the source picks it: an empty variable counts as unset.
 pub fn runtime_dir(get: impl Fn(&str) -> Option<String>) -> String {
     ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].iter().filter_map(|k| get(k)).find(|v| !v.is_empty()).unwrap_or_else(|| "/tmp".into())
@@ -50,9 +77,10 @@ pub fn start() {
         .name("ipc".into())
         .spawn(|| {
             let path = ipc_path();
-            // ipcHeld: another Duvet keeps its apps, and this one doesn't listen (desktop#188).
-            if name().and_then(Stream::connect).is_ok() {
-                log::info!("[IPC] Another Duvet listens on {path}; this one doesn't");
+            // Another Duvet keeps its apps, and this one doesn't listen (desktop#188), nor where it can't tell (#604).
+            let free = name().map(|n| free_to_listen(n.into_owned(), !cfg!(windows))).unwrap_or(false);
+            if !free {
+                log::info!("[IPC] Another Duvet listens on {path}, or it didn't say in time; this one doesn't");
                 return;
             }
             // A socket file nothing answers on is stale: it goes, and this one takes its place.
@@ -182,6 +210,38 @@ mod tests {
         assert_eq!(runtime_dir(env(&[("XDG_RUNTIME_DIR", "/run/user/1000"), ("TMPDIR", "/t")])), "/run/user/1000");
         assert_eq!(runtime_dir(env(&[("XDG_RUNTIME_DIR", ""), ("TMPDIR", "/var/folders/x/")])), "/var/folders/x/");
         assert_eq!(runtime_dir(env(&[])), "/tmp");
+    }
+
+    #[test]
+    fn a_refusal_is_free_only_for_a_socket_file() {
+        use std::io::ErrorKind;
+        assert!(free_after(ErrorKind::NotFound, true));
+        assert!(free_after(ErrorKind::NotFound, false));
+        assert!(free_after(ErrorKind::ConnectionRefused, true));
+        assert!(!free_after(ErrorKind::ConnectionRefused, false));
+        assert!(!free_after(ErrorKind::PermissionDenied, true));
+        assert!(!free_after(ErrorKind::TimedOut, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn free_to_listen_tells_a_missing_a_stale_and_a_held_socket_apart() {
+        use interprocess::local_socket::GenericFilePath;
+        let dir = std::env::temp_dir().join(format!("duvet-pipes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("duvet-ipc.sock");
+        let _ = std::fs::remove_file(&path);
+        let name = || path.to_str().unwrap().to_string().to_fs_name::<GenericFilePath>().unwrap();
+        assert!(free_to_listen(name(), true), "missing");
+        // A socket file left behind, as a Duvet that was killed leaves it: std's listener doesn't unlink its file.
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+        assert!(free_to_listen(name(), true), "stale socket file");
+        assert!(!free_to_listen(name(), false), "a refusal of a pipe");
+        std::fs::remove_file(&path).unwrap();
+        let _held = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert!(!free_to_listen(name(), true), "held");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

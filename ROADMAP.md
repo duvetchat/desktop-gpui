@@ -78,7 +78,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times ([#106](https://github.com/duvetchat/desktop-gpui/pull/106))
 - ✅ Spotify's activity: what it plays here (playerctl, AppleScript, Windows' media controls), while Activity Privacy lets it ([#108](https://github.com/duvetchat/desktop-gpui/pull/108))
 - ✅ Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't ([#110](https://github.com/duvetchat/desktop-gpui/pull/110))
-- 🚧 Updates: the stable channel's release workflow (each system built, its manifest signed and checked, published to the rolling desktop-gpui-stable release of duvetchat/releases), the app's check every 6 hours, its files downloaded and checked, and Restart to update ([#182](https://github.com/duvetchat/desktop-gpui/pull/182))
+- ✅ Updates: the stable channel's release workflow (each system built, its manifest signed and checked, published to the rolling desktop-gpui-stable release of duvetchat/releases), the app's check every 6 hours, its files downloaded and checked, and Restart to update ([#182](https://github.com/duvetchat/desktop-gpui/pull/182))
 - ✅ End-to-end encryption, the start: the core (duvetchat/e2e's C library at the commit the source pins, vendored with its SHA-256s), the engine's start (this device made and bound, the identity it holds, the inbox, the key packages), a first device's identity with its recovery key, the gate's bar for every state, the identify's device ([#146](https://github.com/duvetchat/desktop-gpui/pull/146))
 - ✅ End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
 - ✅ End-to-end encryption, approval by another device: the new device's QR (made again before its ten minutes end) and its code's way (its commitment to the other listed devices, its fingerprint, the code typed); the approving device's «Is this device yours?», its code and Confirm, its changes held until the new device's list is up ([#154](https://github.com/duvetchat/desktop-gpui/pull/154))
@@ -90,9 +90,23 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Contacts and security numbers: verifying a contact, a changed key's notice, the person's yes before sending after a verified contact's key changed; a conversation's edits, deletions, pins, reactions, threads and typing on its own routes ([#170](https://github.com/duvetchat/desktop-gpui/pull/170))
 - ✅ Encrypted conversations' files: sealed as they go, each under a key of its own, opened by this device's core as they show ([#172](https://github.com/duvetchat/desktop-gpui/pull/172))
 - ✅ Encrypted conversations' search: on this device, or through the API without words; search everywhere adds this device's conversations ([#174](https://github.com/duvetchat/desktop-gpui/pull/174))
-- 🚧 Shared histories: Share history from a member's menu, the packages offered (Add to this device, Dismiss) or taken in by themselves (catch-ups), the notice and «shared by» ([#176](https://github.com/duvetchat/desktop-gpui/pull/176))
-- 🚧 Encrypted conversations' pins: Pin message for every member, the pins' text from this device, a notice's Delete for a DM's members and a group's owner ([#180](https://github.com/duvetchat/desktop-gpui/pull/180))
-- 🚧 The encrypted backup: a pass once the app is quiet a minute (at the latest every 30 minutes, or as a UTC day ends), a new device's restore with its bar, each ended day up and confirmed, another device's copy taken in first, the move to a new key, a full storage's pause and a day too large set aside; Settings → Devices says how it is ([#178](https://github.com/duvetchat/desktop-gpui/pull/178))
+- ✅ Shared histories: Share history from a member's menu, the packages offered (Add to this device, Dismiss) or taken in by themselves (catch-ups), the notice and «shared by» ([#176](https://github.com/duvetchat/desktop-gpui/pull/176))
+- ✅ Encrypted conversations' pins: Pin message for every member, the pins' text from this device, a notice's Delete for a DM's members and a group's owner ([#180](https://github.com/duvetchat/desktop-gpui/pull/180))
+- ✅ The encrypted backup: a pass once the app is quiet a minute (at the latest every 30 minutes, or as a UTC day ends), a new device's restore with its bar, each ended day up and confirmed, another device's copy taken in first, the move to a new key, a full storage's pause and a day too large set aside; Settings → Devices says how it is ([#178](https://github.com/duvetchat/desktop-gpui/pull/178))
+
+## 8. Up to date with the source's `dev`
+
+The source's commits from `4844d6f` to `4897190` (version 1.2.13), each checked 1:1 in [SYNC.md](SYNC.md).
+
+- 🚧 Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
+- ⬜ A common password's refusal, and the reset form kept for another try (desktop#377)
+- ⬜ Transfer a Space or a Team, and TEAM_UPDATE (desktop#680)
+- ⬜ Delete the account (desktop#379)
+- ⬜ Streams: the loader goes once it plays, someone else's stream fills the screen, the stream window and the call's stage sized by the user (desktop#697)
+- ⬜ Custom status: a line and an emoji beside a person's name, set from the status menu (desktop#694)
+- ⬜ Voice moderation in the member menu (mute, deafen, move, disconnect), and a moderator's hold on the user's own buttons (desktop#672)
+- ⬜ Default stickers (desktop#703; [#84](https://github.com/duvetchat/desktop-gpui/pull/84))
+- ⬜ The core at 8896128, and a start takes its marks of another group's welcome (desktop#709)
 
 ## Found by using it
 
