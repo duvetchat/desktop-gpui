@@ -12,6 +12,7 @@ pub mod menu;
 pub mod select;
 pub mod toast;
 pub mod tooltip;
+pub mod twemoji;
 
 use gpui::{Focusable,
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,

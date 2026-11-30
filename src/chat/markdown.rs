@@ -37,13 +37,6 @@ pub const CUSTOM: u16 = 2048;
 const CUSTOM_ROOM: &str = "\u{2003}\u{2004}";
 const CUSTOM_ROOM_LARGE: &str = "\u{2003}";
 
-/// The emojis whose picture didn't load, and when: they read as their `:name:` for 5 minutes, then are tried again
-/// (emoji-retry: a deleted one's 404 shows its name).
-static FAILED_EMOJIS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
-
-fn emoji_failed(id: &str) -> bool {
-    FAILED_EMOJIS.lock().map(|f| f.get(id).is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300))).unwrap_or(false)
-}
 
 /// A piece of inline text and its style; `atomic` pieces (code, mentions, links) aren't read for markers again.
 #[derive(Clone, Debug, PartialEq)]
@@ -211,7 +204,7 @@ fn mentions(segs: Vec<Seg>, names: &Names) -> Vec<Seg> {
                     } else if let Some(id) = inner.strip_prefix(':').and_then(|t| t.strip_suffix(':')).filter(|t| hexish(t)) {
                         // Drawn from the API's /emojis/{id}, a Space's the reader isn't in too; one whose picture
                         // didn't load reads as its name, `:emoji:` when the reader's Spaces don't have it.
-                        if crate::common::is_uuid(id) && !emoji_failed(id) {
+                        if crate::common::is_uuid(id) && !crate::ui::twemoji::failed(&format!("{}/emojis/{id}", crate::common::host_url())) {
                             Some(Seg::atom(CUSTOM_ROOM, seg.style | CUSTOM, Some(id.to_string())))
                         } else {
                             let name = names.emojis.get(id).cloned().unwrap_or_else(|| crate::i18n::t("chat_emoji_unknown"));
@@ -454,7 +447,7 @@ pub fn large_emojis(text: &str) -> bool {
         if g.chars().all(char::is_whitespace) {
             continue;
         }
-        let emoji = g.chars().any(|c| is_emoji_char(c) && c != '\u{FE0F}' && c != '\u{200D}') || g.contains('\u{20E3}');
+        let emoji = crate::ui::twemoji::is_emoji(g);
         if !emoji {
             return false;
         }
@@ -496,19 +489,15 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         if s.text.is_empty() {
             continue;
         }
+        let room = if size >= 40. { CUSTOM_ROOM_LARGE } else { CUSTOM_ROOM };
         if s.style & CUSTOM != 0 {
-            let room = if size >= 40. { CUSTOM_ROOM_LARGE } else { CUSTOM_ROOM };
             let start = text.len();
             text.push_str(room);
-            customs.push((start..text.len(), s.data.clone().unwrap_or_default()));
+            customs.push((start..text.len(), format!("{}/emojis/{}", crate::common::host_url(), s.data.clone().unwrap_or_default())));
             runs.push(TextRun { len: room.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });
             continue;
         }
         let start = text.len();
-        text.push_str(&s.text);
-        if let Some(target) = target_of(s) {
-            targets.push((start..text.len(), target));
-        }
         let code = s.style & CODE != 0;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
         font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
@@ -541,59 +530,42 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN).
         let underline = (s.style & UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
-        let _ = size;
-        // Emoji go to Twemoji, in runs of their own: GPUI's Linux text system takes no fallback family per run.
-        for (piece, emoji) in emoji_pieces(&s.text) {
-            let mut f = font.clone();
-            if emoji && !code {
-                f = gpui::font(faces::EMOJI);
+        // Emojis are Twemoji's pictures (renderEmoji), over the room the text leaves them; in code, under a spoiler,
+        // or when the picture didn't load, the Twemoji font's glyph, in a run of its own (GPUI's Linux text system
+        // takes no fallback family per run).
+        let pictures = !code && s.style & SPOILER == 0;
+        for (r, emoji) in crate::ui::twemoji::emoji_graphemes(&s.text) {
+            let piece = &s.text[r];
+            let url = crate::ui::twemoji::twemoji_url(piece, size >= 40.);
+            if emoji && pictures && !crate::ui::twemoji::failed(&url) {
+                let at = text.len();
+                text.push_str(room);
+                customs.push((at..text.len(), url));
+                runs.push(TextRun { len: room.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: background, underline, strikethrough });
+                continue;
             }
+            text.push_str(piece);
+            let f = if emoji { gpui::font(faces::EMOJI) } else { font.clone() };
             runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
+        }
+        if let Some(target) = target_of(s) {
+            targets.push((start..text.len(), target));
         }
     }
     (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs)
 }
 
-/// The custom emojis' pictures over the room the text left them, where its layout put that room: centred on their
-/// line, `side` px square, an animated one's frames in turn.
+/// The emojis' pictures (Twemoji's, and custom ones from /emojis/{id}) over the room the text left them, where its
+/// layout put that room: centred on their line, `side` px square, an animated one's frames in turn.
 fn custom_emojis_layer(layout: gpui::TextLayout, customs: Vec<(Range<usize>, String)>, side: f32) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let host = crate::common::host_url();
             let line_height = layout.line_height();
-            let scale = window.scale_factor();
-            for (range, id) in &customs {
+            for (range, url) in &customs {
                 let Some(at) = layout.position_for_index(range.start) else { continue };
-                let source = crate::ui::picture::Sized { src: format!("{host}/emojis/{id}").into(), width: (side * scale).ceil() as u32, height: (side * scale).ceil() as u32, fit: crate::ui::picture::Fit::Contain };
-                match window.use_asset::<crate::ui::picture::PictureLoader>(&source, cx) {
-                    Some(Ok(image)) => {
-                        // contain: the picture's own shape inside the square.
-                        let d = image.size(0);
-                        let (w, h) = (d.width.0 as f32, d.height.0 as f32);
-                        let k = (side / w.max(1.)).min(side / h.max(1.));
-                        let (dw, dh) = (w * k, h * k);
-                        let origin = gpui::point(at.x + px((side - dw) / 2.), at.y + (line_height - px(side)) / 2. + px((side - dh) / 2.));
-                        let frames = image.frame_count();
-                        let frame = if frames > 1 {
-                            window.request_animation_frame();
-                            animated_frame(&image, frames)
-                        } else {
-                            0
-                        };
-                        let bounds = gpui::Bounds::new(origin, gpui::size(px(dw), px(dh)));
-                        if let Err(e) = window.paint_image(bounds, gpui::Corners::default(), image, frame, false) {
-                            log::warn!("[markdown] An emoji wasn't drawn: {e}");
-                        }
-                    }
-                    Some(Err(_)) => {
-                        if let Ok(mut f) = FAILED_EMOJIS.lock() {
-                            f.insert(id.clone(), std::time::Instant::now());
-                        }
-                        window.refresh();
-                    }
-                    None => {}
-                }
+                let origin = gpui::point(at.x, at.y + (line_height - px(side)) / 2.);
+                crate::ui::twemoji::paint_picture(url, gpui::Bounds::new(origin, gpui::size(px(side), px(side))), window, cx);
             }
         },
     )
@@ -601,21 +573,6 @@ fn custom_emojis_layer(layout: gpui::TextLayout, customs: Vec<(Range<usize>, Str
     .top_0()
     .left_0()
     .size_full()
-}
-
-/// Which of an animated picture's frames shows now, from the time since the app started and the frames' delays.
-fn animated_frame(image: &gpui::RenderImage, frames: usize) -> usize {
-    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
-    let delays: Vec<u128> = (0..frames).map(|i| std::time::Duration::from(image.delay(i)).as_millis().max(20)).collect();
-    let total: u128 = delays.iter().sum();
-    let mut t = START.elapsed().as_millis() % total.max(1);
-    for (i, d) in delays.iter().enumerate() {
-        if t < *d {
-            return i;
-        }
-        t -= d;
-    }
-    0
 }
 
 /// What a click on a piece of text opens: an http(s) link (a `duvet://` one is text), a known member's mention (one

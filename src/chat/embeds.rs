@@ -329,7 +329,8 @@ fn emoji(e: &Value, th: &Theme) -> Option<AnyElement> {
     }
     let name = e["name"].as_str()?;
     // renderEmoji's Twemoji, 1.375em of the button's 13 px.
-    Some(div().flex_none().font_family(faces::EMOJI).text_size(px(18.)).line_height(px(18.)).text_color(th.c.ink).child(name.to_string()).into_any_element())
+    let _ = th;
+    Some(crate::ui::twemoji::emoji_element(name, 18.))
 }
 
 /// A button: Link opens its URL with the external mark; the others send their interaction, the dots while they wait.

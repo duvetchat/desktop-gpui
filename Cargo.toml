@@ -12,6 +12,7 @@ anyhow = "1"
 ureq = { version = "2", features = ["json"] }
 dirs = "5"
 unicode-segmentation = "1"
+unicode-properties = "0.1"
 smol = "2"
 rust-embed = "8"
 env_logger = "0.11"

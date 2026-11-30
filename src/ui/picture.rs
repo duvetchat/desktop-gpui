@@ -8,9 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::AsyncReadExt;
 use gpui::{App, Asset, ImageCacheError, ImageSource, Img, ObjectFit, RenderImage, SharedString, Window, img};
-use image::Frame;
-#[cfg(test)]
-use image::RgbaImage;
+use image::{Frame, RgbaImage};
 use smallvec::SmallVec;
 
 /// How a picture fills its box, which decides the size it's shrunk to: covered, it keeps the larger of the two ratios
@@ -109,11 +107,52 @@ async fn load_picture(source: &Sized, client: std::sync::Arc<dyn gpui::http_clie
                     body
                 }
             };
-            // Decoding and shrinking are the CPU's: a picture of many frames takes a moment.
-            let frames = shrink_frames(&bytes, source.width, source.height, source.fit)?;
+            // An SVG (a large emoji's Twemoji) is rastered at the box's size; anything else is decoded and shrunk, the
+            // CPU's work: a picture of many frames takes a moment.
+            let frames = if is_svg(&bytes) { svg_frames(&bytes, source.width, source.height)? } else { shrink_frames(&bytes, source.width, source.height, source.fit)? };
             Ok(Arc::new(RenderImage::new(frames)))
         }
     }
+}
+
+/// Whether the bytes are an SVG's text.
+fn is_svg(bytes: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_ascii_lowercase();
+    head.trim_start().starts_with("<svg") || (head.trim_start().starts_with("<?xml") && head.contains("<svg"))
+}
+
+/// An SVG rastered to fit a `box_w`×`box_h` box, as one straight-alpha BGRA frame (GPUI's own SVG path swaps red and
+/// blue: ui/svg_image.rs).
+pub fn svg_frames(bytes: &[u8], box_w: u32, box_h: u32) -> anyhow::Result<SmallVec<[Frame; 1]>> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())?;
+    let size = tree.size();
+    let k = (box_w as f32 / size.width()).min(box_h as f32 / size.height());
+    let (w, h) = (((size.width() * k).ceil() as u32).max(1), ((size.height() * k).ceil() as u32).max(1));
+    let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("an SVG of {w}x{h}"))?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for p in pixmap.pixels() {
+        let c = p.demultiply();
+        data.extend_from_slice(&[c.blue(), c.green(), c.red(), c.alpha()]);
+    }
+    let buffer = RgbaImage::from_raw(w, h, data).ok_or_else(|| anyhow::anyhow!("an SVG's pixels"))?;
+    Ok(smallvec::smallvec![Frame::new(buffer)])
+}
+
+/// Which of an animated picture's frames shows now, from the time since the app started and the frames' delays.
+pub fn animated_frame(image: &RenderImage, frames: usize) -> usize {
+    static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+    let delays: Vec<u128> = (0..frames).map(|i| std::time::Duration::from(image.delay(i)).as_millis().max(20)).collect();
+    let total: u128 = delays.iter().sum();
+    let mut t = START.elapsed().as_millis() % total.max(1);
+    for (i, d) in delays.iter().enumerate() {
+        if t < *d {
+            return i;
+        }
+        t -= d;
+    }
+    0
 }
 
 /// An `img` of a URL drawn in a `width`×`height` box (logical pixels), shrunk to it as it loads. A source that isn't

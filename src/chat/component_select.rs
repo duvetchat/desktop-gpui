@@ -138,7 +138,7 @@ pub fn choice_icon(ch: &Choice, size: f32, th: &Theme) -> Option<AnyElement> {
             return Some(crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), size, size, gpui::ObjectFit::Contain).size(px(size)).flex_none().into_any_element());
         }
         let name = e["name"].as_str()?;
-        return Some(div().flex_none().font_family(faces::EMOJI).text_size(px(size * 0.9)).line_height(px(size)).text_color(th.c.ink).child(name.to_string()).into_any_element());
+        return Some(crate::ui::twemoji::emoji_element(name, size));
     }
     if let Some(avatar) = &ch.avatar {
         return Some(crate::ui::avatar::avatar(SharedString::from(format!("sel-av-{}-{size}", ch.key)), avatar.clone(), &ch.label, size).into_any_element());

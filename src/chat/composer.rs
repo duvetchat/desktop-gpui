@@ -191,7 +191,7 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
             Item::Emoji { text, name, attachment } => {
                 let glyph: AnyElement = match attachment {
                     Some(att) => crate::ui::picture::picture(format!("{}/attachments/{att}", crate::common::host_url()), 22., 22., ObjectFit::Contain).size(px(22.)).flex_none().object_fit(ObjectFit::Contain).into_any_element(),
-                    None => div().w(px(22.)).flex_none().font_family(faces::EMOJI).text_size(px(20.)).line_height(px(22.)).child(text.clone()).into_any_element(),
+                    None => crate::ui::twemoji::emoji_element(&text, 22.),
                 };
                 row.child(glyph).child(div().truncate().font_family(faces::MONO).text_size(px(12.5)).text_color(th.c.ink).child(format!(":{}:", name.replace(' ', "_"))))
             }

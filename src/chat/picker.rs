@@ -163,7 +163,7 @@ fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Wind
 fn emoji_glyph(code: &str, custom: Option<&CustomEmoji>) -> AnyElement {
     match custom {
         Some(ce) => crate::ui::picture::picture(attachment_src(&ce.attachment_id), 22., 22., ObjectFit::Contain).size(px(22.)).into_any_element(),
-        None => div().font_family(faces::EMOJI).text_size(px(22.)).line_height(px(22.)).child(code.to_string()).into_any_element(),
+        None => crate::ui::twemoji::emoji_element(code, 22.),
     }
 }
 
@@ -507,7 +507,7 @@ impl AppView {
                 tabs = tabs.child(tab(format!("pk-tab-{}", space.id), i + recent_tabs, icon, space.name.clone(), cx));
             }
             for (i, (label, icon)) in CATEGORIES.iter().enumerate() {
-                let glyph = div().font_family(faces::EMOJI).text_size(px(18.)).line_height(px(18.)).child(icon.to_string()).into_any_element();
+                let glyph = crate::ui::twemoji::emoji_element(icon, 18.);
                 tabs = tabs.child(tab(format!("pk-tab-{label}"), i + category_offset, glyph, t(label), cx));
             }
             panel = panel.child(tabs);
