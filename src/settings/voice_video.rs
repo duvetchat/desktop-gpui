@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyElement, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative};
+use gpui::{AnyElement, AppContext, StyledImage, Bounds, Context, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative};
 
 use super::recipes;
 use crate::audio::input::{self, Meter};
@@ -21,6 +21,8 @@ use crate::ui::{self, Size, Variant};
 pub enum Preview {
     /// Until the camera opens, the preview says so: an empty box first would look like a camera that sees nothing.
     Opening,
+    /// The camera's frames, mirrored, as they come.
+    Live,
     Failed(String),
 }
 
@@ -36,6 +38,8 @@ pub struct VoiceVideoForm {
     cameras: Vec<Camera>,
     cameras_loaded: bool,
     preview: Option<Preview>,
+    /// The preview's camera while it's open; dropping it closes the camera.
+    capture: Option<crate::capture::Capture>,
     /// The camera the preview is of: another picked opens that one.
     previewed: Option<String>,
     mic_field: Rc<Cell<Bounds<Pixels>>>,
@@ -57,6 +61,8 @@ impl VoiceVideoForm {
         self.test = None;
         self.level = 0.;
         self.preview = None;
+        self.capture = None;
+        crate::voice::video::forget(crate::voice::video::PREVIEW);
         self.previewed = None;
         self.open = None;
         self.watching = false;
@@ -118,21 +124,55 @@ impl AppView {
         let Some(f) = self.voice_form() else { return };
         f.previewed = Some(id.clone());
         f.preview = Some(Preview::Opening);
+        // The camera before goes first: one device, one capture.
+        f.capture = None;
+        crate::voice::video::forget(crate::voice::video::PREVIEW);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let opened = cx
                 .background_spawn({
                     let id = id.clone();
-                    async move { camera::open(&id) }
+                    async move {
+                        crate::capture::open_camera(&id, |event| {
+                            if let crate::capture::Event::Frame(frame) = event {
+                                crate::voice::video::show_own(crate::voice::video::PREVIEW, &frame);
+                            }
+                        })
+                    }
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                // A preview asked for twice: the one for the camera picked now is the one that counts.
-                if let Some(f) = this.voice_form().filter(|f| f.previewed.as_deref() == Some(id.as_str())) {
-                    f.preview = Some(Preview::Failed(camera::error_message(opened.err().unwrap_or(camera::OpenError::Failed))));
+            let live = this
+                .update(cx, |this, cx| {
+                    // A preview asked for twice: the one for the camera picked now is the one that counts.
+                    let Some(f) = this.voice_form().filter(|f| f.previewed.as_deref() == Some(id.as_str())) else { return false };
+                    let live = opened.is_ok();
+                    match opened {
+                        Ok(capture) => {
+                            f.capture = Some(capture);
+                            f.preview = Some(Preview::Live);
+                        }
+                        Err(e) => f.preview = Some(Preview::Failed(camera::error_message(e))),
+                    }
                     cx.notify();
+                    live
+                })
+                .unwrap_or(false);
+            // Drawn again as frames come, while this preview stays open.
+            while live {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let Ok(on) = this.update(cx, |this, cx| {
+                    let on = this.voice_form().is_some_and(|f| f.capture.is_some() && f.previewed.as_deref() == Some(id.as_str()));
+                    if on {
+                        cx.notify();
+                    }
+                    on
+                }) else {
+                    return;
+                };
+                if !on {
+                    return;
                 }
-            });
+            }
         })
         .detach();
     }
@@ -246,15 +286,24 @@ impl AppView {
 
         // The camera's preview, 16:9 (aspect-video: its height follows the width it was last laid out at), then its
         // select.
+        let preview_frame = crate::voice::video::frame(crate::voice::video::PREVIEW);
+        if let Some(frame) = &preview_frame {
+            self.shown_frames.shown(crate::voice::video::PREVIEW, frame);
+        }
         let inner = match preview {
-            None | Some(Preview::Opening) => div().child(t("settings_camera_opening")),
+            Some(Preview::Live) => match preview_frame {
+                Some(frame) => gpui::img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                None => div().into_any_element(),
+            },
+            None | Some(Preview::Opening) => div().child(t("settings_camera_opening")).into_any_element(),
             Some(Preview::Failed(why)) => div()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(8.))
                 .child(div().text_color(th.c.ink).child(why))
-                .child(ui::button("voice-camera-retry", t("settings_camera_retry"), Variant::Secondary, Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| this.start_preview(cx)))),
+                .child(ui::button("voice-camera-retry", t("settings_camera_retry"), Variant::Secondary, Size::Sm, false, cx).on_click(cx.listener(|this, _, _, cx| this.start_preview(cx))))
+                .into_any_element(),
         };
         let height = PREVIEW_HEIGHT.with(Cell::get);
         let preview_box = div().p(px(14.)).child(

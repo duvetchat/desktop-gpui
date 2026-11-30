@@ -59,7 +59,7 @@ fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voic
                 avatar: user.and_then(|u| u.avatar.clone()),
                 muted: if mine { snap.muted } else { v.muted },
                 deafened: if mine { snap.deafened } else { v.deafened },
-                camera: v.camera,
+                camera: if mine { snap.camera } else { v.camera },
                 screen: v.screen_sharing,
                 watching: v.watching.clone(),
             }
@@ -67,7 +67,7 @@ fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voic
         .collect();
     if let Some(me) = me.filter(|m| connected && !people.iter().any(|p| p.id == *m)) {
         if let Some(u) = space.users.iter().find(|u| u.id == me) {
-            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: false, screen: false, watching: vec![] });
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: false, watching: vec![] });
         }
     }
     people
@@ -119,6 +119,23 @@ impl AppView {
         let can_join = room.is_some_and(|r| has_permission(space, r, flag::VIEW_CHANNELS | flag::JOIN_VOICE));
         let can_speak = room.is_some_and(|r| has_permission(space, r, flag::SPEAK_IN_VOICE));
         let can_video = room.is_some_and(|r| has_permission(space, r, flag::VIDEO));
+        // videoReady: the camera works once voice is live here, with Video; the button says why it doesn't.
+        let voice_live = connected && snap.conn == crate::voice::Conn::Connected;
+        let video_ready = voice_live && can_video;
+        let camera_on = connected && snap.camera;
+        let camera_tip = if !voice_live {
+            t("call_video_not_connected")
+        } else if !can_video {
+            tv("call_video_not_allowed", &[("place", "room".into())])
+        } else if camera_on {
+            t("call_camera_turn_off")
+        } else {
+            t("call_camera_turn_on")
+        };
+        // Video lost in the room mid-call: the camera goes off, as the gateway turns it off.
+        if camera_on && !can_video {
+            cx.defer(|_| crate::voice::camera::video_lost());
+        }
         let people: Vec<_> = space.voice_states.iter().filter(|v| v.room_id == room_id).cloned().collect();
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
         // The tiles: each person's face, its ring lit while they speak.
@@ -164,10 +181,10 @@ impl AppView {
                         .flex()
                         .gap(px(1.))
                         .child(
-                            media_button("vr-camera", "video-off", if can_video { t("call_camera_turn_on") } else { tv("call_video_not_allowed", &[("place", "room".into())]) }, false, false, false, !can_video, &th)
+                            media_button("vr-camera", if camera_on { "video" } else { "video-off" }, camera_tip.clone(), camera_on, false, false, !video_ready, &th)
                                 .rounded_r(px(3.))
                                 .on_click(move |_, _, _| {
-                                    if can_video {
+                                    if video_ready {
                                         crate::voice::toggle_camera();
                                     }
                                 }),
@@ -337,14 +354,14 @@ impl AppView {
                     avatar: m.and_then(|m| m.user.avatar.clone()),
                     muted: if mine { snap.muted } else { v.muted },
                     deafened: if mine { snap.deafened } else { v.deafened },
-                    camera: v.camera,
+                    camera: if mine { snap.camera } else { v.camera },
                     screen: v.screen_sharing,
                     watching: v.watching.clone(),
                 }
             })
             .collect();
         if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.id == u.id)) {
-            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: false, screen: false, watching: vec![] });
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: false, watching: vec![] });
         }
         // A staged tile makes the stage taller: min(46vh, 420).
         let staged = self.staged_tile(&conv.id, &people).is_some();
@@ -369,7 +386,7 @@ impl AppView {
                 div()
                     .flex()
                     .gap(px(1.))
-                    .child(stage_button("cs-camera", "video-off", video_tip.clone().unwrap_or_else(|| t("call_camera_turn_on")), false, false, false, !voice_live, &th).rounded_r(px(3.)).on_click(move |_, _, _| {
+                    .child(stage_button("cs-camera", if snap.camera { "video" } else { "video-off" }, video_tip.clone().unwrap_or_else(|| if snap.camera { t("call_camera_turn_off") } else { t("call_camera_turn_on") }), voice_live && snap.camera, false, false, !voice_live, &th).rounded_r(px(3.)).on_click(move |_, _, _| {
                         if voice_live {
                             crate::voice::toggle_camera();
                         }

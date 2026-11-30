@@ -8,6 +8,7 @@ mod assets;
 mod auth;
 mod auth_form;
 mod camera;
+mod capture;
 mod chat;
 mod common;
 mod duvet_code;
