@@ -266,6 +266,33 @@ pub fn toggle_camera() {
     });
 }
 
+/// voiceOutputVolume (`duvet_voice_output_volume`): how loud the others play, 0 to 1.
+pub fn output_volume() -> f32 {
+    crate::storage::Storage::shared().get("duvet_voice_output_volume").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(0., 1.)).unwrap_or(1.)
+}
+
+pub fn set_output_volume(v: f32) {
+    let v = v.clamp(0., 1.);
+    crate::storage::Storage::shared().set("duvet_voice_output_volume", &v.to_string());
+    if let Some(o) = engine().output.clone() {
+        o.set_volume(v);
+    }
+}
+
+/// Losing Speak in the voice room mutes at once, and the gateway is told: when SpeakInVoice comes back it keeps
+/// showing this client muted, which it stays until the user unmutes.
+pub fn mute_without_speak() {
+    let mut e = engine();
+    if e.snap.muted {
+        return;
+    }
+    e.snap.muted = true;
+    if let Some(room) = e.snap.room.clone() {
+        sync(&room, &e.snap);
+    }
+    out(Out::Redraw);
+}
+
 /// toggleMute: unmuting also undeafens.
 pub fn toggle_mute() {
     let mut e = engine();
@@ -602,7 +629,7 @@ async fn process(kind: String, data: Value) {
                         return;
                     }
                     e.ready = true;
-                    e.output = mixer::start(1.);
+                    e.output = mixer::start(output_volume());
                     mixer::set_deafened(e.snap.deafened);
                     std::mem::take(&mut e.pending)
                 };

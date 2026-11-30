@@ -22,6 +22,12 @@ pub fn value_at(x: f32, left: f32, width: f32, min: f32, max: f32) -> f32 {
 
 /// The slider, keyed by `id` (its drag lasts across frames); `on_change` gets each new value.
 pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+    slider_wide(id, value, min, max, 150., on_change, window, cx)
+}
+
+/// The slider `width` wide (Slider's `w-full!` where its place sets it).
+#[allow(clippy::too_many_arguments)]
+pub fn slider_wide(id: impl Into<ElementId>, value: f32, min: f32, max: f32, width: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
     let id: ElementId = id.into();
     let th = theme(cx).clone();
     let state = window.use_keyed_state(id.clone(), cx, |_, _| Dragging(false));
@@ -63,7 +69,7 @@ pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32, on_chang
     div()
         .id(id)
         .relative()
-        .w(px(150.))
+        .w(px(width))
         .h(px(18.))
         .flex_none()
         .flex()

@@ -58,8 +58,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go ([#114](https://github.com/duvetchat/desktop-gpui/pull/114))
 - 🚧 Choosing the microphone: Settings' select and the panel's picker (the chevron, a right-click), switched while in voice ([#116](https://github.com/duvetchat/desktop-gpui/pull/116))
 - 🚧 The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face ([#118](https://github.com/duvetchat/desktop-gpui/pull/118))
-- 🚧 The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it
-- ⬜ The folded column's voice buttons
+- 🚧 The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it ([#120](https://github.com/duvetchat/desktop-gpui/pull/120))
+- 🚧 The profile row's microphone and deafen (the picker, the output volume), the folded edge's voice buttons, the speaking ring on the user's face, muted when Speak is lost
+- ⬜ The voice controls' pop-out window, and the ping (the connection's round trip) in their tooltips
 - ⬜ Cameras, screen sharing, the stream window and who's watching
 - ⬜ Calls: ring, accept, decline, the call card, across devices
 

@@ -91,21 +91,40 @@ pub fn save_layout_prefs(p: &LayoutPrefs) {
 }
 
 /// MediaButton's square shape: 30 px, a rounded square on the secondary fill (circles are for people).
-fn media_square(id: &'static str, glyph: &'static str, label: String, th: &Theme) -> gpui::Stateful<Div> {
+/// MediaButton's square shape (30 × 30): pressed, the call red (mute, deafen) or the ink; `leave` the danger fill.
+fn media_square(id: &'static str, glyph: &'static str, label: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<Div> {
+    media_square_ink(id, glyph, label, pressed, danger, leave, disabled, None, th)
+}
+
+/// media_square with its glyph in `ink` (the place's alive ink while connected).
+#[allow(clippy::too_many_arguments)]
+fn media_square_ink(id: &'static str, glyph: &'static str, label: String, pressed: bool, danger: bool, leave: bool, disabled: bool, glyph_ink: Option<gpui::Hsla>, th: &Theme) -> gpui::Stateful<Div> {
+    let (bg, ink) = if leave {
+        (th.c.danger, th.c.on_danger)
+    } else if pressed && danger {
+        (th.c.call_red, gpui::white())
+    } else if pressed {
+        (th.c.ink, th.c.bg)
+    } else {
+        (th.c.secondary_fill, th.c.ink)
+    };
     let hover = th.c.hover;
     div()
         .id(id)
+        .relative()
         .size(px(30.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(10.))
-        .bg(th.c.secondary_fill)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .bg(bg)
+        .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
+        .when(!disabled, |d| d.cursor_pointer())
+        .when(!disabled && !pressed && !leave, |d| d.child(div().absolute().inset_0().rounded(px(10.)).invisible().group_hover(SharedString::from(format!("{id}-g")), move |s| s.visible().bg(hover))).group(SharedString::from(format!("{id}-g"))))
+        .when(leave, |d| d.hover(|s| s.opacity(0.94)))
         .tooltip(ui::tooltip::tip(label, None))
-        .child(ui::lucide(glyph, 16., th.c.ink))
+        .child(ui::lucide(glyph, if leave || glyph_ink.is_some() { 15. } else { 16. }, glyph_ink.unwrap_or(ink)))
 }
 
 fn pip(th: &Theme) -> Div {
@@ -113,6 +132,51 @@ fn pip(th: &Theme) -> Div {
 }
 
 impl AppView {
+    /// MediaControls folded: in voice, where the user is (which opens it, its tooltip how the connection is) and
+    /// Disconnect; then the microphone (no picker), deafen, and in voice noise suppression, stacked.
+    fn edge_media(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+        let th = theme(cx).clone();
+        let snap = crate::voice::snapshot();
+        let can_speak = crate::shell::voice_panel::voice_can_speak(st);
+        let mut col = div().flex().flex_col().items_center().gap(px(4.));
+        if let Some(room_id) = snap.room.clone() {
+            let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room_id));
+            let room = space.and_then(|s| s.rooms.iter().find(|r| r.id == room_id));
+            let place = match (room, space) {
+                (Some(r), Some(s)) => format!("{} · {}", r.name, s.name),
+                _ => String::new(),
+            };
+            let live = snap.conn == crate::voice::Conn::Connected;
+            let title = match snap.conn {
+                crate::voice::Conn::Connected => t("call_status_voice_connected"),
+                crate::voice::Conn::Failed => t("call_status_failed"),
+                _ => t("call_status_connecting"),
+            };
+            let (space_id, open_room) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone());
+            col = col
+                .child(
+                    media_square_ink("edge-place", "signal-high", [title, place].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx))),
+                )
+                .child(media_square("edge-leave", "phone-off", format!("{} · {}", t("call_disconnect"), t("call_ping_measuring")), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()));
+        }
+        let muted = snap.muted;
+        col = col
+            .child(
+                media_square("edge-mute", if muted { "mic-off" } else { "mic" }, if !can_speak { t("call_cannot_speak") } else if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
+                    if can_speak {
+                        crate::voice::toggle_mute();
+                    }
+                }),
+            )
+            .child(media_square("edge-deafen", if snap.deafened { "headphone-off" } else { "headphones" }, if snap.deafened { t("call_undeafen") } else { t("call_deafen") }, snap.deafened, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()));
+        if snap.room.is_some() {
+            let noise = crate::voice::noise_suppression();
+            col = col.child(media_square("edge-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()));
+        }
+        col
+    }
+
     /// The sidebar is docked in its column: fixed, and shown (navDocked).
     pub(crate) fn nav_docked(&self) -> bool {
         self.layout.spaces_column == "fixed" && self.layout.show_channels_sidebar
@@ -234,10 +298,10 @@ impl AppView {
                             this.toggle_status_menu(&trigger, cx);
                         }))
                         .child(avatar("edge-me", avatar_url(me.avatar.as_deref()), me.name(), 28.))
+                        .when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(14.))))
                         .child(status_dot(choice, st.mobile_only(&me.id), 12., 2., th.c.sb_ring, &th).absolute().right(px(-2.)).bottom(px(-2.))),
                 )
-                .child(media_square("edge-mute", "mic", t("call_mute"), &th))
-                .child(media_square("edge-deafen", "headphones", t("call_deafen"), &th))
+                .child(self.edge_media(st, cx))
                 .child(ui::icon_button("edge-settings", "settings", Size::Md, false, false, cx.listener(|this, _, _, cx| {
                     this.open_settings(cx);
                 }), cx).tooltip(ui::tooltip::tip(t("shell_settings"), None)))

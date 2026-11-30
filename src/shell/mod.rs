@@ -123,6 +123,8 @@ pub struct AppView {
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
+    /// The profile row's Audio output popover, open.
+    pub(crate) output_menu: bool,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -283,6 +285,7 @@ impl AppView {
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,
+            output_menu: false,
             camera_menu: false,
             menu_cameras: vec![],
             component_waits: HashMap::new(),
@@ -725,6 +728,8 @@ impl Render for AppView {
             .children(self.room_settings_view(window, cx))
             .children(self.crop_view(window, cx))
             .children(self.mention_notices_view(window, cx))
+            .children(self.mic_menu_view(cx))
+            .children(self.output_volume_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }

@@ -92,9 +92,12 @@ for (const step of (process.env.REF_CLICKS ?? "").split(/\s+/).filter(Boolean)) 
 		continue;
 	}
 	if (step.startsWith("k:")) {
-		const key = step.slice(2);
-		const code = key === "Enter" ? 13 : key === "Escape" ? 27 : 0;
-		for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, text: type === "keyDown" && key === "Enter" ? "\r" : undefined });
+		// "k:ctrl+k": the key with Ctrl held.
+		const ctrl = step.slice(2).startsWith("ctrl+");
+		const key = ctrl ? step.slice(7) : step.slice(2);
+		const code = key === "Enter" ? 13 : key === "Escape" ? 27 : key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
+		const keyCode = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+		for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: keyCode, windowsVirtualKeyCode: code, modifiers: ctrl ? 2 : 0, text: type === "keyDown" && key === "Enter" ? "\r" : undefined });
 		await Bun.sleep(400);
 		continue;
 	}

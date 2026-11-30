@@ -808,7 +808,8 @@ impl AppView {
                         let trigger = this.status_trigger.clone();
                         this.toggle_status_menu(&trigger, cx);
                     }))
-                    .child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th))
+                    // Speaking, the face gets the live ring.
+                    .child(div().relative().rounded_full().child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(15.)))))
                     .child(
                         div()
                             .min_w_0()
@@ -824,43 +825,148 @@ impl AppView {
             .into_any_element()
     }
 
-    /// ProfileControls: the microphone and deafen, each with its chevron, and Settings.
+    /// ProfileControls: the microphone, split so a press mutes and the chevron (or a right-click) picks the device;
+    /// deafen, split so its chevron sets the output volume; and Settings.
     fn profile_controls(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
-        let half = |id: &'static str, glyph: &'static str, th: &Theme| {
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let snap = crate::voice::snapshot();
+        let can_speak = crate::shell::voice_panel::voice_can_speak(&st);
+        let (muted, deafened) = (snap.muted, snap.deafened);
+        // MediaButton's quiet tone in the panel shape: no fill until hovered, the call red while pressed.
+        let half = |id: &'static str, glyph: &'static str, pressed: bool, disabled: bool, tip: String, th: &Theme| {
+            let hover = th.c.sb_hover;
+            let (bg, ink) = if pressed { (Some(th.c.call_red), gpui::white()) } else { (None, th.c.ink2) };
+            let hover_ink = th.c.ink;
+            div()
+                .id(id)
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when_some(bg, |d, bg| d.bg(bg))
+                .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
+                .when(!disabled, |d| d.cursor_pointer())
+                .when(!pressed && !disabled, |d| d.hover(move |s| s.bg(hover).text_color(hover_ink)))
+                .tooltip(ui::tooltip::tip(tip, None))
+                .text_color(ink)
+                .child(svg().path(icon(glyph)).size(px(15.)).text_color(ink))
+        };
+        let chevron = |id: &'static str, tip: String, th: &Theme| {
             let hover = th.c.sb_hover;
             div()
-                .w(px(40.))
-                .h(px(28.))
+                .id(id)
+                .relative()
+                .w(px(16.))
+                .h_full()
                 .flex()
-                .gap(px(1.))
-                .rounded(radius::TILE)
-                .overflow_hidden()
-                .child(div().id(id).flex_1().h_full().flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(hover)).child(svg().path(icon(glyph)).size(px(15.)).text_color(th.c.ink2)))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("{id}-pick")))
-                        .w(px(16.))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .child(ui::lucide("chevron-down", 11., th.c.ink2)),
-                )
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(ui::tooltip::tip(tip, None))
+                .child(ui::lucide("chevron-down", 11., th.c.ink2))
         };
-        div().flex_none().flex().items_center().gap(px(2.)).child(half("mic", "mic", &th)).child(half("deafen", "headphones", &th)).child(ui::icon_button(
-            "settings",
-            "settings",
-            Size::Md,
-            false,
-            false,
-            cx.listener(|this, _, _, cx| {
-                this.open_settings(cx);
-            }),
-            cx,
-        ))
+        let pair = || div().w(px(40.)).h(px(28.)).flex().gap(px(1.)).rounded(radius::TILE).overflow_hidden();
+        let mic_tip = if !can_speak { t("shell_cant_speak") } else if muted { t("shell_unmute") } else { t("shell_mute") };
+        let mic = pair()
+            .child(
+                half("mic", if muted { "mic-off" } else { "mic" }, muted, !can_speak, mic_tip, &th)
+                    .on_click(move |_, _, _| {
+                        if can_speak {
+                            crate::voice::toggle_mute();
+                        }
+                    })
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);
+                    })),
+            )
+            .child(
+                chevron("mic-pick", t("call_choose_microphone"), &th)
+                    .child(gpui::canvas(|b, _, _| PROFILE_MIC_PICK.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.mic_menu.is_some() {
+                            this.mic_menu = None;
+                            cx.notify();
+                            return;
+                        }
+                        // side top, align end: over the chevron, its right edge at the chevron's.
+                        let b = PROFILE_MIC_PICK.get();
+                        this.open_mic_menu(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, cx);
+                    })),
+            );
+        let deafen = pair()
+            .child(half("deafen", if deafened { "headphone-off" } else { "headphones" }, deafened, false, if deafened { t("shell_undeafen") } else { t("shell_deafen") }, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
+            .child(
+                chevron("deafen-pick", t("shell_audio_output"), &th)
+                    .child(gpui::canvas(|b, _, _| PROFILE_OUTPUT_PICK.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.output_menu = !this.output_menu;
+                        cx.notify();
+                    })),
+            );
+        div().flex_none().flex().items_center().gap(px(2.)).child(mic).child(deafen).child(
+            ui::icon_button(
+                "settings",
+                "settings",
+                Size::Md,
+                false,
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.open_settings(cx);
+                }),
+                cx,
+            )
+            .tooltip(ui::tooltip::tip(t("shell_settings"), None)),
+        )
+    }
+
+    /// The Audio output popover over deafen's chevron: Output volume, its percent, and its slider.
+    pub(crate) fn output_volume_view(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.output_menu {
+            return None;
+        }
+        let th = theme(cx).clone();
+        let value = crate::voice::output_volume();
+        let view = cx.entity().downgrade();
+        let on_change: std::rc::Rc<dyn Fn(f32, &mut gpui::Window, &mut gpui::App)> = std::rc::Rc::new(move |v, _, cx| {
+            crate::voice::set_output_volume(v / 100.);
+            let _ = view.update(cx, |_, cx| cx.notify());
+        });
+        let body = div()
+            .w(px(212.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .text_size(px(11.))
+                    .line_height(relative(1.2))
+                    .text_color(th.c.ink2)
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(t("shell_output_volume").to_uppercase()))
+                    .child(crate::i18n::format_percent(((value * 100.).round()) as f64)),
+            )
+            // The range input is 4 px tall, its thumb past it.
+            .child(div().h(px(4.)).flex().items_center().child(ui::slider::slider_wide("output-volume", (value * 100.).round(), 0., 100., 200., on_change, window, cx)))
+            .into_any_element();
+        let b = PROFILE_OUTPUT_PICK.get();
+        let view = cx.entity().downgrade();
+        Some(
+            ui::menu::menu_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, vec![body], move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.output_menu = false;
+                    cx.notify();
+                });
+            }, cx)
+            .into_any_element(),
+        )
     }
 
     /// The All · Chats · Spaces switch (ui/Segmented, align "start"), and the dot on a side not listed.
@@ -909,4 +1015,10 @@ impl AppView {
             .when(picked == Filter::Spaces && unread_chats, |d| d.child(dot().left(relative(0.6666)).ml(px(-12.))))
             .when(picked == Filter::Chats && unread_rooms, |d| d.child(dot().right(px(9.))))
     }
+}
+
+thread_local! {
+    /// The profile row's chevrons, which their menus open over.
+    static PROFILE_MIC_PICK: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+    static PROFILE_OUTPUT_PICK: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
 }

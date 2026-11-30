@@ -110,7 +110,13 @@ impl rodio::Source for Mix {
 
 /// The output playing the mix while voice is on; dropped, it stops.
 pub struct Output {
-    _sink: rodio::Sink,
+    sink: rodio::Sink,
+}
+
+impl Output {
+    pub fn set_volume(&self, volume: f32) {
+        self.sink.set_volume(volume);
+    }
 }
 
 /// Starts the mix on the system's output, at `volume` (0 to 1); none without an output.
@@ -119,7 +125,7 @@ pub fn start(volume: f32) -> Option<Arc<Output>> {
     let sink = rodio::Sink::try_new(&handle).ok()?;
     sink.set_volume(volume);
     sink.append(Mix { block: vec![], at: 0 });
-    Some(Arc::new(Output { _sink: sink }))
+    Some(Arc::new(Output { sink }))
 }
 
 #[cfg(test)]
