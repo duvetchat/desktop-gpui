@@ -114,7 +114,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
     div()
         .flex()
         .flex_col()
-        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::reference_line(r, th)))
+        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::reference_line(r, names, th)))
         .child(div().flex().items_start().gap(px(10.)).child(div().mt(px(2.)).flex_none().child(avatar(SharedString::from(format!("pv-av-{}", m.id)), av, &author, 32.))).child(body))
         .into_any_element()
 }

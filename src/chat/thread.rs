@@ -13,7 +13,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{radius, theme};
-use crate::ui::{self, message_box::{MessageBox, MessageBoxEvent}};
+use crate::ui::{self, message_box::MessageBox};
 
 pub struct ThreadView {
     pub room: String,
@@ -55,20 +55,9 @@ pub fn thread_now(loaded: &[GatewayMessage], list: &[GatewayMessage]) -> Vec<Gat
 impl AppView {
     /// openThreadModal: the sheet, then the thread from the API.
     pub(crate) fn open_thread(&mut self, room: &str, root: GatewayMessage, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| MessageBox::new(cx, t("chat_thread_placeholder")));
+        let input = self.thread_box(room, &root.id, window, cx);
         let names = crate::chat::view::chip_names(room, &store(cx).read(cx).state);
         input.update(cx, |i, cx| i.set_names(names, cx));
-        cx.subscribe_in(&input, window, |this, _, ev: &MessageBoxEvent, window, cx| match ev {
-            MessageBoxEvent::Submitted => this.send_in_thread(cx),
-            MessageBoxEvent::Escape => {
-                // Escape closes the thread; the reply bar's × goes back to the root.
-                this.thread = None;
-                cx.notify();
-                let _ = window;
-            }
-            _ => {}
-        })
-        .detach();
         gpui::Focusable::focus_handle(input.read(cx), cx).focus(window);
         self.message_menu = None;
         self.thread = Some(ThreadView { room: room.to_string(), root: root.clone(), loading: true, error: None, loaded: vec![], input, reply_to: None });
@@ -90,18 +79,11 @@ impl AppView {
         .detach();
     }
 
-    /// sendThreadReply: the box's text as a reply to the message picked, or to the root mentioning its author.
+    /// sendThreadReply: the thread's draft (its text and files) as a reply to the message picked, or to the root
+    /// mentioning its author.
     pub(crate) fn send_in_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(th) = self.thread.as_mut() else { return };
-        let text = th.input.read(cx).text().trim().to_string();
-        if text.is_empty() {
-            return;
-        }
-        let reply = th.reply_to.take().unwrap_or((th.root.id.clone(), true));
-        let room = th.room.clone();
-        th.input.update(cx, |i, cx| i.set_text("", cx));
-        store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: text, reply_to: Some(reply), ..Default::default() }, cx));
-        cx.notify();
+        let Some(root) = self.thread.as_ref().map(|t| t.root.id.clone()) else { return };
+        self.send_from_box(&format!("thread:{root}"), cx);
     }
 
     pub(crate) fn thread_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -179,7 +161,10 @@ impl AppView {
         }
         // The thread's own box, which replies in it, and the reply bar of a message picked.
         let picked = tv_.reply_to.as_ref().and_then(|(id, mention)| shown.iter().find(|m| &m.id == id).map(|m| (m.clone(), *mention)));
-        let mut foot = div().flex().flex_col();
+        // threadComposer: under a line across the dialog (border-t), 8 px over the box and 12 px under it (pt-2 pb-3).
+        // Only once the thread is loaded, as the box shows only then.
+        let ready = !tv_.loading && tv_.error.is_none();
+        let mut foot = div().flex().flex_col().when(ready, |d| d.mx(px(-16.)).mt(px(5.)).mb(px(-4.)).px(px(16.)).pt(px(8.)).border_t_1().border_color(th.c.line));
         if let Some((m, mention)) = picked {
             let (name, _, _) = crate::chat::view::author_of(&m, space.as_ref());
             let me = st.me().map(str::to_string);
@@ -236,7 +221,16 @@ impl AppView {
         }
         let focused = tv_.input.read(cx).is_focused(window);
         if !tv_.loading && tv_.error.is_none() {
-            foot = foot.child(crate::chat::composer::thread_field(&tv_.input, focused, &th, cx));
+            // The chat's box with the thread's draft: its suggestions, files and error over it.
+            let key = format!("thread:{}", tv_.root.id);
+            let (suggest, files) = self.room_views.get(&key).map(|v| (v.suggest.clone(), v.files.clone())).unwrap_or_default();
+            let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(key.clone()));
+            let input = tv_.input.clone();
+            let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, &key, &cx.entity().downgrade(), &th, cx));
+            foot = foot
+                .children(crate::chat::composer::files_tray(&key, &files, &th, cx))
+                .children(self.box_error.get(&key).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
+                .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, &key, !files.is_empty(), picker_open, focused, true, &th, cx)));
         }
         let close = {
             let e = entity.clone();

@@ -24,6 +24,9 @@ pub struct MessageMenu {
     pub space: String,
     pub message: GatewayMessage,
     pub at: Point<Pixels>,
+    /// Which of its corners sits at `at`: a right-click's top left at the pointer; the More button's under its start
+    /// for one's own message and under its end for anyone else's (align start or end, 6 px below).
+    pub corner: Corner,
     /// The author's submenu (a MemberMenu under their name), while it's open.
     pub author: Option<crate::chat::member_menu::MemberMenuState>,
 }
@@ -106,6 +109,31 @@ pub enum BarPlace {
 
 /// The hover bar.
 #[allow(clippy::too_many_arguments)]
+/// pickMenu: a right-click on a message opens its menu at the pointer (a link's, a picture's or a video's takes the
+/// default menu first); a message being sent or a bot's ephemeral one has none, and a notice only for those who can
+/// delete it (Manage Messages).
+pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
+    if m.is_pending() || m.is_ephemeral() {
+        return None;
+    }
+    let (view, room, space, msg) = (view.clone(), room.to_string(), space.to_string(), m.clone());
+    Some(move |ev: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
+        if msg.is_notice() {
+            let st = store(cx).read(cx).state.clone();
+            let can = st.space(&space).and_then(|sp| sp.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::MANAGE_MESSAGES))).unwrap_or(false);
+            if !can {
+                return;
+            }
+        }
+        cx.stop_propagation();
+        let (room, space, message, at) = (room.clone(), space.clone(), msg.clone(), ev.position);
+        let _ = view.update(cx, |this, cx| {
+            this.message_menu = Some(MessageMenu { room, space, message, at, corner: Corner::TopLeft, author: None });
+            cx.notify();
+        });
+    })
+}
+
 pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
     bar = match &place {
@@ -174,17 +202,23 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place:
         );
     }
     let more = (view.clone(), room.to_string(), space.to_string(), m.clone());
+    let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
+    let b = bounds.clone();
     bar = bar.child(
-        ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, false, false, |_, _, _| {}, cx)
-            .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
-            .on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
-                cx.stop_propagation();
-                let (view, room, space, msg) = more.clone();
-                let _ = view.update(cx, |this, cx| {
-                    this.message_menu = Some(MessageMenu { room, space, message: msg, at: ev.position, author: None });
-                    cx.notify();
-                });
-            }),
+        div().relative().child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()).child(
+            ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, false, false, |_, _, _| {}, cx)
+                .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let (view, room, space, msg) = more.clone();
+                    let button = bounds.get();
+                    let (at, corner) = if mine { (button.bottom_left(), Corner::TopLeft) } else { (button.bottom_right(), Corner::TopRight) };
+                    let _ = view.update(cx, |this, cx| {
+                        this.message_menu = Some(MessageMenu { room, space, message: msg, at: at + gpui::point(px(0.), px(6.)), corner, author: None });
+                        cx.notify();
+                    });
+                }),
+        ),
     );
     bar.into_any_element()
 }
@@ -417,7 +451,7 @@ impl AppView {
         let menu_state = self.message_menu.as_ref()?;
         let th = theme(cx).clone();
         let m = menu_state.message.clone();
-        let (room, space, at) = (menu_state.room.clone(), menu_state.space.clone(), menu_state.at);
+        let (room, space, at, corner) = (menu_state.room.clone(), menu_state.space.clone(), menu_state.at, menu_state.corner);
         let author_open = menu_state.author.is_some();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string).unwrap_or_default();
@@ -550,7 +584,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         Some(
-            menu::menu_panel(at + gpui::point(px(0.), px(14.)), Corner::TopRight, items, move |_, cx| {
+            menu::menu_panel(at, corner, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.message_menu = None;
                     cx.notify();

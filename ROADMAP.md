@@ -68,6 +68,6 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ Animated avatars taking seconds to appear ([#59](https://github.com/duvetchat/desktop-gpui/pull/59))
 - ✅ Offline members' photos tinted by the default face under them ([#71](https://github.com/duvetchat/desktop-gpui/pull/71))
 - ✅ Reactions showing custom emojis' names, cropped card pictures, a lone link shown over its card, animated pictures stuck on their first frame ([#77](https://github.com/duvetchat/desktop-gpui/pull/77))
-- 🚧 Shift+Home/End in one-line fields, Ctrl+Delete, Ctrl+Home/End in the message box, macOS's own text keys ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
-- 🚧 Pasting a file copied in the file manager ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
-- ⬜ A thread's box as the chat's: +, pickers, stickers, GIFs, files
+- ✅ Shift+Home/End in one-line fields, Ctrl+Delete, Ctrl+Home/End in the message box, macOS's own text keys ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
+- ✅ Pasting a file copied in the file manager ([#79](https://github.com/duvetchat/desktop-gpui/pull/79))
+- 🚧 A thread's box as the chat's; right-click on a message; the More menu's place; a quote's markdown ([#81](https://github.com/duvetchat/desktop-gpui/pull/81))

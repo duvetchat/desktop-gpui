@@ -203,7 +203,9 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
 }
 
 /// The field: +, the text, the pickers' button, then the microphone while the box is empty, or send.
-pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_open: bool, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+/// The chat's box: +, the text, the emoji picker, then send (or, empty, a voice note). A thread's box (`thread`) has no
+/// voice note: its send shows dim while there's nothing to send.
+pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_open: bool, focused: bool, thread: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let button = |id: &'static str, glyph: &'static str, label: String, th: &Theme| {
         let hover = th.c.hover;
         div()
@@ -222,7 +224,9 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
     };
     let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
     let empty = input.read(cx).text().trim().is_empty() && !has_files;
-    let last: AnyElement = if empty {
+    let last: AnyElement = if empty && thread {
+        div().id("send").my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded_full().child(ui::lucide("arrow-up", 18., th.c.ink2)).into_any_element()
+    } else if empty {
         button("voice-note", "mic", t("chat_recording_start"), th).into_any_element()
     } else {
         let room = room.to_string();
@@ -282,39 +286,6 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
         .child(smile)
         .child(last)
-        .into_any_element()
-}
-
-/// A thread's box: the text and send (a thread's reply is no voice note and no command).
-pub fn thread_field(input: &Entity<MessageBox>, focused: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
-    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-    let ready = !input.read(cx).text().trim().is_empty();
-    div()
-        .relative()
-        .min_h(px(42.))
-        .flex()
-        .items_end()
-        .px(px(4.))
-        .rounded(px(16.))
-        .bg(th.c.card)
-        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
-        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
-        .child(div().min_w_0().flex_1().px(px(10.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
-        .child(
-            div()
-                .id("thread-send")
-                .my(px(4.))
-                .size(px(34.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .when(ready, |d| d.bg(th.c.accent).shadow(th.shadow.control.clone()).cursor_pointer())
-                .on_click(cx.listener(|this, _, _, cx| this.send_in_thread(cx)))
-                .child(ui::lucide("arrow-up", 18., if ready { th.c.on_accent } else { th.c.ink2 })),
-        )
         .into_any_element()
 }
 

@@ -341,17 +341,23 @@ impl AppView {
         self.close_picker(window, cx);
     }
 
+    /// A GIF's pick sends its link, replying as the box's next message would (in a thread, to the thread).
     fn pick_gif(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Target::Box(room)) = self.picker.as_ref().map(|p| p.target.clone()) {
-            let reply = self.room_views.get_mut(&room).and_then(|v| v.reply.take());
+        if let Some(Target::Box(key)) = self.picker.as_ref().map(|p| p.target.clone()) {
+            let reply = self.take_box_reply(&key);
+            let room = self.box_room(&key);
             store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: url, reply_to: reply, ..Default::default() }, cx));
         }
         self.close_picker(window, cx);
     }
 
+    /// A sticker's pick sends it; in a thread, as a reply to the thread.
     fn pick_sticker(&mut self, attachment: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Target::Box(room)) = self.picker.as_ref().map(|p| p.target.clone()) {
-            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { sticker: Some(attachment), ..Default::default() }, cx));
+        if let Some(Target::Box(key)) = self.picker.as_ref().map(|p| p.target.clone()) {
+            let in_thread = self.room_views.get(&key).is_some_and(|v| v.thread.is_some());
+            let reply = if in_thread { self.take_box_reply(&key) } else { None };
+            let room = self.box_room(&key);
+            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { sticker: Some(attachment), reply_to: reply, ..Default::default() }, cx));
         }
         self.close_picker(window, cx);
     }
@@ -362,9 +368,11 @@ impl AppView {
         let (tab_now, target, at) = (p.tab, p.target.clone(), p.at);
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
-        let current = match &target {
-            Target::Box(room) | Target::Reaction { room, .. } => st.spaces.iter().find(|s| s.rooms.iter().any(|r| &r.id == room)).map(|s| s.id.clone()),
+        let in_room = match &target {
+            Target::Box(key) => self.box_room(key),
+            Target::Reaction { room, .. } => room.clone(),
         };
+        let current = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == in_room)).map(|s| s.id.clone());
         let pinned: Vec<String> = self.pins.spaces.clone();
         let customs = emoji_data::custom_emojis(&st);
         let emoji_groups = groups(&st.spaces, &pinned, current.as_deref(), |id| customs.iter().filter(|e| e.space_id == id).cloned().collect(), |e: &CustomEmoji| e.name.clone());
