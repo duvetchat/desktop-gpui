@@ -13,7 +13,8 @@ pub struct GatewayUser {
     pub alias: Option<String>,
     pub avatar: Option<String>,
     pub banner: Option<String>,
-    pub custom: String,
+    /// The bio, None when there's none.
+    pub bio: Option<String>,
     /// The custom status (desktop#694, api#441): a line of text, and a Unicode emoji or a custom emoji's ID, each None
     /// when there's none. An API or a gateway from before custom statuses leaves both out.
     pub status_text: Option<String>,
@@ -303,7 +304,7 @@ pub struct MemberUser {
     pub alias: Option<String>,
     pub avatar: Option<String>,
     pub banner: Option<String>,
-    pub custom: Option<String>,
+    pub bio: Option<String>,
     /// The custom status, each None when there's none.
     pub status_text: Option<String>,
     pub status_emoji: Option<String>,

@@ -84,7 +84,7 @@ impl AccountForm {
             _ => cx.notify(),
         })
         .detach();
-        let bio_text = me.as_ref().map(|u| u.custom.clone()).unwrap_or_default();
+        let bio_text = me.as_ref().and_then(|u| u.bio.clone()).unwrap_or_default();
         let bio = cx.new(|cx| {
             let mut b = MessageBox::new(cx, t("settings_bio_placeholder"));
             b.area = true;
@@ -126,7 +126,7 @@ impl AppView {
         let (Some(f), Some(me)) = (self.form(), store(cx).read(cx).state.current_user.clone()) else { return false };
         f.username.read(cx).text() != me.username
             || f.alias.read(cx).text() != me.alias.clone().unwrap_or_default()
-            || f.bio.read(cx).text().trim() != me.custom
+            || f.bio.read(cx).text().trim() != me.bio.as_deref().unwrap_or("")
             || f.avatar.is_some()
             || f.banner.is_some()
     }
@@ -141,7 +141,7 @@ impl AppView {
         let (alias, username, bio) = (f.alias.clone(), f.username.clone(), f.bio.clone());
         alias.update(cx, |i, cx| i.set_text(me.alias.clone().unwrap_or_default(), cx));
         username.update(cx, |i, cx| i.set_text(me.username.clone(), cx));
-        bio.update(cx, |b, cx| b.set_text(me.custom.clone(), cx));
+        bio.update(cx, |b, cx| b.set_text(me.bio.clone().unwrap_or_default(), cx));
         cx.notify();
     }
 
@@ -166,11 +166,11 @@ impl AppView {
             let res = cx
                 .background_spawn(async move {
                     if avatar.is_none() && banner.is_none() {
-                        let body = serde_json::json!({ "username": username, "alias": if alias.is_empty() { serde_json::Value::Null } else { alias.into() }, "custom": bio });
+                        let body = serde_json::json!({ "username": username, "alias": if alias.is_empty() { serde_json::Value::Null } else { alias.into() }, "bio": if bio.is_empty() { serde_json::Value::Null } else { bio.into() } });
                         return crate::api::request("PATCH", "/api/users/@me", Some(&body), crate::api::ANSWER_MS);
                     }
                     use crate::api::Part;
-                    let mut parts = vec![Part::Text("username".into(), username), Part::Text("alias".into(), alias), Part::Text("custom".into(), bio)];
+                    let mut parts = vec![Part::Text("username".into(), username), Part::Text("alias".into(), alias), Part::Text("bio".into(), bio)];
                     for (name, staged) in [("avatar", avatar), ("banner", banner)] {
                         match staged {
                             Some(Staged::Remove) => parts.push(Part::Text(format!("remove_{name}"), "true".into())),
