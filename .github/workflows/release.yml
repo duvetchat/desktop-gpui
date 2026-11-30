@@ -1,0 +1,117 @@
+# The app's stable releases (the source's release.yml, desktop#456): a tag v<Cargo.toml's version> on main builds each
+# system's app with DUVET_CHANNEL=stable, signs the manifest of its files with DESKTOP_GPUI_UPDATE_SIGNING_KEY (the
+# private half of the public key src/updates.rs ships), checks that manifest under that public key, and publishes the
+# files to the rolling desktop-gpui-stable release of duvetchat/releases, the manifest last. Installed apps check that
+# release every 6 hours (src/updates.rs).
+#
+# Each job builds, signs and publishes its own system's files: the organisation's artifact storage can't hand a build
+# to another job (desktop-electrobun#458). Publishing needs RELEASES_TOKEN, a token that can write duvetchat/releases.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: stable-win-x64
+            exe: duvet-desktop.exe
+            core: native/core/win-x64/duvet_e2e_ffi.dll
+          - os: ubuntu-24.04
+            platform: stable-linux-x64
+            exe: duvet-desktop
+            core: native/core/linux-x64/libduvet_e2e_ffi.so
+          - os: macos-latest
+            platform: stable-macos-arm64
+            exe: duvet-desktop
+            core: native/core/macos-arm64/libduvet_e2e_ffi.dylib
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is this version, on main
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME isn't v$version, Cargo.toml's version: nothing is built."
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "The tag isn't on main: nothing is built."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype-dev libzstd-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: bash
+        env:
+          DUVET_CHANNEL: stable
+        run: cargo build --release --locked --workspace --bin duvet-desktop --bin sign-update
+      - name: Sign
+        shell: bash
+        env:
+          DESKTOP_GPUI_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_GPUI_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DESKTOP_GPUI_UPDATE_SIGNING_KEY" ]; then
+            echo "DESKTOP_GPUI_UPDATE_SIGNING_KEY isn't set: nothing is signed."
+            exit 1
+          fi
+          signer=target/release/sign-update
+          [ -f "$signer.exe" ] && signer="$signer.exe"
+          core=$(basename "${{ matrix.core }}")
+          mkdir out
+          cp "target/release/${{ matrix.exe }}" "out/${{ matrix.platform }}-${{ matrix.exe }}"
+          cp "${{ matrix.core }}" "out/${{ matrix.platform }}-$core"
+          "$signer" sign "${{ matrix.platform }}" "$VERSION" "out/${{ matrix.platform }}-update.json" \
+            "${{ matrix.platform }}-${{ matrix.exe }}=${{ matrix.exe }}=out/${{ matrix.platform }}-${{ matrix.exe }}" \
+            "${{ matrix.platform }}-$core=${{ matrix.core }}=out/${{ matrix.platform }}-$core"
+          # What the app will check, checked here first: the manifest under the public key it ships, and each file.
+          key=$(sed -n 's/^pub const UPDATE_PUBLIC_KEY: &str = "\(.*\)";/\1/p' src/updates.rs)
+          "$signer" verify "$key" "out/${{ matrix.platform }}-update.json" \
+            "out/${{ matrix.platform }}-${{ matrix.exe }}" "out/${{ matrix.platform }}-$core"
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "RELEASES_TOKEN isn't set: nothing is published."
+            exit 1
+          fi
+          repo=duvetchat/releases
+          tag=desktop-gpui-stable
+          # The three systems' jobs may each make it first: one that finds it made goes on.
+          if ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+            gh release create "$tag" -R "$repo" --title "Duvet desktop (GPUI) $VERSION" --notes "The GPUI desktop app's stable builds, which installed apps update from." --latest=false \
+              || gh release view "$tag" -R "$repo" >/dev/null
+          fi
+          core=$(basename "${{ matrix.core }}")
+          gh release upload "$tag" -R "$repo" --clobber "out/${{ matrix.platform }}-${{ matrix.exe }}" "out/${{ matrix.platform }}-$core"
+          # The manifest last: an app that reads it finds its files there.
+          gh release upload "$tag" -R "$repo" --clobber "out/${{ matrix.platform }}-update.json"
+          gh release edit "$tag" -R "$repo" --title "Duvet desktop (GPUI) $VERSION"

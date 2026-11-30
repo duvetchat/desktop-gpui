@@ -34,6 +34,7 @@ mod storage;
 mod theme;
 mod toasts;
 mod ui;
+mod updates;
 mod voice;
 
 use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
@@ -70,6 +71,7 @@ fn main() {
         presence::init(cx);
         voice::init(cx);
         e2e::app::init(cx);
+        updates::start(cx);
         // A link handed over by a later start: the window comes forward and its view opens it.
         cx.spawn(async move |cx| {
             while link_rx.recv().await.is_ok() {

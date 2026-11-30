@@ -209,6 +209,7 @@ impl AppView {
             .child(bar)
             .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
             .child(div().h_full().flex_1())
+            .children(update_button(&th, cx))
     }
 
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
@@ -705,4 +706,38 @@ impl AppView {
         self.pane_menu = None;
         self.set_panes(root, focused, cx);
     }
+}
+
+/// A newer version downloaded and verified (updates.rs): the strip offers to restart into it, or to download it where
+/// the app can't put it in place itself. Restarting… while the app closes.
+fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
+    let offer = crate::updates::offer()?;
+    let restarting = crate::updates::restarting();
+    let version = offer.version.clone();
+    let (icon, label, title) = match offer.how {
+        crate::updates::How::Download => ("download", t("shell_update_download"), tv("shell_update_download_title", &[("version", version.into())])),
+        crate::updates::How::Restart => ("rotate-cw", if restarting { t("shell_update_restarting") } else { t("shell_update_restart") }, tv("shell_update_ready_title", &[("version", version.into())])),
+    };
+    Some(
+        div()
+            .id("update")
+            .flex_none()
+            .h(px(28.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded_full()
+            .bg(th.c.accent)
+            .text_color(th.c.on_accent)
+            .shadow(th.shadow.raised.clone())
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .when(restarting, |d| d.opacity(0.6))
+            .when(!restarting, |d| d.cursor_pointer().on_click(cx.listener(|_, _, _, cx| crate::updates::take(cx))))
+            .tooltip(ui::tooltip::tip(title, None))
+            .child(ui::lucide(icon, 13., th.c.on_accent))
+            .child(label)
+            .into_any_element(),
+    )
 }
