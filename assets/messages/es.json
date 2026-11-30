@@ -2203,7 +2203,7 @@
 	"storage_move_from": "{from,select,default{Desde el almacenamiento predeterminado · {size}} other{De {name} · {size}}}",
 	"storage_move_from_unknown": "De este almacenamiento · {size}",
 	"storage_move_keep_originals": "Conserva los originales en {name}",
-	"storage_move_keep_originals_note": "Duvet deja de usarlos; permanecen allí hasta que los eliminas.",
+	"storage_move_keep_originals_note": "Duvet deja de usarlos; permanecen allí hasta que los elimines.",
 	"storage_move_make_active": "{to,select,default{Activar el almacenamiento predeterminado} other{Activar {name}}}",
 	"storage_move_make_active_note": "Las nuevas cargas van allí.",
 	"storage_move_no_target": "No hay otro almacenamiento al que mover estos archivos. Primero agrega un bucket.",

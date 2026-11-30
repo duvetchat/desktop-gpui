@@ -328,7 +328,7 @@ impl AppView {
         for (i, a) in shown.into_iter().enumerate() {
             let group = SharedString::from(format!("space-att-{}", a.id));
             let src = format!("{}{}", crate::common::host_url(), a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id)));
-            let thumb: AnyElement = if a.content_type.starts_with("image/") {
+            let thumb: AnyElement = if crate::settings::files::is_image(&a.content_type) {
                 div().size(px(40.)).flex_none().rounded(radius::TILE).overflow_hidden().bg(th.c.secondary_fill).child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.))).into_any_element()
             } else {
                 div()

@@ -27,7 +27,8 @@ pub struct ThreadView {
 }
 
 /// threadNow: the thread's messages as loaded, each as the list has it now, and the replies to any of them the list
-/// has since, oldest first.
+/// has since, oldest first. A notice is no reply: a pin notice references the message it pins, and stays in the chat
+/// (desktop#722), as the API's thread leaves it out.
 pub fn thread_now(loaded: &[GatewayMessage], list: &[GatewayMessage]) -> Vec<GatewayMessage> {
     if loaded.is_empty() {
         return vec![];
@@ -38,7 +39,7 @@ pub fn thread_now(loaded: &[GatewayMessage], list: &[GatewayMessage]) -> Vec<Gat
         for m in list {
             let to = m.referenced_message.as_ref().and_then(|r| r.message_id.clone());
             if let Some(to) = to {
-                if shown.iter().any(|s| s.id == to) && !shown.iter().any(|s| s.id == m.id) {
+                if shown.iter().any(|s| s.id == to) && !shown.iter().any(|s| s.id == m.id) && !m.is_notice() {
                     shown.push(m.clone());
                     grew = true;
                 }
@@ -275,5 +276,29 @@ mod tests {
         let list = vec![msg("b", "2026-11-29T10:01:00Z", Some("a")), msg("c", "2026-11-29T10:02:00Z", Some("b")), msg("d", "2026-11-29T10:03:00Z", None)];
         let shown: Vec<String> = thread_now(&loaded, &list).into_iter().map(|m| m.id).collect();
         assert_eq!(shown, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_lists_notices_are_no_replies() {
+        use crate::chat::model::kind;
+        let loaded = vec![msg("a", "2026-11-29T10:00:00Z", None), msg("b", "2026-11-29T10:01:00Z", Some("a"))];
+        let mut list = loaded.clone();
+        for (i, k) in [kind::PIN_NOTICE, kind::CALL, kind::HISTORY_SHARE].into_iter().enumerate() {
+            let mut notice = msg(&format!("n{i}"), "2026-11-29T10:02:00Z", Some(if i == 0 { "a" } else { "b" }));
+            notice.kind = k;
+            list.push(notice);
+        }
+        let shown: Vec<String> = thread_now(&loaded, &list).into_iter().map(|m| m.id).collect();
+        assert_eq!(shown, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_notice_at_the_threads_root_stays() {
+        use crate::chat::model::kind;
+        let mut root = msg("a", "2026-11-29T10:00:00Z", None);
+        root.kind = kind::CALL;
+        let loaded = vec![root.clone(), msg("b", "2026-11-29T10:01:00Z", Some("a"))];
+        let shown: Vec<String> = thread_now(&loaded, &loaded).into_iter().map(|m| m.id).collect();
+        assert_eq!(shown, vec!["a", "b"]);
     }
 }
