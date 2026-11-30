@@ -178,16 +178,20 @@ impl AppView {
             who = if count == 0 {
                 who.child(t("call_room_empty"))
             } else {
+                // FaceStack: each face but the first 4 px over the one before, placed by hand (GPUI sizes a row of
+                // avatars short).
+                let shown = count.min(3);
                 let faces: Vec<_> = people
                     .iter()
                     .take(3)
-                    .map(|v| {
+                    .enumerate()
+                    .map(|(i, v)| {
                         let user = space.users.iter().find(|u| u.id == v.user_id);
                         let name = user.map(|u| u.name().to_string()).unwrap_or_default();
-                        div().size(px(18.)).flex_none().rounded_full().relative().ml(px(-4.)).child(ui::avatar::avatar(SharedString::from(format!("vf-{}", v.user_id)), user.and_then(|u| avatar_url(u.avatar.as_deref())), &name, 18.)).child(ui::ring(1.5, th.c.card, px(9.)))
+                        div().absolute().top_0().left(px(14. * i as f32)).size(px(18.)).rounded_full().child(ui::avatar::avatar(SharedString::from(format!("vf-{}", v.user_id)), user.and_then(|u| avatar_url(u.avatar.as_deref())), &name, 18.)).child(ui::ring(1.5, th.c.card, px(9.)))
                     })
                     .collect();
-                who.child(div().truncate().child(tv("call_people_in_room", &[("count", (count as i64).into())]))).child(div().flex().pl(px(4.)).children(faces))
+                who.child(div().truncate().child(tv("call_people_in_room", &[("count", (count as i64).into())]))).child(div().relative().flex_none().w(px(18. + 14. * shown.saturating_sub(1) as f32)).h(px(18.)).children(faces))
             };
             let join = div()
                 .id("vr-join")

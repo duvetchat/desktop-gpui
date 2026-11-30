@@ -17,6 +17,7 @@ pub mod prefs;
 pub mod sidebar;
 mod switcher;
 mod voice_note_bar;
+mod voice_panel;
 
 use std::collections::{BTreeMap, HashMap};
 
