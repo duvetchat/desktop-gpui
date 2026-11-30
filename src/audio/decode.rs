@@ -13,6 +13,52 @@ pub struct Decoded {
     pub samples: Vec<f32>,
 }
 
+/// Any audio a player reads, at its own rate and channels, interleaved.
+#[derive(Clone, Debug)]
+pub struct Audio {
+    pub channels: u16,
+    pub rate: u32,
+    pub data: Vec<f32>,
+}
+
+impl Audio {
+    pub fn frames(&self) -> usize {
+        self.data.len() / self.channels.max(1) as usize
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.frames() as f64 / self.rate.max(1) as f64
+    }
+
+    /// Its channels mixed to one, for its bars.
+    pub fn mono(&self) -> Vec<f32> {
+        let c = self.channels.max(1) as usize;
+        if c == 1 {
+            return self.data.clone();
+        }
+        self.data.chunks(c).map(|f| f.iter().sum::<f32>() / c as f32).collect()
+    }
+}
+
+/// An audio file or a voice note: Opus (in Ogg or WebM) through `decode`, anything else (MP3, AAC in MP4, FLAC, WAV,
+/// Ogg Vorbis) through rodio's decoders, as a browser's audio element plays them.
+pub fn decode_any(bytes: Vec<u8>) -> Result<Audio, String> {
+    let opus = (bytes.starts_with(b"OggS") && bytes.windows(8).take(200).any(|w| w == b"OpusHead")) || bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    if opus {
+        if let Ok(d) = decode(&bytes) {
+            return Ok(Audio { channels: 1, rate: RATE, data: d.samples });
+        }
+    }
+    let decoder = rodio::Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let channels = rodio::Source::channels(&decoder);
+    let rate = rodio::Source::sample_rate(&decoder);
+    let data: Vec<f32> = decoder.map(|s: i16| s as f32 / 32768.).collect();
+    if data.is_empty() {
+        return Err("no audio".into());
+    }
+    Ok(Audio { channels, rate, data })
+}
+
 /// Decodes a voice note by its first bytes: `OggS` an Ogg stream, the EBML mark a WebM one.
 pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     if bytes.starts_with(b"OggS") {

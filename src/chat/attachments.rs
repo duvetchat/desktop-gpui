@@ -54,16 +54,6 @@ fn cover(place: &Place, id: &str, round: gpui::Pixels) -> AnyElement {
     crate::chat::embeds::spoiler_cover(place, &format!("att-{id}"), round)
 }
 
-/// The players' line: bars at rest, the waveform's place until playback decodes it.
-fn bars(count: usize, height: f32, color: gpui::Hsla) -> Div {
-    let mut d = div().flex().flex_1().min_w_0().items_center().gap(px(2.)).h(px(height));
-    for i in 0..count {
-        let h = 0.25 + 0.15 * ((i * 7 % 5) as f32 / 4.);
-        d = d.child(div().flex_1().min_h(px(4.)).h(relative(h)).rounded_full().bg(color).opacity(0.3));
-    }
-    d
-}
-
 fn play_button(id: String, size: f32, icon: f32, src: String, th: &Theme) -> impl IntoElement {
     div()
         .id(SharedString::from(id))
@@ -104,7 +94,7 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     let src = src_of(a);
     let id = a.id.clone();
     let now = vn::note().filter(|n| n.attachment_id == id);
-    let analysis = vn::analysis(&id, &src);
+    let analysis = vn::analysis(&id, &src, vn::BAR_COUNT);
     let bars = analysis.as_ref().map(|a| a.bars.clone()).unwrap_or_else(|| crate::audio::decode::fallback_bars(&src, vn::BAR_COUNT));
     let duration = now.as_ref().filter(|n| n.duration > 0.).map(|n| n.duration).or(analysis.as_ref().map(|a| a.duration)).unwrap_or(0.);
     let playing = now.as_ref().is_some_and(|n| n.playing);
@@ -203,9 +193,106 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     player.into_any_element()
 }
 
-/// AudioFilePlayer.
-fn audio_file(a: &Attachment, name: &str, th: &Theme) -> AnyElement {
+/// AudioFilePlayer: the file's mark, its name (a click opens it) and size; then play or pause, its 80 bars (lit up to
+/// where it is, a press on them seeks), how far it is of how long, its speed and the volume. It plays in the app, as a
+/// voice note does, its name in the playback bar.
+fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> AnyElement {
+    use crate::chat::voice_notes as vn;
+    const BARS: usize = 80;
     let src = src_of(a);
+    let id = a.id.clone();
+    let now = vn::note().filter(|n| n.attachment_id == id);
+    let analysis = vn::analysis(&id, &src, BARS);
+    let bars = analysis.as_ref().map(|a| a.bars.clone()).unwrap_or_else(|| crate::audio::decode::fallback_bars(&src, BARS));
+    let duration = now.as_ref().filter(|n| n.duration > 0.).map(|n| n.duration).or(analysis.as_ref().map(|a| a.duration)).unwrap_or(0.);
+    let playing = now.as_ref().is_some_and(|n| n.playing);
+    let current = now.as_ref().map(|n| n.current).unwrap_or(0.);
+    let progress = if duration > 0. { current / duration } else { 0. };
+    let lit = playing || current > 0.;
+    let author = author_of(m);
+    let channel = room_name(place, cx);
+    let play = {
+        let (id, src, author, channel, name) = (id.clone(), src.clone(), author.clone(), channel.clone(), name.to_string());
+        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), Some(&name), at)
+    };
+    let button = {
+        let play = play.clone();
+        div()
+            .id(SharedString::from(format!("af-{}", a.id)))
+            .size(px(30.))
+            .flex_none()
+            .rounded_full()
+            .bg(th.c.accent)
+            .shadow(th.shadow.control.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.94))
+            .tooltip(ui::tooltip::tip(if playing { t("media_pause") } else { t("media_play") }, None))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                play(None);
+            })
+            .child(ui::lucide(if playing { "pause-filled" } else { "play-filled" }, 14., th.c.on_accent))
+    };
+    let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
+    let mut line = div()
+        .id(SharedString::from(format!("af-line-{}", a.id)))
+        .relative()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .h(px(24.))
+        .items_center()
+        .gap(px(1.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .child({
+            let bounds = bounds.clone();
+            gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full()
+        })
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let play = play.clone();
+            move |ev, _, cx| {
+                cx.stop_propagation();
+                if duration <= 0. {
+                    return;
+                }
+                let b = bounds.get();
+                let ratio = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width).max(1.)).clamp(0., 1.) as f64;
+                play(Some(ratio * duration));
+            }
+        });
+    let n = bars.len().max(1);
+    for (i, h) in bars.iter().enumerate() {
+        let on = i as f64 / n as f64 <= progress && lit;
+        line = line.child(div().flex_1().min_h(px(2.)).h(relative(*h)).rounded_full().bg(th.c.accent_text).opacity(if on { 1. } else { 0.3 }));
+    }
+    let times = format!("{}/{}", crate::audio::decode::format_duration(if lit { current } else { 0. }), crate::audio::decode::format_duration(duration));
+    let rate = vn::rate_of(&id);
+    let (hover, hover_ink) = (th.c.hover, th.c.ink);
+    let rid = id.clone();
+    let rate_button = div()
+        .id(SharedString::from(format!("af-rate-{}", a.id)))
+        .flex_none()
+        .h(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(radius::CHIP)
+        .cursor_pointer()
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(th.c.ink2)
+        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            vn::cycle_rate(&rid);
+        })
+        .child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(rate as f64))]));
+    let volume = ui::volume::volume_control(&format!("af-volume-{}", a.id), vn::volume(), 96., std::rc::Rc::new(|v, _, _| vn::set_volume(v)), cx);
     div()
         .w(px(340.))
         .max_w_full()
@@ -237,7 +324,8 @@ fn audio_file(a: &Attachment, name: &str, th: &Theme) -> AnyElement {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(th.c.ink)
                                 .cursor_pointer()
-                                .hover(|s| s.underline())
+                                // An <a>: the base layer underlines it.
+                                .underline()
                                 .on_click({
                                     let src = src.clone();
                                     move |_, _, cx| cx.open_url(&src)
@@ -252,10 +340,11 @@ fn audio_file(a: &Attachment, name: &str, th: &Theme) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(play_button(format!("af-{}", a.id), 30., 14., src, th))
-                .child(bars(48, 24., th.c.accent_text))
-                .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child("0:00/0:00"))
-                .child(div().flex_none().h(px(22.)).px(px(6.)).flex().items_center().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(1.))]))),
+                .child(button)
+                .child(line)
+                .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(times))
+                .child(rate_button)
+                .child(volume),
         )
         .into_any_element()
 }
@@ -488,7 +577,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("audio/") {
-            col = col.child(div().relative().max_w(px(350.)).child(audio_file(a, &name, th)).when(hidden, |d| d.child(cover(place, &a.id, px(18.)))));
+            col = col.child(div().relative().max_w(px(350.)).child(audio_file(a, &name, m, place, th, cx)).when(hidden, |d| d.child(cover(place, &a.id, px(18.)))));
         } else {
             col = col.child(file_card(a, &name, hidden, place, th));
         }

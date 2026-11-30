@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use gpui::App;
 
-use crate::audio::decode::{self, RATE};
+use crate::audio::decode::{self, Audio};
 
 /// The bars a player draws.
 pub const BAR_COUNT: usize = 50;
@@ -53,7 +53,7 @@ pub struct Analysis {
 
 struct Playing {
     state: NoteState,
-    samples: Arc<Vec<f32>>,
+    samples: Arc<Audio>,
     sink: Option<rodio::Sink>,
     /// Where in the note the sink started, and at what speed it plays.
     from: f64,
@@ -78,7 +78,7 @@ struct Store {
     waiting: Option<(String, Option<f64>)>,
     rates: HashMap<String, f32>,
     analyses: VecDeque<(String, Analysis)>,
-    samples: VecDeque<(String, Arc<Vec<f32>>)>,
+    samples: VecDeque<(String, Arc<Audio>)>,
     analysing: HashSet<String>,
     decodes: usize,
 }
@@ -180,7 +180,7 @@ pub fn set_volume(v: f32) {
 }
 
 /// A note's bars and length, once its analysis is in; it starts one (two at a time) the first time it's asked.
-pub fn analysis(attachment_id: &str, src: &str) -> Option<Analysis> {
+pub fn analysis(attachment_id: &str, src: &str, bar_count: usize) -> Option<Analysis> {
     let mut s = store();
     if let Some((_, a)) = s.analyses.iter().find(|(id, _)| id == attachment_id) {
         return Some(a.clone());
@@ -198,8 +198,8 @@ pub fn analysis(attachment_id: &str, src: &str) -> Option<Analysis> {
         s.analysing.remove(&id);
         match got {
             Ok(samples) => {
-                let duration = samples.len() as f64 / RATE as f64;
-                let bars = decode::bars(&samples, BAR_COUNT).unwrap_or_else(|| decode::fallback_bars(&src, BAR_COUNT));
+                let duration = samples.duration();
+                let bars = decode::bars(&samples.mono(), bar_count).unwrap_or_else(|| decode::fallback_bars(&src, bar_count));
                 keep(&mut s.analyses, MAX_ANALYSES, id.clone(), Analysis { bars, duration });
                 keep(&mut s.samples, MAX_SAMPLES, id, samples);
             }
@@ -238,12 +238,12 @@ fn leave_turn() {
 }
 
 /// The note's samples: fetched whole (`?stream=1`, through the API, as the source reads it) and decoded.
-fn load(src: &str) -> Result<Arc<Vec<f32>>, String> {
+fn load(src: &str) -> Result<Arc<Audio>, String> {
     let url = if src.contains('?') { format!("{src}&stream=1") } else { format!("{src}?stream=1") };
     let res = ureq::get(&url).timeout(Duration::from_secs(60)).call().map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(res.into_reader(), MAX_BYTES), &mut bytes).map_err(|e| e.to_string())?;
-    Ok(Arc::new(decode::decode(&bytes)?.samples))
+    Ok(Arc::new(decode::decode_any(bytes)?))
 }
 
 /// The URL's `exp`, in seconds since the epoch.
@@ -316,7 +316,7 @@ pub fn play(attachment_id: &str, src: &str, author_name: &str, channel_name: Opt
             }
         };
         keep(&mut s.samples, MAX_SAMPLES, id.clone(), samples.clone());
-        let duration = samples.len() as f64 / RATE as f64;
+        let duration = samples.duration();
         let rate = s.rates.get(&id).copied().unwrap_or(1.);
         let state = NoteState { attachment_id: id, author_name: author, channel_name: channel, filename: file, playing: true, current: start_at, duration };
         drop(s);
@@ -331,17 +331,25 @@ pub fn play(attachment_id: &str, src: &str, author_name: &str, channel_name: Opt
     });
 }
 
-/// A sink playing the note from `at` seconds at `rate`, paused unless `playing`.
-fn sink_at(samples: &[f32], at: f64, rate: f32, playing: bool) -> Option<rodio::Sink> {
+/// A sink playing the note from `at` seconds at `rate`, paused unless `playing`; each channel stretched apart.
+fn sink_at(audio: &Audio, at: f64, rate: f32, playing: bool) -> Option<rodio::Sink> {
     let handle = crate::sounds::output()?;
-    let start = ((at.max(0.) * RATE as f64) as usize).min(samples.len());
-    let data = crate::audio::stretch::stretch(&samples[start..], rate);
+    let channels = audio.channels.max(1) as usize;
+    let start = ((at.max(0.) * audio.rate as f64) as usize).min(audio.frames()) * channels;
+    let rest = &audio.data[start..];
+    let data = if channels == 1 {
+        crate::audio::stretch::stretch(rest, rate)
+    } else {
+        let parts: Vec<Vec<f32>> = (0..channels).map(|c| crate::audio::stretch::stretch(&rest.iter().skip(c).step_by(channels).copied().collect::<Vec<_>>(), rate)).collect();
+        let frames = parts.iter().map(Vec::len).min().unwrap_or(0);
+        (0..frames).flat_map(|f| parts.iter().map(move |p| p[f])).collect()
+    };
     let sink = rodio::Sink::try_new(&handle).map_err(|e| log::warn!("[voice notes] no player: {e}")).ok()?;
     sink.set_volume(volume());
     if !playing {
         sink.pause();
     }
-    sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, data));
+    sink.append(rodio::buffer::SamplesBuffer::new(audio.channels.max(1), audio.rate, data));
     Some(sink)
 }
 
@@ -434,6 +442,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::decode::RATE;
 
     #[test]
     fn a_url_is_signed_again_within_half_an_hour_of_its_end() {
@@ -457,7 +466,7 @@ mod tests {
 
     #[test]
     fn a_note_goes_on_at_its_new_speed() {
-        let samples = Arc::new(vec![0.1f32; RATE as usize * 6]);
+        let samples = Arc::new(Audio { channels: 1, rate: RATE, data: vec![0.1f32; RATE as usize * 6] });
         let state = NoteState { attachment_id: "note-c".into(), author_name: String::new(), channel_name: None, filename: None, playing: true, current: 0., duration: 6. };
         store().now = Some(Playing { state, samples, sink: None, from: 0., rate: 1., banked: 0., started: Some(std::time::Instant::now()) });
         std::thread::sleep(Duration::from_millis(300));
