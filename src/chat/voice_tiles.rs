@@ -224,7 +224,9 @@ impl AppView {
                     let frame = crate::voice::video::frame(&person.id);
                     if let Some(frame) = frame.clone() {
                         self.shown_frames.shown(&person.id, &frame);
-                        content.push(div().absolute().inset_0().bg(th.c.stage).child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain)).into_any_element());
+                        // The picture itself is placed absolutely: as `size_full` in a box, taffy took its height from its aspect.
+                        content.push(div().absolute().inset_0().bg(th.c.stage).into_any_element());
+                        content.push(img(ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).into_any_element());
                     } else {
                         // Until its first frame: the loader over the stage's colour.
                         content.push(div().absolute().inset_0().flex().items_center().justify_center().bg(crate::theme::mix_alpha(th.c.stage, 0.8)).child(ui::spinner(SharedString::from(format!("screen-load-{key}")), if small { 18. } else { 32. }, crate::theme::mix_alpha(th.c.media_ink, 0.3), th.c.media_ink)).into_any_element());

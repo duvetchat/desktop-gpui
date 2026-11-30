@@ -4,7 +4,7 @@
 //! (`Window::drop_image`), as each frame is a texture of its own.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 
@@ -48,31 +48,62 @@ pub async fn play(track: Arc<dyn webrtc::media_stream::track_remote::TrackRemote
     use rtc::media::io::sample_builder::SampleBuilder;
     use rtc::rtp::codec::vp8::Vp8Packet;
     use webrtc::media_stream::track_remote::TrackRemoteEvent;
+    use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
     let mut builder = SampleBuilder::new(128, Vp8Packet::default(), 90_000);
     let mut decoder = vp8_decoder::Decoder::new();
+    // Until a keyframe decodes (the first packets can come mid-way, and a loss breaks the chain), the sender is asked
+    // for one, as a browser's receiver does: the gateway passes a receiver's PLI on to the sharer.
+    let mut need_keyframe = true;
+    let mut asked: Option<Instant> = None;
     while let Some(evt) = track.poll().await {
         if !alive() {
             break;
         }
         let TrackRemoteEvent::OnRtpPacket(packet) = evt else { continue };
+        let media_ssrc = packet.header.ssrc;
         let now = Instant::now();
         builder.push(now, packet);
         while let Some(sample) = builder.pop(now) {
+            // A frame after a gap would decode against a picture it never had, in blocks: the last good frame stays
+            // until a keyframe comes (bit 0 of a VP8 frame's first byte is clear on a keyframe).
+            let decode;
+            (decode, need_keyframe) = decodable(need_keyframe, &sample.data, sample.prev_dropped_packets);
+            if !decode {
+                continue;
+            }
             match decoder.decode(&sample.data) {
                 Ok(Some(picture)) => {
+                    need_keyframe = false;
                     let (w, h) = (picture.width, picture.height);
                     let image = bgra_image(&picture.to_i420(), w, h);
                     frames().lock().unwrap_or_else(|e| e.into_inner()).by_stream.insert(stream.clone(), image);
                     redraw();
                 }
                 Ok(None) => {}
-                Err(vp8_decoder::DecodeError::NeedKeyframe) => {}
-                Err(err) => log::debug!("[voice] a frame of {stream} didn't decode: {err:?}"),
+                Err(vp8_decoder::DecodeError::NeedKeyframe) => need_keyframe = true,
+                Err(err) => {
+                    need_keyframe = true;
+                    log::debug!("[voice] a frame of {stream} didn't decode: {err:?}");
+                }
+            }
+        }
+        if need_keyframe && asked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            asked = Some(now);
+            if let Err(err) = track.write_rtcp(vec![Box::new(PictureLossIndication { sender_ssrc: 0, media_ssrc })]).await {
+                log::debug!("[voice] couldn't ask {stream}'s sender for a keyframe: {err}");
             }
         }
     }
     forget(&stream);
     redraw();
+}
+
+/// Whether a frame is decoded, and whether a keyframe is still awaited: after a gap (packets dropped before it) or
+/// before the first picture, only a keyframe (bit 0 of a VP8 frame's first byte clear) decodes.
+fn decodable(need_keyframe: bool, data: &[u8], dropped: u16) -> (bool, bool) {
+    let need = need_keyframe || dropped > 0;
+    let keyframe = data.first().is_some_and(|b| b & 1 == 0);
+    if need && !keyframe { (false, true) } else { (true, need) }
 }
 
 /// I420 (BT.601, limited range, as VP8 carries it) into the BGRA GPUI draws.
@@ -122,6 +153,17 @@ mod tests {
         assert_eq!(&bgra[0..4], &[0, 0, 0, 255]);
         assert_eq!(&bgra[4..8], &[255, 255, 255, 255]);
         assert!(bgra[8] > 120 && bgra[8] < 135);
+    }
+
+    #[test]
+    fn after_a_gap_only_a_keyframe_decodes() {
+        let (key, inter) = ([0x10u8, 0], [0x11u8, 0]);
+        assert_eq!(decodable(true, &inter, 0), (false, true));
+        assert_eq!(decodable(true, &key, 0), (true, true));
+        assert_eq!(decodable(false, &inter, 0), (true, false));
+        assert_eq!(decodable(false, &inter, 3), (false, true));
+        assert_eq!(decodable(false, &key, 3), (true, true));
+        assert_eq!(decodable(false, &[], 0), (true, false));
     }
 
     #[test]
