@@ -34,6 +34,7 @@ mod storage;
 mod theme;
 mod toasts;
 mod ui;
+mod updates;
 mod voice;
 
 use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
@@ -52,6 +53,8 @@ fn main() {
         OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(l);
     }
     let (link_tx, link_rx) = smol::channel::unbounded::<()>();
+    // A version an update opened waits for the one it replaces to end.
+    updates::wait_for_previous();
     if !toasts::start(link.as_deref(), move |l| {
         OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()).push(l);
         let _ = link_tx.try_send(());
@@ -70,6 +73,7 @@ fn main() {
         presence::init(cx);
         voice::init(cx);
         e2e::app::init(cx);
+        updates::start(cx);
         // A link handed over by a later start: the window comes forward and its view opens it.
         cx.spawn(async move |cx| {
             while link_rx.recv().await.is_ok() {
