@@ -698,8 +698,22 @@ impl AppView {
                 let user = sp.users.iter().find(|u| u.id == v.user_id);
                 let name = user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person"));
                 let src = user.and_then(|u| avatar_url(u.avatar.as_deref()));
+                // Their member menu on a right-click (MemberMenu, without a chat to mention them in), whose Profile
+                // opens beside the row.
+                let (sid, uid, uname, bot) = (sp.id.clone(), v.user_id.clone(), name.clone(), user.is_some_and(|u| u.is_bot));
                 people = people.child(
                     div()
+                        .id(SharedString::from(format!("voice-person-{}-{}", r.id, v.user_id)))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let at = ev.position;
+                            let st = crate::store::store(cx).read(cx).state.clone();
+                            let space = st.space(&sid);
+                            let member_id = space.and_then(|s| s.members.iter().find(|m| m.user_id == uid)).map(|m| m.id.clone());
+                            let person = crate::chat::member_menu::person_of(&uid, member_id.as_deref(), &uname, bot, space);
+                            let state = crate::chat::member_menu::MemberMenuState::new(person, Some(sid.clone()), None, gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                            this.open_member_menu(state, at, cx);
+                        }))
                         .h(px(26.))
                         .flex()
                         .items_center()
@@ -711,8 +725,21 @@ impl AppView {
                         .text_color(th.c.ink2)
                         .child(avatar(SharedString::from(format!("voice-{}-{}", r.id, v.user_id)), src, &name, 20.))
                         .child(div().min_w_0().flex_1().truncate().child(name))
-                        .when(v.muted, |d| d.child(ui::lucide("mic-off", 12., th.c.ink2)))
-                        .when(v.deafened, |d| d.child(ui::lucide("headphone-off", 12., th.c.ink2))),
+                        // What they're doing: LIVE while sharing their screen, their camera, muted and deafened in the
+                        // danger's colour.
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .when(v.screen_sharing, |d| {
+                                    d.child(div().px(px(5.)).py(px(3.)).rounded(px(5.)).bg(th.c.call_red).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_call_red).child(t("shell_voice_live").to_uppercase()))
+                                })
+                                .when(v.camera, |d| d.child(ui::lucide("video", 12., th.c.ink2)))
+                                .when(v.muted, |d| d.child(ui::lucide("mic-off", 12., th.c.danger)))
+                                .when(v.deafened, |d| d.child(ui::lucide("headphones", 12., th.c.danger))),
+                        ),
                 );
             }
             col = col.child(people);

@@ -17,7 +17,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Now section, create room, invite people, room menus
 - ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
 - ⬜ Dragging rooms in the column
-- ⬜ The menu on a voice room's people
+- 🚧 The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
 
 ## 3. Chat
 
