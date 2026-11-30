@@ -388,10 +388,11 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
 }
 
 impl AppView {
-    /// The + menu: Attach files, Sticker while a Space has some, GIF.
+    /// The + menu: Attach files, Sticker while there are some (the default ones, for anyone, or a Space's), GIF.
     pub(crate) fn plus_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (room, at) = self.plus_menu.clone()?;
-        let has_stickers = store(cx).read(cx).state.stickers.values().any(|l| !l.is_empty());
+        let st = &store(cx).read(cx).state;
+        let has_stickers = !st.default_stickers.is_empty() || st.stickers.values().any(|l| !l.is_empty());
         let mut items = vec![];
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-files", Some("paperclip"), t("chat_add_files"), None, false, false, cx.listener(move |this, _, _, cx| {
