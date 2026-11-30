@@ -1,0 +1,160 @@
+//! The app's engine (lib/e2e/engine.svelte.ts): one for the session's user, started on READY and stopped as the user
+//! signs out (its database stays, decision 13). Its work runs on a thread of its own; the views read what it shows,
+//! and the person's taps go to it as jobs, whose outcome comes back to the view that asked.
+use std::sync::{Arc, Mutex, OnceLock};
+
+use gpui::App;
+use serde_json::Value;
+
+use super::engine::{Engine, EngineState, Job, Out, Parts, Shown};
+
+struct Running {
+    user: String,
+    jobs: std::sync::mpsc::Sender<Job>,
+    shown: Arc<Mutex<Shown>>,
+}
+
+fn running() -> std::sync::MutexGuard<'static, Option<Running>> {
+    static R: OnceLock<Mutex<Option<Running>>> = OnceLock::new();
+    R.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the engine hands the app, by the user it runs for.
+static OUT: OnceLock<smol::channel::Sender<(String, Out)>> = OnceLock::new();
+
+/// The app's side: the windows drawn again as the engine's state changes, and a registered device named in the
+/// gateway's identify (deviceRegistered).
+pub fn init(cx: &mut App) {
+    let (tx, rx) = smol::channel::unbounded::<(String, Out)>();
+    let _ = OUT.set(tx);
+    cx.spawn(async move |cx| {
+        while let Ok((user, out)) = rx.recv().await {
+            let gone = cx
+                .update(|cx| match out {
+                    Out::Changed => cx.refresh_windows(),
+                    Out::Registered(device) => {
+                        super::store::keep_device(&user, &device);
+                        crate::store::store(cx).update(cx, |s, _| s.name_device());
+                    }
+                })
+                .is_err();
+            if gone {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+/// What the views read: the engine's state, or starting before one runs.
+pub fn shown() -> Shown {
+    running().as_ref().map(|r| r.shown.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default()
+}
+
+pub fn state() -> EngineState {
+    shown().state
+}
+
+/// startEngine: the engine for this user, once until it stops; another user's stops first.
+fn start(user: &str) {
+    let mut r = running();
+    if r.as_ref().is_some_and(|r| r.user == user) {
+        return;
+    }
+    if let Some(old) = r.take() {
+        let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
+    }
+    super::store::keep_user(user);
+    let (jobs, rx) = std::sync::mpsc::channel::<Job>();
+    let shown = Arc::new(Mutex::new(Shown::default()));
+    *r = Some(Running { user: user.to_string(), jobs: jobs.clone(), shown: shown.clone() });
+    drop(r);
+    let user = user.to_string();
+    let spawned = std::thread::Builder::new().name("duvet-e2e".into()).spawn(move || {
+        let parts = Parts::new(super::core::Core::new(), Box::new(super::store::PageStore::new(&user)), &user, &super::store::device_name());
+        let out_user = user.clone();
+        let out: Box<dyn Fn(Out) + Send> = Box::new(move |o| {
+            if let Some(tx) = OUT.get() {
+                let _ = tx.try_send((out_user.clone(), o));
+            }
+        });
+        let mut engine = Engine::new(parts, shown, jobs, out);
+        engine.start();
+        while let Ok(job) = rx.recv() {
+            job(&mut engine);
+            if engine.stopped() {
+                return;
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::error!("[e2e] The engine's thread didn't start: {e}");
+    }
+}
+
+/// stopEngine: the user signed out; the core closes, and its database stays.
+pub fn stop() {
+    if let Some(old) = running().take() {
+        let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
+    }
+}
+
+/// The gateway's events the engine hears (events.ts' ENGINE_EVENTS), READY starting it for its user.
+pub fn heard(kind: &str, data: &Value) {
+    if kind == "READY" {
+        if let Some(user) = data.pointer("/user/id").and_then(Value::as_str) {
+            start(user);
+        }
+    }
+    const ENGINE_EVENTS: [&str; 14] = ["MLS_COMMIT", "MLS_WELCOME", "MLS_PROPOSAL", "DEVICE_MESSAGE", "KEY_PACKAGES_LOW", "DEVICE_ADD", "DEVICE_REMOVE", "IDENTITY_UPDATE", "HISTORY_SHARE_CREATE", "DM_MESSAGE_CREATE", "DM_MESSAGE_UPDATE", "DM_MESSAGE_DELETE", "CONVERSATION_UPDATE", "READY"];
+    if !ENGINE_EVENTS.contains(&kind) {
+        return;
+    }
+    let (kind, data) = (kind.to_string(), data.clone());
+    if let Some(r) = running().as_ref() {
+        let _ = r.jobs.send(Box::new(move |e: &mut Engine| e.heard(&kind, &data)));
+    }
+}
+
+/// A person's act in the engine's turn: its outcome, for the view that asked (an error's text when it failed).
+pub fn act(work: impl FnOnce(&mut Engine) -> anyhow::Result<()> + Send + 'static) -> smol::channel::Receiver<Result<(), String>> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(work(e).map_err(|err| {
+            log::error!("[e2e] What the person asked for failed: {err}");
+            err.to_string()
+        }));
+    });
+    if let Some(r) = running().as_ref() {
+        let _ = r.jobs.send(job);
+    } else {
+        log::warn!("[e2e] No engine runs for what the person asked");
+    }
+    rx
+}
+
+pub fn make_identity() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.make_identity())
+}
+
+pub fn key_saved() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.key_saved())
+}
+
+pub fn upload_later() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| {
+        e.upload_later();
+        Ok(())
+    })
+}
+
+pub fn try_again() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| {
+        e.try_again();
+        Ok(())
+    })
+}
+
+pub fn start_over() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.start_over_now())
+}

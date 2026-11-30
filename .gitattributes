@@ -1,0 +1,3 @@
+native/core/**/*.dll binary
+native/core/**/*.so binary
+native/core/**/*.dylib binary

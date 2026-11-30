@@ -57,6 +57,13 @@ pub const APP_VERSION: &str = "1.2.2";
 
 /// duvetClient (lib/e2e/client.ts): `<platform>/<version>`, the desktop app by its system.
 pub fn duvet_client() -> String {
+    // A debug build may say it's another client (`DUVET_CLIENT`), to run end-to-end encryption where its platform has
+    // none yet: the API's word on encryption goes by it.
+    if cfg!(debug_assertions) {
+        if let Ok(c) = std::env::var("DUVET_CLIENT") {
+            return c;
+        }
+    }
     let platform = if cfg!(target_os = "windows") {
         "desktop-windows"
     } else if cfg!(target_os = "macos") {

@@ -79,6 +79,8 @@ fn signed_out_hook() -> &'static OnceLock<Box<dyn Fn() + Send + Sync>> {
 pub fn sign_out_locally() {
     let store = Storage::shared();
     store.remove("duvet_session_token");
+    // onSignOut(stopEngine): the core closes, and its database stays (decision 13).
+    crate::e2e::app::stop();
     if let Some(h) = signed_out_hook().get() {
         h();
     }
