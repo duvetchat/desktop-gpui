@@ -584,6 +584,13 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.main_bounds = Some(window.bounds());
+        // The message a toast's click opens (takeClickedMessage), once the app is up.
+        if store(cx).read(cx).state.friends_ready {
+            let links = std::mem::take(&mut *crate::OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()));
+            for link in links {
+                self.open_link(link, cx);
+            }
+        }
         // Voice's notices (a join that couldn't connect, a voice moved to another device), as toasts.
         for notice in crate::voice::take_notices() {
             self.toast(notice, crate::ui::toast::Kind::Error, cx);

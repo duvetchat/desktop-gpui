@@ -59,6 +59,56 @@ pub fn notification_kind(i: NotificationInput) -> NotificationKind {
     if i.system { NotificationKind::System } else { NotificationKind::Notice }
 }
 
+/// What a notice's text reads its IDs as: its Space's members, the rooms the user can view, the custom emojis.
+fn notice_names(notice: &MentionNotice, st: &crate::store::state::State) -> crate::chat::markdown::Names {
+    let space = notice.space.as_deref().and_then(|s| st.space(s));
+    crate::chat::markdown::Names {
+        users: space.map(|s| crate::chat::members::space_members(s, st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
+        rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
+        emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
+        hits: vec![],
+        on_click: None,
+        on_menu: None,
+    }
+}
+
+/// A notice's toast: the author, the plain text (spoilers hidden), the place as its header, silent while Duvet plays its
+/// own sound, and the link that opens the message.
+fn toast_of(n: &MentionNotice, names: &crate::chat::markdown::Names) -> crate::toasts::ToastContent {
+    let link = crate::toasts::Link {
+        space: n.space.clone().unwrap_or_default(),
+        room: n.room.clone().unwrap_or_default(),
+        conversation: n.conversation.clone(),
+        message: Some(n.id.clone()),
+    };
+    crate::toasts::ToastContent {
+        tag: n.id.clone(),
+        group: n.chat().to_string(),
+        title: n.author_name.clone(),
+        text: crate::chat::markdown::notice_text(&n.text, names).unwrap_or_else(|| crate::i18n::t("error_notification_without_text")),
+        place: (!n.dm).then(|| if n.place_name.is_empty() { crate::i18n::t("shell_chat_group_untitled") } else { n.place_name.clone() }),
+        avatar_path: None,
+        launch: crate::toasts::open_url(&link),
+        silent: true,
+    }
+}
+
+/// The author's photo as a file for a toast (notification-avatars.ts), fetched once per picture and kept; 2 s at most.
+fn toast_avatar(url: &str) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    let dir = crate::storage::data_dir().join("notification-avatars");
+    let path = dir.join(format!("{:016x}.png", h.finish()));
+    if path.exists() {
+        return Some(path.display().to_string());
+    }
+    let bytes = crate::presence::images::fetch_image_bytes(url)?;
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path.display().to_string())
+}
+
 /// A message that may notify (NotifyTarget, with what its event said).
 #[derive(Clone, Debug)]
 pub struct Notify {
@@ -124,6 +174,8 @@ pub struct Notices {
     waiting: Vec<Notify>,
     /// The stack fans out under the pointer.
     pub hovered: bool,
+    /// The messages whose notification is the system's (a toast), not Duvet's notice.
+    system: Vec<String>,
 }
 
 fn keep(list: &mut VecDeque<String>, id: &str) {
@@ -216,12 +268,15 @@ impl AppView {
             dnd: st.current_user.as_ref().and_then(|u| u.status) == Some(2),
             focused: window.is_window_active(),
             on_screen: self.chats_on_screen().contains(n.chat()),
-            system: false,
+            system: crate::toasts::available(),
         });
         if kind == NotificationKind::None {
             return;
         }
         keep(&mut self.notices.notified, &n.message_id);
+        if kind == NotificationKind::System {
+            self.notices.system.push(n.message_id.clone());
+        }
         crate::sounds::play(crate::sounds::Sound::Notification);
         self.show_notification(n, cx);
     }
@@ -314,6 +369,30 @@ impl AppView {
         if self.window_active && self.chats_on_screen().contains(notice.chat()) {
             return;
         }
+        // The system's notification, when it was decided so: a toast, or Duvet's notice when it can't show.
+        if let Some(at) = self.notices.system.iter().position(|id| *id == notice.id) {
+            self.notices.system.remove(at);
+            let toast = toast_of(&notice, &notice_names(&notice, &store(cx).read(cx).state));
+            let avatar = notice.author_avatar.clone();
+            let fallback = notice.clone();
+            cx.spawn(async move |this, cx| {
+                let shown = cx.background_spawn(async move {
+                    let mut toast = toast;
+                    toast.avatar_path = avatar.and_then(|url| toast_avatar(&url));
+                    crate::toasts::show(&toast)
+                })
+                .await;
+                if !shown {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.notices.show(fallback) {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
         let id = notice.id.clone();
         if !self.notices.show(notice) {
             return;
@@ -331,6 +410,21 @@ impl AppView {
     }
 
     /// A notice's click: it goes, and its message opens (openMentioned).
+    /// openClicked: the message a toast opens, as Duvet's notice opens it.
+    pub(crate) fn open_link(&mut self, link: crate::toasts::Link, cx: &mut Context<Self>) {
+        match (&link.conversation, &link.message) {
+            (Some(conv), _) => self.open_conversation(conv, crate::shell::pane::OpenHow::Here, cx),
+            (None, message) => {
+                self.open_room(&link.space, &link.room, crate::shell::pane::OpenHow::Here, cx);
+                if let Some(id) = message.clone() {
+                    let room = link.room.clone();
+                    store(cx).update(cx, |s, cx| s.jump_to(&room, &id, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn open_notice(&mut self, notice: MentionNotice, cx: &mut Context<Self>) {
         self.notices.dismiss(&notice.id);
         match (notice.room.as_deref(), notice.space.as_deref(), notice.conversation.as_deref()) {
@@ -421,15 +515,7 @@ impl AppView {
                 crate::i18n::Piece::Plain(s) => div().flex_none().text_color(th.c.ink2).child(s.replace(' ', "\u{a0}")),
             });
         }
-        let space = notice.space.as_deref().and_then(|s| st.space(s));
-        let names = crate::chat::markdown::Names {
-            users: space.map(|s| crate::chat::members::space_members(s, st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
-            rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
-            emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
-            hits: vec![],
-            on_click: None,
-            on_menu: None,
-        };
+        let names = notice_names(&notice, st);
         let text: AnyElement = if notice.text.is_empty() {
             div().text_size(px(13.5)).line_height(relative(1.35)).italic().text_color(th.c.ink2).child(t("chat_quote_without_text")).into_any_element()
         } else {
