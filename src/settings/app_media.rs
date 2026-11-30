@@ -360,7 +360,7 @@ impl AppView {
         let mark = |code: Option<&str>| -> AnyElement {
             match code {
                 None => ui::lucide("monitor", 16., th.c.ink2).into_any_element(),
-                Some(c) => div().w(px(18.)).flex().justify_center().font_family(crate::theme::faces::EMOJI).text_size(px(16.)).line_height(px(16.)).child(crate::i18n::locale_flag(c)).into_any_element(),
+                Some(c) => div().w(px(18.)).flex().justify_center().child(crate::ui::twemoji::emoji_element(&crate::i18n::locale_flag(c), 16.)).into_any_element(),
             }
         };
         let chosen_label = match pref.as_deref() {
@@ -395,7 +395,7 @@ impl AppView {
             let picked = pref.as_deref() == code;
             let mark: AnyElement = match code {
                 None => ui::lucide("monitor", 16., th.c.ink2).into_any_element(),
-                Some(c) => div().font_family(crate::theme::faces::EMOJI).text_size(px(16.)).line_height(px(16.)).child(crate::i18n::locale_flag(c)).into_any_element(),
+                Some(c) => crate::ui::twemoji::emoji_element(&crate::i18n::locale_flag(c), 16.),
             };
             let tint = th.c.accent_tint;
             options.push(

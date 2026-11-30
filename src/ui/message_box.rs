@@ -836,12 +836,14 @@ impl EntityInputHandler for MessageBox {
 fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &gpui::TextStyle, chip_ink: Hsla, chip_bg: Hsla) -> Vec<TextRun> {
     let font = base.font();
     let mut runs: Vec<TextRun> = vec![];
-    let mut push = |len: usize, chip: bool, emoji: bool, underline: bool| {
+    // An emoji is its Twemoji glyph, which sets its width and the caret's places, drawn transparent under its picture
+    // (painted over it, BoxElement::paint); one whose picture didn't load shows the glyph.
+    let mut push = |len: usize, chip: bool, emoji: Option<bool>, underline: bool| {
         if len == 0 {
             return;
         }
         let mut f = font.clone();
-        if emoji {
+        if emoji.is_some() {
             f.family = faces::EMOJI.into();
         }
         if chip {
@@ -850,7 +852,7 @@ fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &
         runs.push(TextRun {
             len,
             font: f,
-            color: if chip { chip_ink } else { base.color },
+            color: if chip { chip_ink } else if emoji == Some(true) { gpui::transparent_black() } else { base.color },
             background_color: chip.then_some(chip_bg),
             underline: underline.then_some(UnderlineStyle { color: Some(base.color), thickness: px(1.), wavy: false }),
             strikethrough: None,
@@ -859,7 +861,9 @@ fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &
     for p in pieces {
         let text = &shown[p.shown.clone()];
         let mut at = p.shown.start;
-        for (piece, emoji) in crate::chat::markdown::emoji_pieces(text) {
+        for (r, is_emoji) in crate::ui::twemoji::emoji_graphemes(text) {
+            let piece = &text[r];
+            let emoji = is_emoji.then(|| !p.chip && !crate::ui::twemoji::failed(&crate::ui::twemoji::twemoji_url(piece, false)));
             // An IME's composition is underlined: split the piece where it starts and ends.
             let end = at + piece.len();
             let mut cuts = vec![at, end];
@@ -887,6 +891,8 @@ struct BoxElement {
 
 struct Prepaint {
     layout: Option<Layout>,
+    /// Each emoji's picture: its glyph's place from the text's top left, its width, and its Twemoji URL.
+    emojis: Vec<(Point<Pixels>, Pixels, String)>,
     cursor: Option<PaintQuad>,
     selections: Vec<PaintQuad>,
     placeholder: Option<gpui::ShapedLine>,
@@ -960,7 +966,21 @@ impl Element for BoxElement {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepaint {
         let th = theme(cx).clone();
         let input = self.input.read(cx);
-        let (layout, _shown, pieces) = shape(input, bounds.size.width, window, cx);
+        let (layout, shown, pieces) = shape(input, bounds.size.width, window, cx);
+        let mut emojis = vec![];
+        for p in pieces.iter().filter(|p| !p.chip) {
+            for (r, is_emoji) in crate::ui::twemoji::emoji_graphemes(&shown[p.shown.clone()]) {
+                let piece = &shown[p.shown.start + r.start..p.shown.start + r.end];
+                let url = crate::ui::twemoji::twemoji_url(piece, false);
+                if !is_emoji || crate::ui::twemoji::failed(&url) {
+                    continue;
+                }
+                let (a, b) = (layout.position(p.shown.start + r.start), layout.position(p.shown.start + r.end));
+                // One that the wrap cut between lines takes its own line's room.
+                let width = if b.y == a.y { b.x - a.x } else { layout.line_height };
+                emojis.push((a, width, url));
+            }
+        }
         let caret = shown_of(&pieces, input.cursor_offset());
         let sel = shown_of(&pieces, input.selected_range.start)..shown_of(&pieces, input.selected_range.end);
         // Scroll so the caret shows, once per move.
@@ -1002,7 +1022,7 @@ impl Element for BoxElement {
             i.scroll_y = scroll;
             i.autoscroll = false;
         });
-        Prepaint { layout: Some(layout), cursor, selections, placeholder }
+        Prepaint { layout: Some(layout), emojis, cursor, selections, placeholder }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), prepaint: &mut Prepaint, window: &mut Window, cx: &mut App) {
@@ -1023,6 +1043,12 @@ impl Element for BoxElement {
                 let _ = line.paint_background(o, layout.line_height, TextAlign::Left, None, window, cx);
                 let _ = line.paint(o, layout.line_height, TextAlign::Left, None, window, cx);
                 y += line.size(layout.line_height).height;
+            }
+            // The emojis' pictures, a square in each glyph's box (1.25 em at most: the source's 1.375 em, in its line).
+            for (at, width, url) in prepaint.emojis.drain(..) {
+                let side = width.min(layout.line_height);
+                let origin = point(bounds.left() + at.x + (width - side) / 2., bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
+                crate::ui::twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
             }
             if focus_handle.is_focused(window) {
                 if let Some(c) = prepaint.cursor.take() {

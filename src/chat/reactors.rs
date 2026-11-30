@@ -90,7 +90,7 @@ impl AppView {
             let hover = th.c.hover;
             let glyph: AnyElement = match &x.emoji_id {
                 Some(id) => crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), 18., 18., gpui::ObjectFit::Contain).size(px(18.)).into_any_element(),
-                None => div().font_family(faces::EMOJI).text_size(px(16.)).line_height(px(18.)).child(x.emoji_name.clone()).into_any_element(),
+                None => crate::ui::twemoji::emoji_element(&x.emoji_name, 18.),
             };
             tabs = tabs.child(
                 div()
