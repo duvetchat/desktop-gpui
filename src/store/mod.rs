@@ -27,7 +27,12 @@ pub enum StoreEvent {
     Notify(crate::shell::notices::Notify),
     /// A deleted message: its notice goes (dropMentionNotice).
     NoticeGone(String),
+    /// A voice event with its data, for the voice engine (VoiceChat's handlers).
+    Voice(String, Value),
 }
+
+/// The events VoiceChat takes (connection.ts hands them on).
+pub const VOICE_EVENTS: [&str; 6] = ["VOICE_JOINED", "WEBRTC_ICE_CANDIDATE", "WEBRTC_RENEGOTIATE", "WEBRTC_RENEGOTIATE_ANSWER", "VOICE_SESSION_REPLACED", "VOICE_VIDEO_REFUSED"];
 
 /// What a gateway event hands the notifications: a message that may notify, or a deleted one.
 fn notify_of(kind: &str, data: &Value) -> Option<StoreEvent> {
@@ -256,6 +261,9 @@ impl Store {
                 }
                 if let Some(ev) = notify_of(&kind, &data) {
                     cx.emit(ev);
+                }
+                if VOICE_EVENTS.contains(&kind.as_str()) || kind == "READY" {
+                    cx.emit(StoreEvent::Voice(kind.clone(), data.clone()));
                 }
                 cx.emit(StoreEvent::Gateway(kind));
                 cx.notify();

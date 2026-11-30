@@ -1,0 +1,623 @@
+//! VoiceChat.svelte's engine, audio first: a voice room's WebRTC connection to the gateway's SFU (webrtc-rs, on smol).
+//!
+//! Joining: a peer connection with the ICE servers READY gave, a sendrecv audio track (the microphone, as Opus) and a
+//! recvonly video transceiver (the first screen shared, with no renegotiation), then VOICE_JOIN with its offer and a
+//! VOICE_SYNC. VOICE_JOINED's answer makes the connection's negotiation ready: ICE candidates that came before it are
+//! added then; the gateway's WEBRTC_RENEGOTIATE gets a WEBRTC_ANSWER, a renegotiation this side needs goes out as
+//! WEBRTC_RENEGOTIATE_OFFER. A join unanswered in 15 s, or a connection that fails, leaves with a notice.
+//!
+//! Each person's audio track, by its stream (their user ID), is decoded into the mixer; their level, and the mic's,
+//! say who speaks. Muted, the mic sends nothing (replaceTrack(null)); deafened, nothing plays and the mic is muted.
+pub mod mic;
+pub mod mixer;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use gpui::App;
+use serde_json::{Value, json};
+use webrtc::media_stream::track_local::TrackLocal;
+use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
+use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
+use webrtc::media_stream::MediaStreamTrack;
+use webrtc::peer_connection::{
+    MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent,
+    RTCPeerConnectionState, RTCSessionDescription, register_default_interceptors,
+};
+use webrtc::runtime::Runtime;
+
+/// JOIN_TIMEOUT_MS.
+const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
+/// A level past this is speech, kept lit a moment after it falls.
+const SPEAKING_LEVEL: f32 = 0.02;
+const SPEAKING_HOLD: Duration = Duration::from_millis(300);
+
+/// The connection's state, as voiceConnectionState has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Conn {
+    #[default]
+    New,
+    Connecting,
+    Connected,
+    Failed,
+}
+
+/// What the views read of voice.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub room: Option<String>,
+    pub conn: Conn,
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+#[derive(Default)]
+struct Engine {
+    snap: Snapshot,
+    generation: u64,
+    pc: Option<Arc<dyn PeerConnection>>,
+    ready: bool,
+    pending: Vec<RTCIceCandidateInit>,
+    ice_servers: Vec<RTCIceServer>,
+    me: Option<String>,
+    mic: Option<mic::Mic>,
+    output: Option<Arc<mixer::Output>>,
+    /// When each person (the user too) last spoke.
+    spoke: HashMap<String, Instant>,
+}
+
+fn engine() -> std::sync::MutexGuard<'static, Engine> {
+    static E: OnceLock<Mutex<Engine>> = OnceLock::new();
+    E.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn runtime() -> Arc<dyn Runtime> {
+    static R: OnceLock<Arc<dyn Runtime>> = OnceLock::new();
+    R.get_or_init(|| webrtc::runtime::default_runtime().expect("the smol runtime is compiled in")).clone()
+}
+
+/// What the engine hands the app: a gateway message, a notice, a sound, a redraw.
+enum Out {
+    Send(&'static str, Value),
+    Notice(String),
+    Sound(crate::sounds::Sound),
+    Redraw,
+}
+
+static OUT: OnceLock<smol::channel::Sender<Out>> = OnceLock::new();
+
+/// Voice's notices waiting for the app's view to show them (its toasts are its own).
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The notices voice has for the view, taken.
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn out(o: Out) {
+    if let Some(tx) = OUT.get() {
+        let _ = tx.try_send(o);
+    }
+}
+
+/// The app's side: the engine's messages sent on the gateway, its notices and sounds; the voice events handed to it;
+/// the windows drawn again 20 times a second while voice is on, for the speaking rings.
+pub fn init(cx: &mut App) {
+    let (tx, rx) = smol::channel::unbounded::<Out>();
+    let _ = OUT.set(tx);
+    cx.spawn(async move |cx| {
+        while let Ok(o) = rx.recv().await {
+            let gone = cx
+                .update(|cx| match o {
+                    Out::Send(kind, data) => crate::store::store(cx).read(cx).send(kind, data),
+                    Out::Notice(text) => {
+                        NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(text);
+                        cx.refresh_windows();
+                    }
+                    Out::Sound(s) => crate::sounds::play(s),
+                    Out::Redraw => cx.refresh_windows(),
+                })
+                .is_err();
+            if gone {
+                return;
+            }
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            if snapshot().room.is_some() && cx.update(|cx| cx.refresh_windows()).is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    let store = crate::store::store(cx);
+    cx.subscribe(&store, |store, ev: &crate::store::StoreEvent, cx| {
+        if let crate::store::StoreEvent::Voice(kind, data) = ev {
+            if kind == "READY" {
+                ready(data, store.read(cx).state.me().map(str::to_string));
+            } else {
+                handle(kind, data.clone());
+            }
+        }
+    })
+    .detach();
+}
+
+/// READY's ICE servers (STUN, and TURN with the user's credentials), and who the user is.
+fn ready(data: &Value, me: Option<String>) {
+    let servers = data.get("ice_servers").and_then(Value::as_array).map(|list| list.iter().filter_map(ice_server).collect()).unwrap_or_default();
+    let mut e = engine();
+    e.ice_servers = servers;
+    e.me = me;
+}
+
+/// An ICE server as a browser takes one: `urls` a string or a list, with its username and credential.
+pub fn ice_server(v: &Value) -> Option<RTCIceServer> {
+    let urls = match v.get("urls")? {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => return None,
+    };
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    Some(RTCIceServer { urls, username: s("username"), credential: s("credential") })
+}
+
+pub fn snapshot() -> Snapshot {
+    engine().snap.clone()
+}
+
+/// Whether a person speaks now: their level (the user's own from the mic, while it sends) past speech, a moment held.
+pub fn speaking(user: &str) -> bool {
+    let mut e = engine();
+    if mixer::level(user) > SPEAKING_LEVEL {
+        e.spoke.insert(user.to_string(), Instant::now());
+    }
+    e.spoke.get(user).is_some_and(|at| at.elapsed() < SPEAKING_HOLD)
+}
+
+/// sendVoiceSync: the whole voice state; a field left out would turn it off.
+fn sync(room: &str, snap: &Snapshot) {
+    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": false, "watching": [] })));
+}
+
+/// toggleMute: unmuting also undeafens.
+pub fn toggle_mute() {
+    let mut e = engine();
+    e.snap.muted = !e.snap.muted;
+    if !e.snap.muted {
+        e.snap.deafened = false;
+    }
+    mixer::set_deafened(e.snap.deafened);
+    if let Some(room) = e.snap.room.clone() {
+        sync(&room, &e.snap);
+    }
+    out(Out::Redraw);
+}
+
+/// toggleDeafen: deafening mutes the mic too; undeafening leaves it as it is.
+pub fn toggle_deafen() {
+    let mut e = engine();
+    e.snap.deafened = !e.snap.deafened;
+    if e.snap.deafened {
+        e.snap.muted = true;
+    }
+    mixer::set_deafened(e.snap.deafened);
+    if let Some(room) = e.snap.room.clone() {
+        sync(&room, &e.snap);
+    }
+    out(Out::Redraw);
+}
+
+/// Joins a voice room (leaving the one the user is in first).
+pub fn join(room: &str) {
+    let generation = {
+        let mut e = engine();
+        if e.snap.room.as_deref() == Some(room) {
+            return;
+        }
+        if let Some(old) = e.snap.room.take() {
+            out(Out::Send("VOICE_LEAVE", json!({ "room_id": old })));
+        }
+        close(&mut e);
+        e.generation += 1;
+        e.snap.room = Some(room.to_string());
+        e.snap.conn = Conn::New;
+        e.generation
+    };
+    out(Out::Redraw);
+    let room = room.to_string();
+    runtime().spawn(Box::pin(async move {
+        if let Err(err) = connect(room.clone(), generation).await {
+            log::warn!("[voice] couldn't connect: {err}");
+            if engine().generation == generation {
+                out(Out::Notice(crate::i18n::t("call_connect_failed")));
+                leave();
+            }
+        }
+    }));
+    // Unanswered for long, the join leaves rather than wait with the mic open.
+    runtime().spawn(Box::pin(async move {
+        smol::Timer::after(JOIN_TIMEOUT).await;
+        let stale = {
+            let e = engine();
+            e.generation == generation && !e.ready && e.snap.room.is_some()
+        };
+        if stale {
+            out(Out::Notice(crate::i18n::t("call_connect_failed")));
+            leave();
+        }
+    }));
+}
+
+/// leaveVoice: VOICE_LEAVE, the connection closed, the mic and the voices let go of.
+pub fn leave() {
+    let mut e = engine();
+    let Some(room) = e.snap.room.take() else { return };
+    out(Out::Send("VOICE_LEAVE", json!({ "room_id": room })));
+    close(&mut e);
+    e.generation += 1;
+    e.snap.conn = Conn::New;
+    out(Out::Sound(crate::sounds::Sound::LeaveVc));
+    out(Out::Redraw);
+}
+
+fn close(e: &mut Engine) {
+    e.ready = false;
+    e.pending.clear();
+    e.mic = None;
+    e.output = None;
+    mixer::forget_all();
+    if let Some(pc) = e.pc.take() {
+        runtime().spawn(Box::pin(async move {
+            let _ = pc.close().await;
+        }));
+    }
+}
+
+/// The handler of one connection's events, by its generation: a newer join's connection replaces it.
+struct Handler {
+    room: String,
+    generation: u64,
+}
+
+fn current(generation: u64) -> bool {
+    engine().generation == generation
+}
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Handler {
+    async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        if !current(self.generation) {
+            return;
+        }
+        if let Ok(init) = event.candidate.to_json() {
+            out(Out::Send("WEBRTC_ICE_CANDIDATE", json!({ "room_id": self.room, "candidate": init })));
+        }
+    }
+
+    async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        if !current(self.generation) {
+            return;
+        }
+        let conn = match state {
+            RTCPeerConnectionState::Connected => Conn::Connected,
+            RTCPeerConnectionState::Failed => Conn::Failed,
+            RTCPeerConnectionState::Connecting => Conn::Connecting,
+            _ => return,
+        };
+        engine().snap.conn = conn;
+        out(Out::Redraw);
+        if conn == Conn::Failed {
+            out(Out::Notice(crate::i18n::t("call_connection_lost")));
+            leave();
+        }
+    }
+
+    async fn on_track(&self, track: Arc<dyn TrackRemote>) {
+        if !current(self.generation) {
+            return;
+        }
+        let stream = track.stream_id().await.to_string();
+        let kind = track.kind().await;
+        // A person's voice is the stream of their ID; their camera is `<id>.camera`, and video waits for its view.
+        if kind != rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Audio || stream.contains('.') {
+            return;
+        }
+        let generation = self.generation;
+        runtime().spawn(Box::pin(async move {
+            let Ok(mut decoder) = opus_pure::OpusDecoder::new(48_000, 1) else { return };
+            let mut pcm = vec![0.0f32; opus_pure::MAX_PACKET_SAMPLES];
+            while let Some(evt) = track.poll().await {
+                if !current(generation) {
+                    break;
+                }
+                if let TrackRemoteEvent::OnRtpPacket(packet) = evt {
+                    if packet.payload.is_empty() {
+                        continue;
+                    }
+                    match decoder.decode(&packet.payload, opus_pure::MAX_PACKET_SAMPLES, &mut pcm) {
+                        Ok(n) => mixer::push(&stream, &pcm[..n]),
+                        Err(err) => log::debug!("[voice] a packet of {stream} didn't decode: {err}"),
+                    }
+                }
+            }
+            mixer::forget(&stream);
+        }));
+    }
+}
+
+fn opus_codec() -> rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
+    rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
+        mime_type: rtc::peer_connection::configuration::media_engine::MIME_TYPE_OPUS.to_string(),
+        clock_rate: 48_000,
+        channels: 2,
+        sdp_fmtp_line: "minptime=10;useinbandfec=1".to_string(),
+        rtcp_feedback: vec![],
+    }
+}
+
+fn random_ssrc() -> u32 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let x = t ^ N.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::SeqCst);
+    ((x >> 32) as u32) ^ (x as u32)
+}
+
+/// connectWebRTC: the connection, its tracks and its offer, then VOICE_JOIN and VOICE_SYNC.
+async fn connect(room: String, generation: u64) -> Result<(), String> {
+    let mut media = MediaEngine::default();
+    media.register_default_codecs().map_err(|e| e.to_string())?;
+    let registry = register_default_interceptors(rtc::interceptor::Registry::new(), &mut media).map_err(|e| e.to_string())?;
+    let servers = engine().ice_servers.clone();
+    let config = RTCConfigurationBuilder::new().with_ice_servers(servers).build();
+    let pc = PeerConnectionBuilder::new()
+        .with_configuration(config)
+        .with_media_engine(media)
+        .with_interceptor_registry(registry)
+        .with_handler(Arc::new(Handler { room: room.clone(), generation }))
+        .with_runtime(runtime())
+        .with_udp_addrs(vec!["0.0.0.0:0"])
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
+    let pc: Arc<dyn PeerConnection> = Arc::new(pc);
+    // The microphone's track; sendrecv even when nothing is sent, so unmuting needs no renegotiation.
+    let ssrc = random_ssrc();
+    let track = Arc::new(
+        TrackLocalStaticSample::new(
+            Instant::now(),
+            MediaStreamTrack::new(
+                "duvet-voice".to_string(),
+                "duvet-voice-audio".to_string(),
+                "voice".to_string(),
+                rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Audio,
+                vec![rtc::rtp_transceiver::rtp_sender::RTCRtpEncodingParameters {
+                    rtp_coding_parameters: rtc::rtp_transceiver::rtp_sender::RTCRtpCodingParameters { ssrc: Some(ssrc), ..Default::default() },
+                    codec: opus_codec(),
+                    ..Default::default()
+                }],
+            ),
+        )
+        .map_err(|e| e.to_string())?,
+    );
+    let sender = pc.add_track(track.clone() as Arc<dyn TrackLocal>).await.map_err(|e| e.to_string())?;
+    // Receives the first screen shared in the room without a renegotiation.
+    pc.add_transceiver_from_kind(
+        rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Video,
+        Some(rtc::rtp_transceiver::RTCRtpTransceiverInit { direction: rtc::rtp_transceiver::RTCRtpTransceiverDirection::Recvonly, streams: vec![], send_encodings: vec![] }),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let offer = pc.create_offer(None).await.map_err(|e| e.to_string())?;
+    pc.set_local_description(offer.clone()).await.map_err(|e| e.to_string())?;
+    // A newer join (or a leave) came meanwhile: this connection goes.
+    let snap = {
+        let mut e = engine();
+        if e.generation == generation {
+            e.pc = Some(pc.clone());
+            e.snap.conn = Conn::Connecting;
+            Some(e.snap.clone())
+        } else {
+            None
+        }
+    };
+    let Some(snap) = snap else {
+        let _ = pc.close().await;
+        return Ok(());
+    };
+    out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": {}, "video_off": false })));
+    sync(&room, &snap);
+    // The microphone, sent while unmuted once the answer came; its packets go on the track at the codec's payload type.
+    let (tx, rx) = smol::channel::bounded::<mic::Packet>(50);
+    match mic::open(tx) {
+        Ok(m) => engine().mic = Some(m),
+        // listening only: voice joins all the same, muted.
+        Err(e) => {
+            log::warn!("[voice] no microphone: {e}");
+            out(Out::Notice(crate::i18n::t("call_mic_listening_only")));
+            let mut e = engine();
+            e.snap.muted = true;
+        }
+    }
+    let me = engine().me.clone();
+    runtime().spawn(Box::pin(async move {
+        let mut payload_type = None;
+        while let Ok(packet) = rx.recv().await {
+            if !current(generation) {
+                break;
+            }
+            let (ready, muted) = {
+                let e = engine();
+                (e.ready, e.snap.muted || e.snap.deafened)
+            };
+            if let Some(me) = &me {
+                if !muted && packet.level > SPEAKING_LEVEL {
+                    engine().spoke.insert(me.clone(), Instant::now());
+                }
+            }
+            if !ready || muted {
+                continue;
+            }
+            if payload_type.is_none() {
+                payload_type = sender.get_parameters().await.ok().and_then(|p| p.rtp_parameters.codecs.first().map(|c| c.payload_type));
+            }
+            let Some(pt) = payload_type else { continue };
+            let sample = rtc::media::Sample { data: bytes::Bytes::from(packet.data), duration: Duration::from_millis(20), ..rtc::media::Sample::new(Instant::now()) };
+            if let Err(err) = track.sample_writer(ssrc, pt).write_sample(&sample).await {
+                log::debug!("[voice] a packet didn't go: {err}");
+            }
+        }
+    }));
+    Ok(())
+}
+
+/// The gateway's voice events, handled one at a time in the order they came (VoiceChat's negotiation chain): an answer
+/// and a renegotiation never cross.
+fn handle(kind: &str, data: Value) {
+    static EVENTS: OnceLock<smol::channel::Sender<(String, Value)>> = OnceLock::new();
+    let tx = EVENTS.get_or_init(|| {
+        let (tx, rx) = smol::channel::unbounded::<(String, Value)>();
+        runtime().spawn(Box::pin(async move {
+            while let Ok((kind, data)) = rx.recv().await {
+                process(kind, data).await;
+            }
+        }));
+        tx
+    });
+    let _ = tx.try_send((kind.to_string(), data));
+}
+
+/// A renegotiation that came before VOICE_JOINED's answer, which it waits for.
+static DEFERRED: Mutex<Vec<(u64, Value)>> = Mutex::new(Vec::new());
+
+async fn process(kind: String, data: Value) {
+    {
+        let (pc, generation, room) = {
+            let e = engine();
+            (e.pc.clone(), e.generation, e.snap.room.clone())
+        };
+        match kind.as_str() {
+            "VOICE_JOINED" => {
+                let Some(pc) = pc else { return };
+                let Ok(answer) = serde_json::from_value::<RTCSessionDescription>(data.get("answer").cloned().unwrap_or(Value::Null)) else { return };
+                if let Err(err) = pc.set_remote_description(answer).await {
+                    log::warn!("[voice] the answer didn't take: {err}");
+                    return;
+                }
+                let pending = {
+                    let mut e = engine();
+                    if e.generation != generation {
+                        return;
+                    }
+                    e.ready = true;
+                    e.output = mixer::start(1.);
+                    mixer::set_deafened(e.snap.deafened);
+                    std::mem::take(&mut e.pending)
+                };
+                for c in pending {
+                    let _ = pc.add_ice_candidate(c).await;
+                }
+                let waiting: Vec<Value> = {
+                    let mut d = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
+                    let mine = d.iter().filter(|(g, _)| *g == generation).map(|(_, v)| v.clone()).collect();
+                    d.clear();
+                    mine
+                };
+                for offer in waiting {
+                    Box::pin(process("WEBRTC_RENEGOTIATE".into(), offer)).await;
+                }
+                out(Out::Sound(crate::sounds::Sound::JoinVc));
+                out(Out::Redraw);
+            }
+            "WEBRTC_ICE_CANDIDATE" => {
+                let Some(pc) = pc else { return };
+                let Ok(c) = serde_json::from_value::<RTCIceCandidateInit>(data.get("candidate").cloned().unwrap_or(Value::Null)) else { return };
+                let ready = {
+                    let mut e = engine();
+                    if !e.ready {
+                        e.pending.push(c.clone());
+                    }
+                    e.ready
+                };
+                if ready {
+                    let _ = pc.add_ice_candidate(c).await;
+                }
+            }
+            "WEBRTC_RENEGOTIATE" => {
+                let (Some(pc), Some(room)) = (pc, room) else { return };
+                // Before VOICE_JOINED's answer, the connection still has its own offer out: it waits.
+                if !engine().ready {
+                    DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).push((generation, data));
+                    return;
+                }
+                let Ok(offer) = serde_json::from_value::<RTCSessionDescription>(data.get("offer").cloned().unwrap_or(Value::Null)) else { return };
+                if let Err(err) = pc.set_remote_description(offer).await {
+                    log::warn!("[voice] the gateway's offer didn't take: {err}");
+                    return;
+                }
+                let answer = match pc.create_answer(None).await {
+                    Ok(a) => a,
+                    Err(err) => {
+                        log::warn!("[voice] no answer to the gateway's offer: {err}");
+                        return;
+                    }
+                };
+                if pc.set_local_description(answer.clone()).await.is_ok() && current(generation) {
+                    out(Out::Send("WEBRTC_ANSWER", json!({ "room_id": room, "answer": answer })));
+                }
+            }
+            "WEBRTC_RENEGOTIATE_ANSWER" => {
+                let Some(pc) = pc else { return };
+                if let Ok(answer) = serde_json::from_value::<RTCSessionDescription>(data.get("answer").cloned().unwrap_or(Value::Null)) {
+                    let _ = pc.set_remote_description(answer).await;
+                }
+            }
+            "VOICE_SESSION_REPLACED" => {
+                // Only the room it's about: a newer join from another session, or the permission gone.
+                if data.get("room_id").and_then(Value::as_str) != room.as_deref() {
+                    return;
+                }
+                let text = if data.get("reason").and_then(Value::as_str) == Some("permissions") { crate::i18n::t("call_voice_room_lost") } else { crate::i18n::t("call_voice_moved") };
+                {
+                    let mut e = engine();
+                    e.snap.room = None;
+                    close(&mut e);
+                    e.generation += 1;
+                    e.snap.conn = Conn::New;
+                }
+                out(Out::Notice(text));
+                out(Out::Redraw);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ice_servers_read_as_a_browser_takes_them() {
+        let s = ice_server(&json!({ "urls": "stun:stun.example:3478" })).unwrap();
+        assert_eq!(s.urls, ["stun:stun.example:3478"]);
+        let t = ice_server(&json!({ "urls": ["turn:a:3478", "turns:a:5349"], "username": "1:u", "credential": "x" })).unwrap();
+        assert_eq!((t.urls.len(), t.username.as_str(), t.credential.as_str()), (2, "1:u", "x"));
+        assert!(ice_server(&json!({ "urls": 3 })).is_none());
+    }
+
+    #[test]
+    fn muting_and_deafening_go_together_as_the_sources() {
+        toggle_deafen();
+        let s = snapshot();
+        assert!(s.deafened && s.muted);
+        toggle_mute();
+        let s = snapshot();
+        assert!(!s.muted && !s.deafened);
+    }
+}
