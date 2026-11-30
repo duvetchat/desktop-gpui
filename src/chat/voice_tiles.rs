@@ -62,7 +62,7 @@ pub struct ShownFrames {
 }
 
 impl ShownFrames {
-    fn shown(&mut self, stream: &str, frame: &Arc<RenderImage>) {
+    pub(crate) fn shown(&mut self, stream: &str, frame: &Arc<RenderImage>) {
         if let Some(old) = self.by_stream.insert(stream.to_string(), frame.clone()) {
             if !Arc::ptr_eq(&old, frame) {
                 self.to_drop.push(old);

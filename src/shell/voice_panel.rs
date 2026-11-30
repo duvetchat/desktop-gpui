@@ -75,6 +75,18 @@ impl AppView {
         // A call's voice is in its conversation: "In a call", the chat's name, its people from the call's states.
         let call = if space.is_none() { st.conversations.iter().find(|c| c.id == room_id) } else { None };
         let live = snap.conn == Conn::Connected;
+        // videoBlockLabel: not live yet, or no Video there; a call needs none.
+        let video_ready = live && can_video;
+        let snap_camera = snap.camera;
+        let camera_tip = if !live {
+            t("call_video_not_connected")
+        } else if !can_video {
+            crate::i18n::tv("call_video_not_allowed", &[("place", if call.is_some() { "call" } else { "room" }.into())])
+        } else if snap_camera {
+            t("call_camera_turn_off")
+        } else {
+            t("call_camera_turn_on")
+        };
         let title = match snap.conn {
             Conn::Connected if call.is_some() => t("call_status_in_call"),
             Conn::Connected => t("call_status_voice_connected"),
@@ -265,8 +277,8 @@ impl AppView {
             .child(div().flex().min_w_0().flex_grow().flex_basis(relative(0.)).w(relative(1.5 / 5.5)).child(mic))
             .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
             .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
-            .child(panel_button("vp-camera", "video-off", if can_video { t("call_camera_turn_on") } else { crate::i18n::tv("call_video_not_allowed", &[("place", "room".into())]) }, false, false, !can_video, &th).on_click(move |_, _, _| {
-                if can_video {
+            .child(panel_button("vp-camera", if snap_camera { "video" } else { "video-off" }, camera_tip, snap_camera, false, !video_ready, &th).on_click(move |_, _, _| {
+                if video_ready {
                     crate::voice::toggle_camera();
                 }
             }))

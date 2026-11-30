@@ -1,0 +1,130 @@
+//! Capturing video through kessel-video: a camera opened as getUserMedia's would be (cameraConstraints: up to 640x360
+//! and 30 fps), its frames handed on as tight I420 from a thread of its own until the capture is dropped, which closes
+//! the device (and turns its light off). `DUVET_FAKE_VIDEO` swaps the system for kessel-video's fake backend, whose
+//! camera draws a moving bar: the tests and the screenshots' stand-in for Chrome's fake devices.
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
+
+use kessel_video::{CaptureConstraints, FrameSource, PixelFormat, SourceEvent, VideoBackend, VideoError};
+
+use crate::camera::OpenError;
+
+/// The size box and rate a camera is opened at (cameraConstraints' ideal 640x360, at most 30 fps).
+pub const CAMERA_WIDTH: u32 = 640;
+pub const CAMERA_HEIGHT: u32 = 360;
+pub const CAMERA_FPS: u32 = 30;
+
+/// The process's video backend.
+pub fn backend() -> Arc<dyn VideoBackend> {
+    static B: OnceLock<Arc<dyn VideoBackend>> = OnceLock::new();
+    B.get_or_init(|| {
+        if std::env::var_os("DUVET_FAKE_VIDEO").is_some() {
+            return kessel_video::fake::FakeBackend::new(kessel_video::fake::FakeConfig::default());
+        }
+        kessel_video::system(Default::default()).unwrap_or_else(|err| {
+            log::warn!("[video] no video backend: {err}");
+            kessel_video::null()
+        })
+    })
+    .clone()
+}
+
+/// A frame as tight I420.
+#[derive(Clone)]
+pub struct Frame {
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What a capture hands on.
+pub enum Event {
+    Frame(Frame),
+    /// The device went away (unplugged, taken by the system): nothing more comes.
+    Lost,
+}
+
+/// A running capture; dropping it stops it.
+pub struct Capture {
+    stop: Arc<AtomicBool>,
+    wake: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let (lock, cvar) = &*self.wake;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cvar.notify_all();
+    }
+}
+
+/// Why a device didn't open, as getUserMedia's errors read (video.ts's cameraErrorMessage).
+pub fn open_error(err: &VideoError) -> OpenError {
+    match err {
+        VideoError::NoPermission => OpenError::NotAllowed,
+        VideoError::DeviceBusy => OpenError::InUse,
+        VideoError::NotFound => OpenError::NotFound,
+        _ => OpenError::Failed,
+    }
+}
+
+/// openCamera: the camera picked, or the default one when that one is gone. Blocks while the device opens: call it
+/// off the UI thread.
+pub fn open_camera(id: &str, on: impl FnMut(Event) + Send + 'static) -> Result<Capture, OpenError> {
+    let wake = Arc::new((Mutex::new(false), Condvar::new()));
+    let waker: kessel_video::Wake = {
+        let wake = wake.clone();
+        Arc::new(move || {
+            let (lock, cvar) = &*wake;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cvar.notify_all();
+        })
+    };
+    let backend = backend();
+    let constraints = CaptureConstraints::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FPS);
+    let source = match backend.open_camera((!id.is_empty()).then_some(id), constraints.clone(), waker.clone()) {
+        Ok(s) => s,
+        Err(VideoError::NotFound) if !id.is_empty() => backend.open_camera(None, constraints, waker).map_err(|e| open_error(&e))?,
+        Err(e) => return Err(open_error(&e)),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let capture = Capture { stop: stop.clone(), wake: wake.clone() };
+    std::thread::Builder::new().name("duvet-camera".into()).spawn(move || run(source, backend, stop, wake, on)).map_err(|_| OpenError::Failed)?;
+    Ok(capture)
+}
+
+fn run(mut source: Box<dyn FrameSource>, backend: Arc<dyn VideoBackend>, stop: Arc<AtomicBool>, wake: Arc<(Mutex<bool>, Condvar)>, mut on: impl FnMut(Event)) {
+    while !stop.load(Ordering::SeqCst) {
+        while let Some(event) = source.try_event() {
+            if matches!(event, SourceEvent::Ended(_) | SourceEvent::Error(_)) {
+                log::warn!("[video] the camera stopped: {event:?}");
+                on(Event::Lost);
+                return;
+            }
+        }
+        if let Some(frame) = source.try_recv() {
+            // Even sizes: VP8's chroma and the tiles' pictures take them whole.
+            let (w, h) = (frame.width & !1, frame.height & !1);
+            if w == 0 || h == 0 {
+                continue;
+            }
+            match backend.convert(&frame, w, h, PixelFormat::I420) {
+                Ok(i420) => {
+                    if let Some(planes) = i420.planes() {
+                        on(Event::Frame(Frame { data: planes.to_tight(w, h).data.to_vec(), width: w, height: h }));
+                    }
+                }
+                Err(err) => log::debug!("[video] a frame didn't convert: {err}"),
+            }
+            continue;
+        }
+        let (lock, cvar) = &*wake;
+        let mut woken = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !*woken {
+            woken = cvar.wait_timeout(woken, Duration::from_millis(100)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        *woken = false;
+    }
+}

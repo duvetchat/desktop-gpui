@@ -8,6 +8,8 @@
 //!
 //! Each person's audio track, by its stream (their user ID), is decoded into the mixer; their level, and the mic's,
 //! say who speaks. Muted, the mic sends nothing (replaceTrack(null)); deafened, nothing plays and the mic is muted.
+pub mod camera;
+mod keyframes;
 pub mod mic;
 pub mod mixer;
 pub mod video;
@@ -52,6 +54,8 @@ pub struct Snapshot {
     pub conn: Conn,
     pub muted: bool,
     pub deafened: bool,
+    /// isCameraOn: the camera opened and sent.
+    pub camera: bool,
 }
 
 #[derive(Default)]
@@ -72,6 +76,11 @@ struct Engine {
     spoke: HashMap<String, Instant>,
     /// The microphone's level as it last sent, for the user's own mouth.
     my_level: f32,
+    /// Whether this voice is a conversation's call (its notices say "call"), not a room's.
+    call: bool,
+    /// The connection's camera sender, and the camera while it's on.
+    camera_sending: Option<camera::Sending>,
+    camera: Option<crate::capture::Capture>,
 }
 
 fn engine() -> std::sync::MutexGuard<'static, Engine> {
@@ -233,7 +242,7 @@ fn mouth_of(level: f32) -> f32 {
 
 /// sendVoiceSync: the whole voice state; a field left out would turn it off.
 fn sync(room: &str, snap: &Snapshot) {
-    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": !incoming_video(), "watching": watching_now() })));
+    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": snap.camera, "video_off": !incoming_video(), "watching": watching_now() })));
 }
 
 /// watchedStreams: the screen shares the user watches in the voice they're in, in the order they were opened.
@@ -297,16 +306,9 @@ pub fn toggle_incoming_video() {
     out(Out::Redraw);
 }
 
-/// toggleCamera: the camera picked opened and sent. Capturing comes with video (ROADMAP.md, phase 6): until then its
-/// failure is said, as the source's toast says getUserMedia's.
+/// toggleCamera.
 pub fn toggle_camera() {
-    let id = crate::camera::chosen();
-    std::thread::spawn(move || {
-        if let Err(e) = crate::camera::open(&id) {
-            log::warn!("[voice] the camera didn't open: {e:?}");
-            out(Out::Notice(crate::camera::error_message(e)));
-        }
-    });
+    camera::toggle();
 }
 
 /// voiceOutputVolume (`duvet_voice_output_volume`): how loud the others play, 0 to 1.
@@ -366,11 +368,21 @@ pub fn toggle_deafen() {
 
 /// Joins a voice room (leaving the one the user is in first).
 pub fn join(room: &str) {
+    join_as(room, false);
+}
+
+/// Joins a conversation's call's voice.
+pub fn join_call(conversation: &str) {
+    join_as(conversation, true);
+}
+
+fn join_as(room: &str, call: bool) {
     let generation = {
         let mut e = engine();
         if e.snap.room.as_deref() == Some(room) {
             return;
         }
+        e.call = call;
         if let Some(old) = e.snap.room.take() {
             out(Out::Send("VOICE_LEAVE", json!({ "room_id": old })));
         }
@@ -424,6 +436,9 @@ fn close(e: &mut Engine) {
     e.mic = None;
     e.mic_tx = None;
     e.my_level = 0.;
+    e.camera = None;
+    e.camera_sending = None;
+    e.snap.camera = false;
     video::forget_all();
     WATCHING.lock().unwrap_or_else(|e| e.into_inner()).clear();
     e.output = None;
@@ -603,6 +618,8 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
     let mut media = MediaEngine::default();
     media.register_default_codecs().map_err(|e| e.to_string())?;
     let registry = register_default_interceptors(rtc::interceptor::Registry::new(), &mut media).map_err(|e| e.to_string())?;
+    // The gateway's keyframe requests reach the camera's sender.
+    let registry = registry.with(rtc::interceptor::Slot::from(keyframes::SLOT), keyframes::KeyframeRequests::default());
     let servers = engine().ice_servers.clone();
     let config = RTCConfigurationBuilder::new().with_ice_servers(servers).build();
     let pc = PeerConnectionBuilder::new()
@@ -643,13 +660,20 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
     )
     .await
     .map_err(|e| e.to_string())?;
+    // After the recvonly one, so a screen goes there, never here.
+    let (camera_transceiver, camera_sending) = camera::add(&pc, generation).await?;
     let offer = pc.create_offer(None).await.map_err(|e| e.to_string())?;
     pc.set_local_description(offer.clone()).await.map_err(|e| e.to_string())?;
+    let tracks = match camera_transceiver.mid().await {
+        Ok(Some(mid)) => json!({ mid: "camera" }),
+        _ => json!({}),
+    };
     // A newer join (or a leave) came meanwhile: this connection goes.
     let snap = {
         let mut e = engine();
         if e.generation == generation {
             e.pc = Some(pc.clone());
+            e.camera_sending = Some(camera_sending);
             e.snap.conn = Conn::Connecting;
             Some(e.snap.clone())
         } else {
@@ -660,7 +684,7 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
         let _ = pc.close().await;
         return Ok(());
     };
-    out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": {}, "video_off": !incoming_video() })));
+    out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": tracks, "video_off": !incoming_video() })));
     sync(&room, &snap);
     // The microphone, sent while unmuted once the answer came; its packets go on the track at the codec's payload type.
     mic::NOISE_SUPPRESSION.store(noise_suppression(), Ordering::SeqCst);
@@ -811,6 +835,7 @@ async fn process(kind: String, data: Value) {
                     let _ = pc.set_remote_description(answer).await;
                 }
             }
+            "VOICE_VIDEO_REFUSED" => camera::refused(&data),
             "VOICE_SESSION_REPLACED" => {
                 // Only the room it's about: a newer join from another session, or the permission gone.
                 if data.get("room_id").and_then(Value::as_str) != room.as_deref() {

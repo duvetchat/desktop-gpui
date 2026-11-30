@@ -203,7 +203,7 @@ impl Store {
         if let Some(c) = self.state.active_call.as_mut() {
             c.state = crate::store::calls::CallState::Connected;
         }
-        crate::voice::join(&conv);
+        crate::voice::join_call(&conv);
     }
 
     /// The call card's Decline.
@@ -237,7 +237,7 @@ impl Store {
             member_ids,
             video: false,
         });
-        crate::voice::join(conversation);
+        crate::voice::join_call(conversation);
     }
 
     /// disconnectVoice: leaves the voice room or the call the user is in; a call's CALL_LEAVE first, its others staying
@@ -436,7 +436,7 @@ impl Store {
                 }
             }
             Effect::Toast(text) => cx.emit(StoreEvent::Toast(text)),
-            Effect::JoinCallVoice(conv) => crate::voice::join(&conv),
+            Effect::JoinCallVoice(conv) => crate::voice::join_call(&conv),
             Effect::LeaveCallVoice(conv) => {
                 if crate::voice::snapshot().room.as_deref() == Some(conv.as_str()) {
                     crate::voice::leave();

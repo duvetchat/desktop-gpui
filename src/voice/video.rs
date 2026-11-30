@@ -33,6 +33,15 @@ pub fn camera_stream(user: &str) -> String {
     format!("{user}.camera")
 }
 
+/// A frame of the user's own: their camera's (`<id>.camera`) or Settings' preview, mirrored as one sees oneself.
+pub fn show_own(stream: &str, frame: &crate::capture::Frame) {
+    let image = bgra_image_from(i420_to_bgra_mirrored(&frame.data, frame.width, frame.height, true), frame.width, frame.height);
+    frames().lock().unwrap_or_else(|e| e.into_inner()).by_stream.insert(stream.to_string(), image);
+}
+
+/// Settings' camera preview's stream.
+pub const PREVIEW: &str = "settings:preview";
+
 /// A stream's video ended (its track, or voice): its frame goes.
 pub fn forget(stream: &str) {
     frames().lock().unwrap_or_else(|e| e.into_inner()).by_stream.remove(stream);
@@ -108,12 +117,20 @@ fn decodable(need_keyframe: bool, data: &[u8], dropped: u16) -> (bool, bool) {
 
 /// I420 (BT.601, limited range, as VP8 carries it) into the BGRA GPUI draws.
 pub fn bgra_image(i420: &[u8], w: u32, h: u32) -> Arc<RenderImage> {
-    let bgra = i420_to_bgra(i420, w, h);
+    bgra_image_from(i420_to_bgra(i420, w, h), w, h)
+}
+
+fn bgra_image_from(bgra: Vec<u8>, w: u32, h: u32) -> Arc<RenderImage> {
     let buffer = image::RgbaImage::from_raw(w, h, bgra).unwrap_or_else(|| image::RgbaImage::new(w.max(1), h.max(1)));
     Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buffer)]))
 }
 
 pub fn i420_to_bgra(i420: &[u8], w: u32, h: u32) -> Vec<u8> {
+    i420_to_bgra_mirrored(i420, w, h, false)
+}
+
+/// I420 into BGRA, flipped left to right when `mirror`.
+pub fn i420_to_bgra_mirrored(i420: &[u8], w: u32, h: u32, mirror: bool) -> Vec<u8> {
     let (w, h) = (w as usize, h as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let mut out = vec![0u8; w * h * 4];
@@ -131,7 +148,7 @@ pub fn i420_to_bgra(i420: &[u8], w: u32, h: u32) -> Vec<u8> {
             let r = ((c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
             let g = ((c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
             let b = ((c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
-            let at = (row * w + col) * 4;
+            let at = (row * w + if mirror { w - 1 - col } else { col }) * 4;
             out[at] = b;
             out[at + 1] = g;
             out[at + 2] = r;
@@ -164,6 +181,15 @@ mod tests {
         assert_eq!(decodable(false, &inter, 3), (false, true));
         assert_eq!(decodable(false, &key, 3), (true, true));
         assert_eq!(decodable(false, &[], 0), (true, false));
+    }
+
+    #[test]
+    fn ones_own_picture_is_mirrored() {
+        // 2×2: the left column black, the right one white; mirrored, the other way round.
+        let i420 = [16, 235, 16, 235, 128, 128];
+        let bgra = i420_to_bgra_mirrored(&i420, 2, 2, true);
+        assert_eq!(&bgra[0..4], &[255, 255, 255, 255]);
+        assert_eq!(&bgra[4..8], &[0, 0, 0, 255]);
     }
 
     #[test]
