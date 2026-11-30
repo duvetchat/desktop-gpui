@@ -98,6 +98,8 @@ pub struct State {
     pub spaces: Vec<Space>,
     /// userStatusCache: a user's presence by their ID, a bot's in a Space by `<user>:<space>`.
     pub statuses: HashMap<String, Presence>,
+    /// The newest version of each voice state (`room:user`), whose older updates are dropped (isStaleVoiceState).
+    pub voice_versions: HashMap<String, i64>,
     pub unread_rooms: HashSet<String>,
     pub last_read_rooms: BTreeMap<String, String>,
     pub last_msg_rooms: BTreeMap<String, String>,
@@ -662,6 +664,43 @@ impl State {
                     }
                 }
             }
+            // VOICE_STATE_UPDATE: someone joining, changing or leaving a Space's voice room; an update older than
+            // the newest the client has of that person there is dropped (each change has a new version).
+            "VOICE_STATE_UPDATE" => {
+                let (Some(room), Some(user)) = (s(data, "room_id"), s(data, "user_id")) else { return fx };
+                let version = data.get("version").and_then(Value::as_i64);
+                if let Some(v) = version {
+                    let key = format!("{room}:{user}");
+                    if self.voice_versions.get(&key).is_some_and(|last| v < *last) {
+                        return fx;
+                    }
+                    self.voice_versions.insert(key, v);
+                }
+                let b = |k: &str| data.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let joined = b("joined");
+                let watching: Vec<String> = data.get("watching").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                if let Some(space) = self.spaces.iter_mut().find(|sp| sp.rooms.iter().any(|r| r.id == room)) {
+                    let at = space.voice_states.iter().position(|v| v.room_id == room && v.user_id == user);
+                    if joined {
+                        let state = crate::model::GatewayVoiceState {
+                            room_id: room.clone(),
+                            user_id: user.clone(),
+                            muted: b("muted"),
+                            deafened: b("deafened"),
+                            screen_sharing: b("screen_sharing"),
+                            camera: b("camera"),
+                            version: version.unwrap_or(0),
+                            watching,
+                        };
+                        match at {
+                            Some(i) => space.voice_states[i] = state,
+                            None => space.voice_states.push(state),
+                        }
+                    } else if let Some(i) = at {
+                        space.voice_states.remove(i);
+                    }
+                }
+            }
             "MESSAGE_PIN_UPDATE" => {
                 let (Some(id), Some(room)) = (data.get("id").and_then(Value::as_str), data.get("room_id").and_then(Value::as_str)) else { return fx };
                 let pinned = data.get("pinned_at").and_then(Value::as_str).map(str::to_string);
@@ -869,6 +908,25 @@ mod tests {
         st.apply("SPACE_CREATE", &space_create("s1"));
         assert_eq!(st.spaces.len(), 1);
         assert_eq!(st.spaces[0].users.len(), 1);
+    }
+
+    #[test]
+    fn voice_states_follow_their_updates_by_version() {
+        let mut st = State::default();
+        st.apply("READY", &ready("a", &[]));
+        st.apply("SPACE_CREATE", &space_create("s1"));
+        let up = |muted: bool, joined: bool, version: i64| json!({"room_id": "r1", "user_id": "b", "joined": joined, "muted": muted, "deafened": false, "screen_sharing": false, "camera": false, "version": version});
+        st.apply("VOICE_STATE_UPDATE", &up(false, true, 10));
+        assert_eq!(st.space("s1").unwrap().voice_states.len(), 1);
+        // A newer one changes it; an older one is dropped.
+        st.apply("VOICE_STATE_UPDATE", &up(true, true, 11));
+        st.apply("VOICE_STATE_UPDATE", &up(false, true, 9));
+        assert!(st.space("s1").unwrap().voice_states[0].muted);
+        // Leaving takes them out; a room no Space has changes nothing.
+        st.apply("VOICE_STATE_UPDATE", &up(true, false, 12));
+        assert!(st.space("s1").unwrap().voice_states.is_empty());
+        st.apply("VOICE_STATE_UPDATE", &json!({"room_id": "elsewhere", "user_id": "b", "joined": true, "version": 1}));
+        assert!(st.space("s1").unwrap().voice_states.is_empty());
     }
 
     #[test]
