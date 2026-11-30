@@ -3,7 +3,7 @@
 //! there, the shy mascot and "No one connected". Over its foot floats a glass bar: before joining, the room's name, how
 //! many are there with their faces, and Join (locked without ViewChannels and JoinVoice); joined, the controls: the
 //! microphone, the sound, the camera and the screen (with their views, phase 6's video), and Leave.
-use gpui::{AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -38,10 +38,39 @@ pub fn eyes_toward(count: usize, columns: usize, speaker: Option<usize>) -> Vec<
 }
 
 /// animate-speak's halo, 1.4 s a breath: out to 12 px at 8 % at its middle, eased as CSS's default.
-fn breath(t: f32) -> f32 {
+pub(crate) fn breath(t: f32) -> f32 {
     let half = if t < 0.5 { t * 2. } else { (1. - t) * 2. };
     // cubic-bezier(0.25, 0.1, 0.25, 1), near enough as a smoothstep.
     half * half * (3. - 2. * half)
+}
+
+/// The people in a voice room's voice, as the tiles draw them: the user too while connected, before the gateway's echo.
+fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voice::Snapshot, me: Option<&str>) -> Vec<crate::chat::voice_tiles::VoicePerson> {
+    let mut people: Vec<crate::chat::voice_tiles::VoicePerson> = space
+        .voice_states
+        .iter()
+        .filter(|v| v.room_id == room_id)
+        .map(|v| {
+            let user = space.users.iter().find(|u| u.id == v.user_id);
+            let mine = connected && me == Some(v.user_id.as_str());
+            crate::chat::voice_tiles::VoicePerson {
+                id: v.user_id.clone(),
+                name: user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person")),
+                avatar: user.and_then(|u| u.avatar.clone()),
+                muted: if mine { snap.muted } else { v.muted },
+                deafened: if mine { snap.deafened } else { v.deafened },
+                camera: v.camera,
+                screen: v.screen_sharing,
+                watching: v.watching.clone(),
+            }
+        })
+        .collect();
+    if let Some(me) = me.filter(|m| connected && !people.iter().any(|p| p.id == *m)) {
+        if let Some(u) = space.users.iter().find(|u| u.id == me) {
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: false, screen: false, watching: vec![] });
+        }
+    }
+    people
 }
 
 /// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the call red.
@@ -92,11 +121,6 @@ impl AppView {
         let can_video = room.is_some_and(|r| has_permission(space, r, flag::VIDEO));
         let people: Vec<_> = space.voice_states.iter().filter(|v| v.room_id == room_id).cloned().collect();
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
-        let faces_only = crate::settings::app_media::voice_faces();
-        let speaking_now: Vec<bool> = people.iter().map(|v| !v.muted && (connected || me.as_deref() != Some(v.user_id.as_str())) && crate::voice::speaking(&v.user_id)).collect();
-        // The last of them speaking, whom the faces look at.
-        let last_speaker = speaking_now.iter().rposition(|s| *s);
-        let eyes = eyes_toward(people.len(), grid_columns(people.len()), last_speaker);
         // The tiles: each person's face, its ring lit while they speak.
         let body: AnyElement = if people.is_empty() {
             div()
@@ -112,86 +136,7 @@ impl AppView {
                 .when(!connected, |d| d.child(div().text_size(px(13.)).child(t("call_room_empty_line"))))
                 .into_any_element()
         } else {
-            let columns = grid_columns(people.len());
-            let rows = people.len().div_ceil(columns);
-            let mut grid = div().size_full().flex().flex_col().gap(px(10.));
-            for row in 0..rows {
-                let mut line = div().flex_1().min_h_0().flex().gap(px(10.));
-                for col in 0..columns {
-                    let Some(v) = people.get(row * columns + col) else {
-                        line = line.child(div().flex_1());
-                        continue;
-                    };
-                    let user = space.users.iter().find(|u| u.id == v.user_id);
-                    let name = user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person"));
-                    let index = row * columns + col;
-                    // Faces in voice: everyone's animated face, never their picture.
-                    let src = if faces_only { None } else { user.and_then(|u| avatar_url(u.avatar.as_deref())) };
-                    let speaking = speaking_now[index];
-                    let mark = if v.deafened {
-                        Some("headphone-off")
-                    } else if v.muted {
-                        Some("mic-off")
-                    } else {
-                        None
-                    };
-                    let mouth = crate::voice::amplitude(&v.user_id);
-                    // Whoever speaks gets the live ring, breathing, around their face: the halo a disc behind it (a
-                    // thick border would show GPUI's seams), the ring over it.
-                    let alive = th.c.alive;
-                    let face = div()
-                        .relative()
-                        .rounded_full()
-                        .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
-                        .when(speaking, |d| {
-                            d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("vt-breath-{}", v.user_id)), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
-                                let w = 3. + 9. * breath(t);
-                                d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(84. + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * breath(t))))
-                            }))
-                        })
-                        .child(ui::avatar::live_avatar(SharedString::from(format!("vt-{}", v.user_id)), src, &name, 84., mouth, eyes[index]))
-                        .when(speaking, |d| d.child(ui::ring(3., alive, px(42.))));
-                    let mut tile = div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(20.))
-                        .bg(th.c.card)
-                        // Speaking, its glow takes the raised shadow's place.
-                        .shadow(if speaking { vec![gpui::BoxShadow { color: crate::theme::mix_alpha(th.c.alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }] } else { th.shadow.raised.clone() })
-                        .child(face)
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom(px(10.))
-                                .left(px(10.))
-                                .max_w(relative(0.9))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .px(px(10.))
-                                .py(px(5.))
-                                .rounded(px(10.))
-                                .bg(th.c.media_scrim)
-                                .text_size(px(12.5))
-                                .line_height(relative(1.2))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(th.c.media_ink)
-                                .children(mark.map(|m| ui::lucide(m, 13., th.c.call_red_ink)))
-                                .child(div().truncate().child(name.clone())),
-                        );
-                    if speaking {
-                        tile = tile.child(ui::ring(2., th.c.alive, px(20.)));
-                    }
-                    line = line.child(tile);
-                }
-                grid = grid.child(line);
-            }
-            grid.into_any_element()
+            self.voice_tiles(room_id, &room_people(space, room_id, connected, &snap, me.as_deref()), false, connected, cx)
         };
         // The bar over the foot: who is there and Join, or the controls.
         let bar = if connected {
@@ -377,88 +322,33 @@ impl AppView {
         let snap = crate::voice::snapshot();
         let me = st.current_user.clone();
         let voice_live = snap.room.as_deref() == Some(conv.id.as_str());
-        let faces_only = crate::settings::app_media::voice_faces();
         // Who's in the call's voice, the user's own mute and deafen as this client has them, at once; the user too
         // while connected, before the gateway's echo.
-        let mut people: Vec<CallPerson> = st
+        let mut people: Vec<crate::chat::voice_tiles::VoicePerson> = st
             .call_voice_states
             .iter()
             .filter(|v| v.room_id == conv.id)
             .map(|v| {
                 let mine = me.as_ref().is_some_and(|u| u.id == v.user_id);
                 let m = conv.members.iter().find(|m| m.user_id == v.user_id);
-                let name = m.map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| v.user_id.chars().take(8).collect());
-                (v.user_id.clone(), m.and_then(|m| m.user.avatar.clone()), name, if mine { snap.muted } else { v.muted }, if mine { snap.deafened } else { v.deafened })
+                crate::chat::voice_tiles::VoicePerson {
+                    id: v.user_id.clone(),
+                    name: m.map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| v.user_id.chars().take(8).collect()),
+                    avatar: m.and_then(|m| m.user.avatar.clone()),
+                    muted: if mine { snap.muted } else { v.muted },
+                    deafened: if mine { snap.deafened } else { v.deafened },
+                    camera: v.camera,
+                    screen: v.screen_sharing,
+                    watching: v.watching.clone(),
+                }
             })
             .collect();
-        if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.0 == u.id)) {
-            people.push((u.id.clone(), u.avatar.clone(), u.name().to_string(), snap.muted, snap.deafened));
+        if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.id == u.id)) {
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: false, screen: false, watching: vec![] });
         }
-        let speaking_now: Vec<bool> = people.iter().map(|p| !p.3 && crate::voice::speaking(&p.0)).collect();
-        let last_speaker = speaking_now.iter().rposition(|s| *s);
-        // A call's tiles are a row: one column per tile.
-        let eyes = eyes_toward(people.len(), people.len().max(1), last_speaker);
-        let mut row = div().size_full().flex().items_center().justify_center().gap(px(14.)).overflow_hidden();
-        for (i, (id, avatar, name, muted, deafened)) in people.iter().enumerate() {
-            let speaking = speaking_now[i];
-            let src = if faces_only { None } else { avatar_url(avatar.as_deref()) };
-            let mark = if *deafened {
-                Some("headphone-off")
-            } else if *muted {
-                Some("mic-off")
-            } else {
-                None
-            };
-            let alive = th.c.alive;
-            let face = div()
-                .relative()
-                .rounded_full()
-                .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
-                .when(speaking, |d| {
-                    d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("ct-breath-{id}")), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
-                        let w = 3. + 9. * breath(t);
-                        d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(64. + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * breath(t))))
-                    }))
-                })
-                .child(ui::avatar::live_avatar(SharedString::from(format!("ct-{id}")), src, name, 64., crate::voice::amplitude(id), eyes[i]))
-                .when(speaking, |d| d.child(ui::ring(3., alive, px(32.))));
-            row = row.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .w(px(180.))
-                    .h(px(136.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(18.))
-                    .bg(gpui::hsla(0., 0., 1., 0.08))
-                    .when(speaking, |d| d.shadow(vec![gpui::BoxShadow { color: crate::theme::mix_alpha(alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }]))
-                    .child(ui::ring(1., gpui::hsla(0., 0., 1., 0.08), px(18.)).top_0().left_0().right_0().bottom_0())
-                    .when(speaking, |d| d.child(ui::ring(2., alive, px(18.))))
-                    .child(face)
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(10.))
-                            .left(px(10.))
-                            .max_w(px(160.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(10.))
-                            .bg(th.c.media_scrim)
-                            .text_size(px(12.5))
-                            .line_height(relative(1.2))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(th.c.media_ink)
-                            .children(mark.map(|m| ui::lucide(m, 13., th.c.call_red_ink)))
-                            .child(div().truncate().child(name.clone())),
-                    ),
-            );
-        }
+        // A staged tile makes the stage taller: min(46vh, 420).
+        let staged = self.staged_tile(&conv.id, &people).is_some();
+        let row = self.voice_tiles(&conv.id, &people, true, voice_live, cx);
         let connected = voice_live && snap.conn == crate::voice::Conn::Connected;
         let status = match (voice_live, snap.conn) {
             (true, crate::voice::Conn::Connected) => t("call_status_in_call"),
@@ -572,7 +462,7 @@ impl AppView {
                     .bg(th.c.stage)
                     .shadow(th.shadow.lifted.clone())
                     .text_color(th.c.media_ink)
-                    .when(!folded, |d| d.child(div().h(px(184.)).flex().flex_col().gap(px(10.)).px(px(14.)).pt(px(14.)).child(row)))
+                    .when(!folded, |d| d.child(div().h(px(if staged { 420. } else { 184. })).flex().flex_col().gap(px(10.)).px(px(14.)).pt(px(14.)).child(row)))
                     .child(bar),
             )
             .children(if voice_live && self.camera_menu { Some(self.camera_menu_view(cx)) } else { None })

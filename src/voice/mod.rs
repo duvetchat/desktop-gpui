@@ -10,6 +10,7 @@
 //! say who speaks. Muted, the mic sends nothing (replaceTrack(null)); deafened, nothing plays and the mic is muted.
 pub mod mic;
 pub mod mixer;
+pub mod video;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -232,7 +233,49 @@ fn mouth_of(level: f32) -> f32 {
 
 /// sendVoiceSync: the whole voice state; a field left out would turn it off.
 fn sync(room: &str, snap: &Snapshot) {
-    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": !incoming_video(), "watching": [] })));
+    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": !incoming_video(), "watching": watching_now() })));
+}
+
+/// watchedStreams: the screen shares the user watches in the voice they're in, in the order they were opened.
+static WATCHING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn watching() -> Vec<String> {
+    WATCHING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// watchingNow: what VOICE_SYNC says: the list, or nothing while incoming video is off (the list kept for after).
+fn watching_now() -> Vec<String> {
+    if incoming_video() { watching() } else { vec![] }
+}
+
+/// startWatching: a screen share added to the list, and the gateway told, which then sends its video.
+pub fn start_watching(user: &str) {
+    {
+        let mut w = WATCHING.lock().unwrap_or_else(|e| e.into_inner());
+        if w.iter().any(|u| u == user) {
+            return;
+        }
+        w.push(user.to_string());
+    }
+    resync();
+}
+
+/// stopWatching: out of the list at once, its frames let go of.
+pub fn stop_watching(user: &str) {
+    WATCHING.lock().unwrap_or_else(|e| e.into_inner()).retain(|u| u != user);
+    video::forget(user);
+    resync();
+}
+
+/// The whole voice state again, while in voice.
+fn resync() {
+    let e = engine();
+    if let Some(room) = e.snap.room.clone() {
+        let snap = e.snap.clone();
+        drop(e);
+        sync(&room, &snap);
+    }
+    out(Out::Redraw);
 }
 
 /// incomingVideo: whether this client receives anyone's camera or screen (on until turned off, for the session).
@@ -381,6 +424,8 @@ fn close(e: &mut Engine) {
     e.mic = None;
     e.mic_tx = None;
     e.my_level = 0.;
+    video::forget_all();
+    WATCHING.lock().unwrap_or_else(|e| e.into_inner()).clear();
     e.output = None;
     mixer::forget_all();
     if let Some(pc) = e.pc.take() {
@@ -492,7 +537,24 @@ impl PeerConnectionEventHandler for Handler {
         }
         let stream = track.stream_id().await.to_string();
         let kind = track.kind().await;
-        // A person's voice is the stream of their ID; their camera is `<id>.camera`, and video waits for its view.
+        // A person's screen is the stream of their ID, their camera `<id>.camera`: decoded and drawn by the tiles.
+        if kind == rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Video {
+            let generation = self.generation;
+            runtime().spawn(Box::pin(async move {
+                let last = Mutex::new(Instant::now() - Duration::from_secs(1));
+                video::play(track, stream, move || current(generation), move || {
+                    // One redraw a frame at most.
+                    let mut at = last.lock().unwrap_or_else(|e| e.into_inner());
+                    if at.elapsed() >= Duration::from_millis(30) {
+                        *at = Instant::now();
+                        out(Out::Redraw);
+                    }
+                })
+                .await;
+            }));
+            return;
+        }
+        // A person's voice is the stream of their ID.
         if kind != rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Audio || stream.contains('.') {
             return;
         }

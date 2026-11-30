@@ -81,6 +81,18 @@ impl AppView {
             Conn::Failed => t("call_status_failed"),
             _ => t("call_status_connecting"),
         };
+        // liveIn: what the place shows live, someone's screen, else someone's camera.
+        let states: Vec<&crate::model::GatewayVoiceState> = match space {
+            Some(sp) => sp.voice_states.iter().filter(|v| v.room_id == room_id).collect(),
+            None => st.call_voice_states.iter().filter(|v| v.room_id == room_id).collect(),
+        };
+        let live_mark = if states.iter().any(|v| v.screen_sharing) {
+            Some(("monitor-up", t("call_live_screen")))
+        } else if states.iter().any(|v| v.camera) {
+            Some(("video", t("call_live_camera")))
+        } else {
+            None
+        };
         let place = match (room, space, call) {
             (Some(r), Some(s), _) => format!("{} · {}", r.name, s.name),
             (_, _, Some(c)) => crate::shell::pane::conversation_title(c, st.me()),
@@ -150,7 +162,15 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(1.))
-                            .child(div().w_full().h(px(15.6)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(12.5)).line_height(px(15.6)).font_weight(FontWeight::SEMIBOLD).text_color(if live { th.c.alive_text } else { th.c.ink2 }).child(title))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(div().min_w_0().h(px(15.6)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(12.5)).line_height(px(15.6)).font_weight(FontWeight::SEMIBOLD).text_color(if live { th.c.alive_text } else { th.c.ink2 }).child(title))
+                                    .children(live_mark.map(|(icon, tip)| div().id("vp-live").flex_none().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(icon, 13., if live { th.c.alive_text } else { th.c.ink2 })))),
+                            )
                             .child(div().w_full().h(px(14.4)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(14.4)).text_color(th.c.ink2).group_hover("vp-place", move |s| s.text_color(hover_ink).underline()).child(place)),
                     ),
             )

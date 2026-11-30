@@ -135,6 +135,9 @@ pub struct AppView {
     /// The voice controls' pop-out, while they're out, and the main window's frame, which it first opens by.
     pub(crate) media_window: Option<media_window::Handle>,
     pub(crate) main_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    /// Each voice room's and call's stage, and the video frames drawn (let go of as newer ones come).
+    pub(crate) stages: HashMap<String, crate::chat::voice_tiles::StageState>,
+    pub(crate) shown_frames: crate::chat::voice_tiles::ShownFrames,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -301,6 +304,8 @@ impl AppView {
             typing_redraw_at: None,
             media_window: None,
             main_bounds: None,
+            stages: HashMap::new(),
+            shown_frames: Default::default(),
             camera_menu: false,
             menu_cameras: vec![],
             component_waits: HashMap::new(),
@@ -584,6 +589,11 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.main_bounds = Some(window.bounds());
+        // The video frames no longer drawn let go of their textures.
+        self.shown_frames.sweep();
+        for frame in std::mem::take(&mut self.shown_frames.to_drop) {
+            let _ = window.drop_image(frame);
+        }
         // The message a toast's click opens (takeClickedMessage), once the app is up.
         if store(cx).read(cx).state.friends_ready {
             let links = std::mem::take(&mut *crate::OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()));
