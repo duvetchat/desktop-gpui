@@ -18,6 +18,7 @@ pub mod sidebar;
 mod switcher;
 mod voice_note_bar;
 mod call_card;
+pub(crate) mod media_window;
 pub(crate) mod typing;
 pub(crate) mod voice_panel;
 
@@ -131,6 +132,9 @@ pub struct AppView {
     pub(crate) call_folded: bool,
     /// When the redraw for the next typing notice to end is due.
     pub(crate) typing_redraw_at: Option<u128>,
+    /// The voice controls' pop-out, while they're out, and the main window's frame, which it first opens by.
+    pub(crate) media_window: Option<media_window::Handle>,
+    pub(crate) main_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -295,6 +299,8 @@ impl AppView {
             output_menu: false,
             call_folded: false,
             typing_redraw_at: None,
+            media_window: None,
+            main_bounds: None,
             camera_menu: false,
             menu_cameras: vec![],
             component_waits: HashMap::new(),
@@ -577,6 +583,7 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.main_bounds = Some(window.bounds());
         // Voice's notices (a join that couldn't connect, a voice moved to another device), as toasts.
         for notice in crate::voice::take_notices() {
             self.toast(notice, crate::ui::toast::Kind::Error, cx);
@@ -637,6 +644,12 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            // The mute and deafen shortcuts, wherever the keyboard is in the window.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if this.voice_key(ev, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .when(self.resizing.is_some(), |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
                 if let Some((x, w)) = this.resizing {
