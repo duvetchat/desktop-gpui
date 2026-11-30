@@ -99,6 +99,7 @@ def assets():
         ("Twemoji", None, "CC-BY-4.0 AND Apache-2.0", [a("fonts", "Twemoji-LICENSE.md")]),
         ("Lucide", None, "ISC", [a("icons", "LICENSE-lucide.txt")]),
         ("emoji-datasource", None, "MIT", [a("emoji", "LICENSE-emoji-datasource")]),
+        ("Shiki's GitHub themes", "4.0.2", "MIT", [a("code-themes", "LICENSE")]),
     ]
     out = []
     for name, version, licence, texts in entries:
