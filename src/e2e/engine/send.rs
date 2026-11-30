@@ -36,7 +36,7 @@ pub struct Outgoing {
     pub conversation: String,
     pub nonce: String,
     pub text: Option<String>,
-    /// What goes in the clear: message_reference, allowed_mentions, sticker_attachment_id.
+    /// What goes in the clear: message_reference, allowed_mentions, sticker_attachment_id or default_sticker_id.
     pub clear: Map<String, Value>,
     /// The person's files, sealed as the message is made.
     pub files: Vec<crate::e2e::files::OutgoingFile>,
@@ -557,7 +557,8 @@ impl Engine {
         if !mentions.is_empty() {
             sent["mentions"] = json!(mentions);
         }
-        for k in ["message_reference", "allowed_mentions", "sticker_attachment_id"] {
+        // Its sticker in the clear too, a Space's or a default one, as the record keeps it.
+        for k in ["message_reference", "allowed_mentions", "sticker_attachment_id", "default_sticker_id"] {
             if let Some(v) = kept.get(k).filter(|v| !v.is_null()) {
                 sent[k] = v.clone();
             }

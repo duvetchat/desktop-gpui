@@ -49,7 +49,13 @@ fn fetched(src: &SharedString) -> Option<Arc<Vec<u8>>> {
     FETCHED.lock().ok()?.bytes.get(src).cloned()
 }
 
-fn keep_fetched(src: SharedString, bytes: Arc<Vec<u8>>) {
+/// Whether a picture's bytes are kept, so drawing it fetches nothing (chat::default_stickers fetches its own).
+pub fn is_fetched(src: &SharedString) -> bool {
+    fetched(src).is_some()
+}
+
+/// Keeps a picture's bytes fetched elsewhere, which drawing it then takes (chat::default_stickers).
+pub fn keep_fetched(src: SharedString, bytes: Arc<Vec<u8>>) {
     let Ok(mut f) = FETCHED.lock() else { return };
     if f.bytes.contains_key(&src) || bytes.len() > FETCHED_MAX {
         return;

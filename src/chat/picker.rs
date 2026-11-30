@@ -358,13 +358,14 @@ impl AppView {
         self.close_picker(window, cx);
     }
 
-    /// A sticker's pick sends it; in a thread, as a reply to the thread.
-    fn pick_sticker(&mut self, attachment: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// A sticker's pick sends it (a Space's sticker's attachment ID, or a default sticker's ID); in a thread, as a reply
+    /// to the thread.
+    fn pick_sticker(&mut self, sticker: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Target::Box(key)) = self.picker.as_ref().map(|p| p.target.clone()) {
             let in_thread = self.room_views.get(&key).is_some_and(|v| v.thread.is_some());
             let reply = if in_thread { self.take_box_reply(&key) } else { None };
             let room = self.box_room(&key);
-            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { sticker: Some(attachment), reply_to: reply, ..Default::default() }, cx));
+            store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { sticker: Some(sticker), reply_to: reply, ..Default::default() }, cx));
         }
         self.close_picker(window, cx);
     }
@@ -401,11 +402,8 @@ impl AppView {
         };
         let mut col = div().flex().flex_col().gap(px(8.));
         if for_box {
-            // ui/Segmented's sm tabs: Emoji, GIFs, and Stickers while a Space has some.
-            let mut tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs"))];
-            if !sticker_groups.is_empty() {
-                tabs.push((Tab::Sticker, t("chat_picker_stickers")));
-            }
+            // ui/Segmented's sm tabs: Emoji, GIFs and Stickers, always there, as the default stickers are for anyone.
+            let tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs")), (Tab::Sticker, t("chat_picker_stickers"))];
             let mut track = div().relative().flex().w(px(372.)).p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
             for (tab, label) in tabs {
                 let chosen = tab == tab_now;
@@ -635,7 +633,12 @@ impl AppView {
             .into_any_element()
     }
 
+    /// StickerPicker: the default stickers first, a section for each pack, then the stickers of every Space the user is
+    /// in, a section for each Space with stickers; a search looks in all of them, a default sticker's tags too.
     fn sticker_panel(&mut self, sticker_groups: &[(crate::model::Space, Vec<Sticker>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::chat::default_stickers as defaults;
+        defaults::want_manifest();
+        let packs = defaults::manifest().map(|m| m.packs).unwrap_or_default();
         let p = self.picker.as_ref().expect("open");
         let query = p.search.read(cx).text().trim().to_lowercase();
         let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
@@ -644,11 +647,46 @@ impl AppView {
             .map(|(s, l)| (s.clone(), l.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))
             .filter(|(_, l)| !l.is_empty())
             .collect();
-        if sticker_groups.is_empty() {
+        let filtered_packs: Vec<defaults::Pack> = packs
+            .iter()
+            .map(|p| defaults::Pack { stickers: p.stickers.iter().filter(|s| defaults::matches(s, &query)).cloned().collect(), ..p.clone() })
+            .filter(|p| !p.stickers.is_empty())
+            .collect();
+        if sticker_groups.is_empty() && packs.is_empty() && defaults::loading() {
+            // The default packs on their way: it says it has no stickers only once they came.
+            body = body.child(div().size_full());
+        } else if sticker_groups.is_empty() && packs.is_empty() {
             body = body.child(div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.)).text_color(th.c.ink2).child(ui::lucide("sticker", 32., th.c.ink2)).child(div().text_size(px(12.)).child(t("media_sticker_empty"))));
-        } else if filtered.is_empty() {
+        } else if filtered.is_empty() && filtered_packs.is_empty() {
             body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
         } else {
+            for pack in filtered_packs {
+                body = body.child(
+                    div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(12.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(ui::lucide("sticker", 14., th.c.ink2)).child(div().truncate().child(pack.name.to_uppercase())),
+                );
+                let hover = th.c.hover;
+                let cells: Vec<AnyElement> = pack
+                    .stickers
+                    .iter()
+                    .map(|s| {
+                        let id = s.id.clone();
+                        div()
+                            .id(SharedString::from(format!("dstk-{}", s.id)))
+                            .h(px(112.))
+                            .p(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(12.))
+                            .cursor_pointer()
+                            .hover(move |st| st.bg(hover))
+                            .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(id.clone(), window, cx)))
+                            .child(defaults::sticker_image(&s.id, 100., th))
+                            .into_any_element()
+                    })
+                    .collect();
+                body = body.child(grid(cells, 3, 4.));
+            }
             for (space, items) in filtered {
                 let icon = crate::shell::sidebar::space_icon(space.icon.as_deref().and_then(|ic| crate::common::avatar_url(Some(ic))), &space.name, 16., th);
                 body = body.child(

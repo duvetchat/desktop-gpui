@@ -294,7 +294,8 @@ impl Store {
             created_at: now.clone(),
             updated_at: now,
             referenced_message: reference,
-            sticker_attachment_id: out.sticker.clone(),
+            sticker_attachment_id: out.sticker.clone().filter(|s| !is_default_sticker_id(s)),
+            default_sticker_id: out.sticker.clone().filter(|s| is_default_sticker_id(s)),
             attachments,
             kind: if out.voice { crate::chat::model::kind::VOICE } else { 0 },
             ..Default::default()
@@ -321,7 +322,7 @@ impl Store {
                             body["allowed_mentions"] = json!({ "replied_user": mention });
                         }
                         if let Some(sticker) = &out.sticker {
-                            body["sticker_attachment_id"] = json!(sticker);
+                            body[sticker_field(sticker)] = json!(sticker);
                         }
                         api::request("POST", &path, Some(&body), ANSWER_MS)
                     } else {
@@ -372,8 +373,9 @@ impl Store {
             clear.insert("message_reference".into(), json!({ "type": 0, "message_id": id }));
             clear.insert("allowed_mentions".into(), json!({ "replied_user": mention }));
         }
+        // Its sticker in the clear beside the empty envelope, a Space's or a default one (stickerFields).
         if let Some(sticker) = &out.sticker {
-            clear.insert("sticker_attachment_id".into(), json!(sticker));
+            clear.insert(sticker_field(sticker).into(), json!(sticker));
         }
         let text = (!out.content.is_empty()).then(|| out.content.clone());
         // Its files as the person picked them; a voice note's with its length and its waveform (voiceNoteFacts).
@@ -447,7 +449,8 @@ impl Store {
             Some((_, out)) => out.clone(),
             None => {
                 let Some(m) = self.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == nonce)).cloned() else { return };
-                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker: m.sticker_attachment_id, ..Default::default() }
+                let sticker = m.sticker();
+                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker, ..Default::default() }
             }
         };
         self.send_room_with(room, nonce.to_string(), out, cx);
@@ -546,7 +549,10 @@ pub struct DraftFile {
     pub bytes: Vec<u8>,
 }
 
-/// What a send takes: the text, the reply and its @, a sticker, the files.
+use crate::chat::default_stickers::{is_default_sticker_id, sticker_field};
+
+/// What a send takes: the text, the reply and its @, a sticker (a default sticker's ID, or a Space's sticker's
+/// attachment ID), the files.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outgoing {
     /// A voice note (type 1): its one file and nothing else.

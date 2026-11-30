@@ -569,6 +569,10 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                 .into_any_element(),
         });
     }
+    // One of the default stickers: its own animated picture, for the theme.
+    if let Some(id) = m.default_sticker_id.as_ref() {
+        return Some(crate::chat::default_stickers::sticker_image(id, 136., th));
+    }
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
         return Some(crate::ui::picture::picture(format!("{}/attachments/{sticker}", crate::common::host_url()), 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());
     }
