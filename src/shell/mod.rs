@@ -18,6 +18,7 @@ pub mod sidebar;
 mod switcher;
 mod voice_note_bar;
 mod call_card;
+pub(crate) mod typing;
 pub(crate) mod voice_panel;
 
 use std::collections::{BTreeMap, HashMap};
@@ -128,6 +129,8 @@ pub struct AppView {
     pub(crate) output_menu: bool,
     /// A call's stage folded to its bar alone.
     pub(crate) call_folded: bool,
+    /// When the redraw for the next typing notice to end is due.
+    pub(crate) typing_redraw_at: Option<u128>,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -291,6 +294,7 @@ impl AppView {
             mics_loaded: false,
             output_menu: false,
             call_folded: false,
+            typing_redraw_at: None,
             camera_menu: false,
             menu_cameras: vec![],
             component_waits: HashMap::new(),
@@ -582,6 +586,10 @@ impl Render for AppView {
             self.keep_call_ringing(st);
             (st.friends_ready, st.current_user.is_some())
         };
+        {
+            let st = store(cx).read(cx).state.clone();
+            self.keep_typing_marks(&st, cx);
+        }
         if !(ready && has_user) {
             return self.connecting(cx).into_any_element();
         }

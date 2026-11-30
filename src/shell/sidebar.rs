@@ -399,6 +399,9 @@ impl AppView {
                             // In the call this client is connected to there: "In a call", with its phone.
                             .child(if st.active_call.as_ref().is_some_and(|c| c.state == crate::store::calls::CallState::Connected && c.conversation_id == conv.id) {
                                 div().min_w_0().flex().items_center().gap(px(4.)).text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.alive_text).child(ui::lucide("phone-call", 12., th.c.alive_text).flex_none()).child(div().truncate().child(t("shell_in_a_call")))
+                            } else if let Some(sentence) = crate::shell::typing::typing_sentence(&crate::shell::typing::typers_at(st, &conv.id, crate::common::now_ms())) {
+                                // Who's typing there, in the chosen ink.
+                                div().truncate().text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::MEDIUM).text_color(th.c.chosen_ink).child(sentence)
                             } else {
                                 div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)
                             }),
@@ -697,7 +700,10 @@ impl AppView {
                     .relative()
                     .flex_none()
                     .when(!(unread || active || lit_voice), |d| d.opacity(0.75))
-                    .child(ui::lucide(mark, 15., mark_ink))
+                    .child({
+                        let typers = crate::shell::typing::typers_at(st, &r.id, crate::common::now_ms());
+                        if typers.is_empty() { ui::lucide(mark, 15., mark_ink).into_any_element() } else { crate::shell::typing::typing_mark(&format!("row-{}", r.id), &typers, 16., mark_ink, th.c.danger) }
+                    })
                     .when(!can_join, |d| d.child(div().absolute().right(px(-8.)).bottom(px(-4.)).rounded_full().bg(th.c.sb_ring).child(ui::lucide("lock", 14., th.c.danger)))),
             )
             .child(div().min_w_0().flex_1().truncate().child(r.name.clone()));

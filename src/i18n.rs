@@ -550,6 +550,37 @@ pub fn format_unit_list(items: &[String]) -> String {
     format_unit_list_in(&locale(), items)
 }
 
+/// formatList(items) in `locale`: Intl.ListFormat's conjunction ("A and B", "A, B, and C"), its separators for two items,
+/// between the first ones of several, and before the last of several (read from Bun's Intl for each shipped language).
+pub fn format_conjunction_in(locale: &str, items: &[String]) -> String {
+    let (pair, middle, end) = match locale {
+        "en-GB" => (" and ", ", ", " and "),
+        "es" | "es-ES" => (" y ", ", ", " y "),
+        "pt-BR" | "it" => (" e ", ", ", " e "),
+        "fr" => (" et ", ", ", " et "),
+        "de" => (" und ", ", ", " und "),
+        "uk" => (" і ", ", ", " і "),
+        "ru" => (" и ", ", ", " и "),
+        "fi" => (" ja ", ", ", " ja "),
+        "ja" => ("、", "、", "、"),
+        "ko" => (" 및 ", ", ", " 및 "),
+        "zh-CN" | "zh-TW" => ("和", "、", "和"),
+        "th" => ("และ", " ", " และ"),
+        "vi" => (" và ", ", ", " và "),
+        _ => (" and ", ", ", ", and "),
+    };
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a}{pair}{b}"),
+        [first @ .., last] => format!("{}{end}{last}", first.join(middle)),
+    }
+}
+
+pub fn format_conjunction(items: &[String]) -> String {
+    format_conjunction_in(&locale(), items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +615,15 @@ mod tests {
         assert_eq!(format_date_numeric("en", (2026, 11, 9)), "11/9/2026");
         assert_eq!(format_date_numeric("de", (2026, 11, 9)), "9.11.2026");
         assert_eq!(format_date_numeric("en-GB", (2026, 11, 9)), "09/11/2026");
+    }
+
+    #[test]
+    fn lists_join_as_intl_does() {
+        let abc = ["A".to_string(), "B".into(), "C".into()];
+        assert_eq!(format_conjunction_in("en", &abc[..2]), "A and B");
+        assert_eq!(format_conjunction_in("en", &abc), "A, B, and C");
+        assert_eq!(format_conjunction_in("en-GB", &abc), "A, B and C");
+        assert_eq!(format_conjunction_in("zh-CN", &abc), "A、B和C");
     }
 
     #[test]

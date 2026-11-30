@@ -23,6 +23,12 @@ const HELLO_ON_DARK: &str = include_str!("../../assets/brand/mascot/dark/hello.s
 /// TabIcon: # for a text room, the speaker for a voice one, the other member's face for a DM, the group's mark for a
 /// group; with `space`, a room's mark is its Space's icon.
 pub(crate) fn icon_of(tab: &Tab, size: f32, with_space: bool, st: &State, th: &Theme) -> AnyElement {
+    // While someone types there, the dots that say so, in the same place.
+    let typers = crate::shell::typing::typers_at(st, &tab.channel_id, crate::common::now_ms());
+    if !typers.is_empty() {
+        let size = if tab.is_conversation() { size + 4. } else { size };
+        return crate::shell::typing::typing_mark(&format!("tab-{}-{size}", tab.channel_id), &typers, size, th.c.ink2, th.c.danger);
+    }
     if tab.is_conversation() {
         let conv = st.conversations.iter().find(|c| c.id == tab.channel_id);
         let other = conv.and_then(|c| pane::other_member(c, st.me()));
@@ -211,7 +217,8 @@ impl AppView {
         let (news, mentions) = news_of(tab, st);
         let unread = !is_active && news;
         let title = pane::tab_title(tab, &st.conversations, st.me());
-        let tip = pane::tab_tooltip(tab, &title, &st.spaces, None);
+        let typing = crate::shell::typing::typing_sentence(&crate::shell::typing::typers_at(&st, &tab.channel_id, crate::common::now_ms()));
+        let tip = pane::tab_tooltip(tab, &title, &st.spaces, typing.as_deref());
         let id = tab.channel_id.clone();
         let close_id = tab.channel_id.clone();
         let middle_id = tab.channel_id.clone();
