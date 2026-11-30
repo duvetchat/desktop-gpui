@@ -5,6 +5,7 @@
 //! them 2 minutes), and on each new session.
 pub mod images;
 pub mod ipc;
+pub mod spotify;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -106,7 +107,6 @@ pub(crate) fn clear(client: u64) {
 }
 
 /// Spotify's activity, or none.
-#[allow(dead_code)]
 pub(crate) fn set_spotify(activity: Option<Value>) {
     let mut s = shared();
     if s.spotify != activity {
@@ -139,6 +139,8 @@ pub fn init(cx: &mut App) {
         let mut last_resend = Instant::now();
         loop {
             cx.background_executor().timer(UPDATE_EVERY).await;
+            // Spotify's reader runs while Settings → Activity Privacy lets it.
+            spotify::follow_setting();
             let changed = std::mem::take(&mut shared().dirty);
             let resend = last_resend.elapsed() >= RESEND_EVERY;
             if resend {

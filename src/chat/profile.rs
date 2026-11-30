@@ -302,26 +302,27 @@ impl AppView {
                         div()
                             .id(SharedString::from(format!("act-song-{n}")))
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(px(14.)).line_height(px(20.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(th.c.ink)
                             .cursor_pointer()
-                            .hover(|s| s.underline())
+                            // An <a>: the base layer underlines it.
+                            .underline()
                             .tooltip(ui::tooltip::tip(t("call_activity_spotify_find"), None))
                             .on_click(move |_, _, cx| cx.open_url(&url))
                             .child(text(a, "details").unwrap_or_default()),
                     );
                     if let Some(artist) = text(a, "state") {
-                        lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(tv("call_activity_spotify_artist", &[("artist", artist.into())])));
+                        lines = lines.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(tv("call_activity_spotify_artist", &[("artist", artist.into())])));
                     }
                     if let Some(album) = a.pointer("/assets/large_text").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
-                        lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(tv("call_activity_spotify_album", &[("album", album.to_string().into())])));
+                        lines = lines.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(tv("call_activity_spotify_album", &[("album", album.to_string().into())])));
                     }
                     let mut block = div()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_activity_spotify_listening")))
+                        .child(div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_activity_spotify_listening")))
                         .child(div().flex().items_center().gap(px(8.)).child(div().size(px(40.)).flex_none().rounded(px(4.)).bg(th.c.card).flex().items_center().justify_center().child(crate::ui::svg_image::svg_image(SPOTIFY_LOGO).size(px(24.)))).child(lines));
                     if length > 0. {
                         block = block.child(
@@ -367,14 +368,14 @@ impl AppView {
                         }
                         icons = icons.child(el);
                     }
-                    let mut lines = div().flex().flex_col().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(a["name"].as_str().unwrap_or("").to_string()));
+                    let mut lines = div().flex().flex_col().min_w_0().child(div().truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(a["name"].as_str().unwrap_or("").to_string()));
                     for k in ["details", "state"] {
                         if let Some(v) = text(a, k) {
-                            lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(v));
+                            lines = lines.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(v));
                         }
                     }
                     if let Some(start) = start.filter(|s| *s > 0.) {
-                        lines = lines.child(div().text_size(px(12.)).text_color(th.c.ink2).child(crate::activity::elapsed_text(start, now)));
+                        lines = lines.child(div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(crate::activity::elapsed_text(start, now)));
                     }
                     list = list.child(div().flex().items_center().gap(px(8.)).child(icons).child(lines));
                 }

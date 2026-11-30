@@ -63,8 +63,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Notification levels per Space, room and chat
 - 🚧 Duvet's notices and the notification sound ([#86](https://github.com/duvetchat/desktop-gpui/pull/86))
 - ⬜ The system's notifications (Windows toasts)
-- 🚧 Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times
-- ⬜ Spotify's activity, and games' Rich Presence (Discord's pipe)
+- 🚧 Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times ([#106](https://github.com/duvetchat/desktop-gpui/pull/106))
+- 🚧 Spotify's activity: what it plays here (playerctl, AppleScript, Windows' media controls), while Activity Privacy lets it
+- ⬜ Games' Rich Presence (Discord's pipe)
 - ⬜ Updates
 - ⬜ End-to-end encrypted conversations (the core, devices, backups, history); on this platform conversations say they aren't available yet, as the source's Linux app does
 
