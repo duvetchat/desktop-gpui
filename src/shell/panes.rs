@@ -61,6 +61,21 @@ pub(crate) fn news_of(tab: &Tab, st: &State) -> (bool, u64) {
     (unread || mentions > 0, mentions)
 }
 
+/// Where a drag over the tab strip would land: the gap (`at`, by the tabs as drawn), or a tab whose middle it's on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StripOver {
+    pub at: Option<usize>,
+    pub join: Option<String>,
+}
+
+/// A strip tab's drag marks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TabMarks {
+    dragged: bool,
+    join: bool,
+    bar_before: bool,
+}
+
 fn tab_base(id: SharedString, th: &Theme) -> gpui::Stateful<Div> {
     div().id(id).relative().h(px(34.)).min_w(px(112.)).flex_shrink().flex().items_center().gap(px(4.)).rounded(px(10.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2)
 }
@@ -74,7 +89,56 @@ impl AppView {
     pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
-        let mut bar = div().h_full().min_w_0().flex_shrink().flex().items_center().gap(px(4.)).px(px(2.)).py(px(4.)).overflow_hidden();
+        // TabBar's drag: what's over the strip, read only while a drag is on.
+        let drag = crate::shell::room_drag::current(cx).filter(|d| d.tab.is_some());
+        if drag.is_none() {
+            self.strip_over = None;
+        }
+        let over = self.strip_over.clone();
+        let leaf = pane::find_leaf(&self.root, &self.focused).cloned();
+        let from = self.strip_drag_from(drag.as_ref(), leaf.as_ref());
+        let sidebar_over = over.is_some() && from.is_none();
+        let joining = over.as_ref().is_some_and(|o| o.join.is_some());
+        self.strip_rects.borrow_mut().clear();
+        let mut bar = div()
+            .id("tab-strip")
+            .h_full()
+            .min_w_0()
+            .flex_shrink()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(2.))
+            .py(px(4.))
+            .overflow_hidden()
+            .when(sidebar_over && !joining, |d| d.bg(th.c.accent_tint).rounded(px(12.)))
+            .on_drag_move(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::shell::room_drag::ChatDrag>, _, cx| {
+                let d = ev.drag(cx).clone();
+                if d.tab.is_none() {
+                    return;
+                }
+                if !ev.bounds.contains(&ev.event.position) {
+                    if this.strip_over.is_some() {
+                        this.strip_over = None;
+                        cx.notify();
+                    }
+                    return;
+                }
+                let rects = this.strip_rects.borrow().clone();
+                let (index, join) = pane::tab_drop_target(&rects, f32::from(ev.event.position.x));
+                let leaf = pane::find_leaf(&this.root, &this.focused).cloned();
+                // A tab can't join itself.
+                let join = if this.strip_drag_from(Some(&d), leaf.as_ref()).is_some() { join.filter(|j| *j != d.room) } else { join };
+                let next = StripOver { at: if join.is_some() { None } else { Some(index) }, join };
+                if this.strip_over.as_ref() != Some(&next) {
+                    this.strip_over = Some(next);
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(|this, d: &crate::shell::room_drag::ChatDrag, _, cx| {
+                let over = this.strip_over.take();
+                this.drop_in_strip(d, over, cx);
+            }));
         if self.show_friends {
             bar = bar.child(
                 tab_active(tab_base("tab-friends".into(), &th), &th)
@@ -84,17 +148,37 @@ impl AppView {
                     .child(div().min_w_0().flex_1().truncate().child(t("shell_friends"))),
             );
         }
-        let leaf = pane::find_leaf(&self.root, &self.focused).cloned();
         let halves = pane::strip_halves(&self.root, &self.focused);
         let paired = halves.len() > 1 && !self.show_friends;
+        let mut shown = 0;
         if let Some(leaf) = leaf {
-            for tab in leaf.tabs.iter() {
+            // previewTabs: a tab of this strip dragged between two shows there already.
+            let mut order: Vec<(usize, &Tab)> = leaf.tabs.iter().enumerate().collect();
+            if let (Some(from), Some(at)) = (from, over.as_ref().and_then(|o| o.at)) {
+                if from < order.len() {
+                    let moved = order.remove(from);
+                    let insert = if at > from { at - 1 } else { at }.min(order.len());
+                    order.insert(insert, moved);
+                }
+            }
+            shown = order.len();
+            for (i, (orig, tab)) in order.into_iter().enumerate() {
                 let is_active = Some(&tab.channel_id) == leaf.active_channel_id.as_ref() && !self.show_friends;
-                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, &st, &th, cx) } else { self.strip_tab(tab, is_active, &st, &th, cx) });
+                let marks = TabMarks {
+                    dragged: from == Some(orig),
+                    join: over.as_ref().and_then(|o| o.join.as_deref()) == Some(tab.channel_id.as_str()),
+                    bar_before: over.as_ref().and_then(|o| o.at) == Some(i) && if from.is_none() { sidebar_over } else { from != Some(orig) },
+                };
+                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, &st, &th, cx) });
             }
         }
-        let hover_ink = th.c.ink;
-        let _ = hover_ink;
+        // The after-last-tab drop indicator, and what a room or a conversation dropped here does.
+        if over.as_ref().and_then(|o| o.at) == Some(shown) && (from.is_some() || sidebar_over) {
+            bar = bar.child(div().h_full().flex_none().flex().items_center().px(px(2.)).child(div().h(relative(5. / 6.)).w(px(2.)).rounded_full().bg(th.c.accent)));
+        }
+        if sidebar_over && !joining {
+            bar = bar.child(div().flex_none().px(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.accent_text).whitespace_nowrap().child(t("shell_open_room")));
+        }
         div()
             .h(px(52.))
             .w_full()
@@ -123,7 +207,7 @@ impl AppView {
 
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
     /// on the active tab, or on another while it's pointed at.
-    fn strip_tab(&mut self, tab: &Tab, is_active: bool, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn strip_tab(&mut self, tab: &Tab, is_active: bool, marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (news, mentions) = news_of(tab, st);
         let unread = !is_active && news;
         let title = pane::tab_title(tab, &st.conversations, st.me());
@@ -136,6 +220,7 @@ impl AppView {
         let group = SharedString::from(format!("tab-{}", tab.channel_id));
         let mut d = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone()).w(px(200.)).pr(px(4.)).pl(px(10.)).cursor_pointer();
         d = if is_active { tab_active(d, th) } else { d.hover(move |s| s.bg(hover).text_color(hover_ink)) };
+        d = self.with_marks(d, &tab.channel_id, marks, th);
         let mark = if tab.is_conversation() {
             None
         } else if tab.channel_type == "voice" {
@@ -196,8 +281,9 @@ impl AppView {
     }
 
     /// The joined tab: each pane of the split, side by side, the focused one lit.
-    fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut d = tab_active(tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th), th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.));
+        d = self.with_marks(d, &tab.channel_id, marks, th);
         for (i, half) in halves.iter().enumerate() {
             if i > 0 {
                 d = d.child(div().mx(px(2.)).h(px(16.)).w(px(1.)).flex_none().bg(th.c.line));
@@ -234,6 +320,63 @@ impl AppView {
             );
         }
         d.into_any_element()
+    }
+
+    /// The index in the focused pane of the tab being dragged, when it's one of the strip's (TabBar's dragSrcIndex).
+    pub(super) fn strip_drag_from(&self, drag: Option<&crate::shell::room_drag::ChatDrag>, leaf: Option<&PaneLeaf>) -> Option<usize> {
+        let drag = drag?;
+        drag.tab.as_ref()?;
+        if self.show_friends || drag.source_leaf.as_deref() != Some(self.focused.as_str()) {
+            return None;
+        }
+        leaf?.tabs.iter().position(|t| t.channel_id == drag.room)
+    }
+
+    /// A tab's drag marks, and its place noted for the strip's drop: dragged it fades to 40%, a join's target gets
+    /// the accent's tint inside its ring, and the gap a drop lands in its bar at the tab's left.
+    fn with_marks(&self, d: gpui::Stateful<Div>, id: &str, marks: TabMarks, th: &Theme) -> gpui::Stateful<Div> {
+        let rects = self.strip_rects.clone();
+        let id = id.to_string();
+        let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().size_full();
+        d.child(place)
+            .when(marks.dragged, |d| d.opacity(0.4))
+            .when(marks.join, |d| d.bg(th.c.accent_tint).child(div().absolute().inset_0().rounded(px(10.)).border(px(1.5)).border_color(th.c.accent)))
+            .when(marks.bar_before, |d| d.child(div().absolute().top(px(6.)).bottom(px(6.)).left(px(-3.)).w(px(2.)).rounded_full().bg(th.c.accent)))
+    }
+
+    /// handleBarDrop: a tab of the strip splits with the one it's dropped on the middle of, or moves to the gap; a room
+    /// or a conversation opens beside the one it's on the middle of, or as a tab at the gap (dropInStrip, splitTabs).
+    fn drop_in_strip(&mut self, d: &crate::shell::room_drag::ChatDrag, over: Option<StripOver>, cx: &mut Context<Self>) {
+        let Some(tab) = d.tab.clone() else { return };
+        let Some(leaf) = pane::find_leaf(&self.root, &self.focused).cloned() else { return };
+        let from = self.strip_drag_from(Some(d), Some(&leaf));
+        let (at, join) = over.map(|o| (o.at, o.join)).unwrap_or((None, None));
+        let Some(drop) = pane::strip_drop(&leaf.tabs, &tab, from, at, join.as_deref()) else {
+            cx.notify();
+            return;
+        };
+        let focused = self.focused.clone();
+        match drop {
+            pane::StripDrop::Split { keep, moved } => {
+                let Some(moved_tab) = leaf.tabs.iter().find(|t| t.channel_id == moved).cloned() else { return };
+                if keep == moved {
+                    return;
+                }
+                let Some((root, focus)) = pane::drop_in_pane(&self.root, &focused, &moved_tab, Some(&focused), Some(pane::Zone::Right)) else { return };
+                let root = update_leaf(&root, &leaf.id, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(keep.clone()), ..l.clone() }));
+                self.set_panes(root, focus.unwrap_or(focused), cx);
+            }
+            pane::StripDrop::Reorder(tabs) => {
+                let root = update_leaf(&self.root, &focused, &|l| PaneNode::Leaf(PaneLeaf { tabs: tabs.clone(), ..l.clone() }));
+                self.set_panes(root, focused, cx);
+            }
+            pane::StripDrop::Join(tab) => self.open_tab(tab, OpenHow::Beside, cx),
+            pane::StripDrop::Open { tab, at } => {
+                self.show_friends = false;
+                let root = update_leaf(&self.root, &focused, &|l| PaneNode::Leaf(pane::with_tab_at(l, &tab, at)));
+                self.set_panes(root, focused, cx);
+            }
+        }
     }
 
     /// PaneView: a split's two sides with the gutter between them, or a leaf.

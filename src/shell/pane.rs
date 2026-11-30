@@ -386,6 +386,83 @@ pub fn moved_tabs(tabs: &[Tab], from: usize, at: usize) -> Option<Vec<Tab>> {
     Some(arr)
 }
 
+/// tabDropSide: over a tab, its first quarter drops before it, its last quarter after it, its middle joins it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabSide {
+    Before,
+    Join,
+    After,
+}
+
+pub fn tab_drop_side(offset_x: f32, width: f32) -> TabSide {
+    if width <= 0. {
+        return TabSide::After;
+    }
+    let at = offset_x / width;
+    if at < 0.25 {
+        TabSide::Before
+    } else if at > 0.75 {
+        TabSide::After
+    } else {
+        TabSide::Join
+    }
+}
+
+/// tabDropTarget: where something over the strip at `x` lands, from its tabs' left and right edges as drawn: on a
+/// tab's middle it joins that tab, elsewhere it goes between two, before the first tab the pointer hasn't passed.
+pub fn tab_drop_target(rects: &[(String, f32, f32)], x: f32) -> (usize, Option<String>) {
+    for (i, (id, left, right)) in rects.iter().enumerate() {
+        if x > *right {
+            continue;
+        }
+        let side = if x < *left { TabSide::Before } else { tab_drop_side(x - left, right - left) };
+        return match side {
+            TabSide::Join => (i, Some(id.clone())),
+            TabSide::Before => (i, None),
+            TabSide::After => (i + 1, None),
+        };
+    }
+    (rects.len(), None)
+}
+
+/// What a drop on the strip does (StripDrop).
+#[derive(Clone, Debug, PartialEq)]
+pub enum StripDrop {
+    /// Two of the pane's tabs side by side: the first stays, shown, the second moves to a new pane on its right.
+    Split { keep: String, moved: String },
+    Reorder(Vec<Tab>),
+    /// Opens beside the pane.
+    Join(Tab),
+    /// A tab of the pane at that gap (or the one it has already).
+    Open { tab: Tab, at: Option<usize> },
+}
+
+/// stripDrop: a tab of this strip (`from`) dropped on another's middle splits with it, between two moves there; a room,
+/// a conversation or another pane's tab joins beside a tab whose middle it's on, else opens between two.
+pub fn strip_drop(tabs: &[Tab], dropped: &Tab, from: Option<usize>, at: Option<usize>, join: Option<&str>) -> Option<StripDrop> {
+    if let Some(from) = from {
+        if let Some(keep) = join {
+            return Some(StripDrop::Split { keep: keep.to_string(), moved: dropped.channel_id.clone() });
+        }
+        return moved_tabs(tabs, from, at?).map(StripDrop::Reorder);
+    }
+    Some(match join {
+        Some(_) => StripDrop::Join(dropped.clone()),
+        None => StripDrop::Open { tab: dropped.clone(), at },
+    })
+}
+
+/// dropInStrip: a room or a conversation as a tab at a gap of the pane's, shown; one it has already is shown where it is.
+pub fn with_tab_at(leaf: &PaneLeaf, tab: &Tab, at: Option<usize>) -> PaneLeaf {
+    let mut leaf = leaf.clone();
+    if !leaf.tabs.iter().any(|t| t.channel_id == tab.channel_id) {
+        let i = at.unwrap_or(leaf.tabs.len()).min(leaf.tabs.len());
+        leaf.tabs.insert(i, tab.clone());
+    }
+    leaf.active_channel_id = Some(tab.channel_id.clone());
+    leaf
+}
+
 /// steppedTab: the tab a step from the active one lands on, going round.
 pub fn stepped_tab(ids: &[String], active: Option<&str>, step: i32) -> Option<String> {
     if ids.is_empty() {
@@ -617,5 +694,31 @@ mod tests {
         assert_eq!(leaves[0].tabs.iter().map(|t| t.channel_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(leaves[0].active_channel_id.as_deref(), Some("a"));
         assert_eq!(focus.as_deref(), Some(two.id.as_str()));
+    }
+
+    #[test]
+    fn the_strip_takes_a_drop_as_the_sources() {
+        // Tabs at 0-200, 204-404: the first quarter before, the middle joins, the last quarter after.
+        let rects = vec![("a".to_string(), 0., 200.), ("b".to_string(), 204., 404.)];
+        assert_eq!(tab_drop_target(&rects, 20.), (0, None));
+        assert_eq!(tab_drop_target(&rects, 100.), (0, Some("a".into())));
+        assert_eq!(tab_drop_target(&rects, 190.), (1, None));
+        assert_eq!(tab_drop_target(&rects, 202.), (1, None));
+        assert_eq!(tab_drop_target(&rects, 500.), (2, None));
+        let tabs = vec![tab_of("a"), tab_of("b"), tab_of("c")];
+        // Its own tab: on another's middle it splits with it, between two it moves there.
+        assert_eq!(strip_drop(&tabs, &tab_of("c"), Some(2), None, Some("a")), Some(StripDrop::Split { keep: "a".into(), moved: "c".into() }));
+        let Some(StripDrop::Reorder(t)) = strip_drop(&tabs, &tab_of("c"), Some(2), Some(0), None) else { panic!() };
+        assert_eq!(t.iter().map(|t| t.channel_id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+        // A room: beside on a middle, else a tab at the gap.
+        assert_eq!(strip_drop(&tabs, &tab_of("r"), None, None, Some("a")), Some(StripDrop::Join(tab_of("r"))));
+        let leaf = make_leaf(tabs.clone(), Some("a".into()));
+        let l = with_tab_at(&leaf, &tab_of("r"), Some(1));
+        assert_eq!(l.tabs.iter().map(|t| t.channel_id.as_str()).collect::<Vec<_>>(), ["a", "r", "b", "c"]);
+        assert_eq!(l.active_channel_id.as_deref(), Some("r"));
+        // One it has stays where it is, shown.
+        let l = with_tab_at(&leaf, &tab_of("c"), Some(0));
+        assert_eq!(l.tabs.len(), 3);
+        assert_eq!(l.active_channel_id.as_deref(), Some("c"));
     }
 }

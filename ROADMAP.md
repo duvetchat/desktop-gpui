@@ -18,7 +18,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
 - 🚧 Dragging rooms and categories in the column ([#94](https://github.com/duvetchat/desktop-gpui/pull/94))
 - 🚧 Dragging a room, a conversation or a tab into a pane, or onto its edges to split it ([#96](https://github.com/duvetchat/desktop-gpui/pull/96))
-- ⬜ The tab strip's drop: reordering, joining, a room between two tabs
+- 🚧 The tab strip's drop: a tab moves between two (shown there while it's dragged), splits with the one it's dropped on the middle of; a room or a conversation opens between two tabs or beside one
 - 🚧 The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
 
 ## 3. Chat
