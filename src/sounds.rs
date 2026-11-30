@@ -69,6 +69,9 @@ enum Cmd {
     StopPreview,
     /// The output, for a player of its own (a voice note's).
     Output(Sender<Option<rodio::OutputStreamHandle>>),
+    /// playLoop: a sound over and over (a call ringing) until StopLoop; one at a time.
+    Loop(Sound, f32),
+    StopLoop,
 }
 
 /// The sound previewing now, which the player clears once it ends.
@@ -99,6 +102,7 @@ fn player() -> Option<&'static Sender<Cmd>> {
                         Some(sink)
                     };
                     let mut preview: Option<rodio::Sink> = None;
+                    let mut looping: Option<rodio::Sink> = None;
                     loop {
                         match rx.recv_timeout(std::time::Duration::from_millis(50)) {
                             Ok(Cmd::Play(sound, volume)) => {
@@ -126,6 +130,24 @@ fn player() -> Option<&'static Sender<Cmd>> {
                             Ok(Cmd::Output(back)) => {
                                 let _ = back.send(handle.clone());
                             }
+                            Ok(Cmd::Loop(sound, volume)) => {
+                                if let Some(l) = looping.take() {
+                                    l.stop();
+                                }
+                                looping = handle.as_ref().and_then(|handle| {
+                                    use rodio::Source;
+                                    let source = rodio::Decoder::new(std::io::Cursor::new(sound.bytes())).map_err(|e| log::warn!("[sounds] {} didn't decode: {e}", sound.key())).ok()?;
+                                    let sink = rodio::Sink::try_new(handle).ok()?;
+                                    sink.set_volume(volume);
+                                    sink.append(source.repeat_infinite());
+                                    Some(sink)
+                                });
+                            }
+                            Ok(Cmd::StopLoop) => {
+                                if let Some(l) = looping.take() {
+                                    l.stop();
+                                }
+                            }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                         }
@@ -151,6 +173,27 @@ pub fn play(sound: Sound) {
     }
     if let Some(tx) = player() {
         let _ = tx.send(Cmd::Play(sound, volume));
+    }
+}
+
+/// playLoop and its pause: the sound over and over at its volume (at 0, nothing), or no longer. Asking again for the
+/// loop playing keeps it going.
+pub fn set_looping(sound: Option<Sound>) {
+    static NOW: std::sync::Mutex<Option<Sound>> = std::sync::Mutex::new(None);
+    let Some(tx) = player() else { return };
+    let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
+    if *now == sound {
+        return;
+    }
+    *now = sound;
+    match sound {
+        Some(sound) => {
+            let volume = effective_volume(sound);
+            let _ = tx.send(if volume > 0. { Cmd::Loop(sound, volume) } else { Cmd::StopLoop });
+        }
+        None => {
+            let _ = tx.send(Cmd::StopLoop);
+        }
     }
 }
 

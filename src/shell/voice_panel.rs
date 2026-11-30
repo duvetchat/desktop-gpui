@@ -58,20 +58,26 @@ impl AppView {
             (Some(s), Some(r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::VIDEO),
             _ => true,
         };
+        // A call's voice is in its conversation: "In a call", the chat's name, its people from the call's states.
+        let call = if space.is_none() { st.conversations.iter().find(|c| c.id == room_id) } else { None };
         let live = snap.conn == Conn::Connected;
         let title = match snap.conn {
+            Conn::Connected if call.is_some() => t("call_status_in_call"),
             Conn::Connected => t("call_status_voice_connected"),
             Conn::Failed => t("call_status_failed"),
             _ => t("call_status_connecting"),
         };
-        let place = match (room, space) {
-            (Some(r), Some(s)) => format!("{} · {}", r.name, s.name),
+        let place = match (room, space, call) {
+            (Some(r), Some(s), _) => format!("{} · {}", r.name, s.name),
+            (_, _, Some(c)) => crate::shell::pane::conversation_title(c, st.me()),
             _ => String::new(),
         };
         // The signal's mark, whose tooltip is the ping: live under 100 ms, the warning colour under 250, the
         // destructive one beyond.
-        let level = crate::voice::ping_level(crate::voice::ping());
+        // In a call the mark is a phone, always fine, and its tooltip says so.
+        let level = if call.is_some() { crate::voice::PingLevel::Fine } else { crate::voice::ping_level(crate::voice::ping()) };
         let (tint, ink, glyph) = match level {
+            _ if call.is_some() => (crate::theme::mix_alpha(th.c.alive, 0.14), th.c.alive_text, "phone-call"),
             crate::voice::PingLevel::Fine => (crate::theme::mix_alpha(th.c.alive, 0.14), th.c.alive_text, "signal-high"),
             crate::voice::PingLevel::Slow => (crate::theme::mix_alpha(th.c.warn, 0.15), th.c.warn, "signal-medium"),
             crate::voice::PingLevel::Poor => (crate::theme::mix_alpha(th.c.danger, 0.15), th.c.danger, "signal-low"),
@@ -85,17 +91,21 @@ impl AppView {
             .justify_center()
             .rounded(px(10.))
             .bg(if live { tint } else { th.c.secondary_fill })
-            .tooltip(ui::tooltip::tip(crate::voice::ping_label(), None))
+            .tooltip(ui::tooltip::tip(if call.is_some() { t("call_status_in_call") } else { crate::voice::ping_label() }, None))
             .child(ui::lucide(glyph, 16., if live { ink } else { th.c.ink2 }));
         // Who's there, three faces at most.
-        let people: Vec<_> = space.map(|s| s.voice_states.iter().filter(|v| v.room_id == room_id).filter_map(|v| s.users.iter().find(|u| u.id == v.user_id)).cloned().collect()).unwrap_or_default();
+        let people: Vec<(String, Option<String>, String)> = match (space, call) {
+            (Some(s), _) => s.voice_states.iter().filter(|v| v.room_id == room_id).filter_map(|v| s.users.iter().find(|u| u.id == v.user_id)).map(|u| (u.id.clone(), u.avatar.clone(), u.name().to_string())).collect(),
+            (None, Some(c)) => st.call_voice_states.iter().filter(|v| v.room_id == room_id).filter_map(|v| c.members.iter().find(|m| m.user_id == v.user_id)).map(|m| (m.user_id.clone(), m.user.avatar.clone(), m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()))).collect(),
+            _ => vec![],
+        };
         // FaceStack: each face but the first 4 px over the one before, placed by hand (GPUI sizes a row of avatars
         // short, and Disconnect covered them).
         let shown = people.len().min(3);
-        let faces = div().flex_none().w(px(18. + 14. * shown.saturating_sub(1) as f32)).h(px(18.)).relative().children(people.iter().take(3).enumerate().map(|(i, u)| {
-            div().absolute().top_0().left(px(14. * i as f32)).size(px(18.)).rounded_full().child(ui::avatar::avatar(SharedString::from(format!("vpf-{}", u.id)), avatar_url(u.avatar.as_deref()), u.name(), 18.)).child(ui::ring(1.5, th.c.sb_ring, px(9.)))
+        let faces = div().flex_none().w(px(18. + 14. * shown.saturating_sub(1) as f32)).h(px(18.)).relative().children(people.iter().take(3).enumerate().map(|(i, (id, avatar, name))| {
+            div().absolute().top_0().left(px(14. * i as f32)).size(px(18.)).rounded_full().child(ui::avatar::avatar(SharedString::from(format!("vpf-{id}")), avatar_url(avatar.as_deref()), name, 18.)).child(ui::ring(1.5, th.c.sb_ring, px(9.)))
         }));
-        let (space_id, open_room) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone());
+        let (space_id, open_room, is_call) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone(), call.is_some());
         let hover_ink = th.c.ink;
         let status = div()
             .flex()
@@ -112,7 +122,13 @@ impl AppView {
                     .items_center()
                     .gap(px(8.))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if is_call {
+                            this.open_conversation(&open_room, crate::shell::pane::OpenHow::Here, cx)
+                        } else {
+                            this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx)
+                        }
+                    }))
                     .child(
                         div()
                             .min_w_0()
@@ -137,8 +153,11 @@ impl AppView {
                     .bg(th.c.danger)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.94))
-                    .tooltip(ui::tooltip::tip(t("call_disconnect"), None))
-                    .on_click(|_, _, _| crate::voice::leave())
+                    .tooltip(ui::tooltip::tip(if is_call { t("call_leave_call") } else { t("call_disconnect") }, None))
+                    .on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
+                        s.disconnect_voice();
+                        cx.notify();
+                    }))
                     .child(ui::lucide("phone-off", 15., th.c.on_danger)),
             );
         let muted = snap.muted;

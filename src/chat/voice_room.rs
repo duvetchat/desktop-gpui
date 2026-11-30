@@ -265,7 +265,10 @@ impl AppView {
                 )
                 .child(media_button("vr-screen", "screen-share", t("call_share_screen"), false, false, false, true, &th))
                 .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(th.c.line))
-                .child(media_button("vr-leave", "phone-off", t("call_leave_voice_room"), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()))
+                .child(media_button("vr-leave", "phone-off", t("call_leave_voice_room"), false, false, true, false, &th).on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
+                        s.disconnect_voice();
+                        cx.notify();
+                    })))
                 .into_any_element()
         } else {
             let id = room_id.to_string();

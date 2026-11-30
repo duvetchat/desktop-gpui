@@ -381,10 +381,13 @@ impl AppView {
             stack
         };
         let view = cx.entity().downgrade();
+        // Under the call card while it shows.
+        let card = st.active_call.as_ref().is_some_and(|c| c.state != crate::store::calls::CallState::Connected);
+        let top = if card { 62. + crate::shell::call_card::CARD_HEIGHT + 8. } else { 62. };
         Some(
             div()
                 .absolute()
-                .top(px(62.))
+                .top(px(top))
                 .left(px(left))
                 .child(
                     div()
