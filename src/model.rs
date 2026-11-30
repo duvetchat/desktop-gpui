@@ -107,6 +107,10 @@ pub struct GatewayVoiceState {
     pub camera: bool,
     pub version: i64,
     pub watching: Vec<String>,
+    /// A moderator muted or deafened them (MuteMembers, desktop#672): `muted` and `deafened` say so too, as they're
+    /// what everyone sees. A gateway from before leaves them out.
+    pub server_muted: bool,
+    pub server_deafened: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]

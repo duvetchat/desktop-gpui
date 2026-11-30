@@ -186,6 +186,9 @@ impl AppView {
                                     .items_center()
                                     .gap(px(4.))
                                     .child(div().min_w_0().h(px(15.6)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(12.5)).line_height(px(15.6)).font_weight(FontWeight::SEMIBOLD).text_color(if live { th.c.alive_text } else { th.c.ink2 }).child(title))
+                                    // A moderator's mute or deafen of the user's own voice (desktop#672).
+                                    .when(snap.server_muted, |d| d.child(crate::chat::voice_tiles::server_voice_mark(true, 10., &th)))
+                                    .when(snap.server_deafened, |d| d.child(crate::chat::voice_tiles::server_voice_mark(false, 10., &th)))
                                     .children(live_mark.map(|(icon, tip)| div().id("vp-live").flex_none().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(icon, 13., if live { th.c.alive_text } else { th.c.ink2 })))),
                             )
                             .child(div().w_full().h(px(14.4)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(14.4)).text_color(th.c.ink2).group_hover("vp-place", move |s| s.text_color(hover_ink).underline()).child(place)),
@@ -215,10 +218,14 @@ impl AppView {
                     }))
                     .child(ui::lucide("phone-off", 15., th.c.on_danger)),
             );
-        let muted = snap.muted;
-        let deafened = snap.deafened;
+        // A moderator's mute or deafen (desktop#672): held, locked, and in the button's name.
+        let muted = snap.muted || snap.server_muted;
+        let deafened = snap.deafened || snap.server_deafened;
+        let can_speak = can_speak && !snap.server_muted;
         let noise = crate::voice::noise_suppression();
-        let mic_tip = if !can_speak {
+        let mic_tip = if snap.server_muted {
+            t("call_server_muted")
+        } else if !can_speak {
             t("call_cannot_speak")
         } else if muted {
             t("call_unmute")
@@ -280,7 +287,7 @@ impl AppView {
             .flex()
             .gap(px(6.))
             .child(div().flex().min_w_0().flex_grow().flex_basis(relative(0.)).w(relative(1.5 / 5.5)).child(mic))
-            .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
+            .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, snap.server_deafened, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
             .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
             .child(panel_button("vp-camera", if snap_camera { "video" } else { "video-off" }, camera_tip.clone(), snap_camera, false, !video_ready, &th).on_click(move |_, _, _| {
                 if video_ready {

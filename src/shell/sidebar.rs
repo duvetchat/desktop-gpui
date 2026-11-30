@@ -781,8 +781,11 @@ impl AppView {
                                     d.child(div().px(px(5.)).py(px(3.)).rounded(px(5.)).bg(th.c.call_red).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_call_red).child(t("shell_voice_live").to_uppercase()))
                                 })
                                 .when(v.camera, |d| d.child(ui::lucide("video", 12., th.c.ink2)))
-                                .when(v.muted, |d| d.child(ui::lucide("mic-off", 12., th.c.danger)))
-                                .when(v.deafened, |d| d.child(ui::lucide("headphones", 12., th.c.danger))),
+                                // A moderator's mute or deafen has a mark of its own (ServerVoiceMark).
+                                .when(v.server_muted, |d| d.child(crate::chat::voice_tiles::server_voice_mark(true, 9., &th)))
+                                .when(v.muted && !v.server_muted, |d| d.child(ui::lucide("mic-off", 12., th.c.danger)))
+                                .when(v.server_deafened, |d| d.child(crate::chat::voice_tiles::server_voice_mark(false, 9., &th)))
+                                .when(v.deafened && !v.server_deafened, |d| d.child(ui::lucide("headphones", 12., th.c.danger))),
                         ),
                 );
             }
@@ -856,8 +859,9 @@ impl AppView {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let snap = crate::voice::snapshot();
-        let can_speak = crate::shell::voice_panel::voice_can_speak(&st);
-        let (muted, deafened) = (snap.muted, snap.deafened);
+        // A moderator's mute or deafen (desktop#672) shows the button held, can't be taken off, and is in its name.
+        let can_speak = crate::shell::voice_panel::voice_can_speak(&st) && !snap.server_muted;
+        let (muted, deafened) = (snap.muted || snap.server_muted, snap.deafened || snap.server_deafened);
         // MediaButton's quiet tone in the panel shape: no fill until hovered, the call red while pressed.
         let half = |id: &'static str, glyph: &'static str, pressed: bool, disabled: bool, tip: String, th: &Theme| {
             let hover = th.c.sb_hover;
@@ -894,7 +898,7 @@ impl AppView {
                 .child(ui::lucide("chevron-down", 11., th.c.ink2))
         };
         let pair = || div().w(px(40.)).h(px(28.)).flex().gap(px(1.)).rounded(radius::TILE).overflow_hidden();
-        let mic_tip = if !can_speak { t("shell_cant_speak") } else if muted { t("shell_unmute") } else { t("shell_mute") };
+        let mic_tip = if snap.server_muted { t("call_server_muted") } else if !can_speak { t("shell_cant_speak") } else if muted { t("shell_unmute") } else { t("shell_mute") };
         let mic = pair()
             .child(
                 half("mic", if muted { "mic-off" } else { "mic" }, muted, !can_speak, mic_tip, &th)
@@ -923,7 +927,7 @@ impl AppView {
                     })),
             );
         let deafen = pair()
-            .child(half("deafen", if deafened { "headphone-off" } else { "headphones" }, deafened, false, if deafened { t("shell_undeafen") } else { t("shell_deafen") }, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
+            .child(half("deafen", if deafened { "headphone-off" } else { "headphones" }, deafened, snap.server_deafened, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("shell_undeafen") } else { t("shell_deafen") }, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
             .child(
                 chevron("deafen-pick", t("shell_audio_output"), &th)
                     .child(gpui::canvas(|b, _, _| PROFILE_OUTPUT_PICK.set(b), |_, _, _, _| {}).absolute().size_full())

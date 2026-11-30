@@ -752,7 +752,7 @@ impl State {
                         fx.push(Effect::VoiceComeOrGo { room: room.clone(), joined });
                     }
                     if joined {
-                        let state = crate::model::GatewayVoiceState { room_id: room.clone(), user_id: user.clone(), muted: b("muted"), deafened: b("deafened"), screen_sharing: b("screen_sharing"), camera: b("camera"), version: version.unwrap_or(0), watching: watching.clone() };
+                        let state = crate::model::GatewayVoiceState { room_id: room.clone(), user_id: user.clone(), muted: b("muted"), deafened: b("deafened"), screen_sharing: b("screen_sharing"), camera: b("camera"), version: version.unwrap_or(0), watching: watching.clone(), server_muted: b("server_muted"), server_deafened: b("server_deafened") };
                         match at {
                             Some(i) => self.call_voice_states[i] = state,
                             None => self.call_voice_states.push(state),
@@ -760,6 +760,10 @@ impl State {
                     } else if let Some(i) = at {
                         self.call_voice_states.remove(i);
                     }
+                }
+                // What a moderator holds of the user's own voice there (serverVoice): the engine refuses their own toggles.
+                if joined && self.me() == Some(user.as_str()) {
+                    crate::voice::server_hold(&room, b("server_muted"), b("server_deafened"));
                 }
                 if let Some(space) = self.spaces.iter_mut().find(|sp| sp.rooms.iter().any(|r| r.id == room)) {
                     let at = space.voice_states.iter().position(|v| v.room_id == room && v.user_id == user);
@@ -773,6 +777,8 @@ impl State {
                             camera: b("camera"),
                             version: version.unwrap_or(0),
                             watching,
+                            server_muted: b("server_muted"),
+                            server_deafened: b("server_deafened"),
                         };
                         match at {
                             Some(i) => space.voice_states[i] = state,

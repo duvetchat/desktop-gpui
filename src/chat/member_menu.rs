@@ -12,7 +12,7 @@ use gpui::{AnyElement, AppContext, ClipboardItem, InteractiveElement, SharedStri
 use crate::chat::moderation::{ModerationTarget, moderation_of};
 use crate::i18n::{t, tv};
 use crate::model::{GatewayRole, Space};
-use crate::permissions::{can_manage_role_at, flag, has_space_permission};
+use crate::permissions::{can_manage_role_at, can_moderate, flag, has_space_permission};
 use crate::shell::AppView;
 use crate::store::{state::State, store};
 use crate::theme::theme;
@@ -64,6 +64,8 @@ pub struct Items {
     pub display_name: bool,
     /// Transfer ownership of the Space to them (canTransferSpace).
     pub transfer: bool,
+    /// In a voice room of the Space, what the user may do to them there (voiceModerationOf).
+    pub voice: Option<VoiceItems>,
     pub moderation: Option<(ModerationTarget, bool, bool)>,
     pub staff: bool,
 }
@@ -110,6 +112,62 @@ pub fn can_transfer_space(me: Option<&str>, space: &Space, person: &MenuPerson) 
     me.is_some_and(|me| space.owner_id == me && person.id != me) && person.member_id.is_some() && !person.is_bot
 }
 
+/// What a moderator may do to someone in a voice room of the Space, as the API lets them (canModerate).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceItems {
+    /// The voice room they're in.
+    pub room: String,
+    /// A moderator muted or deafened them: the items read Unmute and Undeafen.
+    pub muted: bool,
+    pub deafened: bool,
+    /// Mute and Deafen (MuteMembers, one permission for both).
+    pub mute: bool,
+    /// The Space's other voice rooms both the user and they can join, in its column's order, by ID and name
+    /// (MoveMembers).
+    pub move_to: Vec<(String, String)>,
+    /// Disconnect (MoveMembers).
+    pub disconnect: bool,
+}
+
+/// voiceModerationOf (desktop#672): only while they're in a voice room of the Space and the list knows their member ID,
+/// which the API's route goes by. Mute and Deafen take MuteMembers, Move to… and Disconnect MoveMembers, each on someone
+/// the user may act on (canModerate). Move to… lists the other voice rooms both of them can join (canJoinVoiceAs).
+pub fn voice_moderation_of(me: &str, person: &MenuPerson, space: Option<&Space>) -> Option<VoiceItems> {
+    let space = space?;
+    let state = space.voice_states.iter().find(|v| v.user_id == person.id)?;
+    person.member_id.as_ref()?;
+    let mute = can_moderate(space, &person.id, flag::MUTE_MEMBERS);
+    let moves = can_moderate(space, &person.id, flag::MOVE_MEMBERS);
+    if !mute && !moves {
+        return None;
+    }
+    let move_to = if moves {
+        in_column_order(&space.rooms)
+            .into_iter()
+            .filter(|r| r.kind == 2 && r.id != state.room_id)
+            .filter(|r| crate::permissions::can_join_voice_as(space, r, me) && crate::permissions::can_join_voice_as(space, r, &person.id))
+            .map(|r| (r.id.clone(), r.name.clone()))
+            .collect()
+    } else {
+        vec![]
+    };
+    Some(VoiceItems { room: state.room_id.clone(), muted: state.server_muted, deafened: state.server_deafened, mute, move_to, disconnect: moves })
+}
+
+/// A Space's rooms in the order its column lists them: those in no category, then each category's, each by position.
+fn in_column_order(rooms: &[crate::model::GatewayRoom]) -> Vec<&crate::model::GatewayRoom> {
+    let mut top: Vec<_> = rooms.iter().filter(|r| r.kind != 3 && r.parent_id.is_none()).collect();
+    top.sort_by_key(|r| r.position);
+    let mut categories: Vec<_> = rooms.iter().filter(|r| r.kind == 3).collect();
+    categories.sort_by_key(|r| r.position);
+    for c in categories {
+        let mut inside: Vec<_> = rooms.iter().filter(|r| r.parent_id.as_deref() == Some(c.id.as_str())).collect();
+        inside.sort_by_key(|r| r.position);
+        top.extend(inside);
+    }
+    top
+}
+
 /// memberMenuItems.
 pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, profile: bool, mention: bool) -> Items {
     let me_id = me.map(|m| m.0);
@@ -145,6 +203,7 @@ pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: O
         roles,
         display_name: own,
         transfer: space.is_some_and(|sp| can_transfer_space(me_id, sp, person)),
+        voice: if other { me_id.and_then(|m| voice_moderation_of(m, person, space)) } else { None },
         moderation: if other { space.and_then(|sp| moderation_of(sp, &person.id, person.member_id.as_deref(), &person.name)) } else { None },
         staff: me.is_some_and(|m| m.1) && person.flags.is_some(),
     }
@@ -160,6 +219,8 @@ pub struct MemberMenuState {
     pub profile_at: Point<Pixels>,
     pub profile_right: bool,
     pub roles_open: bool,
+    /// The voice group's Move to… submenu, open.
+    pub move_open: bool,
     /// What a role's tick was turned to, shown until the Space has it or the API refuses it.
     pub wanted: HashMap<String, bool>,
     pub changing: HashSet<String>,
@@ -169,7 +230,7 @@ pub struct MemberMenuState {
 
 impl MemberMenuState {
     pub fn new(person: MenuPerson, space: Option<String>, room: Option<String>, profile_at: Point<Pixels>, profile_right: bool) -> Self {
-        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, wanted: HashMap::new(), changing: HashSet::new(), on_profile: None }
+        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, move_open: false, wanted: HashMap::new(), changing: HashSet::new(), on_profile: None }
     }
 }
 
@@ -329,8 +390,9 @@ impl AppView {
             move |on: &bool, _: &mut Window, cx: &mut gpui::App| {
                 if *on {
                     let _ = e.update(cx, |this, cx| {
-                        if let Some(s) = this.member_state(holder).filter(|s| s.roles_open) {
+                        if let Some(s) = this.member_state(holder).filter(|s| s.roles_open || s.move_open) {
                             s.roles_open = false;
+                            s.move_open = false;
                             cx.notify();
                         }
                     });
@@ -450,6 +512,7 @@ impl AppView {
                 let _ = e2.update(cx, |this, cx| {
                     if let Some(s) = this.member_state(holder).filter(|s| !s.roles_open) {
                         s.roles_open = true;
+                        s.move_open = false;
                         cx.notify();
                     }
                 });
@@ -472,6 +535,55 @@ impl AppView {
                     let run: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || crate::e2e::app::remove_member(&conv, &user).map(|_| None));
                     this.confirm_action(tv("people_group_remove_confirm", &[("name", name.clone().into())]), t("people_remove_action"), t("people_remove_busy"), run, cx);
                 }), cx));
+            }
+        }
+        // Their voice, as a moderator changes it (desktop#672): the gateway's VOICE_STATE_UPDATE shows it, and a refusal
+        // the API's reason.
+        let mut voice_group: Vec<AnyElement> = vec![];
+        if let (Some(voice), Some(sp), Some(member)) = (items.voice.clone(), space.as_ref(), person.member_id.clone()) {
+            let change = |body: serde_json::Value| {
+                let (space_id, member, name) = (sp.id.clone(), member.clone(), person.name.clone());
+                Rc::new(move |this: &mut AppView, _: &mut Window, cx: &mut Context<AppView>| {
+                    this.close_menus(cx);
+                    let (path, body, name) = (format!("/api/spaces/{space_id}/members/{member}/voice"), body.clone(), name.clone());
+                    cx.spawn(async move |this, cx| {
+                        let res = cx.background_spawn(async move { crate::api::request("PATCH", &path, Some(&body), crate::api::ANSWER_MS) }).await;
+                        if let Err(e) = res {
+                            let _ = this.update(cx, |this, cx| this.toast(crate::api::api_error(&e, &tv("people_voice_failed", &[("name", name.into())])), Kind::Error, cx));
+                        }
+                    })
+                    .detach();
+                }) as Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)>
+            };
+            if voice.mute {
+                let state = |held: bool| if held { "held" } else { "free" };
+                voice_group.push(item("voice-mute", if voice.muted { "mic" } else { "mic-off" }, tv("people_menu_voice_mute", &[("state", state(voice.muted).into())]), false, change(serde_json::json!({ "muted": !voice.muted })), cx));
+                voice_group.push(item("voice-deafen", if voice.deafened { "headphones" } else { "headphone-off" }, tv("people_menu_voice_deafen", &[("state", state(voice.deafened).into())]), false, change(serde_json::json!({ "deafened": !voice.deafened })), cx));
+            }
+            if !voice.move_to.is_empty() {
+                let move_open = self.member_state(holder).is_some_and(|s| s.move_open);
+                let mut panel = vec![];
+                for (room, name) in &voice.move_to {
+                    let run = change(serde_json::json!({ "room_id": room }));
+                    let e2 = e.clone();
+                    panel.push(menu::menu_item(SharedString::from(format!("mm-move-{room}")), Some("volume-2"), name.clone(), None, false, false, move |_, window, cx| {
+                        let run = run.clone();
+                        let _ = e2.update(cx, |this, cx| run(this, window, cx));
+                    }, cx));
+                }
+                let e2 = e.clone();
+                voice_group.push(menu::sub_trigger(SharedString::from("mm-voice-move"), Some("arrow-right-left"), t("people_menu_voice_move"), move_open, left, panel, move |_, cx| {
+                    let _ = e2.update(cx, |this, cx| {
+                        if let Some(s) = this.member_state(holder).filter(|s| !s.move_open) {
+                            s.move_open = true;
+                            s.roles_open = false;
+                            cx.notify();
+                        }
+                    });
+                }, cx));
+            }
+            if voice.disconnect {
+                voice_group.push(item("voice-disconnect", "phone-off", t("people_menu_voice_disconnect"), true, change(serde_json::json!({ "room_id": null })), cx));
             }
         }
         if let (true, Some(sp)) = (items.transfer, space.as_ref()) {
@@ -510,6 +622,7 @@ impl AppView {
             }), cx));
         }
         let _ = window;
+        groups.insert(3, voice_group);
         let mut out = vec![];
         for group in groups.into_iter().filter(|g| !g.is_empty()) {
             if !out.is_empty() {
@@ -673,6 +786,48 @@ mod tests {
         assert!(!can_transfer_space(Some("carol"), &space, &bob));
         assert!(!can_transfer_space(None, &space, &bob));
         assert!(!member_menu_items(Some(("me", false)), &bob, None, Ties::default(), false, true, false).transfer);
+    }
+
+    /// A Space the user `me` is in, with three voice rooms and bob in the first: `me` owns it unless `owner` says else.
+    fn voice_space(me: &str, owner: &str) -> Space {
+        use crate::model::{GatewayMember, GatewayRoom, GatewayVoiceState};
+        let room = |id: &str, kind: u8, position: i64| GatewayRoom { id: id.into(), kind, name: id.into(), position, ..Default::default() };
+        Space {
+            id: "s".into(),
+            owner_id: owner.into(),
+            member: Some(GatewayMember { id: format!("m-{me}"), space_id: "s".into(), user_id: me.into(), ..Default::default() }),
+            roles: vec![GatewayRole { id: "s".into(), permissions: (flag::VIEW_CHANNELS | flag::JOIN_VOICE) as i64, ..Default::default() }],
+            rooms: vec![room("lounge", 2, 1), room("general", 1, 0), room("stage", 2, 0), room("afk", 2, 2)],
+            voice_states: vec![GatewayVoiceState { room_id: "lounge".into(), user_id: "bob".into(), server_muted: true, ..Default::default() }],
+            // Everyone holds @everyone, its ID the Space's.
+            member_roles: [(me.to_string(), vec!["s".to_string()]), ("bob".to_string(), vec!["s".to_string()])].into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_voice_items_are_a_moderators_on_someone_in_voice() {
+        let space = voice_space("me", "me");
+        let items = voice_moderation_of("me", &person("bob", false), Some(&space)).unwrap();
+        assert_eq!(items.room, "lounge");
+        assert!(items.mute && items.disconnect && items.muted && !items.deafened);
+        // The other voice rooms, in the column's order: no text room, not the one they're in.
+        assert_eq!(items.move_to.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec!["stage", "afk"]);
+        // Someone not in voice, or whose member ID the list doesn't know, has none.
+        assert!(voice_moderation_of("me", &person("carol", false), Some(&space)).is_none());
+        assert!(voice_moderation_of("me", &MenuPerson { member_id: None, ..person("bob", false) }, Some(&space)).is_none());
+        // Nor does anyone without Mute or Move Members.
+        assert!(voice_moderation_of("dave", &person("bob", false), Some(&voice_space("dave", "owner"))).is_none());
+    }
+
+    #[test]
+    fn move_to_leaves_out_a_room_either_of_them_cant_join() {
+        use crate::model::GatewayRoomOverwrite;
+        let mut space = voice_space("me", "me");
+        // bob can't join afk: a member overwrite denies him Join Voice there.
+        space.room_overwrites.push(GatewayRoomOverwrite { room_id: "afk".into(), target_id: "bob".into(), target_type: 1, deny_flags: flag::JOIN_VOICE as i64, ..Default::default() });
+        let items = voice_moderation_of("me", &person("bob", false), Some(&space)).unwrap();
+        assert_eq!(items.move_to.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec!["stage"]);
     }
 
     #[test]

@@ -61,15 +61,15 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 27 | b65aa9a | merge #692 | merge | 9c8d2e2 | ✅ #184, with the version |
 | 28 | 55591bd | #697 | app | streams: the loader goes once it plays, full screen, the stream window and the call stage sized by the user | ⬜ |
 | 29 | 9d64c53 | #694 | app, translations | custom status | ✅ #186 |
-| 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ⬜ |
+| 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ✅ #188 |
 | 31 | b923e0a | #698 | app | a Space saved with a new image sends a cleared description or locale | ✅ #184 |
 | 32 | 489a287 | #703 | app | default stickers | ⬜ desktop-gpui#84 (yuzucchii's, open, in conflict with main): its fixes #45, #61, #62 to check once it lands |
-| 33 | b342e5d | #672 | app | fixes #30 | ⬜ with #30 |
+| 33 | b342e5d | #672 | app | fixes #30 | ✅ #188 (the camera goes back on only for the join its move made) |
 | 34 | 71ac88a | #694 | app | fixes #29 | ✅ #186 (a status that's only a gone custom emoji reads :name: or :emoji:) |
 | 35 | ff395ea | #694 | app | fixes #29 | ✅ #186 (the port draws custom emojis from /emojis/{id}, retried as a message's) |
 | 36 | 1ec24d7 | #697 | app | fixes #28 | ⬜ with #28 |
 | 37 | 2c12a71 | #697 | app | fixes #28 | ⬜ with #28 |
-| 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ✅ #184 (#31) and #186 (#29, #34, #35); ⬜ #30, #33 |
+| 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ✅ #184 (#31), #186 (#29, #34, #35) and #188 (#30, #33) |
 | 39 | 6471f10 | #700 | version | 1.2.8 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 40 | 0389990 | merge #701 | merge | 6471f10 | ✅ #184, with the version |
 | 41 | c4038f8 | #697 | app | fixes #28 | ⬜ with #28 |

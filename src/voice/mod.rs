@@ -63,6 +63,10 @@ pub struct Snapshot {
     pub camera: bool,
     /// isScreenSharing.
     pub screen: bool,
+    /// serverVoice: what a moderator holds of the user's own voice in the room they're in (MuteMembers, desktop#672):
+    /// their mute and their deafen, which they can't take off themselves. A call has none.
+    pub server_muted: bool,
+    pub server_deafened: bool,
 }
 
 #[derive(Default)]
@@ -94,6 +98,9 @@ struct Engine {
     screen: Option<screen::Sharing>,
     /// A renegotiation asked for before VOICE_JOINED's answer: it goes once the answer is in.
     renegotiate_after_join: bool,
+    /// takeCameraAfterMove: the join a moderator's VOICE_MOVE made while the camera was on, which turns it on again as
+    /// it joins; a leave or another join first leaves none (desktop#672's fix).
+    camera_after_move: Option<u64>,
 }
 
 fn engine() -> std::sync::MutexGuard<'static, Engine> {
@@ -168,6 +175,9 @@ pub fn init(cx: &mut App) {
         if let crate::store::StoreEvent::Voice(kind, data) = ev {
             if kind == "READY" {
                 ready(data, store.read(cx).state.me().map(str::to_string));
+            } else if kind == "VOICE_MOVE" {
+                let s = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                moved(&s("from_room_id"), &s("room_id"));
             } else {
                 handle(kind, data.clone());
             }
@@ -369,9 +379,13 @@ pub fn mute_without_speak() {
     out(Out::Redraw);
 }
 
-/// toggleMute: unmuting also undeafens.
+/// toggleMute: unmuting also undeafens. Muted by a moderator, their mute isn't the user's to take off, and the buttons
+/// say so.
 pub fn toggle_mute() {
     let mut e = engine();
+    if e.snap.server_muted {
+        return;
+    }
     e.snap.muted = !e.snap.muted;
     if !e.snap.muted {
         e.snap.deafened = false;
@@ -386,6 +400,9 @@ pub fn toggle_mute() {
 /// toggleDeafen: deafening mutes the mic too; undeafening leaves it as it is.
 pub fn toggle_deafen() {
     let mut e = engine();
+    if e.snap.server_deafened {
+        return;
+    }
     e.snap.deafened = !e.snap.deafened;
     if e.snap.deafened {
         e.snap.muted = true;
@@ -395,6 +412,40 @@ pub fn toggle_deafen() {
         sync(&room, &e.snap);
     }
     out(Out::Redraw);
+}
+
+/// The user's own voice state in `room`, as the gateway sent it: what a moderator holds of it (server_muted,
+/// server_deafened), while it's the room they're in.
+pub fn server_hold(room: &str, muted: bool, deafened: bool) {
+    let mut e = engine();
+    if e.snap.room.as_deref() != Some(room) || (e.snap.server_muted == muted && e.snap.server_deafened == deafened) {
+        return;
+    }
+    e.snap.server_muted = muted;
+    e.snap.server_deafened = deafened;
+    out(Out::Redraw);
+}
+
+/// VOICE_MOVE: a moderator moved the user's voice to another room of the Space, and the gateway took them out of the one
+/// they were in: the voice joins the new one, mute and deafen as they are, and the camera on again there if it was on.
+pub fn moved(from: &str, to: &str) {
+    let (here, camera) = {
+        let e = engine();
+        (e.snap.room.as_deref() == Some(from), e.snap.camera)
+    };
+    if !here {
+        return;
+    }
+    {
+        // The gateway took them out already: nothing to leave.
+        let mut e = engine();
+        e.snap.room = None;
+    }
+    join(to);
+    if camera {
+        let mut e = engine();
+        e.camera_after_move = Some(e.generation);
+    }
 }
 
 /// Joins a voice room (leaving the one the user is in first).
@@ -414,6 +465,9 @@ fn join_as(room: &str, call: bool) {
             return;
         }
         e.call = call;
+        e.snap.server_muted = false;
+        e.snap.server_deafened = false;
+        e.camera_after_move = None;
         if let Some(old) = e.snap.room.take() {
             out(Out::Send("VOICE_LEAVE", json!({ "room_id": old })));
         }
@@ -454,6 +508,9 @@ pub fn leave() {
     let mut e = engine();
     let Some(room) = e.snap.room.take() else { return };
     out(Out::Send("VOICE_LEAVE", json!({ "room_id": room })));
+    e.snap.server_muted = false;
+    e.snap.server_deafened = false;
+    e.camera_after_move = None;
     close(&mut e);
     e.generation += 1;
     e.snap.conn = Conn::New;
@@ -760,7 +817,8 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
             }
             let (ready, muted) = {
                 let e = engine();
-                (e.ready, e.snap.muted || e.snap.deafened)
+                // A moderator's mute keeps them still too: the gateway sends the user's voice to no one.
+                (e.ready, e.snap.muted || e.snap.deafened || e.snap.server_muted)
             };
             if let Some(me) = &me {
                 let mut e = engine();
@@ -845,6 +903,14 @@ async fn process(kind: String, data: Value) {
                 }
                 if std::mem::take(&mut engine().renegotiate_after_join) {
                     Box::pin(process("LOCAL_RENEGOTIATE".into(), Value::Null)).await;
+                }
+                // A voice a moderator moved here with the camera on turns it on again, as the camera button would.
+                let camera_back = {
+                    let mut e = engine();
+                    e.camera_after_move.take_if(|g| *g == generation).is_some()
+                };
+                if camera_back {
+                    camera::start();
                 }
                 // Answered, it connects within its time or fails as a browser's would.
                 runtime().spawn(Box::pin(async move {
@@ -948,7 +1014,13 @@ async fn process(kind: String, data: Value) {
                 if data.get("room_id").and_then(Value::as_str) != room.as_deref() {
                     return;
                 }
-                let text = if data.get("reason").and_then(Value::as_str) == Some("permissions") { crate::i18n::t("call_voice_room_lost") } else { crate::i18n::t("call_voice_moved") };
+                // "permissions": they can't be in it any more; "disconnected": a moderator disconnected them (desktop#672);
+                // none: a newer join of theirs took it.
+                let text = match data.get("reason").and_then(Value::as_str) {
+                    Some("permissions") => crate::i18n::t("call_voice_room_lost"),
+                    Some("disconnected") => crate::i18n::t("call_voice_disconnected"),
+                    _ => crate::i18n::t("call_voice_moved"),
+                };
                 {
                     let mut e = engine();
                     e.snap.room = None;

@@ -23,9 +23,28 @@ pub struct VoicePerson {
     pub avatar: Option<String>,
     pub muted: bool,
     pub deafened: bool,
+    /// A moderator muted or deafened them (MuteMembers, desktop#672).
+    pub server_muted: bool,
+    pub server_deafened: bool,
     pub camera: bool,
     pub screen: bool,
     pub watching: Vec<String>,
+}
+
+/// ServerVoiceMark: a moderator's mute or deafen of someone in voice, wherever their voice shows (the tiles, the sidebar's
+/// voice people, the voice panel for the user's own): the glyph of a mute or a deafen on a round tint of the destructive
+/// colour, so it reads apart from one they chose, with its own name.
+pub fn server_voice_mark(muted: bool, size: f32, th: &crate::theme::Theme) -> AnyElement {
+    let label = if muted { crate::i18n::t("call_server_muted") } else { crate::i18n::t("call_server_deafened") };
+    div()
+        .id(SharedString::from(if muted { "server-muted" } else { "server-deafened" }))
+        .flex_none()
+        .p(px(3.))
+        .rounded_full()
+        .bg(crate::theme::mix_alpha(th.c.danger, 0.2))
+        .tooltip(ui::tooltip::tip(label, None))
+        .child(ui::lucide(if muted { "mic-off" } else { "headphone-off" }, size, th.c.danger))
+        .into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -303,10 +322,16 @@ impl AppView {
                 content.push(div().absolute().top(px(10.)).left(px(10.)).child(badge).into_any_element());
             }
         }
-        let mark = if person.deafened {
-            Some("headphone-off")
+        // A moderator's mute or deafen has a mark of its own (ServerVoiceMark).
+        let mark_size = if small { 10. } else { 11. };
+        let mark: Option<AnyElement> = if person.server_deafened {
+            Some(server_voice_mark(false, mark_size, &th))
+        } else if person.deafened {
+            Some(ui::lucide("headphone-off", if small { 12. } else { 13. }, th.c.call_red_ink).into_any_element())
+        } else if person.server_muted {
+            Some(server_voice_mark(true, mark_size, &th))
         } else if person.muted {
-            Some("mic-off")
+            Some(ui::lucide("mic-off", if small { 12. } else { 13. }, th.c.call_red_ink).into_any_element())
         } else {
             None
         };
@@ -322,7 +347,7 @@ impl AppView {
             .map(|d| if small { d.bottom(px(6.)).left(px(6.)).gap(px(4.)).px(px(7.)).py(px(4.)).text_size(px(11.5)) } else { d.bottom(px(10.)).left(px(10.)).gap(px(6.)).px(px(10.)).py(px(5.)).text_size(px(12.5)) })
             .map(|d| match tile.kind {
                 TileKind::Screen => d.child(ui::lucide("screen-share", if small { 12. } else { 13. }, th.c.media_ink)).child(div().truncate().child(tv("call_stream_of", &[("name", person.name.clone().into())]))),
-                TileKind::Person => d.children(mark.map(|m| ui::lucide(m, if small { 12. } else { 13. }, th.c.call_red_ink))).child(div().truncate().child(person.name.clone())),
+                TileKind::Person => d.children(mark).child(div().truncate().child(person.name.clone())),
             });
         let tile_speaking = speaking && tile.kind == TileKind::Person;
         let press = (scope.to_string(), tile.key.clone(), tiles.to_vec());
@@ -337,6 +362,21 @@ impl AppView {
             .justify_center()
             .overflow_hidden()
             .cursor_pointer()
+            // A tile's member menu on a right-click (desktop#672), as the sidebar's voice people have it: in a Space's
+            // voice room, for the tile's person, with the voice items the user may use on them.
+            .when_some((!call).then(|| (scope.to_string(), person.id.clone(), person.name.clone())), |d, (room, user, name)| {
+                d.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    let st = crate::store::store(cx).read(cx).state.clone();
+                    let Some(sp) = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)) else { return };
+                    cx.stop_propagation();
+                    let member_id = sp.members.iter().find(|m| m.user_id == user).map(|m| m.id.clone());
+                    let bot = sp.users.iter().find(|u| u.id == user).is_some_and(|u| u.is_bot);
+                    let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, Some(sp));
+                    let at = ev.position;
+                    let state = crate::chat::member_menu::MemberMenuState::new(person, Some(sp.id.clone()), None, gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                    this.open_member_menu(state, at, cx);
+                }))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let (scope, key, tiles) = (&press.0, &press.1, &press.2);
                 let state = this.stages.entry(scope.clone()).or_default();

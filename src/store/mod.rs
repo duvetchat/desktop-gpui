@@ -37,7 +37,7 @@ pub enum StoreEvent {
 }
 
 /// The events VoiceChat takes (connection.ts hands them on).
-pub const VOICE_EVENTS: [&str; 6] = ["VOICE_JOINED", "WEBRTC_ICE_CANDIDATE", "WEBRTC_RENEGOTIATE", "WEBRTC_RENEGOTIATE_ANSWER", "VOICE_SESSION_REPLACED", "VOICE_VIDEO_REFUSED"];
+pub const VOICE_EVENTS: [&str; 7] = ["VOICE_JOINED", "WEBRTC_ICE_CANDIDATE", "WEBRTC_RENEGOTIATE", "WEBRTC_RENEGOTIATE_ANSWER", "VOICE_SESSION_REPLACED", "VOICE_VIDEO_REFUSED", "VOICE_MOVE"];
 
 /// What a gateway event hands the notifications: a message that may notify, or a deleted one.
 fn notify_of(kind: &str, data: &Value) -> Option<StoreEvent> {
