@@ -107,6 +107,11 @@ pub struct GatewayMessage {
     pub held: Held,
 }
 
+/// sentAt: a call notice's date is its call's end; any other message's, its creation.
+pub fn sent_at(m: &GatewayMessage) -> String {
+    m.call.as_ref().and_then(|c| c.get("ended_at")).and_then(|e| e.as_str()).map(str::to_string).unwrap_or_else(|| m.created_at.clone())
+}
+
 /// What a conversation's encrypted message draws (heldText): its text (the core's, or the person's own as typed);
 /// loading while the engine hasn't applied or read it; waiting while this device doesn't hold it (`before_device`: it
 /// was sent before this device came in, #643).

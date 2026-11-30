@@ -146,7 +146,12 @@ impl AppView {
             let st = &store(cx).read(cx).state;
             let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
             let space_id = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).map(|s| s.id.clone()).unwrap_or_default();
-            let placeholder = if thread.is_some() { t("chat_thread_placeholder") } else { tv("chat_input_placeholder_room", &[("room", name.into())]) };
+            let conversation = st.conversations.iter().find(|c| c.id == room).map(|c| crate::shell::pane::conversation_title(c, st.me()));
+            let placeholder = match (&thread, conversation) {
+                (Some(_), _) => t("chat_thread_placeholder"),
+                (None, Some(title)) => tv("people_conversation_placeholder", &[("name", title.into())]),
+                (None, None) => tv("chat_input_placeholder_room", &[("room", name.into())]),
+            };
             let input = cx.new(|cx| MessageBox::new(cx, placeholder));
             let room_id = room.to_string();
             let key_id = key.to_string();
@@ -236,14 +241,25 @@ impl AppView {
     }
 
     /// The chat of a text room, in its pane.
-    pub(crate) fn room_chat(&mut self, space: Space, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A room's chat (a Space's room), or a conversation's (`space` none): the same list and box, a conversation's
+    /// messages drawn from what this device holds of them (heldText).
+    pub(crate) fn room_chat(&mut self, space: Option<Space>, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         store(cx).update(cx, |s, cx| s.load_room(room_id, cx));
         let st = store(cx).read(cx).state.clone();
         let failed_nonces = store(cx).read(cx).failed_nonces.clone();
         let me = st.me().map(str::to_string);
         let room_list = st.room_messages.get(room_id).cloned().unwrap_or_default();
-        let messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
+        let conversation = if space.is_none() { st.conversations.iter().find(|c| c.id == room_id).cloned() } else { None };
+        let members: Vec<crate::chat::members::Member> = match (&space, &conversation) {
+            (Some(sp), _) => crate::chat::members::space_members(sp, &st),
+            (None, Some(c)) => crate::chat::members::conversation_members(c, &st),
+            _ => vec![],
+        };
+        let mut messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
+        if let Some(conv) = &conversation {
+            crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref());
+        }
         // The "new messages" line sits above the first message after the read position, kept for the visit.
         let last_read = st.last_read_rooms.get(room_id).cloned();
         let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
@@ -256,8 +272,7 @@ impl AppView {
             self.kept_dividers.insert(room_id.to_string(), messages[i].id.clone());
         }
         let shapes = group_shapes(&messages, unread_from);
-        let colors: std::collections::HashMap<String, Option<gpui::Hsla>> =
-            crate::chat::members::space_members(&space, &st).iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
+        let colors: std::collections::HashMap<String, Option<gpui::Hsla>> = members.iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
@@ -265,7 +280,7 @@ impl AppView {
             .iter()
             .enumerate()
             .map(|(i, m)| {
-                let (author, avatar, is_bot) = author_of(m, Some(&space));
+                let (author, avatar, is_bot) = author_of(m, space.as_ref());
                 Row {
                     message: m.clone(),
                     shape: shapes[i],
@@ -334,11 +349,11 @@ impl AppView {
         let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(room_id.to_string()));
         // The names a message's mentions show: the Space's members, every room the user can view, every custom emoji.
         let md_names = Rc::new(crate::chat::markdown::Names {
-            users: crate::chat::members::space_members(&space, &st).into_iter().map(|m| (m.user_id, m.name)).collect(),
+            users: members.iter().map(|m| (m.user_id.clone(), m.name.clone())).collect(),
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
-            on_click: Some(text_clicks(Some(space.id.clone()), cx.entity().downgrade())),
+            on_click: Some(text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
@@ -379,7 +394,7 @@ impl AppView {
         let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
         if focused && (rows.len() <= 8 || following) && !more_below {
             if let Some(id) = newest.clone() {
-                if st.unread_rooms.contains(room_id) || st.mention_counts.contains_key(room_id) {
+                if st.unread_rooms.contains(room_id) || st.unread_conversations.contains(room_id) || st.mention_counts.contains_key(room_id) {
                     let room = room.clone();
                     cx.defer(move |cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
                 }
@@ -387,16 +402,20 @@ impl AppView {
         }
         let rows = Rc::new(rows);
         let seen = Rc::new(crate::chat::embeds::Seen::of(self));
-        let space_name = space.name.clone();
-        let space_id = space.id.clone();
+        let space_name = space.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+        let space_id = space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
         let room_name_s = room_name.to_string();
         let intro_th = th.clone();
         // Invite people, at the start of a room the user can make invites to.
-        let can_invite = space.rooms.iter().find(|r| r.id == room_id).is_some_and(|r| crate::permissions::has_permission(&space, r, crate::permissions::flag::CREATE_INVITES));
+        let can_invite = space.as_ref().is_some_and(|sp| sp.rooms.iter().find(|r| r.id == room_id).is_some_and(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::CREATE_INVITES)));
+        let conversation_intro = conversation.as_ref().map(|c| crate::chat::conversation::intro_line(c, &st));
         let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
         let list_el = list(list_state, move |ix, _window, cx| {
             let th = theme(cx).clone();
             if with_intro && ix == 0 {
+                if let Some(line) = &conversation_intro {
+                    return crate::chat::conversation::conversation_intro(&room_name_s, line, &intro_th);
+                }
                 return chat_intro(&room_name_s, &space_name, intro_invite.clone(), &intro_th).into_any_element();
             }
             let i = ix - usize::from(with_intro);
@@ -429,7 +448,7 @@ impl AppView {
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = messages.iter().find(|m| m.id == id)?;
-            let (name, _, _) = author_of(row, Some(&space));
+            let (name, _, _) = author_of(row, space.as_ref());
             Some(reply_bar(room_id, &name, mention, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus).
@@ -477,6 +496,31 @@ impl AppView {
             )
             .into_any_element()
     }
+}
+
+/// A conversation's call notice (callNoticeLine): its phone, red for a call the reader missed, its sentence and when it
+/// rang.
+fn call_notice_row(m: &GatewayMessage, room: &str, th: &Theme, cx: &mut App) -> AnyElement {
+    let st = &store(cx).read(cx).state;
+    let me = st.me();
+    let joined = st.conversations.iter().find(|c| c.id == room).and_then(|c| c.members.iter().find(|x| Some(x.user_id.as_str()) == me)).map(|x| x.id.clone());
+    let notice: Option<crate::chat::calls::Notice> = serde_json::to_value(m).ok().and_then(|v| serde_json::from_value(v).ok());
+    let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice_line(n, me, joined.as_deref())).unwrap_or_default();
+    let ink = if missed { th.c.danger } else { th.c.ink2 };
+    div()
+        .my(px(12.))
+        .px(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .text_size(px(12.5))
+        .line_height(relative(1.3))
+        .text_color(th.c.ink2)
+        .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., ink))
+        .child(div().when(missed, |d| d.text_color(th.c.danger)).child(line))
+        .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&crate::chat::model::sent_at(m))))
+        .into_any_element()
 }
 
 /// GhostMark: the Duvet ghost, small, its eyes open.
@@ -643,6 +687,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .child(day_label(&m.created_at))
                 .when(!row.bubbles, |d| d.child(div().h(px(1.)).flex_1().bg(th.c.line))),
         );
+    }
+    if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
+        return col.child(call_notice_row(m, room, th, cx)).into_any_element();
     }
     if m.is_notice() {
         let line = match m.kind {

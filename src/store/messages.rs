@@ -407,6 +407,10 @@ impl Store {
 
     /// A failed send's Dismiss: its copy leaves the list.
     pub fn dismiss_failed(&mut self, room: &str, nonce: &str, cx: &mut Context<Self>) {
+        if self.is_conversation(room) {
+            crate::e2e::app::discard_message(room, nonce);
+            crate::e2e::content::drop_typed(room, nonce);
+        }
         if let Some(list) = self.state.room_messages.get_mut(room) {
             list.messages.retain(|m| m.id != nonce);
         }
@@ -430,8 +434,15 @@ impl Store {
 
     /// ackRoom: the room read up to `message_id`; the unread mark and its mentions go now, the request at most every 3 s.
     pub fn ack_room(&mut self, room: &str, message_id: &str, cx: &mut Context<Self>) {
-        let changed = self.state.unread_rooms.remove(room) | self.state.mention_counts.remove(room).is_some();
-        if self.state.last_read_rooms.get(room).is_none_or(|r| r.as_str() < message_id) {
+        let changed = self.state.unread_rooms.remove(room) | self.state.unread_conversations.remove(room) | self.state.mention_counts.remove(room).is_some();
+        if self.is_conversation(room) {
+            // lastReadConvs: the conversation's read position, which acks update.
+            if let Some(convs) = self.state.last_read_convs.as_mut() {
+                if convs.get(room).is_none_or(|r| r.as_str() < message_id) {
+                    convs.insert(room.to_string(), message_id.to_string());
+                }
+            }
+        } else if self.state.last_read_rooms.get(room).is_none_or(|r| r.as_str() < message_id) {
             self.state.last_read_rooms.insert(room.to_string(), message_id.to_string());
         }
         if changed {

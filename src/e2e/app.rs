@@ -107,6 +107,7 @@ fn start(user: &str) {
         let _ = old.jobs.send(Box::new(|e: &mut Engine| e.stop()));
     }
     super::store::keep_user(user);
+    crate::chat::conversation::forget_opened();
     let (jobs, rx) = std::sync::mpsc::channel::<Job>();
     let shown = Arc::new(Mutex::new(Shown::default()));
     *r = Some(Running { user: user.to_string(), jobs: jobs.clone(), shown: shown.clone() });
@@ -272,6 +273,13 @@ pub fn send_message(out: super::engine::send::Outgoing) -> smol::channel::Receiv
         }
     }
     rx
+}
+
+/// The person's Dismiss of a message that waits in a conversation, by the nonce they sent it with: the queue read
+/// first, a message it settles went.
+pub fn discard_message(conversation: &str, nonce: &str) {
+    let (conversation, nonce) = (conversation.to_string(), nonce.to_string());
+    let _ = act(move |e| e.discard_message(&conversation, &nonce, true).map(|_| ()));
 }
 
 /// The person opened a conversation: its group made, joined or applied, and who in it has no device.

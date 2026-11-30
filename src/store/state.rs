@@ -967,9 +967,56 @@ impl State {
                         list.with_call(n);
                     }
                 }
+                // The conversation's list, as a room's takes MESSAGE_CREATE: the person's own replaces the copy being sent
+                // (by its nonce), and a new one comes after the others.
+                let Ok(mut message) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
+                let Some(conv) = message.conversation_id.clone() else { return fx };
+                message.room_id = Some(conv.clone());
+                let mine = message.author_id.as_deref() == self.me();
+                self.last_msg_convs.insert(conv.clone(), message.id.clone());
+                if !mine && self.active_text_room.as_deref() != Some(conv.as_str()) {
+                    self.unread_conversations.insert(conv.clone());
+                }
+                if let Some(list) = self.typing.get_mut(&conv) {
+                    list.retain(|t| Some(t.user_id.as_str()) != message.author_id.as_deref());
+                }
+                if let Some(list) = self.room_messages.get_mut(&conv) {
+                    if let Some(at) = message.nonce.as_deref().and_then(|n| list.messages.iter().position(|m| m.nonce.as_deref() == Some(n) && m.is_pending())) {
+                        list.messages[at] = message;
+                    } else {
+                        match list.messages.iter().position(|m| m.id == message.id) {
+                            Some(at) => list.messages[at] = message,
+                            None if list.has_more_below => {}
+                            None => {
+                                // Before the person's own still being sent.
+                                let at = list.messages.iter().position(|m| m.is_pending()).unwrap_or(list.messages.len());
+                                list.messages.insert(at, message);
+                            }
+                        }
+                    }
+                }
+            }
+            "DM_MESSAGE_UPDATE" => {
+                // Its text is the core's: the row only moves its date, which says it was edited.
+                let (Some(id), Some(conv)) = (s(data, "id").or_else(|| s(data, "message_id")), s(data, "conversation_id")) else { return fx };
+                if let Some(list) = self.room_messages.get_mut(&conv) {
+                    for m in list.messages.iter_mut().filter(|m| m.id == id) {
+                        if let Some(at) = s(data, "updated_at") {
+                            m.updated_at = at;
+                        }
+                    }
+                }
             }
             "DM_MESSAGE_DELETE" => {
                 let id = s(data, "id").or_else(|| s(data, "message_id")).unwrap_or_default();
+                if let Some(list) = s(data, "conversation_id").and_then(|c| self.room_messages.get_mut(&c)) {
+                    list.messages.retain(|m| m.id != id);
+                    for m in list.messages.iter_mut() {
+                        if let Some(r) = m.referenced_message.as_ref().filter(|r| r.message_id.as_deref() == Some(id.as_str())) {
+                            m.referenced_message = Some(deleted_reference(r));
+                        }
+                    }
+                }
                 if let Some(gone) = self.calls_on_the_way.as_mut() {
                     gone.ids.insert(id.clone());
                 }

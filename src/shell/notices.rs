@@ -318,8 +318,8 @@ impl AppView {
                 }
             }
         } else if let Some(conv) = n.conversation.clone() {
-            // A conversation's text is its device's (the encryption core's), which this build hasn't: the notice says
-            // who wrote and that a message came.
+            // A conversation's text is this device's (the encryption core's): read for 2 s at most after the event
+            // (deviceText), else the notice says who wrote and that a message came.
             let st = &store(cx).read(cx).state;
             let c = st.conversations.iter().find(|c| c.id == conv);
             let author = n.author.clone().unwrap_or_default();
@@ -338,7 +338,21 @@ impl AppView {
                 place_name: if group { c.and_then(|c| c.name.clone()).unwrap_or_default() } else { String::new() },
                 text: String::new(),
             };
-            self.push_notice(notice, cx);
+            let (id, conversation) = (n.message_id.clone(), notice.conversation.clone().unwrap_or_default());
+            crate::e2e::content::want(&conversation, [id.clone()]);
+            cx.spawn(async move |this, cx| {
+                let mut notice = notice;
+                for _ in 0..20 {
+                    if let Some(row) = crate::e2e::content::shown_row(&conversation, &id, &author) {
+                        notice.text = row.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+                        break;
+                    }
+                    crate::e2e::content::changed(&conversation, Some(std::slice::from_ref(&id)), None, &[]);
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                }
+                let _ = this.update(cx, |this, cx| this.push_notice(notice, cx));
+            })
+            .detach();
         }
     }
 
