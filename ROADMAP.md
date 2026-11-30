@@ -80,7 +80,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Games' Rich Presence: Discord's pipe held while Activity Privacy lets it, relayed to Discord when it runs, answered as Discord would when it doesn't ([#110](https://github.com/duvetchat/desktop-gpui/pull/110))
 - ⬜ Updates
 - 🚧 End-to-end encryption, the start: the core (duvetchat/e2e's C library at the commit the source pins, vendored with its SHA-256s), the engine's start (this device made and bound, the identity it holds, the inbox, the key packages), a first device's identity with its recovery key, the gate's bar for every state, the identify's device ([#146](https://github.com/duvetchat/desktop-gpui/pull/146))
-- 🚧 End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([PR_LINK](PR_LINK))
+- 🚧 End-to-end encryption, a new device's setup: the recovery key (checked, the identity recovered, the device's first signed list), starting over with new keys and finishing an interrupted reset ([#148](https://github.com/duvetchat/desktop-gpui/pull/148))
 - ⬜ End-to-end encryption, the rest: approval by another device, conversations' groups and messages, files, search, history, backups, contacts and safety numbers, Settings → Devices
 
 ## Found by using it
