@@ -1589,6 +1589,7 @@ impl Engine {
         self.note_another(id, None);
         self.unrefuse(id);
         self.catch_ups_forget(id);
+        self.received_forget(id);
         self.conv_set(id, None);
     }
 

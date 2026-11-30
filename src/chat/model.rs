@@ -117,6 +117,11 @@ pub struct GatewayMessage {
     pub components: Option<Vec<Value>>,
     pub interaction_metadata: Option<Value>,
     pub call: Option<Value>,
+    /// A shared history's notice (kind::HISTORY_SHARE): whom its author shared it with, and how far back.
+    pub history_share: Option<Value>,
+    /// Who shared a conversation's message with this device, when a shared history brought it.
+    #[serde(skip)]
+    pub shared_by: Option<String>,
     /// The webhook's own name and avatar, as the message was sent.
     pub webhook_author: Option<Value>,
     /// A conversation's message as this device holds it (heldText): its text shown, loading, or waiting for its copy.

@@ -60,7 +60,12 @@ pub fn init(cx: &mut App) {
                     Out::ChangeRefused { conversation, message, kind } => {
                         log::warn!("[e2e] The API refused the {kind} of {message} in {conversation}");
                         // Shown on this device alone, as an error toast.
-                        NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(crate::i18n::t(if kind == "edit" { "e2e_edit_refused" } else { "e2e_delete_refused" }));
+                        let words = match kind {
+                            "edit" => "e2e_edit_refused",
+                            "share" => "e2e_share_history_failed",
+                            _ => "e2e_delete_refused",
+                        };
+                        NOTICES.lock().unwrap_or_else(|e| e.into_inner()).push(crate::i18n::t(words));
                         cx.refresh_windows();
                     }
                     Out::Listed(list) => crate::store::store(cx).update(cx, |s, cx| s.conversations_listed(list, cx)),
@@ -683,4 +688,31 @@ pub fn decline_device(device: String) -> smol::channel::Receiver<Result<(), Stri
 
 pub fn confirm_approval(device: String) -> smol::channel::Receiver<Result<(), String>> {
     act(move |e| e.confirm_approval(&device))
+}
+
+/// The person's share of the conversation's history with another member (Task 30), as far back as `range`, for a
+/// caller off the main thread: once the API took it, whether it was cut to the newest; or why it didn't go. An error is
+/// the reason in words (the dialog's own, or that this device isn't ready).
+pub fn share_history(conversation: &str, user: &str, range: &str) -> Result<super::engine::history::ShareOutcome, String> {
+    let (conversation, user, range) = (conversation.to_string(), user.to_string(), range.to_string());
+    let failed = || crate::i18n::t("e2e_share_history_failed");
+    ask(Err(failed()), move |e| {
+        e.share_history(&conversation, &user, &range).map_err(|err| {
+            log::error!("[e2e] A conversation's history wasn't shared: {err}");
+            let not_ready = err.downcast_ref::<super::core::CoreError>().is_some_and(|c| c.code == "not_ready");
+            crate::i18n::t(if not_ready { "e2e_not_ready" } else { "e2e_share_history_failed" })
+        })
+    })
+}
+
+/// The person's yes to a share another member made: it comes in on this device (how many messages it brought).
+pub fn import_shared(share: &str) -> Result<u64, String> {
+    let share = share.to_string();
+    ask(Err(String::new()), move |e| e.import_shared(&share).map_err(|err| err.to_string()))
+}
+
+/// The person's Dismiss of what the conversation offers: it shows no more, and the API is told it's done with here.
+pub fn dismiss_shared(share: &str) {
+    let share = share.to_string();
+    let _ = act(move |e| e.dismiss_shared(&share));
 }

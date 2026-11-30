@@ -204,6 +204,10 @@ pub struct AppView {
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     /// A contact's security number, open (SafetyNumberDialog).
     pub(crate) safety: Option<crate::chat::conversation::SafetyAsk>,
+    /// The share dialog (ShareHistoryDialog), and the offers being added or that failed to (SharedHistoryOffer).
+    pub(crate) share_ask: Option<crate::chat::conversation::ShareAsk>,
+    pub(crate) offers_adding: std::collections::HashSet<String>,
+    pub(crate) offers_failed: std::collections::HashSet<String>,
     /// The boxes whose send the person already said yes to (askBeforeSend), for the send that follows.
     pub(crate) send_asked: std::collections::HashSet<String>,
     pub(crate) sidebar_menu: Option<crate::shell::sidebar_menus::SidebarMenu>,
@@ -361,6 +365,9 @@ impl AppView {
             new_chat: None,
             add_member: None,
             safety: None,
+            share_ask: None,
+            offers_adding: Default::default(),
+            offers_failed: Default::default(),
             send_asked: Default::default(),
             sidebar_menu: None,
             create_room: None,
@@ -797,6 +804,7 @@ impl Render for AppView {
             .children(self.new_chat_view(window, cx))
             .children(self.add_member_view(window, cx))
             .children(self.safety_view(window, cx))
+            .children(self.share_history_view(window, cx))
             .children(self.create_room_view(window, cx))
             .children(self.invite_view(window, cx))
             .children(self.sidebar_menu_view(window, cx))
