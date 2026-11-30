@@ -18,7 +18,10 @@ const port = 9300 + Math.floor(Math.random() * 500);
 const profile = `/tmp/claude-1000/chrome-${port}`;
 const chrome = spawn("google-chrome", [
 	"--headless=new", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-	"--window-size=1440,900", ...(theme === "dark" ? ["--force-dark-mode"] : []), "about:blank",
+	"--window-size=1440,900", ...(theme === "dark" ? ["--force-dark-mode"] : []),
+	// REF_CHROME_ARGS: more flags, as a fake microphone for a recording (--use-fake-device-for-media-stream).
+	...(process.env.REF_CHROME_ARGS ?? "").split(" ").filter(Boolean),
+	"about:blank",
 ], { stdio: "ignore" });
 
 async function target(): Promise<string> {

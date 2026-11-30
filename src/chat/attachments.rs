@@ -3,7 +3,7 @@
 //!
 //! A voice note plays in the app (chat/voice_notes.rs); an audio file's and a video's play buttons still hand the file to
 //! the system.
-use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
+use gpui::{AnimationExt, AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
 
 use crate::chat::embeds::Place;
 use crate::chat::model::{Attachment, GatewayMessage, kind};
@@ -370,6 +370,33 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
     let atts: Vec<&Attachment> = m.attachments.iter().flatten().collect();
     if m.kind == kind::VOICE {
         return Some(match atts.iter().find(|a| a.content_type.starts_with("audio/")) {
+            // Its upload under way: the player's shape, pulsing, and "Sending…".
+            Some(a) if a.pending => {
+                let pulse = |d: Div, id: &'static str| d.with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(2000)).repeat(), |d, t| d.opacity(1. - 0.5 * (1. - (2. * t - 1.).abs())));
+                div()
+                    .w(px(300.))
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(18.))
+                    .py(px(7.))
+                    .pl(px(7.))
+                    .pr(px(10.))
+                    .bg(th.c.card)
+                    .shadow(th.shadow.raised.clone())
+                    .child(pulse(div().size(px(34.)).flex_none().rounded_full().bg(th.c.secondary_fill), "vn-sending-dot"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(6.))
+                            .child(pulse(div().h(px(20.)).rounded(px(4.)).bg(th.c.secondary_fill), "vn-sending-bar"))
+                            .child(div().text_size(px(11.)).text_color(th.c.ink2).child(t("chat_voice_note_sending"))),
+                    )
+                    .into_any_element()
+            }
             Some(a) if a.deleted_at.is_none() => voice_note(a, m, place, th, cx),
             _ => div()
                 .h(px(48.))

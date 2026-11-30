@@ -269,6 +269,7 @@ impl Store {
             referenced_message: reference,
             sticker_attachment_id: out.sticker.clone(),
             attachments,
+            kind: if out.voice { crate::chat::model::kind::VOICE } else { 0 },
             ..Default::default()
         };
         let list = &mut self.state.room_messages.entry(room.to_string()).or_default().messages;
@@ -294,7 +295,8 @@ impl Store {
                         }
                         api::request("POST", &path, Some(&body), ANSWER_MS)
                     } else {
-                        let mut parts = vec![api::Part::Text("content".into(), out.content.clone()), api::Part::Text("nonce".into(), n)];
+                        // sendVoiceNote: its type, its nonce and its file alone.
+                        let mut parts = if out.voice { vec![api::Part::Text("type".into(), "1".into()), api::Part::Text("nonce".into(), n)] } else { vec![api::Part::Text("content".into(), out.content.clone()), api::Part::Text("nonce".into(), n)] };
                         if let Some((id, mention)) = &out.reply_to {
                             parts.push(api::Part::Text("message_reference".into(), json!({ "type": 0, "message_id": id }).to_string()));
                             parts.push(api::Part::Text("allowed_mentions".into(), json!({ "replied_user": mention }).to_string()));
@@ -348,7 +350,7 @@ impl Store {
             Some((_, out)) => out.clone(),
             None => {
                 let Some(m) = self.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == nonce)).cloned() else { return };
-                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker: m.sticker_attachment_id, files: vec![] }
+                Outgoing { content: m.content.unwrap_or_default(), reply_to: m.referenced_message.and_then(|r| r.message_id).map(|id| (id, true)), sticker: m.sticker_attachment_id, ..Default::default() }
             }
         };
         self.send_room_with(room, nonce.to_string(), out, cx);
@@ -442,6 +444,8 @@ pub struct DraftFile {
 /// What a send takes: the text, the reply and its @, a sticker, the files.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outgoing {
+    /// A voice note (type 1): its one file and nothing else.
+    pub voice: bool,
     pub content: String,
     pub reply_to: Option<(String, bool)>,
     pub sticker: Option<String>,

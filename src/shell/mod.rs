@@ -113,6 +113,8 @@ pub struct AppView {
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     /// sentNotices: when the user's typing notice last went to each chat.
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
+    /// The voice notes being recorded, by their room.
+    pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
     /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
@@ -265,6 +267,7 @@ impl AppView {
             editing: None,
             confirm: None,
             sent_notices: HashMap::new(),
+            recordings: HashMap::new(),
             component_waits: HashMap::new(),
             component_select: None,
             select_shown: HashMap::new(),
@@ -430,6 +433,9 @@ impl AppView {
             self.last_room_by_space.insert(t.space_id, t.channel_id);
         }
         self.save_panes();
+        // A box that's gone takes its recording with it (cancelRecording in its onDestroy).
+        let shown: Vec<String> = pane::leaves_of(&self.root).iter().filter_map(|l| l.active_channel_id.clone()).collect();
+        self.recordings.retain(|room, _| shown.contains(room));
         cx.notify();
     }
 

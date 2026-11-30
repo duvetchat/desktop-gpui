@@ -23,6 +23,7 @@ pub mod search;
 pub mod thread;
 pub mod model;
 pub mod reactors;
+pub mod recording;
 pub mod recent_emoji;
 pub mod component_select;
 pub mod default_menu;

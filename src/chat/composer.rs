@@ -227,7 +227,8 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
     let last: AnyElement = if empty && thread {
         div().id("send").my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded_full().child(ui::lucide("arrow-up", 18., th.c.ink2)).into_any_element()
     } else if empty {
-        button("voice-note", "mic", t("chat_recording_start"), th).into_any_element()
+        let room = room.to_string();
+        button("voice-note", "mic", t("chat_recording_start"), th).on_click(cx.listener(move |this, _, _, cx| this.start_recording(&room, cx))).into_any_element()
     } else {
         let room = room.to_string();
         div()

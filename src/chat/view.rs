@@ -453,7 +453,7 @@ impl AppView {
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
-        let command_row = self.command_row(room_id, window, cx);
+        let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));
         div()
             .size_full()
             .min_h_0()
