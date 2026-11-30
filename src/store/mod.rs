@@ -146,6 +146,11 @@ impl Store {
         .detach();
     }
 
+    /// Whether a gateway connection is there to send on.
+    pub fn connected(&self) -> bool {
+        self.gateway.is_some()
+    }
+
     pub fn send(&self, kind: &str, data: Value) {
         if let Some(g) = &self.gateway {
             if g.out.try_send(Outgoing::Message(kind.into(), data)).is_err() {

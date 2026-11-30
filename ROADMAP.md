@@ -18,7 +18,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Room settings: overview, permissions, webhooks ([#61](https://github.com/duvetchat/desktop-gpui/pull/61))
 - 🚧 Dragging rooms and categories in the column ([#94](https://github.com/duvetchat/desktop-gpui/pull/94))
 - 🚧 Dragging a room, a conversation or a tab into a pane, or onto its edges to split it ([#96](https://github.com/duvetchat/desktop-gpui/pull/96))
-- 🚧 The tab strip's drop: a tab moves between two (shown there while it's dragged), splits with the one it's dropped on the middle of; a room or a conversation opens between two tabs or beside one
+- 🚧 The tab strip's drop: a tab moves between two (shown there while it's dragged), splits with the one it's dropped on the middle of; a room or a conversation opens between two tabs or beside one ([#98](https://github.com/duvetchat/desktop-gpui/pull/98))
 - 🚧 The menu on a voice room's people, and their voice states as they change ([#92](https://github.com/duvetchat/desktop-gpui/pull/92))
 
 ## 3. Chat
@@ -33,9 +33,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Emojis as Twemoji's pictures ([#75](https://github.com/duvetchat/desktop-gpui/pull/75))
 - 🚧 Code blocks: highlighting with Shiki's themes, line numbers, language, Copy ([#83](https://github.com/duvetchat/desktop-gpui/pull/83))
 - ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
-- 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume
-- 🚧 Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records
-- 🚧 Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume
+- 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume ([#100](https://github.com/duvetchat/desktop-gpui/pull/100))
+- 🚧 Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records ([#102](https://github.com/duvetchat/desktop-gpui/pull/102))
+- 🚧 Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume ([#104](https://github.com/duvetchat/desktop-gpui/pull/104))
 - ⬜ Playing videos in the app
 
 ## 4. People
@@ -63,7 +63,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Notification levels per Space, room and chat
 - 🚧 Duvet's notices and the notification sound ([#86](https://github.com/duvetchat/desktop-gpui/pull/86))
 - ⬜ The system's notifications (Windows toasts)
-- ⬜ Activities (rich presence, Spotify)
+- 🚧 Activities: the IPC apps' (VS Code and the like), their images made inline, sent to the gateway; a profile's activities with their images, details and times
+- ⬜ Spotify's activity, and games' Rich Presence (Discord's pipe)
 - ⬜ Updates
 - ⬜ End-to-end encrypted conversations (the core, devices, backups, history); on this platform conversations say they aren't available yet, as the source's Linux app does
 

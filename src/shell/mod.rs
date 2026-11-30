@@ -115,6 +115,8 @@ pub struct AppView {
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
     /// The voice notes being recorded, by their room.
     pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
+    /// A redraw a second on, while a profile shows activity times.
+    pub(crate) activity_tick: bool,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
     /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
@@ -268,6 +270,7 @@ impl AppView {
             confirm: None,
             sent_notices: HashMap::new(),
             recordings: HashMap::new(),
+            activity_tick: false,
             component_waits: HashMap::new(),
             component_select: None,
             select_shown: HashMap::new(),
