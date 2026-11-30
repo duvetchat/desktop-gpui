@@ -34,6 +34,10 @@ use webrtc::runtime::Runtime;
 
 /// JOIN_TIMEOUT_MS.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long an answered join may take to connect: a browser's ICE gives its checks about 30 s before the connection
+/// fails, which leaves voice with a notice. The WebRTC library here fails a connection only once ICE checked a pair,
+/// so one stuck before that (no pair to check) or in DTLS would stay "Connecting" for good without this.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A level past this is speech, kept lit a moment after it falls.
 const SPEAKING_LEVEL: f32 = 0.02;
 const SPEAKING_HOLD: Duration = Duration::from_millis(300);
@@ -818,6 +822,20 @@ async fn process(kind: String, data: Value) {
                 if std::mem::take(&mut engine().renegotiate_after_join) {
                     Box::pin(process("LOCAL_RENEGOTIATE".into(), Value::Null)).await;
                 }
+                // Answered, it connects within its time or fails as a browser's would.
+                runtime().spawn(Box::pin(async move {
+                    smol::Timer::after(CONNECT_TIMEOUT).await;
+                    let stuck = {
+                        let e = engine();
+                        e.generation == generation && e.snap.room.is_some() && e.snap.conn != Conn::Connected
+                    };
+                    if stuck {
+                        log::warn!("[voice] the connection didn't connect within {} s: it fails", CONNECT_TIMEOUT.as_secs());
+                        engine().snap.conn = Conn::Failed;
+                        out(Out::Notice(crate::i18n::t("call_connection_lost")));
+                        leave();
+                    }
+                }));
                 out(Out::Sound(crate::sounds::Sound::JoinVc));
                 out(Out::Redraw);
             }
