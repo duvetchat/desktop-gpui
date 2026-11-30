@@ -398,6 +398,119 @@ pub fn stepped_tab(ids: &[String], active: Option<&str>, step: i32) -> Option<St
     }
 }
 
+/// A pane's edge a dragged chat is over (splitZone): its outer quarter on each side; none in its middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// splitZone: the zone at a point given as fractions of the pane's width and height.
+pub fn zone_at(x: f32, y: f32) -> Option<Zone> {
+    const MARGIN: f32 = 0.25;
+    if x < MARGIN {
+        Some(Zone::Left)
+    } else if x > 1. - MARGIN {
+        Some(Zone::Right)
+    } else if y < MARGIN {
+        Some(Zone::Top)
+    } else if y > 1. - MARGIN {
+        Some(Zone::Bottom)
+    } else {
+        None
+    }
+}
+
+/// A pane split by a new one on a zone's side.
+fn split_at(node: PaneNode, new: PaneNode, zone: Zone) -> PaneNode {
+    match zone {
+        Zone::Left => make_split(new, node, "h", 0.5),
+        Zone::Right => make_split(node, new, "h", 0.5),
+        Zone::Top => make_split(new, node, "v", 0.5),
+        Zone::Bottom => make_split(node, new, "v", 0.5),
+    }
+}
+
+/// A leaf without a tab: the first tab left after it takes the active one's place, or else the last before it.
+fn without_tab(leaf: &PaneLeaf, channel_id: &str) -> PaneLeaf {
+    let at = leaf.tabs.iter().position(|t| t.channel_id == channel_id);
+    let tabs: Vec<Tab> = leaf.tabs.iter().filter(|t| t.channel_id != channel_id).cloned().collect();
+    let active = if leaf.active_channel_id.as_deref() == Some(channel_id) {
+        at.and_then(|i| tabs.get(i).or_else(|| i.checked_sub(1).and_then(|j| tabs.get(j)))).map(|t| t.channel_id.clone())
+    } else {
+        leaf.active_channel_id.clone()
+    };
+    PaneLeaf { id: leaf.id.clone(), tabs, active_channel_id: active }
+}
+
+/// handleContentDrop and moveTabBetweenLeaves: the tree once a chat is dropped on a pane, and the pane to focus (none:
+/// the focus stays). A tab of the pane: its middle shows it, an edge moves it to a new pane on that side. A tab of
+/// another pane: it leaves that pane (which goes when it's left empty in a split), then joins this one or a new pane on
+/// the edge. A room or a conversation from the column: an edge opens it in a new pane there, the middle in this pane.
+pub fn drop_in_pane(root: &PaneNode, target: &str, tab: &Tab, source: Option<&str>, zone: Option<Zone>) -> Option<(PaneNode, Option<String>)> {
+    let leaf = find_leaf(root, target)?.clone();
+    match source {
+        Some(src) if src == target => {
+            leaf.tabs.iter().find(|t| t.channel_id == tab.channel_id)?;
+            match zone {
+                None => {
+                    let shown = PaneLeaf { active_channel_id: Some(tab.channel_id.clone()), ..leaf };
+                    Some((update_leaf(root, target, &|_| PaneNode::Leaf(shown.clone())), Some(target.to_string())))
+                }
+                Some(z) => {
+                    let rest = without_tab(&leaf, &tab.channel_id);
+                    let new = make_leaf(vec![tab.clone()], Some(tab.channel_id.clone()));
+                    let new_id = new.id.clone();
+                    Some((update_leaf(root, target, &|_| split_at(PaneNode::Leaf(rest.clone()), PaneNode::Leaf(new.clone()), z)), Some(new_id)))
+                }
+            }
+        }
+        Some(src) => {
+            let mut next = update_leaf(root, src, &|l| PaneNode::Leaf(without_tab(l, &tab.channel_id)));
+            if find_leaf(&next, src).is_some_and(|l| l.tabs.is_empty()) && matches!(next, PaneNode::Split { .. }) {
+                next = remove_leaf(&next, src).unwrap_or_else(|| PaneNode::Leaf(make_leaf(vec![], None)));
+            }
+            match zone {
+                None => {
+                    let next = update_leaf(&next, target, &|l| {
+                        let mut l = l.clone();
+                        if !l.tabs.iter().any(|t| t.channel_id == tab.channel_id) {
+                            l.tabs.push(tab.clone());
+                        }
+                        l.active_channel_id = Some(tab.channel_id.clone());
+                        PaneNode::Leaf(l)
+                    });
+                    Some((next, Some(target.to_string())))
+                }
+                Some(z) => {
+                    let new = make_leaf(vec![tab.clone()], Some(tab.channel_id.clone()));
+                    let new_id = new.id.clone();
+                    Some((update_leaf(&next, target, &|l| split_at(PaneNode::Leaf(l.clone()), PaneNode::Leaf(new.clone()), z)), Some(new_id)))
+                }
+            }
+        }
+        None => match zone {
+            Some(z) => {
+                let new = make_leaf(vec![tab.clone()], Some(tab.channel_id.clone()));
+                Some((update_leaf(root, target, &|l| split_at(PaneNode::Leaf(l.clone()), PaneNode::Leaf(new.clone()), z)), None))
+            }
+            None => {
+                let next = update_leaf(root, target, &|l| {
+                    let mut l = l.clone();
+                    if !l.tabs.iter().any(|t| t.channel_id == tab.channel_id) {
+                        l.tabs.push(tab.clone());
+                    }
+                    l.active_channel_id = Some(tab.channel_id.clone());
+                    PaneNode::Leaf(l)
+                });
+                Some((next, None))
+            }
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +566,56 @@ mod tests {
         let ids: Vec<String> = ["a", "b"].map(String::from).to_vec();
         assert_eq!(stepped_tab(&ids, Some("b"), 1).as_deref(), Some("a"));
         assert_eq!(stepped_tab(&ids, None, -1).as_deref(), Some("b"));
+    }
+
+    fn tab_of(id: &str) -> Tab {
+        Tab { channel_id: id.into(), space_id: "s".into(), channel_name: id.into(), channel_type: "text".into(), kind: None }
+    }
+
+    #[test]
+    fn zones_are_the_outer_quarters() {
+        assert_eq!(zone_at(0.1, 0.5), Some(Zone::Left));
+        assert_eq!(zone_at(0.9, 0.5), Some(Zone::Right));
+        assert_eq!(zone_at(0.5, 0.1), Some(Zone::Top));
+        assert_eq!(zone_at(0.5, 0.9), Some(Zone::Bottom));
+        assert_eq!(zone_at(0.5, 0.5), None);
+    }
+
+    #[test]
+    fn dropping_a_chat_on_a_pane() {
+        let leaf = make_leaf(vec![tab_of("a"), tab_of("b")], Some("a".into()));
+        let root = PaneNode::Leaf(leaf.clone());
+        // A room from the column in the middle: a tab of this pane, shown.
+        let (next, focus) = drop_in_pane(&root, &leaf.id, &tab_of("c"), None, None).unwrap();
+        let l = find_leaf(&next, &leaf.id).unwrap();
+        assert_eq!(l.tabs.len(), 3);
+        assert_eq!(l.active_channel_id.as_deref(), Some("c"));
+        assert_eq!(focus, None);
+        // On the right edge: a new pane on that side.
+        let (next, _) = drop_in_pane(&root, &leaf.id, &tab_of("c"), None, Some(Zone::Right)).unwrap();
+        let leaves = leaves_of(&next);
+        assert_eq!(leaves.len(), 2);
+        assert_eq!(leaves[0].id, leaf.id);
+        assert_eq!(leaves[1].tabs[0].channel_id, "c");
+        // Its own tab on its left edge: it moves to a new pane on the left, the next tab showing here.
+        let (next, focus) = drop_in_pane(&root, &leaf.id, &tab_of("a"), Some(&leaf.id), Some(Zone::Left)).unwrap();
+        let leaves = leaves_of(&next);
+        assert_eq!(leaves[0].tabs[0].channel_id, "a");
+        assert_eq!(leaves[1].active_channel_id.as_deref(), Some("b"));
+        assert_eq!(focus.as_deref(), Some(leaves[0].id.as_str()));
+    }
+
+    #[test]
+    fn a_tab_moved_to_another_pane_leaves_its_own_which_goes_when_empty() {
+        let one = make_leaf(vec![tab_of("a")], Some("a".into()));
+        let two = make_leaf(vec![tab_of("b")], Some("b".into()));
+        let root = make_split(PaneNode::Leaf(one.clone()), PaneNode::Leaf(two.clone()), "h", 0.5);
+        let (next, focus) = drop_in_pane(&root, &two.id, &tab_of("a"), Some(&one.id), None).unwrap();
+        // The emptied pane is gone; the tab is the target's active one.
+        let leaves = leaves_of(&next);
+        assert_eq!(leaves.len(), 1);
+        assert_eq!(leaves[0].tabs.iter().map(|t| t.channel_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(leaves[0].active_channel_id.as_deref(), Some("a"));
+        assert_eq!(focus.as_deref(), Some(two.id.as_str()));
     }
 }

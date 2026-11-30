@@ -922,7 +922,8 @@ fn code_block(lang: Option<&str>, code: &str, th: &Theme) -> AnyElement {
         .text_size(px(12.5))
         .line_height(relative(1.5))
         .text_color(th.c.ink)
-        .child(div().id(SharedString::from(format!("code-scroll-{key:x}"))).overflow_x_scroll().child(lines))
+        .min_w_0()
+        .child(div().id(SharedString::from(format!("code-scroll-{key:x}"))).w_full().overflow_x_scroll().child(lines))
         .children(lang.filter(|l| !l.is_empty()).map(|l| {
             // Small capitals, 0.06em apart: a hair space between the letters.
             div()
@@ -951,7 +952,7 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
 /// The same text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
 /// headings and subtext sized from it in em, as the source's CSS has them.
 pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
-    let mut col: Div = div().flex().flex_col();
+    let mut col: Div = div().flex().flex_col().max_w_full().min_w_0();
     for (n, b) in blocks(content).into_iter().enumerate() {
         col = col.child(match b {
             Block::Code(lang, code) => code_block(lang.as_deref(), &code, th),

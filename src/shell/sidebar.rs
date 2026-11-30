@@ -346,9 +346,23 @@ impl AppView {
             let id = conv.id.clone();
             let hover = th.c.sb_hover;
             let subtitle = if conv.kind == 2 { tv("shell_group_members", &[("count", conv.members.len().into())]) } else { t("shell_chat_kind_dm") };
+            // DMSidebar: a conversation drags into a pane, to open there.
+            let drag = crate::shell::room_drag::ChatDrag {
+                space: String::new(),
+                room: conv.id.clone(),
+                name: title.clone(),
+                category: false,
+                reorder: false,
+                tab: Some(crate::shell::pane::conversation_tab(conv, me.as_deref())),
+                source_leaf: None,
+            };
             list = list.child(
                 div()
                     .id(SharedString::from(format!("conv-{}", conv.id)))
+                    .on_drag(drag, |d, _, _, cx| {
+                        crate::shell::room_drag::started(d);
+                        cx.new(|_| crate::shell::room_drag::RoomDragView { name: d.name.clone().into(), category: false })
+                    })
                     .h(px(50.))
                     .w_full()
                     .flex_none()

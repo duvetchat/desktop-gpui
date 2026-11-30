@@ -1073,7 +1073,9 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
                 );
             } else {
                 body.push(
+                    // The column's width, 760 px at most: in a narrow pane a code block scrolls inside it.
                     div()
+                        .w_full()
                         .max_w(px(760.))
                         .font_family(faces::CONTENT)
                         .text_size(px(16.))

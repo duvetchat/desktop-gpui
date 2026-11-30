@@ -128,6 +128,8 @@ pub struct AppView {
     pub(crate) window_active: bool,
     /// The row a dragged room is over, and where (ChannelsSidebar's dropTargetIdx and dropPosition).
     pub(crate) room_drag_over: Option<room_drag::DragOver>,
+    /// The pane a dragged chat is over, and its zone there (PaneView's contentDragOver and splitZone).
+    pub(crate) pane_drop: Option<(String, Option<pane::Zone>)>,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -268,6 +270,7 @@ impl AppView {
             notices: Default::default(),
             window_active: window.is_window_active(),
             room_drag_over: None,
+            pane_drop: None,
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,
