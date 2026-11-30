@@ -3,7 +3,7 @@
 //! there, the shy mascot and "No one connected". Over its foot floats a glass bar: before joining, the room's name, how
 //! many are there with their faces, and Join (locked without ViewChannels and JoinVoice); joined, the controls: the
 //! microphone, the sound, the camera and the screen (with their views, phase 6's video), and Leave.
-use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
+use gpui::{AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -20,6 +20,28 @@ pub fn grid_columns(count: usize) -> usize {
         2..=4 => 2,
         _ => 3,
     }
+}
+
+/// eyesToward over the grid's cells (tilePlaces without a stage): where each face looks, by its place in `count`
+/// tiles of `columns`, toward the speaker's cell, within 1 each way; straight ahead for the speaker or in silence.
+pub fn eyes_toward(count: usize, columns: usize, speaker: Option<usize>) -> Vec<(f32, f32)> {
+    let place = |i: usize| ((i % columns.max(1)) as f32, (i / columns.max(1)) as f32);
+    (0..count)
+        .map(|i| {
+            let Some(s) = speaker.filter(|s| *s != i && *s < count) else { return (0., 0.) };
+            let ((sx, sy), (x, y)) = (place(s), place(i));
+            let (dx, dy) = (sx - x, sy - y);
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist == 0. { (0., 0.) } else { ((dx / dist).clamp(-1., 1.), (dy / dist).clamp(-1., 1.)) }
+        })
+        .collect()
+}
+
+/// animate-speak's halo, 1.4 s a breath: out to 12 px at 8 % at its middle, eased as CSS's default.
+fn breath(t: f32) -> f32 {
+    let half = if t < 0.5 { t * 2. } else { (1. - t) * 2. };
+    // cubic-bezier(0.25, 0.1, 0.25, 1), near enough as a smoothstep.
+    half * half * (3. - 2. * half)
 }
 
 /// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the call red.
@@ -65,6 +87,11 @@ impl AppView {
         let can_speak = room.is_some_and(|r| has_permission(space, r, flag::SPEAK_IN_VOICE));
         let people: Vec<_> = space.voice_states.iter().filter(|v| v.room_id == room_id).cloned().collect();
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
+        let faces_only = crate::settings::app_media::voice_faces();
+        let speaking_now: Vec<bool> = people.iter().map(|v| !v.muted && (connected || me.as_deref() != Some(v.user_id.as_str())) && crate::voice::speaking(&v.user_id)).collect();
+        // The last of them speaking, whom the faces look at.
+        let last_speaker = speaking_now.iter().rposition(|s| *s);
+        let eyes = eyes_toward(people.len(), grid_columns(people.len()), last_speaker);
         // The tiles: each person's face, its ring lit while they speak.
         let body: AnyElement = if people.is_empty() {
             div()
@@ -92,8 +119,10 @@ impl AppView {
                     };
                     let user = space.users.iter().find(|u| u.id == v.user_id);
                     let name = user.map(|u| u.name().to_string()).unwrap_or_else(|| t("shell_unknown_person"));
-                    let src = user.and_then(|u| avatar_url(u.avatar.as_deref()));
-                    let speaking = !v.muted && (connected || me.as_deref() != Some(v.user_id.as_str())) && crate::voice::speaking(&v.user_id);
+                    let index = row * columns + col;
+                    // Faces in voice: everyone's animated face, never their picture.
+                    let src = if faces_only { None } else { user.and_then(|u| avatar_url(u.avatar.as_deref())) };
+                    let speaking = speaking_now[index];
                     let mark = if v.deafened {
                         Some("headphone-off")
                     } else if v.muted {
@@ -101,10 +130,22 @@ impl AppView {
                     } else {
                         None
                     };
-                    let mut face = div().rounded_full().child(ui::avatar::avatar(SharedString::from(format!("vt-{}", v.user_id)), src, &name, 84.));
-                    if speaking {
-                        face = face.relative().child(ui::ring(3., th.c.alive, px(42.)));
-                    }
+                    let mouth = crate::voice::amplitude(&v.user_id);
+                    // Whoever speaks gets the live ring, breathing, around their face: the halo a disc behind it (a
+                    // thick border would show GPUI's seams), the ring over it.
+                    let alive = th.c.alive;
+                    let face = div()
+                        .relative()
+                        .rounded_full()
+                        .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
+                        .when(speaking, |d| {
+                            d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("vt-breath-{}", v.user_id)), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
+                                let w = 3. + 9. * breath(t);
+                                d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(84. + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * breath(t))))
+                            }))
+                        })
+                        .child(ui::avatar::live_avatar(SharedString::from(format!("vt-{}", v.user_id)), src, &name, 84., mouth, eyes[index]))
+                        .when(speaking, |d| d.child(ui::ring(3., alive, px(42.))));
                     let mut tile = div()
                         .relative()
                         .flex_1()
@@ -115,7 +156,8 @@ impl AppView {
                         .justify_center()
                         .rounded(px(20.))
                         .bg(th.c.card)
-                        .shadow(th.shadow.raised.clone())
+                        // Speaking, its glow takes the raised shadow's place.
+                        .shadow(if speaking { vec![gpui::BoxShadow { color: crate::theme::mix_alpha(th.c.alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }] } else { th.shadow.raised.clone() })
                         .child(face)
                         .child(
                             div()
@@ -251,6 +293,26 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faces_look_toward_the_speakers_cell() {
+        // Two columns: 0 1 / 2 3; 3 speaks.
+        let eyes = eyes_toward(4, 2, Some(3));
+        assert_eq!(eyes[3], (0., 0.));
+        assert_eq!(eyes[1], (0., 1.));
+        assert_eq!(eyes[2], (1., 0.));
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((eyes[0].0 - d).abs() < 1e-6 && (eyes[0].1 - d).abs() < 1e-6);
+        // In silence, straight ahead.
+        assert!(eyes_toward(3, 2, None).iter().all(|e| *e == (0., 0.)));
+    }
+
+    #[test]
+    fn a_breath_peaks_at_its_middle() {
+        assert_eq!(breath(0.), 0.);
+        assert_eq!(breath(0.5), 1.);
+        assert!(breath(0.25) > 0. && breath(0.25) < 1.);
+    }
 
     #[test]
     fn the_grid_has_one_two_or_three_columns() {

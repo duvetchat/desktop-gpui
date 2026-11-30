@@ -67,6 +67,12 @@ const GLOW: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 
 
 /// The face alone (Facehash), at `size`.
 pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
+    live_face(id, name, size, 0., (0., 0.))
+}
+
+/// The face in voice (our patch's `mouthOpen` and `eyeOffset`): open past 0, a dark ellipse in the initial's place
+/// opens with the voice; the eyes move 5 px toward `eye` (each -1 to 1).
+pub fn live_face(id: impl Into<ElementId>, name: &str, size: f32, mouth: f32, eye: (f32, f32)) -> AnyElement {
     let f = face_of(name);
     let id: ElementId = id.into();
     // The lean: rotateX/Y of 15° under a 300 px perspective, as an offset of the face toward its tilt.
@@ -99,6 +105,9 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
+                .relative()
+                .left(px(eye.0 * 5.))
+                .top(px(eye.1 * 5.))
                 .child(svg_image(&eyes_svg(f.eyes)).w(px(eyes_w)).h(px(eyes_h)))
                 .with_animation(
                     SharedString::from(format!("blink-{id:?}")),
@@ -111,7 +120,23 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
                     },
                 ),
         )
-        .child(
+        .when(mouth > 0., |d| {
+            // An SVG 40 % of the face wide (its view box 40 × 24), 6 % under the eyes; the ellipse 16 by
+            // max(1.5, open × 10) about its middle, black at 75 %.
+            let unit = size * 0.4 / 40.;
+            let ry = (mouth * 10.).max(1.5);
+            d.child(
+                div()
+                    .mt(px(size * 0.06))
+                    .w(px(size * 0.4))
+                    .h(px(24. * unit))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(px(32. * unit)).h(px(2. * ry * unit)).rounded_full().bg(gpui::hsla(0., 0., 0., 0.75))),
+            )
+        })
+        .when(mouth <= 0., |d| d.child(
             div()
                 .mt(px(size * 0.08))
                 .text_size(px(size * 0.26))
@@ -120,7 +145,7 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
                 .font_weight(FontWeight::BOLD)
                 .text_color(gpui::black())
                 .child(f.initial.clone()),
-        );
+        ));
     div()
         .relative()
         .size(px(size))
@@ -135,6 +160,11 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
 
 /// UserAvatar: the picture when there is one, the face otherwise, as a circle of `size`.
 pub fn avatar(id: impl Into<ElementId>, src: Option<String>, name: &str, size: f32) -> AnyElement {
+    live_avatar(id, src, name, size, 0., (0., 0.))
+}
+
+/// UserAvatar in voice: its face, while it shows, with the mouth and the eyes `live_face` takes.
+pub fn live_avatar(id: impl Into<ElementId>, src: Option<String>, name: &str, size: f32, mouth: f32, eye: (f32, f32)) -> AnyElement {
     let id: ElementId = id.into();
     let d = div().relative().size(px(size)).flex_none().rounded_full().overflow_hidden();
     match src {
@@ -146,12 +176,12 @@ pub fn avatar(id: impl Into<ElementId>, src: Option<String>, name: &str, size: f
                 crate::ui::picture::picture(src, size, size, gpui::ObjectFit::Cover)
                     .size(px(size))
                     .rounded_full()
-                    .with_loading(move || facehash(id.clone(), &name2, size))
-                    .with_fallback(move || facehash(id2.clone(), &name3, size)),
+                    .with_loading(move || live_face(id.clone(), &name2, size, mouth, eye))
+                    .with_fallback(move || live_face(id2.clone(), &name3, size, mouth, eye)),
             )
             .into_any_element()
         }
-        None => d.child(facehash(id, name, size)).into_any_element(),
+        None => d.child(live_face(id, name, size, mouth, eye)).into_any_element(),
     }
 }
 

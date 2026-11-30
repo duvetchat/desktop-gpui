@@ -69,6 +69,8 @@ struct Engine {
     output: Option<Arc<mixer::Output>>,
     /// When each person (the user too) last spoke.
     spoke: HashMap<String, Instant>,
+    /// The microphone's level as it last sent, for the user's own mouth.
+    my_level: f32,
 }
 
 fn engine() -> std::sync::MutexGuard<'static, Engine> {
@@ -214,6 +216,20 @@ pub fn speaking(user: &str) -> bool {
     e.spoke.get(user).is_some_and(|at| at.elapsed() < SPEAKING_HOLD)
 }
 
+/// How open a person's mouth is (userAmplitudes): nothing below speech, then their level up to five times speech's,
+/// 0 to 1, as the source takes a level's average over 10 to 50.
+pub fn amplitude(user: &str) -> f32 {
+    let level = {
+        let e = engine();
+        if e.me.as_deref() == Some(user) { e.my_level } else { mixer::level(user) }
+    };
+    mouth_of(level)
+}
+
+fn mouth_of(level: f32) -> f32 {
+    if level > SPEAKING_LEVEL { (level / (SPEAKING_LEVEL * 5.)).min(1.) } else { 0. }
+}
+
 /// sendVoiceSync: the whole voice state; a field left out would turn it off.
 fn sync(room: &str, snap: &Snapshot) {
     out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": false, "watching": [] })));
@@ -305,6 +321,7 @@ fn close(e: &mut Engine) {
     e.pending.clear();
     e.mic = None;
     e.mic_tx = None;
+    e.my_level = 0.;
     e.output = None;
     mixer::forget_all();
     if let Some(pc) = e.pc.take() {
@@ -493,8 +510,10 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
                 (e.ready, e.snap.muted || e.snap.deafened)
             };
             if let Some(me) = &me {
+                let mut e = engine();
+                e.my_level = if muted { 0. } else { packet.level };
                 if !muted && packet.level > SPEAKING_LEVEL {
-                    engine().spoke.insert(me.clone(), Instant::now());
+                    e.spoke.insert(me.clone(), Instant::now());
                 }
             }
             if !ready || muted {
@@ -637,6 +656,14 @@ async fn process(kind: String, data: Value) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_mouth_opens_from_speech_to_five_times_it() {
+        assert_eq!(mouth_of(0.01), 0.);
+        assert!((mouth_of(0.05) - 0.5).abs() < 1e-6);
+        assert_eq!(mouth_of(0.5), 1.);
+    }
+
     use super::*;
 
     #[test]
