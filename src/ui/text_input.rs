@@ -15,7 +15,7 @@ use crate::theme::{mix_alpha, theme};
 
 actions!(
     text_input,
-    [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord]
+    [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, SelectHome, SelectEnd, Paste, Cut, Copy, Submit, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, DeleteWord]
 );
 
 /// The start of the word before `at` (0 when none): where Ctrl+← goes.
@@ -41,15 +41,63 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-v", Paste, ctx),
         KeyBinding::new("secondary-c", Copy, ctx),
         KeyBinding::new("secondary-x", Cut, ctx),
-        KeyBinding::new("secondary-left", WordLeft, ctx),
-        KeyBinding::new("secondary-right", WordRight, ctx),
-        KeyBinding::new("secondary-shift-left", SelectWordLeft, ctx),
-        KeyBinding::new("secondary-shift-right", SelectWordRight, ctx),
-        KeyBinding::new("secondary-backspace", BackspaceWord, ctx),
+        KeyBinding::new(keys::WORD_LEFT, WordLeft, ctx),
+        KeyBinding::new(keys::WORD_RIGHT, WordRight, ctx),
+        KeyBinding::new(keys::SELECT_WORD_LEFT, SelectWordLeft, ctx),
+        KeyBinding::new(keys::SELECT_WORD_RIGHT, SelectWordRight, ctx),
+        KeyBinding::new(keys::BACKSPACE_WORD, BackspaceWord, ctx),
+        KeyBinding::new(keys::DELETE_WORD, DeleteWord, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
+        KeyBinding::new("shift-home", SelectHome, ctx),
+        KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new(keys::LINE_START, Home, ctx),
+        KeyBinding::new(keys::LINE_END, End, ctx),
+        KeyBinding::new(keys::SELECT_LINE_START, SelectHome, ctx),
+        KeyBinding::new(keys::SELECT_LINE_END, SelectEnd, ctx),
         KeyBinding::new("enter", Submit, ctx),
     ]);
+}
+
+/// The keys of a browser's text field, by platform: on macOS words move with Option and a line's ends are Cmd+← and
+/// →, the text's Cmd+↑ and ↓; elsewhere words move with Ctrl, and the text's ends are Ctrl+Home and End.
+pub mod keys {
+    #[cfg(target_os = "macos")]
+    mod platform {
+        pub const WORD_LEFT: &str = "alt-left";
+        pub const WORD_RIGHT: &str = "alt-right";
+        pub const SELECT_WORD_LEFT: &str = "alt-shift-left";
+        pub const SELECT_WORD_RIGHT: &str = "alt-shift-right";
+        pub const BACKSPACE_WORD: &str = "alt-backspace";
+        pub const DELETE_WORD: &str = "alt-delete";
+        pub const LINE_START: &str = "cmd-left";
+        pub const LINE_END: &str = "cmd-right";
+        pub const SELECT_LINE_START: &str = "cmd-shift-left";
+        pub const SELECT_LINE_END: &str = "cmd-shift-right";
+        pub const TEXT_START: &str = "cmd-up";
+        pub const TEXT_END: &str = "cmd-down";
+        pub const SELECT_TEXT_START: &str = "cmd-shift-up";
+        pub const SELECT_TEXT_END: &str = "cmd-shift-down";
+    }
+    #[cfg(not(target_os = "macos"))]
+    mod platform {
+        pub const WORD_LEFT: &str = "ctrl-left";
+        pub const WORD_RIGHT: &str = "ctrl-right";
+        pub const SELECT_WORD_LEFT: &str = "ctrl-shift-left";
+        pub const SELECT_WORD_RIGHT: &str = "ctrl-shift-right";
+        pub const BACKSPACE_WORD: &str = "ctrl-backspace";
+        pub const DELETE_WORD: &str = "ctrl-delete";
+        // A line's ends are Home and End, which every binding list has already; these repeat them.
+        pub const LINE_START: &str = "home";
+        pub const LINE_END: &str = "end";
+        pub const SELECT_LINE_START: &str = "shift-home";
+        pub const SELECT_LINE_END: &str = "shift-end";
+        pub const TEXT_START: &str = "ctrl-home";
+        pub const TEXT_END: &str = "ctrl-end";
+        pub const SELECT_TEXT_START: &str = "ctrl-shift-home";
+        pub const SELECT_TEXT_END: &str = "ctrl-shift-end";
+    }
+    pub use platform::*;
 }
 
 pub enum InputEvent {
@@ -219,6 +267,14 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    /// Ctrl+Delete (Option+Delete on macOS): the selection, or up to the end of the word after the caret.
+    fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(word_end_after(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.previous_boundary(self.cursor_offset()), cx);
     }
@@ -243,6 +299,15 @@ impl TextInput {
 
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.content.len(), cx);
+    }
+
+    /// Shift+Home and End: the selection from where it started to the line's start or end.
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
@@ -720,6 +785,9 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::delete_word))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))

@@ -22,12 +22,13 @@ actions!(
     message_box,
     [
         Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End,
-        SelectHome, SelectEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, Submit, Newline, Escape, Tab, Undo,
+        SelectHome, SelectEnd, TextStart, TextEnd, SelectTextStart, SelectTextEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, DeleteWord, Submit, Newline, Escape, Tab, Undo,
         Redo, SubmitArea
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
+    use crate::ui::text_input::keys;
     let ctx = Some("MessageBox");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
@@ -44,15 +45,24 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-v", Paste, ctx),
         KeyBinding::new("secondary-c", Copy, ctx),
         KeyBinding::new("secondary-x", Cut, ctx),
-        KeyBinding::new("secondary-left", WordLeft, ctx),
-        KeyBinding::new("secondary-right", WordRight, ctx),
-        KeyBinding::new("secondary-shift-left", SelectWordLeft, ctx),
-        KeyBinding::new("secondary-shift-right", SelectWordRight, ctx),
-        KeyBinding::new("secondary-backspace", BackspaceWord, ctx),
+        KeyBinding::new(keys::WORD_LEFT, WordLeft, ctx),
+        KeyBinding::new(keys::WORD_RIGHT, WordRight, ctx),
+        KeyBinding::new(keys::SELECT_WORD_LEFT, SelectWordLeft, ctx),
+        KeyBinding::new(keys::SELECT_WORD_RIGHT, SelectWordRight, ctx),
+        KeyBinding::new(keys::BACKSPACE_WORD, BackspaceWord, ctx),
+        KeyBinding::new(keys::DELETE_WORD, DeleteWord, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
         KeyBinding::new("shift-home", SelectHome, ctx),
         KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new(keys::LINE_START, Home, ctx),
+        KeyBinding::new(keys::LINE_END, End, ctx),
+        KeyBinding::new(keys::SELECT_LINE_START, SelectHome, ctx),
+        KeyBinding::new(keys::SELECT_LINE_END, SelectEnd, ctx),
+        KeyBinding::new(keys::TEXT_START, TextStart, ctx),
+        KeyBinding::new(keys::TEXT_END, TextEnd, ctx),
+        KeyBinding::new(keys::SELECT_TEXT_START, SelectTextStart, ctx),
+        KeyBinding::new(keys::SELECT_TEXT_END, SelectTextEnd, ctx),
         KeyBinding::new("enter", Submit, ctx),
         KeyBinding::new("shift-enter", Newline, ctx),
         KeyBinding::new("secondary-enter", SubmitArea, ctx),
@@ -548,6 +558,31 @@ impl MessageBox {
         self.select_to(self.line_edge(true), cx);
     }
 
+    /// Ctrl+Home and End (Cmd+↑ and ↓ on macOS): the text's start or end; with Shift, the selection to it.
+    fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
+    }
+
+    fn text_end(&mut self, _: &TextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), cx);
+    }
+
+    fn select_text_start(&mut self, _: &SelectTextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
+    }
+
+    /// Ctrl+Delete (Option+Delete on macOS): the selection, or up to the end of the word after the caret.
+    fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
     fn submit_area(&mut self, _: &SubmitArea, _: &mut Window, cx: &mut Context<Self>) {
         if self.area && self.marked_range.is_none() {
             cx.emit(MessageBoxEvent::Submitted);
@@ -675,6 +710,28 @@ impl MessageBox {
         }
         if !images.is_empty() {
             cx.emit(MessageBoxEvent::Pasted(images));
+        }
+        // Files copied in a file manager: their list on Windows, a text of `file://` URIs elsewhere, which then isn't
+        // pasted as text. They're read off this thread.
+        #[cfg(windows)]
+        let copied = crate::ui::clipboard_image::windows_files();
+        #[cfg(not(windows))]
+        let copied = item.as_ref().and_then(|i| i.text()).and_then(|t| crate::ui::clipboard_image::uri_list_paths(&t)).unwrap_or_default();
+        #[cfg(not(windows))]
+        let files_named = !copied.is_empty();
+        if !copied.is_empty() {
+            cx.spawn(async move |this, cx| {
+                use gpui::AppContext as _;
+                let files = cx.background_spawn(async move { crate::ui::clipboard_image::read_files(copied) }).await;
+                if !files.is_empty() {
+                    let _ = this.update(cx, |_, cx| cx.emit(MessageBoxEvent::Pasted(files)));
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
+        if files_named {
+            return;
         }
         let Some(item) = item else { return };
         let mut text = None;
@@ -1096,6 +1153,11 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::text_start))
+            .on_action(cx.listener(Self::text_end))
+            .on_action(cx.listener(Self::select_text_start))
+            .on_action(cx.listener(Self::select_text_end))
+            .on_action(cx.listener(Self::delete_word))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))

@@ -1,6 +1,10 @@
 //! The pictures a paste brings, as the files a browser's paste event has (ChatInput's handlePaste adds
 //! `clipboardData.files` to the draft): GPUI's clipboard images, named `image.<ext>` as Chromium names a pasted picture.
 //!
+//! Files copied in a file manager come as files too, as a browser's paste gives them: on Windows the clipboard's file
+//! list (`CF_HDROP`), which GPUI doesn't read; elsewhere a text of nothing but `file://` URIs (a uri-list), as file
+//! managers copy files.
+//!
 //! On Windows, GPUI 0.2.2 reads only the registered PNG, GIF, JFIF and SVG formats, and hands back the first one it
 //! finds; a Print Screen or a Snipping Tool shot often puts nothing but a bitmap (`CF_DIB`), which it doesn't read, so
 //! that one is read here and made a PNG.
@@ -123,6 +127,110 @@ pub fn windows_bitmap() -> Option<DraftFile> {
     Some(DraftFile { name: "image.png".into(), content_type: "image/png".into(), bytes: png })
 }
 
+/// The files a pasted text names when it's nothing but `file://` URIs, one a line (a uri-list, whose `#` lines are
+/// comments; a `copy` or `cut` first line, as GNOME's copied-files format has, is skipped); None for any other text.
+pub fn uri_list_paths(text: &str) -> Option<Vec<std::path::PathBuf>> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).peekable();
+    if lines.peek().is_some_and(|l| *l == "copy" || *l == "cut") {
+        lines.next();
+    }
+    let mut paths = vec![];
+    for line in lines {
+        let rest = line.strip_prefix("file://")?;
+        // file:///path, or file://localhost/path.
+        let path = rest.strip_prefix("localhost").unwrap_or(rest);
+        if !path.starts_with('/') {
+            return None;
+        }
+        let decoded = percent_decode(path)?;
+        #[cfg(windows)]
+        let decoded = decoded.strip_prefix('/').map(|p| p.replace('/', "\\")).unwrap_or(decoded);
+        paths.push(std::path::PathBuf::from(decoded));
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The files at these paths, read as a draft's files (named by their file names, typed by their extensions); a
+/// folder or a file that can't be read is left out.
+pub fn read_files(paths: Vec<std::path::PathBuf>) -> Vec<DraftFile> {
+    paths
+        .into_iter()
+        .filter(|p| p.is_file())
+        .filter_map(|p| {
+            let bytes = std::fs::read(&p).ok()?;
+            let name = p.file_name()?.to_string_lossy().to_string();
+            Some(DraftFile { content_type: crate::store::messages::content_type_of(&name), name, bytes })
+        })
+        .collect()
+}
+
+/// The clipboard's file list (`CF_HDROP`), which a copy in Explorer puts there.
+#[cfg(windows)]
+pub fn windows_files() -> Vec<std::path::PathBuf> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStringExt;
+    const CF_HDROP: u32 = 15;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(owner: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn IsClipboardFormatAvailable(format: u32) -> i32;
+        fn GetClipboardData(format: u32) -> *mut c_void;
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn DragQueryFileW(drop: *mut c_void, file: u32, name: *mut u16, len: u32) -> u32;
+    }
+    // SAFETY: the clipboard is opened, read and closed on this thread; each name is copied out before it's closed.
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP) == 0 {
+            return vec![];
+        }
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return vec![];
+        }
+        let drop = GetClipboardData(CF_HDROP);
+        let mut paths = vec![];
+        if !drop.is_null() {
+            let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+            for i in 0..count {
+                let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0);
+                let mut name = vec![0u16; len as usize + 1];
+                let got = DragQueryFileW(drop, i, name.as_mut_ptr(), len + 1);
+                name.truncate(got as usize);
+                paths.push(std::path::PathBuf::from(std::ffi::OsString::from_wide(&name)));
+            }
+        }
+        CloseClipboard();
+        paths
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,5 +281,33 @@ mod tests {
     fn pictures_are_named_as_chromium_names_a_pasted_one() {
         assert_eq!(named(ImageFormat::Png), ("png", "image/png"));
         assert_eq!(named(ImageFormat::Jpeg), ("jpeg", "image/jpeg"));
+    }
+
+    #[test]
+    fn a_uri_list_names_files_and_other_text_doesnt() {
+        #[cfg(not(windows))]
+        {
+            let paths = uri_list_paths("file:///home/ana/Pictures/a%20b.png\r\nfile:///tmp/x.txt\r\n").unwrap();
+            assert_eq!(paths, vec![std::path::PathBuf::from("/home/ana/Pictures/a b.png"), std::path::PathBuf::from("/tmp/x.txt")]);
+            assert_eq!(uri_list_paths("copy\nfile://localhost/tmp/x.txt").unwrap(), vec![std::path::PathBuf::from("/tmp/x.txt")]);
+        }
+        assert_eq!(uri_list_paths("see file:///tmp/x.txt"), None);
+        assert_eq!(uri_list_paths("file:///tmp/x.txt\nand some text"), None);
+        assert_eq!(uri_list_paths("/tmp/x.txt"), None);
+        assert_eq!(uri_list_paths(""), None);
+    }
+
+    #[test]
+    fn folders_and_missing_files_are_left_out() {
+        let dir = std::env::temp_dir().join(format!("duvet-paste-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("note.txt");
+        std::fs::write(&file, b"hi").unwrap();
+        let files = read_files(vec![dir.clone(), file.clone(), dir.join("gone.txt")]);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "note.txt");
+        assert_eq!(files[0].bytes, b"hi");
     }
 }
