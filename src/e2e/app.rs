@@ -371,6 +371,37 @@ pub fn add_member(conversation: &str, user: &str) -> smol::channel::Receiver<Res
     rx
 }
 
+/// A change of a group's members run in the engine's turn, blocking its caller (a confirm dialog's run, off the main
+/// thread): the refusal in the app's words, `fallback` for any other.
+fn member_change(fallback: &'static str, work: impl FnOnce(&mut Engine) -> anyhow::Result<()> + Send + 'static) -> Result<(), String> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(work(e).map_err(|err| {
+            log::error!("[e2e] A change of a group's members failed: {err}");
+            refusal_words(&err, &crate::i18n::t(fallback))
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Err(crate::i18n::t("e2e_not_ready")),
+    }
+    smol::block_on(rx.recv()).unwrap_or_else(|_| Err(crate::i18n::t(fallback)))
+}
+
+/// The owner's removal (handleRemoveMember): one commit taking exactly that user out, through the engine.
+pub fn remove_member(conversation: &str, user: &str) -> Result<(), String> {
+    let (conversation, user) = (conversation.to_string(), user.to_string());
+    member_change("e2e_remove_failed", move |e| e.conversation_remove(&conversation, &user))
+}
+
+/// Leaving a group (leaveConversation): this user's leave statement, signed by this device, through the engine.
+pub fn leave_group(conversation: &str) -> Result<(), String> {
+    let conversation = conversation.to_string();
+    member_change("e2e_leave_failed", move |e| e.conversation_leave(&conversation))
+}
+
 /// The person's yes to the people its question named, in a conversation whose members changed.
 pub fn accept_members(conversation: &str, people: Value) -> smol::channel::Receiver<Result<(), String>> {
     let conversation = conversation.to_string();

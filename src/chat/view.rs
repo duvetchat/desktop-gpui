@@ -364,7 +364,15 @@ impl AppView {
             emojis: md_names.emojis.clone(),
             unknown_room: t("chat_room_unknown"),
         };
-        input.update(cx, |i, cx| i.set_names(names, cx));
+        // The box's placeholder follows the chat's name: a room or a group renamed.
+        let placeholder = match &conversation {
+            Some(c) => tv("people_conversation_placeholder", &[("name", crate::shell::pane::conversation_title(c, st.me()).into())]),
+            None => tv("chat_input_placeholder_room", &[("room", room_name.to_string().into())]),
+        };
+        input.update(cx, |i, cx| {
+            i.set_names(names, cx);
+            i.set_placeholder(placeholder);
+        });
         let entity = cx.entity().downgrade();
         let room = room_id.to_string();
         let newest = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
