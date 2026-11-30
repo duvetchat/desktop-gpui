@@ -6,6 +6,8 @@ pub mod cbor;
 pub mod content;
 pub mod core;
 pub mod engine;
+pub mod files;
+pub mod decrypted;
 pub mod store;
 
 pub use engine::uuidv7;

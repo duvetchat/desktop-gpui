@@ -182,6 +182,10 @@ pub fn preload(key: &str, url: &str, muted: bool) {
 }
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    // A conversation's file: its bytes as this device's core opened them.
+    if let Some(bytes) = crate::e2e::decrypted::bytes_of_src(url) {
+        return bytes;
+    }
     let res = ureq::get(url).timeout(Duration::from_secs(120)).call().map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(res.into_reader(), MAX_BYTES), &mut bytes).map_err(|e| e.to_string())?;

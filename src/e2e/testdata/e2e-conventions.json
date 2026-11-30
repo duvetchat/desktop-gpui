@@ -1,0 +1,950 @@
+{
+	"about": "What the desktop and the mobile app do alike, as PLAN-E2E-CLIENTES.md's conventions between clients and its notices say: the same file in both repositories (desktop-electrobun's src/mainview/src/lib/e2e/testing, mobile's test/e2e), which a test in each reads. A change here goes to both.",
+	"sniff_prefix": 65536,
+	"notices": {
+		"recovery_title": "Save your recovery key",
+		"recovery_saved": "I saved it",
+		"waiting": "Waiting for this message",
+		"waiting_detail": "It will show up when the sender's device delivers it.",
+		"before_device": "Not on this device",
+		"before_device_detail": "It was sent before this device joined. Anyone who has it can share it with you.",
+		"no_device": "{name} can't receive encrypted messages yet. Your device will pass them on when they can.",
+		"key_changed": "{name}'s security key changed.",
+		"key_changed_verified": "You had verified {name}. Check their security number before you send.",
+		"cutover": "Messages from before end-to-end encryption were deleted on {date}",
+		"update": "Update Duvet",
+		"no_e2e_here": "Direct messages aren't available in this app yet. Use Duvet on the web.",
+		"paused": "Encrypted conversations are paused. Your message will be sent when they're back.",
+		"unsupported_browser": "This browser can't open encrypted conversations.",
+		"before_joining": "Messages from before you joined aren't on this device. Any member can share them.",
+		"shared": "{a} shared {range} with {b}",
+		"shared_by": "shared by {name}",
+		"range_day": "the last 24 hours",
+		"range_week": "the last 7 days",
+		"range_month": "the last 30 days",
+		"range_all": "the conversation's history",
+		"inactive_device": "Not seen in 45 days",
+		"inactive_warning": "{device} hasn't connected in over 45 days. Remove it if you don't use it.",
+		"blocked": "This conversation can't go on securely.",
+		"blocked_owner": "Restart encryption",
+		"blocked_wait": "Waiting for {owner} to restart it.",
+		"removed_device": "This device was removed from your account.",
+		"locked": "Encrypted conversations are open in another Duvet window.",
+		"locked_phone": "Encrypted conversations are busy on this phone. Duvet tries again on its own.",
+		"key_in_file": "This computer has no system keyring, so the key to your encrypted conversations is kept in a file that only your user can read.",
+		"keyring_failed": "Duvet couldn't open your encrypted conversations. If your system's keyring is locked, unlock it and try again.",
+		"try_again": "Try again",
+		"server_key_changed": "Duvet's server key isn't the one this device first saw. This device keeps the first one, so a conversation that uses the new one won't open here.",
+		"wait_owner": "Waiting for {owner} to open this group",
+		"wait_rejoin": "You'll be back in this conversation when another member opens it.",
+		"members_changed": "This conversation's members changed since you last saw it.",
+		"members_accept": "Open with these members",
+		"backup_paused": "Your encrypted backup is paused: your storage is full.",
+		"backup": "Encrypted backup",
+		"backup_up_to_date": "Up to date",
+		"backup_uploading": "Backing up…",
+		"backup_restoring": "Restoring your messages: {done} of {total}",
+		"backup_too_large": "Your encrypted backup is paused: a day of messages is too large to back up.",
+		"device_added": "A new device was added to your account: {name}.",
+		"delete_device": "Remove this device and delete its data",
+		"too_long": "Message too long",
+		"edit_refused": "Your edit couldn't be saved for everyone.",
+		"delete_refused": "Your message couldn't be deleted for everyone.",
+		"loading_message": "Loading message",
+		"not_ready": "Encrypted conversations aren't ready on this device",
+		"too_many_waiting": "Too many messages wait to be sent here: send or dismiss them first",
+		"search_split": "In an encrypted conversation, pinned: and has:sticker can't be combined with words or with has:image, video or sound.",
+		"file_encrypted": "Encrypted file",
+		"file_progress": "Downloading · {percent}%",
+		"file_altered": "This file isn't the one its sender sent, so it isn't shown.",
+		"file_unavailable": "This file can't be shown.",
+		"file_download_failed": "Couldn't download this file. Try again.",
+		"files_gone": "This message's files aren't on this device any more. Dismiss it, then send them again.",
+		"gif_failed": "The GIF couldn't be sent.",
+		"file_save": "Save",
+		"file_save_named": "Save {name}",
+		"file_play": "Play video",
+		"file_show": "Show picture",
+		"file_named": "{name}: {status}",
+		"group_full": "A group can have 20 members at most.",
+		"restart_leaves_out": "Restarting leaves out {names}, who are no longer in this conversation.",
+		"restart_refused": "Encryption can't restart here yet.",
+		"members_now": "Members now: {names}",
+		"change_unanswered": "No answer came yet: Duvet tries again on its own.",
+		"new_message": "New message",
+		"use_code": "Use a code instead",
+		"approval_code_hint": "Type the code your other device shows",
+		"code_accepted": "Code accepted: confirm it on your other device.",
+		"code_mismatch": "That isn't the code your other device shows.",
+		"approval_ask": "Is this device yours?",
+		"approval_confirm_after": "Confirm only after your new device accepts it",
+		"start_over_warning": "Starting over makes new security keys for your account. The history of your encrypted conversations can't be read any more, and your contacts will see that your keys changed.",
+		"share_history": "Share history",
+		"share_history_with": "Share history with {name}",
+		"share_history_line": "{name} gets the messages this device holds from the time you pick, marked as shared by you.",
+		"share_history_send": "Share",
+		"share_history_sharing": "Sharing…",
+		"share_history_truncated": "Not all of it fit: {name} gets the messages from {date} on.",
+		"share_history_limit": "You can share history 10 times an hour. Try again {when}.",
+		"share_history_failed": "Couldn't share the history. Try again.",
+		"share_history_no_device": "{name} has no device that can receive it yet.",
+		"shared_with_you": "{a} shared {range} with you",
+		"shared_add": "Add to this device",
+		"shared_add_failed": "Couldn't add the shared messages. Try again.",
+		"verify_number": "Verify security number",
+		"mark_verified": "Mark as verified",
+		"verified": "Verified",
+		"send_anyway": "Send anyway"
+	},
+	"filled_notices": [
+		{
+			"key": "backup_restoring",
+			"values": {
+				"done": "12",
+				"total": "1,340"
+			},
+			"text": "Restoring your messages: 12 of 1,340"
+		},
+		{
+			"key": "shared",
+			"values": {
+				"a": "Ana",
+				"range": "the last 7 days",
+				"b": "Bo"
+			},
+			"text": "Ana shared the last 7 days with Bo"
+		},
+		{
+			"key": "no_device",
+			"values": {
+				"name": "{owner}"
+			},
+			"text": "{owner} can't receive encrypted messages yet. Your device will pass them on when they can."
+		},
+		{
+			"key": "shared_with_you",
+			"values": {
+				"a": "Ana",
+				"range": "the last 7 days"
+			},
+			"text": "Ana shared the last 7 days with you"
+		},
+		{
+			"key": "share_history_truncated",
+			"values": {
+				"name": "Bo",
+				"date": "November 19, 2026"
+			},
+			"text": "Not all of it fit: Bo gets the messages from November 19, 2026 on."
+		}
+	],
+	"envelopes": [
+		{
+			"case": "a text message is its text as content carries it today, mentions and emojis included",
+			"text": "hi <@0193a4b2-0000-7000-8000-000000000001>, see <#0193a4b2-0000-7000-8000-000000000002> <:0193a4b2-0000-7000-8000-000000000003:>",
+			"attachments": [],
+			"envelope": {
+				"text": "hi <@0193a4b2-0000-7000-8000-000000000001>, see <#0193a4b2-0000-7000-8000-000000000002> <:0193a4b2-0000-7000-8000-000000000003:>"
+			}
+		},
+		{
+			"case": "a sticker's message has neither text nor files: the empty envelope",
+			"text": "",
+			"attachments": [],
+			"envelope": {}
+		},
+		{
+			"case": "a voice note is a message without text, with one audio file and its waveform and duration",
+			"text": "",
+			"attachments": [
+				{
+					"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+					"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+					"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+					"name": "voice-note.webm",
+					"type": "audio/webm",
+					"size": 18235,
+					"duration_ms": 4200,
+					"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+				}
+			],
+			"envelope": {
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			}
+		}
+	],
+	"messages": [
+		{
+			"case": "the empty envelope with a sticker is the sticker",
+			"message": {
+				"text": null,
+				"attachments": []
+			},
+			"sticker": true,
+			"drawn": "sticker"
+		},
+		{
+			"case": "the empty envelope without a sticker isn't drawn",
+			"message": {
+				"text": null,
+				"attachments": []
+			},
+			"sticker": false,
+			"drawn": "nothing"
+		},
+		{
+			"case": "a voice note",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "voice_note"
+		},
+		{
+			"case": "an audio file with text is a message with a file",
+			"message": {
+				"text": "listen",
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "an audio file without its waveform is a file",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a waveform of 63 samples isn't a voice note's",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+"
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a duration of null isn't a voice note's",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": null,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a duration written as text isn't a voice note's",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": "4200",
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a waveform without its padding isn't a voice note's",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A"
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a waveform that isn't base64 isn't a voice note's, and reading it throws nothing",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "not base64!"
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a waveform with a space in it isn't a voice note's",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA hIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a voice note that says it's a picture is a file",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "image/png",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "two audio files are files",
+			"message": {
+				"text": null,
+				"attachments": [
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a01",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					},
+					{
+						"id": "0193a4b2-6b1c-7d3e-8f00-000000000a02",
+						"key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+						"sha256": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+						"name": "voice-note.webm",
+						"type": "audio/webm",
+						"size": 18235,
+						"duration_ms": 4200,
+						"waveform": "AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/A=="
+					}
+				]
+			},
+			"sticker": false,
+			"drawn": "message"
+		},
+		{
+			"case": "a text message",
+			"message": {
+				"text": "hi",
+				"attachments": []
+			},
+			"sticker": false,
+			"drawn": "message"
+		}
+	],
+	"names": [
+		{
+			"case": "a name with a path keeps its last part",
+			"name": "../../etc/passwd",
+			"clean": "passwd"
+		},
+		{
+			"case": "a Windows path too",
+			"name": "C:\\Users\\ana\\Desktop\\notes.txt",
+			"clean": "notes.txt"
+		},
+		{
+			"case": "a plain name stays",
+			"name": "photo 2026-11-24.jpg",
+			"clean": "photo 2026-11-24.jpg"
+		},
+		{
+			"case": "a bidirectional control goes: it disguises an extension",
+			"name": "invoice‮cod.exe",
+			"clean": "invoicecod.exe"
+		},
+		{
+			"case": "every bidirectional control goes",
+			"name": "a؜‎‏‪‫‬‭‮⁦⁧⁨⁩b.txt",
+			"clean": "ab.txt"
+		},
+		{
+			"case": "control characters go",
+			"name": "bell\u0007\u0000\n.txt",
+			"clean": "bell.txt"
+		},
+		{
+			"case": "format characters go: a zero-width space, a word joiner, a byte order mark and a soft hyphen",
+			"name": "in​vi⁠si﻿ble­.txt",
+			"clean": "invisible.txt"
+		},
+		{
+			"case": "tag characters go",
+			"name": "flag󠁧󠁢󠁿.png",
+			"clean": "flag.png"
+		},
+		{
+			"case": "a line separator goes, so the name stays on one line",
+			"name": "photo.jpg .exe",
+			"clean": "photo.jpg.exe"
+		},
+		{
+			"case": "a paragraph separator goes",
+			"name": "photo.jpg .exe",
+			"clean": "photo.jpg.exe"
+		},
+		{
+			"case": "a zero-width joiner stays: it holds an emoji sequence together",
+			"name": "👨‍👩‍👧.png",
+			"clean": "👨‍👩‍👧.png"
+		},
+		{
+			"case": "the spaces around it go",
+			"name": "  spaced.pdf \t",
+			"clean": "spaced.pdf"
+		},
+		{
+			"case": "a name that leaves nothing is file",
+			"name": "../",
+			"clean": "file"
+		},
+		{
+			"case": "two dots are no name",
+			"name": "a/..",
+			"clean": "file"
+		},
+		{
+			"case": "a name of hidden characters alone is file",
+			"name": "​‮﻿",
+			"clean": "file"
+		},
+		{
+			"case": "an empty name is file",
+			"name": "",
+			"clean": "file"
+		},
+		{
+			"case": "255 characters at most, counted by code point",
+			"name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+			"clean": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+		}
+	],
+	"types": [
+		{
+			"case": "a PNG",
+			"bytes": "iVBORw0KGgoAAAANSUhEUg==",
+			"type": "image/png"
+		},
+		{
+			"case": "a JPEG",
+			"bytes": "/9j/4AAQSkZJRgA=",
+			"type": "image/jpeg"
+		},
+		{
+			"case": "a GIF",
+			"bytes": "R0lGODlhAQABAA==",
+			"type": "image/gif"
+		},
+		{
+			"case": "a GIF of 1987",
+			"bytes": "R0lGODdhAQABAA==",
+			"type": "image/gif"
+		},
+		{
+			"case": "a WebP",
+			"bytes": "UklGRiQAAABXRUJQVlA4IA==",
+			"type": "image/webp"
+		},
+		{
+			"case": "an AVIF",
+			"bytes": "AAAAGGZ0eXBhdmlmAAAAAGlzb20=",
+			"type": "image/avif"
+		},
+		{
+			"case": "a HEIC is a file: neither app draws one",
+			"bytes": "AAAAGGZ0eXBoZWljAAAAAGlzb20=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a HEIF of no brand the clients draw is a file",
+			"bytes": "AAAAGGZ0eXBtaWYxAAAAAGlzb20=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "an ISO media file of a brand the clients don't know is a file",
+			"bytes": "AAAAGGZ0eXBjcnggAAAAAGlzb20=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "an MP4 of the brand isom",
+			"bytes": "AAAAGGZ0eXBpc29tAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand iso2",
+			"bytes": "AAAAGGZ0eXBpc28yAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand iso4",
+			"bytes": "AAAAGGZ0eXBpc280AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand iso5",
+			"bytes": "AAAAGGZ0eXBpc281AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand iso6",
+			"bytes": "AAAAGGZ0eXBpc282AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand mp41",
+			"bytes": "AAAAGGZ0eXBtcDQxAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand mp42",
+			"bytes": "AAAAGGZ0eXBtcDQyAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand avc1",
+			"bytes": "AAAAGGZ0eXBhdmMxAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand M4V",
+			"bytes": "AAAAGGZ0eXBNNFYgAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand dash",
+			"bytes": "AAAAGGZ0eXBkYXNoAAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand mmp4",
+			"bytes": "AAAAGGZ0eXBtbXA0AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand 3gp4",
+			"bytes": "AAAAGGZ0eXAzZ3A0AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand 3gp5",
+			"bytes": "AAAAGGZ0eXAzZ3A1AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "an MP4 of the brand 3gp6",
+			"bytes": "AAAAGGZ0eXAzZ3A2AAAAAGlzb20=",
+			"type": "video/mp4"
+		},
+		{
+			"case": "a QuickTime movie",
+			"bytes": "AAAAGGZ0eXBxdCAgAAAAAGlzb20=",
+			"type": "video/quicktime"
+		},
+		{
+			"case": "an M4A",
+			"bytes": "AAAAGGZ0eXBNNEEgAAAAAGlzb20=",
+			"type": "audio/mp4"
+		},
+		{
+			"case": "a WebM with only an audio track is audio: the desktop's voice notes",
+			"bytes": "GkXfo4dCgoR3ZWJtGFOAZwH/////////FUmpZoQq17GAFlSua4iuhteBAYOBAh9DtnUB/////////w==",
+			"type": "audio/webm"
+		},
+		{
+			"case": "a WebM with a video track is video",
+			"bytes": "GkXfo4dCgoR3ZWJtGFOAZwH/////////FUmpZoQq17GAFlSua5CuhteBAYOBAa6G14ECg4ECH0O2dQH/////////",
+			"type": "video/webm"
+		},
+		{
+			"case": "a Matroska that isn't a WebM is a file",
+			"bytes": "GkXfo4tCgohtYXRyb3NrYRhTgGcB/////////xVJqWaEKtexgBZUrmuQrobXgQGDgQGuhteBAoOBAh9DtnUB/////////w==",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a DocType that runs past what's sniffed is no WebM's",
+			"bytes": "GkXfoxAQyOZCghAQyOA=",
+			"zeros": 1100000,
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a WebM's tracks past the sniffed prefix aren't read",
+			"bytes": "GkXfo4dCgoR3ZWJtGFOAZwH/////////7BABEXA=",
+			"zeros": 70000,
+			"tail": "FlSua4iuhteBAYOBAg==",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "an Ogg: Android's voice notes",
+			"bytes": "T2dnUwACAAAAAAAAAAA=",
+			"type": "audio/ogg"
+		},
+		{
+			"case": "a WAV",
+			"bytes": "UklGRiQAAABXQVZFZm10IA==",
+			"type": "audio/wav"
+		},
+		{
+			"case": "a FLAC",
+			"bytes": "ZkxhQwAAACI=",
+			"type": "audio/flac"
+		},
+		{
+			"case": "an MP3 with its tag",
+			"bytes": "SUQzBAAAAAAAAA==",
+			"type": "audio/mpeg"
+		},
+		{
+			"case": "an MP3 from its first frame, FF FB",
+			"bytes": "//uQZAAAAAA=",
+			"type": "audio/mpeg"
+		},
+		{
+			"case": "an MP3 from its first frame, FF FA",
+			"bytes": "//qQZAAAAAA=",
+			"type": "audio/mpeg"
+		},
+		{
+			"case": "an MP3 from its first frame, FF F3",
+			"bytes": "//OQZAAAAAA=",
+			"type": "audio/mpeg"
+		},
+		{
+			"case": "an MP3 from its first frame, FF F2",
+			"bytes": "//KQZAAAAAA=",
+			"type": "audio/mpeg"
+		},
+		{
+			"case": "an AAC stream isn't an MP3",
+			"bytes": "//FQgAAAAAA=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a PDF is a file: neither app draws one",
+			"bytes": "JVBERi0xLjcK",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a page named as a picture is no picture",
+			"name": "cat.png",
+			"claimed": "image/png",
+			"bytes": "PCFkb2N0eXBlIGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "an SVG is never drawn: it runs script",
+			"bytes": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIG9ubG9hZD0iYWxlcnQoMSkiLz4=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "text is a file",
+			"bytes": "anVzdCBzb21lIG5vdGVzCg==",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "a ZIP is a file",
+			"bytes": "UEsDBBQAAAA=",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "the start of a PNG cut short is a file",
+			"bytes": "iVBO",
+			"type": "application/octet-stream"
+		},
+		{
+			"case": "an empty file is a file",
+			"bytes": "",
+			"type": "application/octet-stream"
+		}
+	],
+	"thumbnails": {
+		"most_side": 320,
+		"cases": [
+			{
+				"case": "a JPEG of 320 × 240 is drawn",
+				"bytes": "/9j/wAARCADwAUADASIAAhEBAxEB",
+				"drawn": true
+			},
+			{
+				"case": "a PNG of 180 × 320 is drawn",
+				"bytes": "iVBORw0KGgoAAAANSUhEUgAAALQAAAFACAYAAAAAAAAA",
+				"drawn": true
+			},
+			{
+				"case": "a JPEG whose header says 12000 × 12000 isn't drawn",
+				"bytes": "/9j/wAARCC7gLuADASIAAhEBAxEB",
+				"drawn": false
+			},
+			{
+				"case": "a PNG a pixel past the side isn't drawn",
+				"bytes": "iVBORw0KGgoAAAANSUhEUgAAAUEAAAAKCAYAAAAAAAAA",
+				"drawn": false
+			},
+			{
+				"case": "a GIF isn't drawn, whatever its size",
+				"bytes": "R0lGODlhAQABAA==",
+				"drawn": false
+			}
+		]
+	},
+	"approval_frames": [
+		{
+			"case": "a commitment with the new device's name",
+			"frame": {
+				"duvet": "approval",
+				"step": "commitment",
+				"data": "Y29tbWl0bWVudA==",
+				"name": "Duvet for Windows"
+			},
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJEdXZldCBmb3IgV2luZG93cyJ9"
+		},
+		{
+			"case": "a reveal",
+			"frame": {
+				"duvet": "approval",
+				"step": "reveal",
+				"data": "cmV2ZWFs"
+			},
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6InJldmVhbCIsImRhdGEiOiJjbVYyWldGcyJ9"
+		},
+		{
+			"case": "a name's hidden characters go, as a file's do",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJEdXZldOKAriBmb3IgV2luZG93c+KAiyJ9",
+			"frame": {
+				"duvet": "approval",
+				"step": "commitment",
+				"data": "Y29tbWl0bWVudA==",
+				"name": "Duvet for Windows"
+			},
+			"rewritten": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJEdXZldCBmb3IgV2luZG93cyJ9"
+		},
+		{
+			"case": "a name of hidden characters alone is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiLigK7igIsifQ==",
+			"frame": null
+		},
+		{
+			"case": "a byte order mark before the JSON is no frame: JSON doesn't take one",
+			"message": "77u/eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6InJldmVhbCIsImRhdGEiOiJjbVYyWldGcyJ9",
+			"frame": null
+		},
+		{
+			"case": "a step that isn't one is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImdpZnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSJ9",
+			"frame": null
+		},
+		{
+			"case": "data that isn't base64 is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6Im9mZmVyIiwiZGF0YSI6Im5vdCBiYXNlNjQhIn0=",
+			"frame": null
+		},
+		{
+			"case": "a name holding a fingerprint's look, two groups of four hex digits, is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJQaXhlbCA4IMK3IGExYjIgYzNkNCBlNWY2IDA3MTgifQ==",
+			"frame": null
+		},
+		{
+			"case": "a name holding two groups of four hex digits in capitals, apart by a dash, is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJQaXhlbCA4IEExQjItQzNENCJ9",
+			"frame": null
+		},
+		{
+			"case": "a name holding a code's look, six digits standing alone, is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJQaXhlbCA4ICg0ODI5MTMpIn0=",
+			"frame": null
+		},
+		{
+			"case": "a name holding six full-width digits standing alone is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJQaXhlbCA4IO+8lO+8mO+8ku+8me+8ke+8kyJ9",
+			"frame": null
+		},
+		{
+			"case": "a name whose six digits a hidden character splits is no frame, as the name shows without it",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiJQaXhlbCA4IDQ44oCLMjkxMyJ9",
+			"frame": null
+		},
+		{
+			"case": "a phone model's run of digits, which letters touch and no space splits, is a name",
+			"frame": {
+				"duvet": "approval",
+				"step": "commitment",
+				"data": "Y29tbWl0bWVudA==",
+				"name": "22041219NY"
+			},
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiIyMjA0MTIxOU5ZIn0="
+		},
+		{
+			"case": "six digits that a letter touches are a name, as a phone model's",
+			"frame": {
+				"duvet": "approval",
+				"step": "commitment",
+				"data": "Y29tbWl0bWVudA==",
+				"name": "220333QAG"
+			},
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6ImNvbW1pdG1lbnQiLCJkYXRhIjoiWTI5dGJXbDBiV1Z1ZEE9PSIsIm5hbWUiOiIyMjAzMzNRQUcifQ=="
+		},
+		{
+			"case": "a name past 64 characters is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6Im9mZmVyIiwiZGF0YSI6ImIyWm1aWEk9IiwibmFtZSI6Inh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4In0=",
+			"frame": null
+		},
+		{
+			"case": "a field a frame doesn't have is no frame",
+			"message": "eyJkdXZldCI6ImFwcHJvdmFsIiwic3RlcCI6Im9mZmVyIiwiZGF0YSI6ImIyWm1aWEk9IiwiZXh0cmEiOnRydWV9",
+			"frame": null
+		},
+		{
+			"case": "JSON of something else is no frame",
+			"message": "eyJkdXZldCI6Im90aGVyIiwic3RlcCI6Im9mZmVyIiwiZGF0YSI6ImIyWm1aWEk9In0=",
+			"frame": null
+		},
+		{
+			"case": "a message of the core is no frame",
+			"message": "omRib2R5QwECA2NzaWdYQAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+			"frame": null
+		}
+	],
+	"approval_qr": {
+		"about": "A new device's QR (Task 26): its text is the core's qr exactly as approval_begin gives it (standard base64, padded), in byte mode at error correction M. The device that scans it hands that text, unchanged, to approval_from_qr {qr}, and sends the transfer to the inbox of the new device the QR names.",
+		"qr": "pmF2AWR1c2VyUAGiF2KTUnBmolwi93sbPQNmZGV2aWNlUAGiF2Kcp3z3hIqiuRMWNhRtc2lnbmF0dXJlX2tleVggpuGLH4CXR+Pw9H5ctygdL0fPc95MCobd6TjNjnZ2mWRoaHBrZV9rZXlYIDUNNKgG6/2FKzh7KxoH239M8PCQARC1fW9FuwqwCNJoY2tleVggYW4XD+cisLmAmdjR1hHNrA916mUzTLSEUaEGMBzm428=",
+		"error_correction": "M",
+		"text": "pmF2AWR1c2VyUAGiF2KTUnBmolwi93sbPQNmZGV2aWNlUAGiF2Kcp3z3hIqiuRMWNhRtc2lnbmF0dXJlX2tleVggpuGLH4CXR+Pw9H5ctygdL0fPc95MCobd6TjNjnZ2mWRoaHBrZV9rZXlYIDUNNKgG6/2FKzh7KxoH239M8PCQARC1fW9FuwqwCNJoY2tleVggYW4XD+cisLmAmdjR1hHNrA916mUzTLSEUaEGMBzm428="
+	},
+	"approval_qr_fingerprint": {
+		"about": "What a phone that scans a new device's QR shows, and the new computer's box beside its commitment's (desktop#557, mobile#363): the approval's fingerprint of the bytes the QR's text holds (standard base64, decoded), through the same function as a commitment's, as the QR holds no commitment.",
+		"qr": "pmF2AWR1c2VyUAGiF2KTUnBmolwi93sbPQNmZGV2aWNlUAGiF2Kcp3z3hIqiuRMWNhRtc2lnbmF0dXJlX2tleVggpuGLH4CXR+Pw9H5ctygdL0fPc95MCobd6TjNjnZ2mWRoaHBrZV9rZXlYIDUNNKgG6/2FKzh7KxoH239M8PCQARC1fW9FuwqwCNJoY2tleVggYW4XD+cisLmAmdjR1hHNrA916mUzTLSEUaEGMBzm428=",
+		"fingerprint": "1efd 7c8f 7d23 fd8f"
+	},
+	"safety_qr": {
+		"about": "A contact's security number (Task 28): its QR's text is the core's qr exactly as safety_number gives it (standard base64, padded: the two users and their identity keys, in order), in byte mode at error correction M. The phone that scans it hands that text, unchanged, to verify_user {user_id, qr}, which verifies the contact only if it holds the identities this device pinned.",
+		"qr": "omF2AWV1c2Vyc4KiZHVzZXJQAaIW47HRdt2OLuEWvu1DjmxpZGVudGl0eV9rZXlYIDIrdamBxVbDEM7gnW9JzGwKSfYwB7J6xJCRt05rRRVDomR1c2VyUAGiFuOx0ni7o7u6b8Pfnw5saWRlbnRpdHlfa2V5WCB0tRNNwg1JTtJU3xLTV6dyxhMrzz9DBi3tTSuMACWGmQ==",
+		"error_correction": "M",
+		"text": "omF2AWV1c2Vyc4KiZHVzZXJQAaIW47HRdt2OLuEWvu1DjmxpZGVudGl0eV9rZXlYIDIrdamBxVbDEM7gnW9JzGwKSfYwB7J6xJCRt05rRRVDomR1c2VyUAGiFuOx0ni7o7u6b8Pfnw5saWRlbnRpdHlfa2V5WCB0tRNNwg1JTtJU3xLTV6dyxhMrzz9DBi3tTSuMACWGmQ=="
+	},
+	"approval_fingerprints": [
+		{
+			"case": "a commitment's fingerprint, as both screens show it",
+			"commitment": "pmF2AWR1c2VyUKLgH8+1CUkdpF80a3LaYMxmZGV2aWNlUFHSeAS+y0MRs5yOiTKrdiZtc2lnbmF0dXJlX2tleVggzQQsc4UHPdXvqvWRiAtaJX12QfPk8yncBPXtxl4b3v1oaHBrZV9rZXlYIM+D0XJ/CWr8l8GHOGXCprBMYf27PV9qSU7EpJI2TVlpZGhhc2hYIH2jIbEpIfHwR32hUJ8JcLwov99Z/jsnL4CLkYtNvrMw",
+			"fingerprint": "f659 7e38 db18 1f49"
+		},
+		{
+			"case": "the same device's ID with another key is another fingerprint",
+			"commitment": "pmF2AWR1c2VyUKLgH8+1CUkdpF80a3LaYMxmZGV2aWNlUFHSeAS+y0MRs5yOiTKrdiZtc2lnbmF0dXJlX2tleVggzQQsc4UHPdXvqvWRiAtaJX12QfPk8yncBPXtxl4b3v1oaHBrZV9rZXlYIM6D0XJ/CWr8l8GHOGXCprBMYf27PV9qSU7EpJI2TVlpZGhhc2hYIH2jIbEpIfHwR32hUJ8JcLwov99Z/jsnL4CLkYtNvrMw",
+			"fingerprint": "c7b3 cd4e ca7f 6c0e"
+		},
+		{
+			"case": "any bytes a frame carries",
+			"commitment": "Y29tbWl0bWVudA==",
+			"fingerprint": "a200 9367 b562 c028"
+		}
+	]
+}

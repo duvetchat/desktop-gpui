@@ -376,7 +376,28 @@ impl Store {
             clear.insert("sticker_attachment_id".into(), json!(sticker));
         }
         let text = (!out.content.is_empty()).then(|| out.content.clone());
-        let rx = crate::e2e::app::send_message(crate::e2e::engine::send::Outgoing { conversation: conversation.to_string(), nonce: nonce.clone(), text, clear });
+        // Its files as the person picked them; a voice note's with its length and its waveform (voiceNoteFacts).
+        let files: Vec<crate::e2e::files::OutgoingFile> = out
+            .files
+            .iter()
+            .map(|f| {
+                let mut one = crate::e2e::files::OutgoingFile { bytes: f.bytes.clone(), name: f.name.clone(), ..Default::default() };
+                if out.voice {
+                    if let Some((waveform, duration_ms)) = voice_note_facts(&f.bytes) {
+                        one.waveform = Some(waveform);
+                        one.duration_ms = Some(duration_ms);
+                    }
+                }
+                if f.content_type.starts_with("image/") {
+                    if let Some((w, h)) = crate::e2e::files::image_size(&f.bytes) {
+                        one.width = Some(w as u64);
+                        one.height = Some(h as u64);
+                    }
+                }
+                one
+            })
+            .collect();
+        let rx = crate::e2e::app::send_message(crate::e2e::engine::send::Outgoing { conversation: conversation.to_string(), nonce: nonce.clone(), text, clear, files });
         let conversation = conversation.to_string();
         cx.spawn(async move |this, cx| {
             let got = rx.recv().await.unwrap_or(Err("failed".into()));
@@ -563,4 +584,21 @@ pub fn content_type_of(name: &str) -> String {
         _ => "application/octet-stream",
     }
     .to_string()
+}
+
+/// What a voice note's message says of it (voiceNoteFacts): its 64 peaks, a byte each, and its length.
+pub fn voice_note_facts(bytes: &[u8]) -> Option<(Vec<u8>, u64)> {
+    let decoded = crate::audio::decode::decode(bytes).ok()?;
+    let samples = &decoded.samples;
+    let duration_ms = (samples.len() as f64 * 1000. / crate::audio::decode::RATE as f64).round() as u64;
+    let count = crate::e2e::files::WAVEFORM_SAMPLES;
+    let waveform = (0..count)
+        .map(|i| {
+            let start = i * samples.len() / count;
+            let end = ((i + 1) * samples.len() / count).max(start + 1);
+            let peak = samples.get(start..end.min(samples.len())).map(|s| s.iter().fold(0f32, |m, x| m.max(x.abs()))).unwrap_or(0.);
+            (peak.min(1.) * 255.).round() as u8
+        })
+        .collect();
+    Some((waveform, duration_ms))
 }

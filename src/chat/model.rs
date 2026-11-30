@@ -37,6 +37,23 @@ pub struct Attachment {
     /// A file of a message still being sent, which the client draws until the API's answer.
     #[serde(skip)]
     pub pending: bool,
+    /// A conversation's file as this device's core holds it (heldFiles): what its message says of it, and the API's
+    /// signed URLs of its sealed bytes and its thumbnail's. Never the API's own list, which has them as sealed bytes.
+    #[serde(skip)]
+    pub sealed: Option<Box<SealedAttachment>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SealedAttachment {
+    pub file: crate::e2e::files::ShownFile,
+    pub url: Option<String>,
+    pub thumbnail_url: Option<String>,
+}
+
+impl SealedAttachment {
+    pub fn openable(&self) -> crate::e2e::decrypted::Openable {
+        crate::e2e::decrypted::Openable { id: self.file.id.clone(), key: self.file.key.clone(), sha256: self.file.sha256.clone(), size: self.file.size, url: self.url.clone() }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
