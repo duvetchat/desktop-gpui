@@ -117,12 +117,20 @@ pub fn heard(kind: &str, data: &Value) {
 }
 
 /// A person's act in the engine's turn: its outcome, for the view that asked (an error's text when it failed).
+/// An act's failure: the core's code (with the field a `bad_command` names, `bad_command:recovery_key`), else
+/// `failed`.
 pub fn act(work: impl FnOnce(&mut Engine) -> anyhow::Result<()> + Send + 'static) -> smol::channel::Receiver<Result<(), String>> {
     let (tx, rx) = smol::channel::bounded(1);
     let job: Job = Box::new(move |e: &mut Engine| {
         let _ = tx.try_send(work(e).map_err(|err| {
             log::error!("[e2e] What the person asked for failed: {err}");
-            err.to_string()
+            match err.downcast_ref::<super::core::CoreError>() {
+                Some(c) => match c.extra.get("field").and_then(Value::as_str) {
+                    Some(f) if c.code == "bad_command" => format!("bad_command:{f}"),
+                    _ => c.code.clone(),
+                },
+                None => "failed".into(),
+            }
         }));
     });
     if let Some(r) = running().as_ref() {
@@ -157,4 +165,16 @@ pub fn try_again() -> smol::channel::Receiver<Result<(), String>> {
 
 pub fn start_over() -> smol::channel::Receiver<Result<(), String>> {
     act(|e| e.start_over_now())
+}
+
+pub fn recover(key: String) -> smol::channel::Receiver<Result<(), String>> {
+    act(move |e| e.recover(&key))
+}
+
+pub fn reset_identity() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.reset_identity())
+}
+
+pub fn finish_setup() -> smol::channel::Receiver<Result<(), String>> {
+    act(|e| e.finish_setup())
 }

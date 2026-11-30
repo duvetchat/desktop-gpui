@@ -6,6 +6,8 @@ pub mod bootstrap;
 pub mod identity;
 pub mod inbox;
 pub mod key_packages;
+pub mod recover;
+pub mod start_over;
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashMap;
@@ -17,6 +19,7 @@ use serde_json::{Value, json};
 use crate::e2e::api::{self, status_of, update_required};
 use crate::e2e::core::{Core, CoreError, Opened};
 use crate::e2e::store::{DEVICE_RECORD, EXTERNAL_SENDER, EngineStore, KEPT_RESET, KEYS_AGAIN, LISTED, RELISTED};
+use recover::FirstList;
 use bootstrap::{bind_session, core_status, own_device};
 use identity::{IdentityMade, first_list_waits, identity_state, observe_users, publish_identity, served_identity};
 
@@ -144,11 +147,14 @@ pub struct Engine {
     keys_again: bool,
     relisted: bool,
     replaces: Option<String>,
+    /// A new device's setup that waits: starting over's (`reset`, its recovery key while it shows) or a first list's
+    /// (`finishing`, with the devices it leaves out).
+    setup: Option<Value>,
 }
 
 impl Engine {
     pub fn new(parts: Parts, shown: Arc<Mutex<Shown>>, jobs: std::sync::mpsc::Sender<Job>, out: Box<dyn Fn(Out) + Send>) -> Self {
-        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None }
+        Self { parts, shown, jobs, out, stopped: false, retry: None, retries: 0, turns: 0, daily: false, device: None, self_device: None, made: None, pinned: None, tries: HashMap::new(), keys_again: false, relisted: false, replaces: None, setup: None }
     }
 
     pub fn state(&self) -> EngineState {
@@ -172,6 +178,7 @@ impl Engine {
         }
         let state = match state {
             EngineState::Ready { rotation, approval, .. } => EngineState::Ready { keys_again: rotation.is_none() && self.keys_again, rotation, approval },
+            EngineState::NewDevice { .. } => EngineState::NewDevice { setup: self.setup.clone() },
             s => s,
         };
         self.with_shown(|s| s.state = state);
@@ -290,12 +297,13 @@ impl Engine {
         self.retries = 0;
         // An identity made before the app closed, still waiting for its upload: from the person's tap as the first time.
         if status.waiting_upload.as_deref() == Some("create_identity") {
-            self.replaces = self.parts.store.read(KEPT_RESET).and_then(|v| v.as_str().map(str::to_string));
+            self.replaces = start_over::replaced_by_reset(&self.parts);
             if self.replaces.is_none() {
                 self.set(EngineState::FirstDevice { recovery_key: None, finishing: true });
                 return Ok(());
             }
-            self.set(EngineState::NewDevice { setup: Some(json!({ "way": "reset", "recoveryKey": null, "finishing": true })) });
+            self.setup = Some(json!({ "way": "reset", "recoveryKey": null, "finishing": true }));
+            self.set(EngineState::NewDevice { setup: None });
             return Ok(());
         }
         self.settle()
@@ -364,8 +372,7 @@ impl Engine {
         let state = self.identity()?;
         // Set up here before the app closed, its first list not up: its setup's Finish puts it up.
         if state.name() == "new_device" && self.first_list_waits()? {
-            self.set(EngineState::NewDevice { setup: Some(json!({ "way": "finishing" })) });
-            return Ok(());
+            return self.list_this_device(false);
         }
         self.set(state);
         self.inbox()?;
@@ -437,6 +444,9 @@ impl Engine {
     /// The person saved the recovery key: the identity goes up, and only once the API took it is it confirmed. A refusal
     /// or a lost answer fails, the key still shown, and the same bytes go next time.
     pub fn key_saved(&mut self) -> anyhow::Result<()> {
+        if self.state().name() == "new_device" && self.setup_way() == Some("reset") {
+            return self.reset_saved();
+        }
         let Some(made) = self.made.clone() else { return Ok(()) };
         if self.state().name() != "first_device" {
             return Ok(());
@@ -465,6 +475,13 @@ impl Engine {
 
     /// The key's sheet closed after its upload failed: the upload waits for Finish, which brings the same key back.
     pub fn upload_later(&mut self) {
+        // Starting over's: its upload waits for Finish, which brings the same identity and key back.
+        if self.state().name() == "new_device" && self.setup_way() == Some("reset") && self.setup.as_ref().and_then(|s| s.get("recoveryKey")).is_some_and(|k| !k.is_null()) {
+            self.made = None;
+            self.setup = Some(json!({ "way": "reset", "recoveryKey": null, "finishing": true }));
+            self.set(EngineState::NewDevice { setup: None });
+            return;
+        }
         if let EngineState::FirstDevice { recovery_key: Some(_), .. } = self.state() {
             self.made = None;
             self.set(EngineState::FirstDevice { recovery_key: None, finishing: true });
@@ -493,6 +510,7 @@ impl Engine {
         }
         self.made = None;
         self.replaces = None;
+        self.setup = None;
         self.device = None;
         self.tries.clear();
         self.set(EngineState::Starting);
@@ -506,6 +524,146 @@ impl Engine {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn setup_way(&self) -> Option<&str> {
+        self.setup.as_ref().and_then(|s| s.get("way")).and_then(Value::as_str)
+    }
+
+    /// #isNew: a new device with no identity in its core yet, whose setup may begin one way.
+    fn is_new(&self) -> bool {
+        self.state().name() == "new_device" && self.setup.is_none()
+    }
+
+    /// recover: a new device set up with the person's recovery key, typed as they like: a mistyped one is the core's
+    /// refusal before the API is asked for anything; one that doesn't open the identity is `decrypt_failed`. Then the
+    /// device's first list goes up, and it's ready.
+    pub fn recover(&mut self, key: &str) -> anyhow::Result<()> {
+        if !self.is_new() {
+            return Ok(());
+        }
+        recover::check_recovery_key(&self.parts, key)?;
+        recover::recover_identity(&self.parts, key)?;
+        self.list_this_device(false)
+    }
+
+    /// resetIdentity: the person's start over, after the warning: a new identity in the place of the one the API
+    /// serves, its recovery key shown next, which goes up once saved (keySaved).
+    pub fn reset_identity(&mut self) -> anyhow::Result<()> {
+        if !self.is_new() {
+            return Ok(());
+        }
+        let Some(served) = served_identity(&self.parts)? else { return Ok(()) };
+        let replaces = served.get("identity_key").and_then(Value::as_str).unwrap_or_default().to_string();
+        let made = match start_over::make_reset(&self.parts, &replaces, false) {
+            Ok(m) => m,
+            Err(e) if e.code == "refused" => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        self.setup = Some(json!({ "way": "reset", "recoveryKey": made.recovery_key, "finishing": false }));
+        self.made = Some(made);
+        self.replaces = Some(replaces);
+        self.set(EngineState::NewDevice { setup: None });
+        Ok(())
+    }
+
+    /// finishSetup: the person's Finish on a new device whose setup waits: its first list (signed without the devices
+    /// the API took away), or starting over's recovery key again, made before the app closed.
+    pub fn finish_setup(&mut self) -> anyhow::Result<()> {
+        if self.state().name() != "new_device" {
+            return Ok(());
+        }
+        if self.setup_way() == Some("finishing") {
+            return self.list_this_device(true);
+        }
+        let finishing = self.setup.as_ref().and_then(|s| s.get("finishing")).and_then(Value::as_bool) == Some(true);
+        let Some(replaces) = self.replaces.clone() else { return Ok(()) };
+        if self.setup_way() != Some("reset") || !finishing {
+            return Ok(());
+        }
+        let made = match start_over::make_reset(&self.parts, &replaces, true) {
+            Ok(m) => m,
+            Err(e) if e.code == "refused" => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        self.setup = Some(json!({ "way": "reset", "recoveryKey": made.recovery_key, "finishing": true }));
+        self.made = Some(made);
+        self.set(EngineState::NewDevice { setup: None });
+        Ok(())
+    }
+
+    /// #listThisDevice: this device, holding the user's identity now, puts up its first list, and once it's listed
+    /// starts its last steps. One that must leave devices out names them and waits for the person's Finish; one that
+    /// lost to another list starts again as a new device.
+    fn list_this_device(&mut self, sign_off: bool) -> anyhow::Result<()> {
+        let listed = match recover::put_first_list(&self.parts, sign_off) {
+            Ok(l) => l,
+            Err(e) => {
+                let leaving: Option<Value> = if self.setup_way() == Some("finishing") { self.setup.as_ref().and_then(|s| s.get("leavingOut")).cloned() } else { None };
+                self.wait_to_finish(leaving.and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())));
+                if e.downcast_ref::<CoreError>().is_some_and(|c| c.code == "refused") {
+                    return Ok(());
+                }
+                return Err(e);
+            }
+        };
+        match listed {
+            FirstList::LeavingOut(ids) => {
+                self.wait_to_finish(Some(ids.iter().map(|id| id.chars().take(8).collect()).collect()));
+                Ok(())
+            }
+            FirstList::Lost => {
+                self.start_over()?;
+                Err(CoreError::new("list_changed", "another device's list went up first: this device starts again as a new one").into())
+            }
+            FirstList::Listed => {
+                self.setup = None;
+                self.set(EngineState::Starting);
+                self.settle()
+            }
+        }
+    }
+
+    /// Finish is left for the person, naming the devices the list leaves out by their IDs' start.
+    fn wait_to_finish(&mut self, leaving_out: Option<Vec<String>>) {
+        self.setup = Some(match leaving_out.filter(|l| !l.is_empty()) {
+            Some(mut l) => {
+                l.sort();
+                json!({ "way": "finishing", "leavingOut": l })
+            }
+            None => json!({ "way": "finishing" }),
+        });
+        self.set(EngineState::NewDevice { setup: None });
+    }
+
+    /// #resetSaved: the person saved starting over's recovery key: the new identity goes up in the place of the one it
+    /// replaces, and only once the API took it is it confirmed.
+    fn reset_saved(&mut self) -> anyhow::Result<()> {
+        let (Some(made), Some(replaces)) = (self.made.clone(), self.replaces.clone()) else { return Ok(()) };
+        let published = match publish_identity(&self.parts, &made, Some(&replaces)) {
+            Ok(p) => p,
+            Err(e) => {
+                if let Some(minimum) = update_required(&e) {
+                    self.made = None;
+                    self.setup = Some(json!({ "way": "reset", "recoveryKey": null, "finishing": true }));
+                    self.set(EngineState::Update { minimum });
+                    return Ok(());
+                }
+                return Err(e);
+            }
+        };
+        self.made = None;
+        self.setup = None;
+        self.replaces = None;
+        self.parts.store.write(KEPT_RESET, Value::Null);
+        if !published {
+            return self.start_over();
+        }
+        self.set(EngineState::Starting);
+        if let Err(e) = self.settle() {
+            self.failed(e);
         }
         Ok(())
     }
