@@ -46,18 +46,14 @@ fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
 impl AppView {
     pub(super) fn voice_panel(&mut self, st: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snap = crate::voice::snapshot();
-        let Some(room_id) = snap.room.clone() else {
-            // Out of voice, the panel's picker goes with it.
-            self.mic_menu = None;
-            return None;
-        };
+        let room_id = snap.room.clone()?;
         let th = theme(cx).clone();
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room_id));
         let room = space.and_then(|s| s.rooms.iter().find(|r| r.id == room_id));
-        let can_speak = match (space, room) {
-            (Some(s), Some(r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::SPEAK_IN_VOICE),
-            _ => true,
-        };
+        let can_speak = voice_can_speak(st);
+        if !can_speak && !snap.muted {
+            crate::voice::mute_without_speak();
+        }
         let can_video = match (space, room) {
             (Some(s), Some(r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::VIDEO),
             _ => true,
@@ -210,8 +206,7 @@ impl AppView {
                 }
             }))
             .child(panel_button("vp-screen", "screen-share", t("call_share_screen"), false, false, true, &th));
-        let menu = self.mic_menu.map(|(at, corner)| self.mic_menu_view(at, corner, cx));
-        Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).children(menu).into_any_element())
+        Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).into_any_element())
     }
 
     /// loadMics, then the menu open: the list is looked for again each time it opens.
@@ -235,7 +230,9 @@ impl AppView {
     }
 
     /// micList: "Microphone", then each one, the one in use ticked; "No microphones found" once the look found none.
-    fn mic_menu_view(&self, at: gpui::Point<gpui::Pixels>, corner: gpui::Corner, cx: &mut Context<Self>) -> AnyElement {
+    /// Drawn at the window's root, as it opens from the panel, the profile row or the folded edge.
+    pub(crate) fn mic_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, corner) = self.mic_menu?;
         let th = theme(cx).clone();
         let picked = crate::audio::input::chosen();
         let mut items = vec![div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(11.5)).line_height(relative(1.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_microphone")).into_any_element()];
@@ -254,13 +251,25 @@ impl AppView {
             }
         }
         let view = cx.entity().downgrade();
-        ui::menu::menu_panel(at, corner, items, move |_, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.mic_menu = None;
-                cx.notify();
-            });
-        }, cx)
-        .into_any_element()
+        Some(
+            ui::menu::menu_panel(at, corner, items, move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.mic_menu = None;
+                    cx.notify();
+                });
+            }, cx)
+            .into_any_element(),
+        )
+    }
+}
+
+/// canSpeakInVoice: SpeakInVoice in the voice room the user is in; anywhere else nothing stops the microphone.
+pub(crate) fn voice_can_speak(st: &State) -> bool {
+    let Some(room_id) = crate::voice::snapshot().room else { return true };
+    let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room_id));
+    match space.and_then(|s| s.rooms.iter().find(|r| r.id == room_id).map(|r| (s, r))) {
+        Some((s, r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::SPEAK_IN_VOICE),
+        None => true,
     }
 }
 
