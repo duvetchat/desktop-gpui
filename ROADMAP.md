@@ -57,8 +57,9 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Voice rooms over WebRTC: the room's view, joining and leaving, the microphone sent and everyone's voices played, mute and deafen, who speaks ([#112](https://github.com/duvetchat/desktop-gpui/pull/112))
 - 🚧 Voice's panel at the sidebar's foot (where, who, Disconnect; mic, sound, noise suppression), RNNoise on the microphone, the sounds as people come and go ([#114](https://github.com/duvetchat/desktop-gpui/pull/114))
 - 🚧 Choosing the microphone: Settings' select and the panel's picker (the chevron, a right-click), switched while in voice ([#116](https://github.com/duvetchat/desktop-gpui/pull/116))
-- 🚧 The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face
-- ⬜ The voice room's header (Connected, who's there), the camera button's chevron, the folded column's voice buttons
+- 🚧 The faces in voice: the mouth opens with the voice, the eyes look toward whoever speaks, the ring breathes, the tile glows; Faces in voice draws everyone's face ([#118](https://github.com/duvetchat/desktop-gpui/pull/118))
+- 🚧 The voice room's header (Connected, who's there), the camera's options (the camera picked, Incoming video), the camera button where Video allows it
+- ⬜ The folded column's voice buttons
 - ⬜ Cameras, screen sharing, the stream window and who's watching
 - ⬜ Calls: ring, accept, decline, the call card, across devices
 

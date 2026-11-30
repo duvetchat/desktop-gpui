@@ -124,6 +124,49 @@ pub fn check_item(
         .into_any_element()
 }
 
+/// A checkbox item with a hint under its label (MenuItem's `hint`), its tick in the icon's place.
+pub fn check_item_hint(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    checked: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let th = theme(cx);
+    let tint = th.c.accent_tint;
+    div()
+        .id(id)
+        .min_h(px(32.))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(6.))
+        .pl(px(8.))
+        .pr(px(10.))
+        .rounded(radius::TILE)
+        .text_size(px(13.))
+        .line_height(relative(1.2))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink)
+        .cursor_pointer()
+        .hover(move |s| s.bg(tint))
+        .on_click(on_click)
+        .child(div().w(px(18.)).flex_none().flex().justify_center().when(checked, |d| d.child(super::lucide("check", 15., th.c.accent_text))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(div().truncate().child(label.into()))
+                .child(div().text_size(px(11.)).line_height(relative(1.2)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(hint.into())),
+        )
+        .into_any_element()
+}
+
 /// MenuSub's trigger: an item with a chevron, lit while its panel is open; the panel (`panel`, its items) opens beside
 /// the menu, 2 px away, its first item level with this one: to the right, or to the left (`left`) at the window's
 /// edge. Hovering it opens it (`on_open`), as hovering another item of the menu closes it, which the caller does.

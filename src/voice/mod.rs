@@ -232,7 +232,38 @@ fn mouth_of(level: f32) -> f32 {
 
 /// sendVoiceSync: the whole voice state; a field left out would turn it off.
 fn sync(room: &str, snap: &Snapshot) {
-    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": false, "watching": [] })));
+    out(Out::Send("VOICE_SYNC", json!({ "room_id": room, "muted": snap.muted, "deafened": snap.deafened, "screen_sharing": false, "camera": false, "video_off": !incoming_video(), "watching": [] })));
+}
+
+/// incomingVideo: whether this client receives anyone's camera or screen (on until turned off, for the session).
+static INCOMING_VIDEO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn incoming_video() -> bool {
+    INCOMING_VIDEO.load(Ordering::SeqCst)
+}
+
+/// The camera menu's Incoming video: the gateway hears of it with the next VOICE_SYNC, sent now while in voice.
+pub fn toggle_incoming_video() {
+    INCOMING_VIDEO.store(!incoming_video(), Ordering::SeqCst);
+    let e = engine();
+    if let Some(room) = e.snap.room.clone() {
+        let snap = e.snap.clone();
+        drop(e);
+        sync(&room, &snap);
+    }
+    out(Out::Redraw);
+}
+
+/// toggleCamera: the camera picked opened and sent. Capturing comes with video (ROADMAP.md, phase 6): until then its
+/// failure is said, as the source's toast says getUserMedia's.
+pub fn toggle_camera() {
+    let id = crate::camera::chosen();
+    std::thread::spawn(move || {
+        if let Err(e) = crate::camera::open(&id) {
+            log::warn!("[voice] the camera didn't open: {e:?}");
+            out(Out::Notice(crate::camera::error_message(e)));
+        }
+    });
 }
 
 /// toggleMute: unmuting also undeafens.
@@ -482,7 +513,7 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
         let _ = pc.close().await;
         return Ok(());
     };
-    out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": {}, "video_off": false })));
+    out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": {}, "video_off": !incoming_video() })));
     sync(&room, &snap);
     // The microphone, sent while unmuted once the answer came; its packets go on the track at the codec's payload type.
     mic::NOISE_SUPPRESSION.store(noise_suppression(), Ordering::SeqCst);
