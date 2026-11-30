@@ -105,7 +105,7 @@ The source's commits from `4844d6f` to `4897190` (version 1.2.13), each checked 
 - ✅ Streams: someone else's stream fills the screen (the display too on Linux and macOS), the stream window sized by its top left corner and the call's stage by its bottom edge, both kept on the device (desktop#697) ([#190](https://github.com/duvetchat/desktop-gpui/pull/190))
 - ✅ Custom status: a line and an emoji beside a person's name, set from the status menu (desktop#694) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
 - ✅ Voice moderation in the member menu (mute, deafen, move, disconnect, and on a voice tile's right-click), a moderator's mark, and their hold on the user's own buttons (desktop#672) ([#188](https://github.com/duvetchat/desktop-gpui/pull/188))
-- ⬜ Default stickers (desktop#703; [#84](https://github.com/duvetchat/desktop-gpui/pull/84))
+- ✅ Default stickers: the API's packs in the picker, sent and drawn in rooms and conversations, a conversation's only beside an empty envelope, a message's text beside its sticker (desktop#703; builds on yuzucchii's #84) ([#192](https://github.com/duvetchat/desktop-gpui/pull/192))
 - ✅ The core at 8896128, and a start takes its marks of another group's welcome (desktop#709) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
 
 ## Found by using it
@@ -122,3 +122,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ The sign-in pages' submit button spinning whenever it was disabled; the reset page's devices note running off the window ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
 - ⬜ A voice room's people read «Unknown» until a page of the Space's members loads (the source loads the first page for them: keepVoicePeopleKnown)
 - ⬜ The window's place kept between starts (desktop#421, from before the pin)
+- ⬜ The on-device search of a conversation draws no sticker message: the source shows one whose row the device holds as an empty envelope with its sticker (search.ts' shownRow)

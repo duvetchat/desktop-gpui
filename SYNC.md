@@ -63,7 +63,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 29 | 9d64c53 | #694 | app, translations | custom status | ✅ #186 |
 | 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ✅ #188 |
 | 31 | b923e0a | #698 | app | a Space saved with a new image sends a cleared description or locale | ✅ #184 |
-| 32 | 489a287 | #703 | app | default stickers | ⬜ desktop-gpui#84 (yuzucchii's, open, in conflict with main): its fixes #45, #61, #62 to check once it lands |
+| 32 | 489a287 | #703 | app | default stickers | ✅ #192, from yuzucchii's #84: the packs, the picker, sending in rooms and conversations, the pictures fetched once and tried again; the port draws the animated WebP, as resvg plays no SVG animation |
 | 33 | b342e5d | #672 | app | fixes #30 | ✅ #188 (the camera goes back on only for the join its move made) |
 | 34 | 71ac88a | #694 | app | fixes #29 | ✅ #186 (a status that's only a gone custom emoji reads :name: or :emoji:) |
 | 35 | ff395ea | #694 | app | fixes #29 | ✅ #186 (the port draws custom emojis from /emojis/{id}, retried as a message's) |
@@ -76,7 +76,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 42 | 42ad3d9 | #697 | app | fixes #28 | ✅ #190 (a sign-out gives the window back) |
 | 43 | b7f2f2d | merge in #697 | merge | dev into the branch: the call stage's height beside `tilesWithMenu`, `call_server_*` | ✅ with #28 (the call stage's height beside the tiles' menu) |
 | 44 | dc29c9c | merge in #697 | merge | dev into the branch, no conflict | ✅ with #28 |
-| 45 | 2e64ed9 | #703 | app | fixes #32 | ⬜ with #32 |
+| 45 | 2e64ed9 | #703 | app | fixes #32 | ✅ #192 (the manifest kept an hour, asked again for a sticker it lacks, a sticker by its files' names) |
 | 46 | d0e920e | #704 | CI | the web deploy builds on GitHub's runner | ➖ the port has no web build |
 | 47 | f30b93e | merge #705 | merge | d0e920e | ➖ with #46 |
 | 48 | 30c0bb3 | #706 | version | 1.2.9 | ✅ #184 (`APP_VERSION` 1.2.13) |
@@ -92,10 +92,10 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 58 | 36bdd86 | merge #717 | merge | c8df875, ce7564e | ✅ its commits as marked (nothing to port) |
 | 59 | 4a26b49 | #718 | version | 1.2.11 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 60 | d68236d | merge #719 | merge | 4a26b49 | ✅ #184, with the version |
-| 61 | 9069df4 | #703 | app | fixes #32 | ⬜ with #32 |
-| 62 | d941894 | #703 | app | fixes #32 | ⬜ with #32 |
-| 63 | 4ad1650 | merge in #703 | merge | dev into the branch, no conflict | ⬜ with #32 |
-| 64 | a9bdf3f | merge #703 | merge | 489a287 and its fixes | ⬜ with #32 |
+| 61 | 9069df4 | #703 | app | fixes #32 | ✅ #192 (keeps_sticker) |
+| 62 | d941894 | #703 | app | fixes #32 | ✅ #192 (only_sticker) |
+| 63 | 4ad1650 | merge in #703 | merge | dev into the branch, no conflict | ➖ |
+| 64 | a9bdf3f | merge #703 | merge | 489a287 and its fixes | ✅ with #32 |
 | 65 | 6652451 | #724 | version | 1.2.12 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 66 | 931bea2 | merge #725 | merge | 6652451 | ✅ #184, with the version |
 | 67 | ccc6c41 | #722 | app | a thread leaves out the pin notice of its own messages | ✅ #184 |
