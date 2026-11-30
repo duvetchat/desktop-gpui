@@ -818,6 +818,123 @@ pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th:
     div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
 }
 
+/// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
+fn copied_blocks() -> &'static std::sync::Mutex<HashMap<u64, std::time::Instant>> {
+    static COPIED: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, std::time::Instant>>> = std::sync::OnceLock::new();
+    COPIED.get_or_init(Default::default)
+}
+
+/// A code block (msg-code-block, with message-styles' look): the code's own fill, radius 10, 12.5 px; each line with
+/// its number (msg-ln: 10 px, ink2 at 70%, right-aligned in 2rem with 0.75rem each side); its language in small
+/// capitals in the corner (msg-code-lang); and a Copy button (msg-code-copy) that shows under the pointer and, once
+/// clicked, a check for 1.5 s. Lines don't wrap: a long one scrolls the block sideways.
+fn code_block(lang: Option<&str>, code: &str, th: &Theme) -> AnyElement {
+    let dark = th.mode == crate::theme::Mode::Dark;
+    let runs = lang.and_then(|l| crate::chat::highlight::highlight(code, l, dark));
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&(code, lang), &mut h);
+    let key = std::hash::Hasher::finish(&h);
+    let group = SharedString::from(format!("code-{key:x}"));
+    let line_h = px(12.5 * 1.5);
+    let number_ink = crate::theme::mix_alpha(th.c.ink2, 0.7);
+    let mut lines = div().flex().flex_col().py(px(8.)).pr(px(56.));
+    let mut at = 0;
+    for (i, line) in code.split('\n').enumerate() {
+        let range = at..at + line.len();
+        at = range.end + 1;
+        let text: AnyElement = if line.is_empty() {
+            "\u{200b}".into_any_element()
+        } else {
+            match runs.as_ref() {
+                Some(runs) => {
+                    let highlights: Vec<_> = runs
+                        .iter()
+                        .filter_map(|r| {
+                            let start = r.range.start.max(range.start);
+                            let end = r.range.end.min(range.end);
+                            (start < end).then(|| (start - range.start..end - range.start, r.style()))
+                        })
+                        .collect();
+                    StyledText::new(line.to_string()).with_highlights(highlights).into_any_element()
+                }
+                None => line.to_string().into_any_element(),
+            }
+        };
+        lines = lines.child(
+            div()
+                .flex()
+                .items_baseline()
+                .h(line_h)
+                .whitespace_nowrap()
+                .child(div().flex_none().min_w(px(32.)).px(px(12.)).mr(px(12.)).text_right().text_size(px(10.)).text_color(number_ink).child((i + 1).to_string()))
+                .child(div().flex_none().child(text)),
+        );
+    }
+    let copied = copied_blocks().lock().ok().and_then(|c| c.get(&key).copied()).is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
+    let code_text = code.to_string();
+    let hover_bg = th.c.sunk;
+    let copy = div()
+        .id(SharedString::from(format!("code-copy-{key:x}")))
+        .absolute()
+        .top(px(6.))
+        .right(px(6.))
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(th.c.card)
+        .shadow(th.shadow.raised.clone())
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(group.clone(), |s| s.opacity(1.))
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(crate::ui::tooltip::tip(crate::i18n::t("chat_code_copy"), None))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code_text.clone()));
+            if let Ok(mut c) = copied_blocks().lock() {
+                c.insert(key, std::time::Instant::now());
+            }
+            cx.refresh_windows();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                let _ = cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
+        })
+        .child(if copied { crate::ui::lucide("check", 14., th.c.alive_text) } else { crate::ui::lucide("copy", 14., th.c.ink2) });
+    div()
+        .id(SharedString::from(format!("code-{key:x}")))
+        .group(group)
+        .relative()
+        .mt(px(4.))
+        .mb(px(2.))
+        .max_w_full()
+        .rounded(px(10.))
+        .bg(th.c.code_bg)
+        .font_family(faces::MONO)
+        .text_size(px(12.5))
+        .line_height(relative(1.5))
+        .text_color(th.c.ink)
+        .child(div().id(SharedString::from(format!("code-scroll-{key:x}"))).overflow_x_scroll().child(lines))
+        .children(lang.filter(|l| !l.is_empty()).map(|l| {
+            // Small capitals, 0.06em apart: a hair space between the letters.
+            div()
+                .absolute()
+                .top(px(6.))
+                .right(px(10.))
+                .font_family(faces::SANS)
+                .text_size(px(10.))
+                .line_height(relative(1.2))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(th.c.ink2)
+                .child(l.to_uppercase().chars().map(|c| c.to_string()).collect::<Vec<_>>().join("\u{200a}"))
+        }))
+        .child(copy)
+        .into_any_element()
+}
+
 pub fn render(content: &str, th: &Theme) -> AnyElement {
     render_with(content, &Names::default(), th)
 }
@@ -832,19 +949,7 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
     let mut col: Div = div().flex().flex_col();
     for (n, b) in blocks(content).into_iter().enumerate() {
         col = col.child(match b {
-            Block::Code(_lang, code) => div()
-                .mt(px(4.))
-                .mb(px(2.))
-                .w_full()
-                .rounded(px(10.))
-                .bg(th.c.code_bg)
-                .px(px(10.))
-                .py(px(6.))
-                .font_family(faces::MONO)
-                .text_size(px(12.5))
-                .line_height(relative(1.5))
-                .child(code)
-                .into_any_element(),
+            Block::Code(lang, code) => code_block(lang.as_deref(), &code, th),
             Block::Heading(level, text) => {
                 let size = base
                     * match level {

@@ -10,6 +10,7 @@ pub mod conversation;
 pub mod emoji_data;
 pub mod embeds;
 pub mod groups;
+pub mod highlight;
 pub mod image_preview;
 pub mod markdown;
 pub mod member_menu;

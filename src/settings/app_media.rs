@@ -326,13 +326,15 @@ impl AppView {
                 .background_spawn(async move {
                     if fetched.is_empty() {
                         Storage::shared().remove(CODE_THEME_KEY);
+                        crate::chat::highlight::set_custom_theme(None);
                         return Ok(false);
                     }
                     let text = ureq::get(&fetched).timeout(std::time::Duration::from_secs(20)).call()?.into_string()?;
-                    let json: serde_json::Value = serde_json::from_str(&text)?;
+                    let json: serde_json::Value = serde_json::from_str(&crate::chat::highlight::strip_jsonc(&text))?;
                     if !(json.get("tokenColors").is_some() || json.get("colors").is_some()) {
                         anyhow::bail!(t("settings_code_theme_failed"));
                     }
+                    crate::chat::highlight::set_custom_theme(Some(&json));
                     Storage::shared().set(CODE_THEME_KEY, &fetched);
                     Ok::<bool, anyhow::Error>(true)
                 })

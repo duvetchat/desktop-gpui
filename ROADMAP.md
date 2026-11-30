@@ -29,7 +29,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Bots' select menus ([#65](https://github.com/duvetchat/desktop-gpui/pull/65))
 - ✅ Bots' modals, and "used" headers on their replies ([#67](https://github.com/duvetchat/desktop-gpui/pull/67))
 - ✅ Emojis as Twemoji's pictures ([#75](https://github.com/duvetchat/desktop-gpui/pull/75))
-- ⬜ Code highlighting (Shiki's)
+- 🚧 Code blocks: highlighting with Shiki's themes, line numbers, language, Copy ([#83](https://github.com/duvetchat/desktop-gpui/pull/83))
 - ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
 - ⬜ Voice notes: recording and playback; playing audio and video in the app
 
