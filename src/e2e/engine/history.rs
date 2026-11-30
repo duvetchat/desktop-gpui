@@ -555,7 +555,7 @@ impl Engine {
             return Err(CoreError::new("not_ready", "encrypted conversations aren't ready on this device").into());
         }
         self.received_offer(id)?;
-        match self.received_bring(id) {
+        match self.received_bring(id, false) {
             Ok(n) => Ok(n),
             Err(e) => {
                 let words = e.to_string();
@@ -633,7 +633,7 @@ impl Engine {
             let _ = self.jobs.send(Box::new(move |e: &mut Engine| {
                 let Some(i) = e.received.incoming.get_mut(&id) else { return };
                 i.queued = false;
-                if let Err(err) = e.received_bring(&id) {
+                if let Err(err) = e.received_bring(&id, true) {
                     e.received_failed(&id, err);
                 }
             }));
@@ -643,7 +643,7 @@ impl Engine {
     /// Its parts, from where an earlier try stopped; then the conversation's queue and the core's import, noted in the
     /// record before the API's acknowledgement; then that acknowledgement, which alone goes when it's all that's owed.
     /// How many messages it brought (0 once it was in already).
-    fn received_bring(&mut self, id: &str) -> anyhow::Result<u64> {
+    fn received_bring(&mut self, id: &str, quiet: bool) -> anyhow::Result<u64> {
         let Some(incoming) = self.received.incoming.get(id).cloned() else { return Ok(0) };
         let Some(key) = self.kept().keys.get(id).cloned() else { return Ok(0) };
         if kind_of(&incoming.share, &key).is_none() {
@@ -660,10 +660,14 @@ impl Engine {
                     i.parts.push(STANDARD.encode(bytes));
                 }
             }
-            // Not ready now: it comes in at the next READY, which lists it again.
+            // Not ready now: a catch-up comes in at the next READY, which lists it again; the person's yes is refused,
+            // as the source's turn refuses it.
             if self.state().name() != "ready" {
                 if let Some(i) = self.received.incoming.get_mut(id) {
                     i.parts.clear();
+                }
+                if !quiet {
+                    return Err(CoreError::new("not_ready", "encrypted conversations aren't ready on this device").into());
                 }
                 return Ok(0);
             }
