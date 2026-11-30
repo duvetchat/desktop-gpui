@@ -285,28 +285,113 @@ impl AppView {
                 .child(overline(t("people_profile_about")))
                 .child(div().font_family(crate::theme::faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&p.bio, &md, 13.5, th.c.ink, &th)));
         }
-        let acts = crate::activity::shown_activities(st.activities.get(&p.id), crate::common::now_ms() as f64);
+        let now = crate::common::now_ms() as f64;
+        let acts = crate::activity::shown_activities(st.activities.get(&p.id), now);
         if !acts.is_empty() {
+            // ActivityList: Spotify's as the song with its progress, any other with its icons and how long it has gone.
             let mut list = div().flex().flex_col().gap(px(8.));
-            for a in &acts {
-                let (_, line) = crate::activity::activity_line(a);
-                list = list.child(
-                    div()
+            let text = |a: &serde_json::Value, k: &str| a.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            for (n, a) in acts.iter().enumerate() {
+                let start = a.pointer("/timestamps/start").and_then(serde_json::Value::as_f64);
+                if crate::activity::is_spotify(a) {
+                    let start = start.unwrap_or(now);
+                    let length = (a.pointer("/timestamps/end").and_then(serde_json::Value::as_f64).unwrap_or(start) - start).max(0.);
+                    let elapsed = (now - start).max(0.).min(length);
+                    let url = crate::activity::spotify_search_url(a);
+                    let mut lines = div().flex().flex_col().min_w_0().child(
+                        div()
+                            .id(SharedString::from(format!("act-song-{n}")))
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(th.c.ink)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .tooltip(ui::tooltip::tip(t("call_activity_spotify_find"), None))
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .child(text(a, "details").unwrap_or_default()),
+                    );
+                    if let Some(artist) = text(a, "state") {
+                        lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(tv("call_activity_spotify_artist", &[("artist", artist.into())])));
+                    }
+                    if let Some(album) = a.pointer("/assets/large_text").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+                        lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(tv("call_activity_spotify_album", &[("album", album.to_string().into())])));
+                    }
+                    let mut block = div()
                         .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().size(px(40.)).flex_none().rounded(px(4.)).bg(th.c.card).flex().items_center().justify_center().child(ui::lucide(if crate::activity::is_spotify(a) { "music" } else { "gamepad-2" }, 20., th.c.ink2)))
-                        .child(
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_activity_spotify_listening")))
+                        .child(div().flex().items_center().gap(px(8.)).child(div().size(px(40.)).flex_none().rounded(px(4.)).bg(th.c.card).flex().items_center().justify_center().child(crate::ui::svg_image::svg_image(SPOTIFY_LOGO).size(px(24.)))).child(lines));
+                    if length > 0. {
+                        block = block.child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .min_w_0()
-                                .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(a["name"].as_str().unwrap_or("").to_string()))
-                                .child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(line)),
-                        ),
-                );
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(10.))
+                                .text_color(th.c.ink2)
+                                .child(crate::activity::format_playback_time(elapsed))
+                                .child(div().h(px(4.)).flex_1().rounded_full().overflow_hidden().bg(crate::theme::mix_alpha(th.c.ink, 0.1)).child(div().h_full().rounded_full().bg(th.c.ink).w(relative((elapsed / length) as f32))))
+                                .child(crate::activity::format_playback_time(length)),
+                        );
+                    }
+                    list = list.child(block);
+                } else {
+                    let large = crate::activity::image_of(a.pointer("/assets/large_image").and_then(serde_json::Value::as_str), true);
+                    let small = crate::activity::image_of(a.pointer("/assets/small_image").and_then(serde_json::Value::as_str), false);
+                    let tip = |k: &str| a.pointer(&format!("/assets/{k}")).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+                    let mut icons = div().relative().flex_none().size(px(40.));
+                    if let Some(img) = large {
+                        let mut el = div().id(SharedString::from(format!("act-large-{n}"))).size(px(40.)).rounded(px(4.)).overflow_hidden().child(crate::ui::picture::picture_bytes(img, 40., 40., gpui::ObjectFit::Cover).size(px(40.)));
+                        if let Some(t) = tip("large_text") {
+                            el = el.tooltip(ui::tooltip::tip(t, None));
+                        }
+                        icons = icons.child(el);
+                    }
+                    if let Some(img) = small {
+                        let mut el = div()
+                            .id(SharedString::from(format!("act-small-{n}")))
+                            .absolute()
+                            .right(px(-4.))
+                            .bottom(px(-4.))
+                            .size(px(20.))
+                            .p(px(2.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(th.c.line)
+                            .bg(th.c.card)
+                            .child(crate::ui::picture::picture_bytes(img, 14., 14., gpui::ObjectFit::Contain).size(px(14.)));
+                        if let Some(t) = tip("small_text") {
+                            el = el.tooltip(ui::tooltip::tip(t, None));
+                        }
+                        icons = icons.child(el);
+                    }
+                    let mut lines = div().flex().flex_col().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(a["name"].as_str().unwrap_or("").to_string()));
+                    for k in ["details", "state"] {
+                        if let Some(v) = text(a, k) {
+                            lines = lines.child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(v));
+                        }
+                    }
+                    if let Some(start) = start.filter(|s| *s > 0.) {
+                        lines = lines.child(div().text_size(px(12.)).text_color(th.c.ink2).child(crate::activity::elapsed_text(start, now)));
+                    }
+                    list = list.child(div().flex().items_center().gap(px(8.)).child(icons).child(lines));
+                }
             }
             sunk = sunk.child(div().my(px(12.)).h(px(1.)).w_full().bg(th.c.card)).child(div().mb(px(6.)).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).child(tv("call_activity_heading", &[("count", acts.len().into())]))).child(list);
+            // The times go on: the card draws again a second later, while it shows them.
+            if !self.activity_tick {
+                self.activity_tick = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.activity_tick = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
         }
         if !p.roles.is_empty() {
             let mut chips = div().flex().flex_wrap().gap(px(4.));
@@ -485,3 +570,6 @@ impl AppView {
         )
     }
 }
+
+/// Spotify's mark, in its green (ActivityList's inline SVG).
+const SPOTIFY_LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#1ED760" d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>"##;

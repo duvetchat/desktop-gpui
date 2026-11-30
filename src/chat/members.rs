@@ -362,7 +362,9 @@ impl AppView {
                                         })
                                         .when(m.owner, |d| d.child(ui::lucide("crown", 13., th.c.crown).when(offline, |s| s.opacity(0.6)))),
                                 )
-                                .children(activity.map(|line| div().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line)))
+                                // Clamped to one line, not a no-wrap ellipsis: GPUI 0.2.2 measures that before the row has a
+                                // width, and clips it there instead.
+                                .children(activity.map(|line| div().w_full().h(px(16.)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line)))
                         }),
                 );
             }
