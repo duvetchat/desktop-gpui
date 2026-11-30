@@ -24,5 +24,6 @@ pub mod model;
 pub mod reactors;
 pub mod recent_emoji;
 pub mod component_select;
+pub mod default_menu;
 pub mod interaction_modal;
 pub mod view;

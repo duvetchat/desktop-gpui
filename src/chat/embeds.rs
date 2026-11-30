@@ -475,13 +475,14 @@ fn gallery_item(item: &Value, key: &str, alone: bool, max_w: f64, max_h: f64, pl
     let mode = if alone { ObjectFit::Contain } else { ObjectFit::Cover };
     let natural = media["width"].as_f64().zip(media["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
     let inner: AnyElement = if is_video(media) {
-        video_frame(src, radius::CARD, th).size_full().into_any_element()
+        video_frame(src.clone(), radius::CARD, th).size_full().on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src)).into_any_element()
     } else {
         div()
             .id(SharedString::from(format!("gal-{}-{key}", place.message)))
             .size_full()
             .cursor_pointer()
             .on_click(preview_on(place, src.clone(), natural))
+                .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src.clone()))
             .child(picture(src, mode, radius::CARD, size.unwrap_or((max_w as f32, max_h as f32))).size_full().when(hidden, |i| i.opacity(0.)))
             .into_any_element()
     };
@@ -595,6 +596,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .max_w_full()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
+                .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src.clone()))
                 .child(picture(src, ObjectFit::Contain, radius::CARD, (w, h)).size_full())
                 .into_any_element(),
         );
@@ -709,6 +711,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .overflow_hidden()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
+                .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src.clone()))
                 .child(crate::ui::picture::picture(src, 440., 214., ObjectFit::Cover).size_full()),
         );
     }

@@ -278,6 +278,7 @@ impl AppView {
                         cx.open_url(url);
                     }
                 })),
+                on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
             };
             sunk = sunk
                 .child(separator())

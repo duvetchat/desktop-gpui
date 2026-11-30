@@ -192,7 +192,7 @@ fn tiles(list: &[&Attachment], place: &Place, th: &Theme, cx: &App) -> AnyElemen
             .relative()
             .w(px(tw))
             .h(px(th_))
-            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Cover, px(4.), hidden, (tw, th_), th)))
+            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src_of(a))).child(picture(a, ObjectFit::Cover, px(4.), hidden, (tw, th_), th)))
             .when(hidden, |d| d.child(cover(place, &a.id, px(4.))))
     };
     let grid = match list.len() {
@@ -337,7 +337,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .rounded(radius::CARD)
                     .bg(th.c.sunk)
                     .shadow(th.shadow.raised.clone())
-                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, (w, h), th)))
+                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src_of(a))).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, (w, h), th)))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("video/") {
@@ -355,6 +355,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .flex()
                     .items_center()
                     .justify_center()
+                    .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src.clone()))
                     .child(play_button(format!("video-{}", a.id), 48., 22., src, th))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
