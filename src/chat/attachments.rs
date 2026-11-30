@@ -54,23 +54,6 @@ fn cover(place: &Place, id: &str, round: gpui::Pixels) -> AnyElement {
     crate::chat::embeds::spoiler_cover(place, &format!("att-{id}"), round)
 }
 
-fn play_button(id: String, size: f32, icon: f32, src: String, th: &Theme) -> impl IntoElement {
-    div()
-        .id(SharedString::from(id))
-        .size(px(size))
-        .flex_none()
-        .rounded_full()
-        .bg(th.c.accent)
-        .shadow(th.shadow.control.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.94))
-        .on_click(move |_, _, cx| cx.open_url(&src))
-        .child(ui::lucide("play", icon, th.c.on_accent))
-}
-
 /// The author's name as a voice note's bar shows it: "" for one the app doesn't know.
 fn author_of(m: &GatewayMessage) -> String {
     if let Some(u) = &m.user {
@@ -569,11 +552,9 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .rounded(radius::CARD)
                     .bg(gpui::black())
                     .shadow(th.shadow.raised.clone())
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src.clone()))
-                    .child(play_button(format!("video-{}", a.id), 48., 22., src, th))
+                    // preload's default: its first picture loads as it shows.
+                    .child(crate::media::element::video(crate::media::element::VideoSpec { key: format!("file-{}", a.id), url: src, poster: None, preload: !hidden, muted: false, fit: ObjectFit::Contain, radius: radius::CARD, size: (w, h) }, false, th, cx))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("audio/") {

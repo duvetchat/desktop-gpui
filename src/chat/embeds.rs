@@ -192,29 +192,10 @@ fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, 
     crate::ui::picture::picture(src, w, h, fit_mode).rounded(round)
 }
 
-/// A video's poster frame: the media's own frame with a play mark, opening the video where it lives. GPUI plays no
-/// video, so a click hands it to the system's player.
-fn video_frame(src: String, round: gpui::Pixels, th: &Theme) -> Div {
-    div()
-        .relative()
-        .rounded(round)
-        .bg(gpui::black())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .id(SharedString::from(format!("play-{src}")))
-                .size(px(48.))
-                .rounded_full()
-                .bg(rgba(0x1111138c))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_click(open(src))
-                .child(ui::lucide("play", 22., th.c.ink)),
-        )
+/// A `<video controls>` in a message: its player keyed by the message and where in it, played in the app.
+#[allow(clippy::too_many_arguments)]
+fn video_el(key: String, src: String, poster: Option<String>, preload: bool, muted: bool, fit: ObjectFit, round: gpui::Pixels, size: (f32, f32), th: &Theme, cx: &App) -> AnyElement {
+    crate::media::element::video(crate::media::element::VideoSpec { key, url: src, poster, preload, muted, fit, radius: round, size }, false, th, cx)
 }
 
 /// MessageComponents: the components top to bottom, then why the last interaction failed.
@@ -484,7 +465,14 @@ fn gallery_item(item: &Value, key: &str, alone: bool, max_w: f64, max_h: f64, pl
     let mode = if alone { ObjectFit::Contain } else { ObjectFit::Cover };
     let natural = media["width"].as_f64().zip(media["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
     let inner: AnyElement = if is_video(media) {
-        video_frame(src.clone(), radius::CARD, th).size_full().on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src)).into_any_element()
+        // An attachment's media loads its first picture as it shows (preload's default); another host's waits for its play.
+        let box_size = size.unwrap_or((max_w as f32, max_h as f32));
+        let preload = src.contains("/attachments/");
+        div()
+            .size_full()
+            .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), true, src.clone()))
+            .child(video_el(format!("media-{}-{key}", place.message), src, None, preload, false, mode, radius::CARD, box_size, th, cx))
+            .into_any_element()
     } else {
         div()
             .id(SharedString::from(format!("gal-{}-{key}", place.message)))
@@ -587,7 +575,10 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         && (kind == "gifv" || kind == "image" || (s("title").is_none() && s("description").is_none() && card["author"].is_null() && footer_text.is_empty() && card["fields"].as_array().is_none_or(|f| f.is_empty()) && (image.is_some() || video.is_some())));
     if bare {
         if let Some(v) = video {
-            return Some(video_frame(v, radius::CARD, th).w(px(fit_w)).h(px(fit_w * 9. / 16.)).max_h(px(fit_h)).shadow(th.shadow.raised.clone()).into_any_element());
+            // preload none: the video is asked for only when it's played, as its host sees each request.
+            let poster = thumb.clone().or(image.clone());
+            let el = video_el(format!("embed-{}-{key}", place.message), v, poster, false, kind == "gifv", ObjectFit::Contain, radius::CARD, (fit_w, fit_w * 9. / 16.), th, cx);
+            return Some(div().w(px(fit_w)).h(px(fit_w * 9. / 16.)).max_h(px(fit_h)).rounded(radius::CARD).shadow(th.shadow.raised.clone()).child(el).into_any_element());
         }
         let src = image?;
         let (w, h) = match (card["image"]["width"].as_f64(), card["image"]["height"].as_f64()) {
@@ -706,7 +697,9 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     let bottom_round = |d: Div| d.rounded_b(radius::CARD);
     if let Some(v) = video {
         if is_direct_video(&card["video"]) {
-            root = root.child(bottom_round(video_frame(v, px(0.), th).w_full().h(px(214.))));
+            let poster = image.clone().or(thumb.clone());
+            let card_w = if compact { 320. } else { 380. };
+            root = root.child(bottom_round(div().w_full().h(px(214.)).child(video_el(format!("embed-{}-{key}", place.message), v, poster, false, true, ObjectFit::Contain, px(0.), (card_w, 214.), th, cx))));
         } else {
             root = root.child(player_poster(v, image.or(thumb), 214., th));
         }

@@ -36,7 +36,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - 🚧 Voice notes play in the app: their bars and length, one at a time, a speed per note at its own pitch, the playback bar with its volume ([#100](https://github.com/duvetchat/desktop-gpui/pull/100))
 - 🚧 Recording voice notes: the box's microphone, its row (discard, time, pause, send), the room told while it records ([#102](https://github.com/duvetchat/desktop-gpui/pull/102))
 - 🚧 Playing audio files in the app (MP3, AAC, FLAC, WAV, Ogg Vorbis and Opus), as voice notes play, with their speed and volume ([#104](https://github.com/duvetchat/desktop-gpui/pull/104))
-- ⬜ Playing videos in the app
+- 🚧 Playing videos in the app: MP4 (H.264, AAC) and WebM (VP8, Opus) in messages, embeds and components, an attachment's first picture as its poster, Chromium's controls (play, time, volume, full screen, ⋮ with Download and Playback speed, the timeline); other codecs go to the system's player (PR_LINK)
 
 ## 4. People
 
