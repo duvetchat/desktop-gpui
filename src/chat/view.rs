@@ -494,21 +494,9 @@ fn ghost_mark(size: f32, th: &Theme) -> AnyElement {
 
 /// TypingIndicator: a small glass pill over the list's bottom: the ghost, its violet dots, then who's typing.
 fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement {
-    let typing: Vec<&crate::store::state::Typer> = typers.iter().filter(|t| !t.recording).collect();
-    let voice: Vec<&crate::store::state::Typer> = typers.iter().filter(|t| t.recording).collect();
-    let named = |list: &[&crate::store::state::Typer]| {
-        let names: Vec<String> = list.iter().take(2).map(|t| t.name.clone()).collect();
-        (list.len(), if names.len() == 2 { format!("{} and {}", names[0], names[1]) } else { names.join("") })
-    };
-    let phrase = |key: &str, list: &[&crate::store::state::Typer]| {
-        let (count, names) = named(list);
-        tv(key, &[("count", count.into()), ("names", names.into())])
-    };
-    let sentence = match (typing.is_empty(), voice.is_empty()) {
-        (false, false) => tv("chat_typing_and_recording", &[("typing", phrase("chat_typing", &typing).into()), ("recording", phrase("chat_recording", &voice).into())]),
-        (false, true) => tv("chat_typing_still", &[("typing", phrase("chat_typing", &typing).into())]),
-        _ => phrase("chat_recording", &voice),
-    };
+    let sentence = crate::shell::typing::typing_sentence(typers).unwrap_or_default();
+    // The dots while someone types; recording alone, the sentence says it.
+    let typing = typers.iter().any(|t| !t.recording);
     let ink = th.c.chosen_ink;
     let dot = move |i: usize| {
         div().size(px(6.)).rounded_full().bg(ink).with_animation(
@@ -538,7 +526,7 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
         .text_size(px(12.))
         .text_color(th.c.ink2)
         .child(ghost_mark(20., th))
-        .when(!typing.is_empty(), |d| d.child(div().mr(px(2.)).flex().items_center().gap(px(4.)).child(dot(0)).child(dot(1)).child(dot(2))))
+        .when(typing, |d| d.child(div().mr(px(2.)).flex().items_center().gap(px(4.)).child(dot(0)).child(dot(1)).child(dot(2))))
         .child(div().min_w_0().truncate().child(sentence))
         .into_any_element()
 }
