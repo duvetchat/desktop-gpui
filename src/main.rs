@@ -37,8 +37,9 @@ mod toasts;
 mod ui;
 mod updates;
 mod voice;
+mod window_place;
 
-use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Application, WindowOptions, px, size};
 
 use theme::{Mode, Theme};
 
@@ -90,15 +91,16 @@ fn main() {
             }
         })
         .detach();
-        // The window's first place (desktop#421): 70% × 75% of the display, between 1100×700 and 1440×920, centred.
-        let display = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1440.), px(900.)));
-        let w = (f32::from(display.width) * 0.7).clamp(1100., 1440.).min(f32::from(display.width));
-        let h = (f32::from(display.height) * 0.75).clamp(700., 920.).min(f32::from(display.height));
-        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        // The window's place (desktop#421): where it was left, as it was, on the displays there are; the first time,
+        // 70% × 75% of the display, between 1100×700 and 1440×920, centred.
+        // Its frame is in the displays' global coordinates, so no display is named: macOS adds a named display's origin
+        // to the frame again.
+        let opening = window_place::opening_of(window_place::kept(), &window_place::displays(cx));
+        window_place::opened(&opening);
         let opened = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(940.), px(600.))),
+                window_bounds: Some(opening.window_bounds()),
+                window_min_size: Some(size(px(opening.minimum.0), px(opening.minimum.1))),
                 app_id: Some("com.duvet.desktop".into()),
                 ..Default::default()
             },

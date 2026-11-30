@@ -8,6 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use crate::chat::markdown::Names;
 use crate::chat::model::GatewayMessage;
@@ -510,6 +511,7 @@ impl AppView {
         // The conversations' part: one search of this device's database, when its search takes the device.
         let on_device = device_search_of(&search).filter(|_| crate::e2e::app::state().name() == "ready" && !st.conversations.is_empty());
         let conversations = st.conversations.clone();
+        let stickers = loaded_stickers(&st);
         cx.spawn(async move |this, cx| {
             let device = match on_device {
                 Some(mut cmd) => {
@@ -523,7 +525,7 @@ impl AppView {
                             .filter_map(|r| {
                                 let conv = r.get("conversation_id").and_then(Value::as_str)?;
                                 let members = conversations.iter().find(|c| c.id == conv).map(|c| c.members.clone()).unwrap_or_default();
-                                found_row(r, conv, &members).map(|m| (m, conv.to_string()))
+                                found_row(r, conv, &members, &stickers).map(|m| (m, conv.to_string()))
                             })
                             .collect();
                         Some((total, found))
@@ -628,6 +630,7 @@ impl AppView {
         let leaf = leaf.to_string();
         let members = conv.members.clone();
         let conv_id = conv.id.clone();
+        let stickers = loaded_stickers(&st);
         cx.spawn(async move |this, cx| {
             let got: Result<(u64, Vec<GatewayMessage>), String> = cx
                 .background_spawn(async move {
@@ -639,7 +642,7 @@ impl AppView {
                             let found = crate::e2e::app::search_device(Value::Object(cmd))?;
                             let total = found.get("total").and_then(Value::as_u64).unwrap_or(0);
                             let rows = found.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
-                            Ok((total, rows.iter().filter_map(|r| found_row(r, &conv_id, &members)).collect()))
+                            Ok((total, rows.iter().filter_map(|r| found_row(r, &conv_id, &members, &stickers)).collect()))
                         }
                         None => {
                             let path = format!("/api/users/@me/conversations/{conv_id}/messages/search?{}", Search { query: String::new(), ..search }.params(cursor.as_deref()));
@@ -1058,12 +1061,63 @@ mod tests {
     }
 }
 
-/// A row the core's search found, as a result: the message its row is, by the API's ID, its author among the
-/// conversation's members. One the device holds no API ID of (one being sent) is none.
-fn found_row(row: &Value, conversation: &str, members: &[crate::model::ConversationMember]) -> Option<GatewayMessage> {
+/// reads.loaded: the sticker of each conversation message the app already holds as the API listed it, by its ID.
+fn loaded_stickers(st: &crate::store::state::State) -> HashMap<String, String> {
+    st.conversations
+        .iter()
+        .filter_map(|c| st.room_messages.get(&c.id))
+        .flat_map(|l| l.messages.iter())
+        .filter_map(|m| Some((m.id.clone(), m.sticker()?)))
+        .collect()
+}
+
+/// shownRow: a row the core's search found, as a result: the message its row is, by the API's ID, its author among
+/// the conversation's members. None for one it can't open, or the device holds no API ID of (one being sent); nor for
+/// a sticker's empty envelope whose sticker only the API's row says: drawn when the app already holds that row
+/// (`stickers`), as asking for it would tell the API what the search found.
+fn found_row(row: &Value, conversation: &str, members: &[crate::model::ConversationMember], stickers: &HashMap<String, String>) -> Option<GatewayMessage> {
+    if row.get("status").and_then(Value::as_str).is_some_and(|s| s != "ok") {
+        return None;
+    }
     let id = row.get("message_id").and_then(Value::as_str)?.to_string();
     let author = row.get("user_id").and_then(Value::as_str).unwrap_or_default().to_string();
     let user = members.iter().find(|m| m.user_id == author).map(|m| crate::model::GatewayUser { id: m.user_id.clone(), username: m.user.username.clone(), alias: m.user.alias.clone(), avatar: m.user.avatar.clone(), ..Default::default() });
     let sent = row.get("sent_at").and_then(Value::as_i64).unwrap_or(0);
-    Some(GatewayMessage { id, room_id: Some(conversation.to_string()), author_id: Some(author), user, content: row.get("text").and_then(Value::as_str).map(str::to_string), created_at: crate::i18n::iso_utc(sent.div_euclid(1000)), ..Default::default() })
+    let text = row.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    let empty = text.is_none() && row.get("attachments").and_then(Value::as_array).is_none_or(|a| a.is_empty());
+    let sticker = if empty { stickers.get(&id).cloned() } else { None };
+    if empty && sticker.is_none() {
+        return None;
+    }
+    let mut m = GatewayMessage { id, room_id: Some(conversation.to_string()), author_id: Some(author), user, content: text, created_at: crate::i18n::iso_utc(sent.div_euclid(1000)), ..Default::default() };
+    if let Some(sticker) = sticker {
+        if crate::chat::default_stickers::is_default_sticker_id(&sticker) {
+            m.default_sticker_id = Some(sticker);
+        } else {
+            m.sticker_attachment_id = Some(sticker);
+        }
+    }
+    Some(m)
+}
+
+#[cfg(test)]
+mod found_row_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_envelope_is_drawn_only_with_the_sticker_the_app_holds() {
+        let stickers: HashMap<String, String> = [("m1".to_string(), "ghost/wave".to_string())].into();
+        let row = |id: &str, text: Option<&str>| json!({ "status": "ok", "message_id": id, "user_id": "u", "sent_at": 0, "text": text, "attachments": [] });
+        let found = found_row(&row("m1", None), "c", &[], &stickers).unwrap();
+        assert_eq!(found.default_sticker_id.as_deref(), Some("ghost/wave"));
+        assert!(found.only_sticker());
+        // An empty envelope the app holds no sticker of draws nothing.
+        assert!(found_row(&row("m2", None), "c", &[], &stickers).is_none());
+        // A text is drawn as it is, its sticker the API's word alone.
+        let text = found_row(&row("m1", Some("hi")), "c", &[], &stickers).unwrap();
+        assert_eq!(text.content.as_deref(), Some("hi"));
+        assert!(!text.is_sticker());
+        // A row it can't open is none.
+        assert!(found_row(&json!({ "status": "failed", "message_id": "m3", "text": "x" }), "c", &[], &stickers).is_none());
+    }
 }

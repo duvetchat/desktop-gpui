@@ -157,6 +157,15 @@ pub fn voice_place(st: &State) -> Option<VoicePlace> {
     Some(VoicePlace { id: id.clone(), space_id: None, name: crate::shell::pane::conversation_title(conv, st.me()), call: true, states, people })
 }
 
+/// unknownPeople: those in a Space's voice room its users don't have, whose names and avatars the dock, the stream
+/// window and its eye would read «Unknown»; a call's members are all known.
+pub fn unknown_people(place: &VoicePlace) -> Vec<String> {
+    if place.space_id.is_none() {
+        return vec![];
+    }
+    place.states.iter().map(|(id, _, _)| id.clone()).filter(|id| !place.people.iter().any(|p| &p.id == id)).collect()
+}
+
 /// nextWatched: the watched streams after a look at who shares now. One away for WATCH_GRACE leaves; one back is no
 /// longer away.
 pub fn next_watched(watched: &[String], absent_since: &HashMap<String, Instant>, sharing: &[String], now: Instant) -> (Vec<String>, HashMap<String, Instant>) {
@@ -251,6 +260,7 @@ pub struct StreamState {
 impl StreamState {
     /// Whether this app made its window full screen for a stream, which it no longer does.
     pub fn take_made_full_screen(&mut self) -> bool {
+        crate::window_place::FULL_SCREEN_FOR_STREAM.store(false, std::sync::atomic::Ordering::Relaxed);
         std::mem::take(&mut self.made_full_screen)
     }
 }
@@ -279,6 +289,16 @@ fn eye_drawn(key: &str) -> Option<Bounds<Pixels>> {
 }
 
 impl AppView {
+    /// keepVoicePeopleKnown: the first page of members of the Space whose voice room the user is in, once a gateway
+    /// session (load_space_members_once), while that voice has people its users don't have: a READY brings each Space
+    /// with the user alone among its users. Someone past that page still reads «Unknown» until a member list reaches them.
+    pub(crate) fn keep_voice_people_known(&mut self, cx: &mut Context<Self>) {
+        let space = voice_place(&crate::store::store(cx).read(cx).state).filter(|p| !unknown_people(p).is_empty()).and_then(|p| p.space_id);
+        if let Some(space) = space {
+            crate::store::store(cx).update(cx, |s, cx| s.load_space_members_once(&space, cx));
+        }
+    }
+
     /// keepWatchedStreams: emptied when the user changes room or call or leaves voice; a sharer away for WATCH_GRACE
     /// dropped, the gateway told. Runs with every frame drawn, which voice draws 20 times a second.
     pub(crate) fn keep_watched_streams(&mut self, place: Option<&VoicePlace>) {
@@ -442,7 +462,7 @@ impl AppView {
     /// leaveFullScreen: back to where the stream showed, and the window as it was.
     pub(crate) fn leave_stream_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.streams.full_screen = None;
-        if std::mem::take(&mut self.streams.made_full_screen) && window.is_fullscreen() {
+        if self.streams.take_made_full_screen() && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
         cx.notify();
@@ -482,6 +502,8 @@ impl AppView {
         // The window follows: full screen while a stream fills it.
         if cfg!(any(target_os = "linux", target_os = "macos")) && !self.streams.made_full_screen && !window.is_fullscreen() {
             self.streams.made_full_screen = true;
+            // Nothing of the window is kept while a stream has it full screen (MainWindowKeeper).
+            crate::window_place::FULL_SCREEN_FOR_STREAM.store(true, std::sync::atomic::Ordering::Relaxed);
             window.toggle_fullscreen();
         }
         let th = theme(cx).clone();
@@ -809,6 +831,16 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spaces_voice_people_its_users_lack_are_unknown_a_calls_none() {
+        let known = Person { id: "a".into(), name: "Ana".into(), avatar: None };
+        let mut place = VoicePlace { id: "r".into(), space_id: Some("s".into()), name: "Lounge".into(), call: false, states: vec![("a".into(), false, vec![]), ("b".into(), true, vec![])], people: vec![known] };
+        assert_eq!(unknown_people(&place), vec!["b".to_string()]);
+        assert_eq!(place.person("b").name, t("shell_unknown_person"));
+        place.space_id = None;
+        assert!(unknown_people(&place).is_empty());
+    }
 
     // stream-sizes.test.ts's cases.
     #[test]
