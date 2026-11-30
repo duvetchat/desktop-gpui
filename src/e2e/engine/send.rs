@@ -160,6 +160,13 @@ fn others_held() -> anyhow::Error {
     CoreError::new("other_members", "this conversation's group holds people the conversation doesn't show").into()
 }
 
+/// What waits for the person's yes: a verified contact's changed key (decision 25), naming whom.
+fn keys_changed(users: &[String]) -> anyhow::Error {
+    let mut e = CoreError::new("key_changed", "a verified contact's key changed: the person says whether to send");
+    e.extra = json!({ "users": users });
+    e.into()
+}
+
 fn made_before() -> anyhow::Error {
     let mut e = CoreError::new("rule_violation", "the message's bytes are of a group that moved since");
     e.extra = json!({ "rule": "stale_message" });
@@ -514,15 +521,25 @@ impl Engine {
             return Ok(Delivered::Gone);
         }
         // The look, before its bytes (R-C1).
+        // One that holds someone the conversation doesn't show waits, for the person's yes first where a changed key
+        // asks it.
         if self.holds_others(id)? {
-            return Err(others_held());
+            let holding = self.holding_here(id);
+            return Err(if holding.is_empty() { others_held() } else { keys_changed(&holding) });
         }
         let made = self.encrypt(id, &nonce, text.as_deref(), &attachments)?;
         if self.epoch_of(id)? != Some((made.generation, made.epoch)) {
             return Err(made_before());
         }
-        if self.differs(id)? {
+        // Whom it reaches whose changed key waits for the person's yes, known by now (its encrypt may have just
+        // observed them).
+        let holding = self.holding_here(id);
+        if holding.is_empty() && self.differs(id)? {
             return Err(others_held());
+        }
+        // A verified contact's changed key: it waits for the person's yes, its bytes kept (decision 25).
+        if !holding.is_empty() {
+            return Err(keys_changed(&holding));
         }
         let mut sent = json!({ "ciphertext": made.ciphertext, "nonce": nonce });
         let mentions = text.as_deref().map(mentions_in).unwrap_or_default();
@@ -733,7 +750,9 @@ impl Engine {
     /// An edit's or a deletion's request: none once answered, else how long to wait before it goes again.
     fn send_change(&mut self, key: &str, mut change: Change) -> anyhow::Result<Option<u64>> {
         let id = change.conversation.clone();
-        if self.holds_others(&id)? {
+        // An edit is new text: while a verified contact's changed key waits for the person's yes it waits, and the yes
+        // sends it; a deletion carries no text.
+        if (change.kind == "edit" && !self.holding_here(&id).is_empty()) || self.holds_others(&id)? {
             return Ok(Some(self.backoff(key)));
         }
         let fresh = match &change.made {

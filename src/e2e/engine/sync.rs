@@ -988,6 +988,11 @@ impl Engine {
     }
 
     /// The group as the core holds it, or none without one.
+    /// The conversation as the API listed it last, for one this device knows.
+    pub(super) fn known_conversation(&self, id: &str) -> Option<Value> {
+        self.conversations.known.get(id).cloned()
+    }
+
     pub(super) fn held_group(&self, id: &str) -> anyhow::Result<Option<Held>> {
         match self.parts.core().handle(&json!({ "cmd": "group", "conversation_id": id })) {
             Ok(v) => Ok(Some(Held::of(&v))),

@@ -136,6 +136,7 @@ fn start(user: &str) {
         engine.start();
         while let Ok(job) = rx.recv() {
             job(&mut engine);
+            engine.contacts_take();
             if engine.stopped() {
                 return;
             }
@@ -284,6 +285,111 @@ pub fn send_message(out: super::engine::send::Outgoing) -> smol::channel::Receiv
         }
     }
     rx
+}
+
+/// An edit (with its text) or a deletion (none) of the person's message in a conversation, through the engine: its
+/// refusal in the app's words (unsentNote's), blocking its caller.
+pub fn change_message(conversation: &str, message: &str, text: Option<String>) -> Result<(), String> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let (conversation, message) = (conversation.to_string(), message.to_string());
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(e.change_message(&conversation, &message, text).map(|_| ()).map_err(|err| {
+            log::error!("[e2e] A change of a message wasn't made: {err}");
+            unsent_words(&err)
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Err(crate::i18n::t("e2e_not_ready")),
+    }
+    smol::block_on(rx.recv()).unwrap_or_else(|_| Err(crate::i18n::t("dialog_error_fallback")))
+}
+
+/// What the person reads of a message or change that didn't go (unsentNote): the engine's and the core's refusals in
+/// the app's words, else the API's.
+pub fn unsent_words(err: &anyhow::Error) -> String {
+    if let Some(core) = err.downcast_ref::<super::core::CoreError>() {
+        let key = match core.code.as_str() {
+            "not_ready" => Some("e2e_not_ready"),
+            "too_many_waiting" => Some("e2e_too_many_waiting"),
+            "too_large" => Some("e2e_too_long"),
+            "other_members" => Some("e2e_members_changed"),
+            "other_tab" => Some("e2e_other_tab"),
+            "key_changed" => {
+                let users: Vec<String> = core.extra.get("users").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                return crate::i18n::tv("e2e_key_changed_verified", &[("name", crate::i18n::format_conjunction(&users).into())]);
+            }
+            _ => None,
+        };
+        if let Some(key) = key {
+            return crate::i18n::t(key);
+        }
+    }
+    crate::api::api_error(err, &crate::i18n::t("people_dm_send_failed"))
+}
+
+/// A blocking question to the engine, in its turn, for its caller off the main thread; `none` without an engine.
+fn ask<T: Send + 'static>(none: T, work: impl FnOnce(&mut Engine) -> T + Send + 'static) -> T {
+    let (tx, rx) = smol::channel::bounded(1);
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let _ = tx.try_send(work(e));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return none,
+    }
+    smol::block_on(rx.recv()).unwrap_or(none)
+}
+
+/// The security number with a contact (Task 28): its digits and QR text, or the reason in words.
+pub fn safety_number(user: &str, name: &str) -> Result<super::engine::contacts::SafetyNumber, String> {
+    let (user, name) = (user.to_string(), name.to_string());
+    let fallback: Result<super::engine::contacts::SafetyNumber, String> = Err(crate::i18n::t("e2e_not_ready"));
+    ask(fallback, move |e| e.safety_number(&user).map_err(|err| safety_words(&err, &name)))
+}
+
+/// Marks the contact verified, these digits compared: whether they're verified now (false: the number changed).
+pub fn verify_contact(user: &str, digits: &str, name: &str) -> Result<bool, String> {
+    let (user, digits, name) = (user.to_string(), digits.to_string(), name.to_string());
+    ask(Err(crate::i18n::t("e2e_not_ready")), move |e| e.verify_contact(&user, &digits).map_err(|err| safety_words(&err, &name)))
+}
+
+fn safety_words(err: &anyhow::Error, name: &str) -> String {
+    match err.downcast_ref::<super::core::CoreError>().map(|c| c.code.as_str()) {
+        Some("needs_identities") => crate::i18n::tv("e2e_safety_none", &[("name", name.into())]),
+        Some("not_ready") => crate::i18n::t("e2e_not_ready"),
+        _ => crate::i18n::t("e2e_safety_failed"),
+    }
+}
+
+/// The changed keys of the conversation's people, as the engine says them.
+pub fn key_changes_in(conversation: &str) -> std::collections::HashMap<String, super::engine::contacts::KeyChange> {
+    let id = conversation.to_string();
+    ask(Default::default(), move |e| e.key_changes_in(&id))
+}
+
+/// Whether the person verified the user, observed as the API serves them now.
+pub fn contact(user: &str) -> bool {
+    let user = user.to_string();
+    ask(false, move |e| e.contact(&user))
+}
+
+/// The person closes the notice of the contact's change they were shown.
+pub fn close_key_change(user: &str, change: &str) {
+    let (user, change) = (user.to_string(), change.to_string());
+    let _ = act(move |e| {
+        e.close_key_change(&user, &change);
+        Ok(())
+    });
+}
+
+/// The person's yes to sending, the changes they were shown known.
+pub fn confirm_key_changes(shown: Vec<(String, String)>) {
+    ask((), move |e| e.confirm_key_changes(&shown));
 }
 
 /// The person's Dismiss of a message that waits in a conversation, by the nonce they sent it with: the queue read

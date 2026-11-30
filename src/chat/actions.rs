@@ -406,6 +406,24 @@ impl AppView {
             cx.notify();
             return;
         }
+        // A conversation's edit: this device's database shows it at once and the engine sends it, after the person's yes
+        // where a verified contact's key changed; a no or a refusal keeps the edit box and what was typed in it.
+        if store(cx).read(cx).is_conversation(&room) {
+            let (conv, message) = (room.clone(), id.clone());
+            return self.ask_before_send(&room, Box::new(move |_, cx| {
+                cx.spawn(async move |this, cx| {
+                    let res = cx.background_spawn(async move { crate::e2e::app::change_message(&conv, &message, Some(text)) }).await;
+                    let _ = this.update(cx, |this, cx| {
+                        match res {
+                            Ok(()) => this.editing = None,
+                            Err(words) => this.toast(words, crate::ui::toast::Kind::Error, cx),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }), cx);
+        }
         // A room's edit goes and the box closes at once (updateMessage, not awaited); its MESSAGE_UPDATE brings it.
         self.editing = None;
         cx.notify();
@@ -435,7 +453,7 @@ impl AppView {
 
     fn toggle_pin(&mut self, room: &str, m: &GatewayMessage, cx: &mut Context<Self>) {
         let pin = m.pinned_at.is_none();
-        let path = format!("/api/rooms/{room}/pins/{}", m.id);
+        let path = format!("{}/pins/{}", store(cx).read(cx).chat_base(room), m.id);
         self.message_menu = None;
         cx.notify();
         cx.background_spawn(async move {
@@ -597,8 +615,19 @@ impl AppView {
     fn ask_delete(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
         self.message_menu = None;
         let path = format!("/api/rooms/{room}/messages/{id}");
+        // A conversation's message goes by the engine's tombstone; a notice of the server's (a pin's, a call's) by its
+        // route, which takes no tombstone.
+        let st = store(cx).read(cx);
+        let encrypted = st.is_conversation(room) && st.state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == id)).is_some_and(|m| m.seq.is_some());
+        let conv_path = format!("/api/users/@me/conversations/{room}/messages/{id}");
+        let conversation = st.is_conversation(room);
+        let (conv, message) = (room.to_string(), id.to_string());
         let run: ConfirmRun = std::sync::Arc::new(move || {
-            crate::api::request("DELETE", &path, None, crate::api::ANSWER_MS).map(|_| None).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback")))
+            if encrypted {
+                return crate::e2e::app::change_message(&conv, &message, None).map(|_| None);
+            }
+            let path = if conversation { &conv_path } else { &path };
+            crate::api::request("DELETE", path, None, crate::api::ANSWER_MS).map(|_| None).map_err(|e| crate::api::api_error(&e, &t("dialog_error_fallback")))
         });
         self.confirm_action(t("chat_delete_confirm"), t("chat_delete_confirm_button"), t("chat_delete_busy"), run, cx);
     }

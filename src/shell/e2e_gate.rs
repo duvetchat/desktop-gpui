@@ -50,7 +50,7 @@ fn code_problem(code: &str) -> &'static str {
 
 /// QrCode: the code of `text` (the core's `qr`, which Android scans), its dark modules black behind white rows of
 /// the light ones and the four modules of quiet zone, so it reads as dark on light in either theme.
-fn qr_svg(text: &str) -> Option<String> {
+pub(crate) fn qr_svg(text: &str) -> Option<String> {
     const QUIET: usize = 4;
     let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?;
     let size = code.width();

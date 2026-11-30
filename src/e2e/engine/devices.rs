@@ -573,6 +573,7 @@ impl Engine {
             self.parts.store.write(key, Value::Null);
         }
         self.parts.store.write(RELISTED, Value::Null);
+        self.contacts_forget();
         self.stop();
         self.made = None;
         self.keys = None;

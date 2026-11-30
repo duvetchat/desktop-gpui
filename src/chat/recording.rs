@@ -63,6 +63,7 @@ impl AppView {
 
     /// onRecording: a notice as it starts and every 3 s after while it isn't paused, as long as it's there.
     fn keep_recording_notices(&mut self, room: String, cx: &mut Context<Self>) {
+        let base = crate::store::store(cx).read(cx).chat_base(&room);
         cx.spawn(async move |this, cx| {
             let mut last: Option<Instant> = None;
             loop {
@@ -71,7 +72,7 @@ impl AppView {
                     Ok(Some(false)) => {
                         if last.is_none_or(|at| at.elapsed() >= NOTICE_EVERY) {
                             last = Some(Instant::now());
-                            let path = format!("/api/rooms/{room}/recording");
+                            let path = format!("{base}/recording");
                             cx.background_spawn(async move {
                                 let _ = crate::api::request("POST", &path, None, crate::api::ANSWER_MS);
                             })
