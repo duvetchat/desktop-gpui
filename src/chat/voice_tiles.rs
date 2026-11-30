@@ -1,0 +1,376 @@
+//! VoiceChannelView's tiles, for a voice room and a call alike: a tile per person (their camera, else their face with the
+//! mouth, the eyes and the speaking ring) and one more for each screen being shared (its video while the user watches it,
+//! else the sharer's face and Watch stream). A screen share takes the stage, with everyone in a strip under it; a press
+//! on a tile puts it there, and a press on the staged one gives the grid back. A call's tiles are a row on its dark
+//! stage.
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{AnimationExt, AnyElement, Context, FontWeight, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, prelude::*, px, relative};
+
+use crate::chat::voice_stage::{self, Choice, Tile, TileKind};
+use crate::common::avatar_url;
+use crate::i18n::{t, tv};
+use crate::shell::AppView;
+use crate::theme::{Theme, theme};
+use crate::ui;
+
+/// Someone in a voice room or a call, as their tiles draw them.
+#[derive(Clone, Debug)]
+pub struct VoicePerson {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub muted: bool,
+    pub deafened: bool,
+    pub camera: bool,
+    pub screen: bool,
+    pub watching: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Grid,
+    Stage,
+    Strip,
+    Call,
+}
+
+impl Size {
+    fn face(self) -> f32 {
+        match self {
+            Size::Strip => 44.,
+            Size::Call => 64.,
+            Size::Stage => 96.,
+            Size::Grid => 84.,
+        }
+    }
+}
+
+/// What a stage keeps between frames: the user's choice, and the tiles it was made over.
+#[derive(Default)]
+pub struct StageState {
+    choice: Choice,
+    before: Vec<Tile>,
+}
+
+/// The frames the view drew, by stream: a newer one or a stream gone lets the older go (its texture).
+#[derive(Default)]
+pub struct ShownFrames {
+    by_stream: HashMap<String, Arc<RenderImage>>,
+    pub to_drop: Vec<Arc<RenderImage>>,
+}
+
+impl ShownFrames {
+    fn shown(&mut self, stream: &str, frame: &Arc<RenderImage>) {
+        if let Some(old) = self.by_stream.insert(stream.to_string(), frame.clone()) {
+            if !Arc::ptr_eq(&old, frame) {
+                self.to_drop.push(old);
+            }
+        }
+    }
+
+    /// Those no stream has now go too.
+    pub fn sweep(&mut self) {
+        let live = crate::voice::video::all_frames();
+        let gone: Vec<String> = self.by_stream.iter().filter(|(_, f)| !live.iter().any(|l| Arc::ptr_eq(l, f))).map(|(k, _)| k.clone()).collect();
+        for k in gone {
+            if let Some(f) = self.by_stream.remove(&k) {
+                self.to_drop.push(f);
+            }
+        }
+    }
+}
+
+impl AppView {
+    /// The tiles of a voice room (its grid, or the stage with its strip) or of a call (a row, or the stage with its
+    /// strip). `scope` keeps the stage's choice.
+    pub(crate) fn voice_tiles(&mut self, scope: &str, people: &[VoicePerson], call: bool, connected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let tiles = voice_stage::tiles_of(&people.iter().map(|p| (p.id.clone(), p.screen)).collect::<Vec<_>>());
+        let state = self.stages.entry(scope.to_string()).or_default();
+        state.choice = voice_stage::after_tiles(&state.choice, &state.before, &tiles);
+        state.before = tiles.clone();
+        let staged = voice_stage::staged_key(&tiles, &state.choice);
+        let columns = if call { tiles.len().max(1) } else { super::voice_room::grid_columns(tiles.len()) };
+        let places = voice_stage::tile_places(&tiles, staged.as_deref(), columns);
+        let speaking: HashMap<String, bool> = people.iter().map(|p| (p.id.clone(), !p.muted && crate::voice::speaking(&p.id))).collect();
+        // The last of them speaking, whom the faces look at.
+        let last_speaker = people.iter().rev().find(|p| speaking.get(&p.id).copied().unwrap_or(false)).map(|p| p.id.clone());
+        let eyes = voice_stage::eyes_toward(&tiles, &places, last_speaker.as_deref());
+        let by_key: HashMap<&str, usize> = tiles.iter().enumerate().map(|(i, t)| (t.key.as_str(), i)).collect();
+        let alone = tiles.len() == 1;
+        let draw = |this: &mut AppView, tile: &Tile, size: Size, cx: &mut Context<AppView>| -> AnyElement {
+            let i = by_key[tile.key.as_str()];
+            let Some(person) = people.iter().find(|p| p.id == tile.user) else { return div().into_any_element() };
+            let contain = staged.as_deref() == Some(tile.key.as_str()) || (!call && alone);
+            this.tile_view(scope, &tiles, tile, person, size, eyes[i], speaking.get(&person.id).copied().unwrap_or(false), connected, call, contain, people, cx)
+        };
+        if let Some(staged) = staged.clone() {
+            let stage_tile = tiles.iter().find(|t| t.key == staged).cloned();
+            let strip: Vec<Tile> = tiles.iter().filter(|t| t.key != staged).cloned().collect();
+            let mut col = div().size_full().flex().flex_col().gap(px(10.));
+            if let Some(st) = stage_tile {
+                col = col.child(div().min_h_0().flex_1().child(draw(self, &st, Size::Stage, cx)));
+            }
+            if !strip.is_empty() {
+                let mut row = div().h(px(104.)).flex_none().flex().justify_center().gap(px(8.));
+                for tile in &strip {
+                    row = row.child(draw(self, tile, Size::Strip, cx));
+                }
+                col = col.child(row);
+            }
+            return col.into_any_element();
+        }
+        if call {
+            let mut row = div().size_full().flex().items_center().justify_center().gap(px(14.)).overflow_hidden();
+            for tile in &tiles {
+                row = row.child(draw(self, tile, Size::Call, cx));
+            }
+            return row.into_any_element();
+        }
+        let rows = tiles.len().div_ceil(columns);
+        let mut grid = div().size_full().flex().flex_col().gap(px(10.));
+        for r in 0..rows {
+            let mut line = div().flex_1().min_h_0().flex().gap(px(10.));
+            for c in 0..columns {
+                match tiles.get(r * columns + c) {
+                    Some(tile) => line = line.child(draw(self, tile, Size::Grid, cx)),
+                    None => line = line.child(div().flex_1()),
+                }
+            }
+            grid = grid.child(line);
+        }
+        let _ = th;
+        grid.into_any_element()
+    }
+
+    /// The tile on the stage of a room or call, or None for its grid.
+    pub(crate) fn staged_tile(&self, scope: &str, people: &[VoicePerson]) -> Option<String> {
+        let tiles = voice_stage::tiles_of(&people.iter().map(|p| (p.id.clone(), p.screen)).collect::<Vec<_>>());
+        let choice = self.stages.get(scope).map(|s| s.choice.clone()).unwrap_or_default();
+        voice_stage::staged_key(&tiles, &choice)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tile_view(&mut self, scope: &str, tiles: &[Tile], tile: &Tile, person: &VoicePerson, size: Size, eye: (f32, f32), speaking: bool, connected: bool, call: bool, contain: bool, people: &[VoicePerson], cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
+        let local = connected && me.as_deref() == Some(person.id.as_str());
+        let small = size == Size::Strip;
+        let incoming = crate::voice::incoming_video();
+        let faces_only = crate::settings::app_media::voice_faces();
+        let src = if faces_only { None } else { avatar_url(person.avatar.as_deref()) };
+        let face_size = size.face();
+        let alive = th.c.alive;
+        let face = |key: &str, px_size: f32, speaking: bool| {
+            div()
+                .relative()
+                .rounded_full()
+                .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
+                .when(speaking, |d| {
+                    d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("breath-{key}")), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
+                        let w = 3. + 9. * super::voice_room::breath(t);
+                        d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(px_size + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * super::voice_room::breath(t))))
+                    }))
+                })
+                .child(ui::avatar::live_avatar(SharedString::from(format!("face-{key}")), src.clone(), &person.name, px_size, crate::voice::amplitude(&person.id), eye))
+                .when(speaking, |d| d.child(ui::ring(3., alive, px(px_size / 2.))))
+        };
+        let fit = if contain { ObjectFit::Contain } else { ObjectFit::Cover };
+        let key = format!("{scope}-{}", tile.key);
+        let mut content: Vec<AnyElement> = vec![];
+        match tile.kind {
+            TileKind::Person => {
+                // Their camera while it shows a frame; its view's off for the user while their incoming video is.
+                let stream = crate::voice::video::camera_stream(&person.id);
+                let frame = (person.camera && (local || incoming)).then(|| crate::voice::video::frame(&stream)).flatten();
+                match frame {
+                    Some(frame) => {
+                        self.shown_frames.shown(&stream, &frame);
+                        content.push(img(ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(fit).into_any_element());
+                    }
+                    None => {
+                        content.push(
+                            div()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(face(&key, face_size, speaking))
+                                .when(person.camera && !local && !incoming, |d| {
+                                    d.child(div().absolute().right(px(-4.)).bottom(px(-4.)).p(px(6.)).rounded(px(8.)).bg(th.c.media_scrim).child(ui::lucide("video-off", if small { 11. } else { 14. }, th.c.media_ink)))
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+            TileKind::Screen => {
+                let watching = local || (connected && crate::voice::watching().iter().any(|w| w == &person.id));
+                if !local && !incoming {
+                    content.push(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_color(if call { crate::theme::mix_alpha(th.c.media_ink, 0.7) } else { th.c.ink2 })
+                            .child(ui::lucide("eye-off", if small { 16. } else { 24. }, if call { crate::theme::mix_alpha(th.c.media_ink, 0.7) } else { th.c.ink2 }))
+                            .when(!small, |d| d.child(div().text_size(px(12.)).child(t("call_incoming_video_off"))))
+                            .into_any_element(),
+                    );
+                } else if watching {
+                    let frame = crate::voice::video::frame(&person.id);
+                    if let Some(frame) = frame.clone() {
+                        self.shown_frames.shown(&person.id, &frame);
+                        content.push(div().absolute().inset_0().bg(th.c.stage).child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain)).into_any_element());
+                    } else {
+                        // Until its first frame: the loader over the stage's colour.
+                        content.push(div().absolute().inset_0().flex().items_center().justify_center().bg(crate::theme::mix_alpha(th.c.stage, 0.8)).child(ui::spinner(SharedString::from(format!("screen-load-{key}")), if small { 18. } else { 32. }, crate::theme::mix_alpha(th.c.media_ink, 0.3), th.c.media_ink)).into_any_element());
+                    }
+                    if !local && !small {
+                        let sharer = person.id.clone();
+                        let hover = th.c.call_red;
+                        content.push(
+                            div()
+                                .id(SharedString::from(format!("stop-watching-{key}")))
+                                .absolute()
+                                .top(px(10.))
+                                .right(px(10.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(10.))
+                                .py(px(5.))
+                                .rounded(px(10.))
+                                .bg(th.c.media_scrim)
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(th.c.media_ink)
+                                .invisible()
+                                .group_hover(SharedString::from(format!("tile-{key}")), |s| s.visible())
+                                .hover(move |s| s.bg(hover))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::voice::stop_watching(&sharer);
+                                    cx.notify();
+                                }))
+                                .child(ui::lucide("screen-share-off", 13., th.c.media_ink))
+                                .child(t("call_stop_watching_short"))
+                                .into_any_element(),
+                        );
+                    }
+                } else {
+                    // Someone else shares and the user isn't watching: Watch, only from the voice they're in.
+                    let sharer = person.id.clone();
+                    content.push(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(12.))
+                            .child(ui::avatar::live_avatar(SharedString::from(format!("share-face-{key}")), src.clone(), &person.name, if small { 36. } else { 64. }, crate::voice::amplitude(&person.id), eye))
+                            .when(connected, |d| {
+                                d.child(
+                                    ui::button(SharedString::from(format!("watch-{key}")), if small { t("call_watch") } else { t("call_watch_stream") }, ui::Variant::Primary, if small { ui::Size::Sm } else { ui::Size::Md }, false, cx)
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            crate::voice::start_watching(&sharer);
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .into_any_element(),
+                    );
+                }
+                // The eye: how many watch it.
+                let me_watching = crate::voice::watching();
+                let states: Vec<(String, Vec<String>)> = people.iter().map(|p| (p.id.clone(), p.watching.clone())).collect();
+                let viewers = voice_stage::viewers_of(&person.id, &states, me.as_deref().filter(|_| connected).map(|m| (m, me_watching.as_slice())));
+                content.push(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .left(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(10.))
+                        .bg(th.c.media_scrim)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(th.c.media_ink)
+                        .child(ui::lucide("eye", 13., th.c.media_ink))
+                        .child(format!("{}", viewers.len()))
+                        .into_any_element(),
+                );
+            }
+        }
+        let mark = if person.deafened {
+            Some("headphone-off")
+        } else if person.muted {
+            Some("mic-off")
+        } else {
+            None
+        };
+        let label = div()
+            .absolute()
+            .flex()
+            .items_center()
+            .rounded(px(if small { 8. } else { 10. }))
+            .bg(th.c.media_scrim)
+            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(relative(1.2))
+            .text_color(th.c.media_ink)
+            .map(|d| if small { d.bottom(px(6.)).left(px(6.)).gap(px(4.)).px(px(7.)).py(px(4.)).text_size(px(11.5)) } else { d.bottom(px(10.)).left(px(10.)).gap(px(6.)).px(px(10.)).py(px(5.)).text_size(px(12.5)) })
+            .map(|d| match tile.kind {
+                TileKind::Screen => d.child(ui::lucide("screen-share", if small { 12. } else { 13. }, th.c.media_ink)).child(div().truncate().child(tv("call_stream_of", &[("name", person.name.clone().into())]))),
+                TileKind::Person => d.children(mark.map(|m| ui::lucide(m, if small { 12. } else { 13. }, th.c.call_red_ink))).child(div().truncate().child(person.name.clone())),
+            });
+        let tile_speaking = speaking && tile.kind == TileKind::Person;
+        let press = (scope.to_string(), tile.key.clone(), tiles.to_vec());
+        let mut el = div()
+            .id(SharedString::from(format!("tile-{key}")))
+            .group(SharedString::from(format!("tile-{key}")))
+            .relative()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let (scope, key, tiles) = (&press.0, &press.1, &press.2);
+                let state = this.stages.entry(scope.clone()).or_default();
+                state.choice = voice_stage::press_tile(tiles, &state.choice, key);
+                cx.notify();
+            }));
+        el = match size {
+            Size::Strip => el.h_full().max_w(px(150.)).flex_1().rounded(px(16.)),
+            Size::Call => el.w(px(180.)).h(px(136.)).flex_none().rounded(px(18.)),
+            _ => el.size_full().flex_1().rounded(px(20.)),
+        };
+        el = if call {
+            el.bg(gpui::hsla(0., 0., 1., 0.08)).child(ui::ring(1., gpui::hsla(0., 0., 1., 0.08), px(if size == Size::Call { 18. } else { 20. })).top_0().left_0().right_0().bottom_0())
+        } else {
+            el.bg(th.c.card).shadow(if tile_speaking { glow(&th) } else { th.shadow.raised.clone() })
+        };
+        if call && tile_speaking {
+            el = el.shadow(glow(&th));
+        }
+        el.children(content)
+            .child(label)
+            .when(tile_speaking, |d| d.child(ui::ring(2., th.c.alive, px(if size == Size::Call { 18. } else if small { 16. } else { 20. }))))
+            .into_any_element()
+    }
+}
+
+fn glow(th: &Theme) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow { color: crate::theme::mix_alpha(th.c.alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }]
+}

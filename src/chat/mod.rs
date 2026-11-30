@@ -31,3 +31,5 @@ pub mod interaction_modal;
 pub mod view;
 pub mod voice_notes;
 pub mod voice_room;
+pub mod voice_stage;
+pub mod voice_tiles;
