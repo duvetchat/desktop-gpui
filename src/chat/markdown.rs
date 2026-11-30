@@ -761,6 +761,63 @@ fn line_blocks(text: &str) -> Vec<Block> {
 }
 
 /// renderMarkdown: the message's text drawn, at the content's 16 px.
+/// renderMarkdownLine's text: a code block as inline code on one line (its whitespace collapsed), each line without
+/// its block marker (a heading's, subtext's, a quote's, a list's), the lines joined with spaces.
+pub fn line_text(content: &str) -> String {
+    let mut out = String::new();
+    let mut rest = content;
+    while let Some(start) = rest.find("```") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 3..];
+        let Some(end) = after.find("```") else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let block = &after[..end];
+        // A first line of one word is the block's language.
+        let code = match block.split_once('\n') {
+            Some((lang, code)) if !lang.trim().contains(char::is_whitespace) => code,
+            _ => block,
+        };
+        let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !code.is_empty() {
+            out.push('`');
+            out.push_str(&code.replace('`', "'"));
+            out.push('`');
+        }
+        rest = &after[end + 3..];
+    }
+    out.push_str(rest);
+    out.split('\n').map(strip_block_marker).collect::<Vec<_>>().join(" ")
+}
+
+fn strip_block_marker(line: &str) -> &str {
+    for marker in ["# ", "## ", "### ", "-# ", ">>> ", "> "] {
+        if let Some(rest) = line.strip_prefix(marker) {
+            return rest;
+        }
+    }
+    let trimmed = line.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+        return rest.trim_start();
+    }
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 {
+        let after = &trimmed[digits..];
+        if let Some(rest) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
+            return rest.trim_start();
+        }
+    }
+    line
+}
+
+/// renderMarkdownLine: a text on one line (a reply's quote), its inline markdown, mentions, rooms and emojis drawn,
+/// cut with an ellipsis where it doesn't fit.
+pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize) -> AnyElement {
+    div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+}
+
 pub fn render(content: &str, th: &Theme) -> AnyElement {
     render_with(content, &Names::default(), th)
 }
@@ -829,6 +886,15 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_is_one_line_of_inline_text() {
+        assert_eq!(line_text("# Title\n> quoted\n- item\n2. second"), "Title quoted item second");
+        assert_eq!(line_text("see ```rust\nfn main() {\n    x();\n}``` ok"), "see `fn main() { x(); }` ok");
+        assert_eq!(line_text("-# small\nplain"), "small plain");
+        assert_eq!(line_text("**bold** and <@abc>"), "**bold** and <@abc>");
+        assert_eq!(line_text("```unclosed"), "```unclosed");
+    }
 
     #[test]
     fn only_a_few_emojis_show_large() {

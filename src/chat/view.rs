@@ -39,6 +39,8 @@ pub struct RoomView {
     pub space: String,
     pub command_menu: Option<crate::chat::command_mode::CommandMenu>,
     pub command: Option<crate::chat::command_mode::CommandMode>,
+    /// A thread's box (threadDraft, `thread:<root id>`): its room and its root. Its draft is the thread's own.
+    pub thread: Option<(String, String)>,
 }
 
 /// What a row needs, read once a frame.
@@ -117,11 +119,38 @@ pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, O
 impl AppView {
     fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
         if !self.room_views.contains_key(room) {
+            self.make_box(room, room, None, window, cx);
+        }
+        self.room_views.get_mut(room).expect("just made")
+    }
+
+    /// The room a box sends to: a thread's box its thread's room, a room's box its own.
+    pub(crate) fn box_room(&self, key: &str) -> String {
+        self.room_views.get(key).and_then(|v| v.thread.as_ref().map(|(room, _)| room.clone())).unwrap_or_else(|| key.to_string())
+    }
+
+    /// A thread's box (Chat's threadComposer): the chat's box with a draft of its own (`thread:<root id>`), kept
+    /// while the app runs, as the thread's draft is.
+    pub(crate) fn thread_box(&mut self, room: &str, root: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<MessageBox> {
+        let key = format!("thread:{root}");
+        if !self.room_views.contains_key(&key) {
+            self.make_box(&key, room, Some(root.to_string()), window, cx);
+        }
+        self.room_views[&key].input.clone()
+    }
+
+    /// A box, keyed by its room or its thread: its events go to the draft of that key, and its typing notices and
+    /// messages to the room.
+    fn make_box(&mut self, key: &str, room: &str, thread: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        {
             let st = &store(cx).read(cx).state;
             let name = st.spaces.iter().flat_map(|s| s.rooms.iter()).find(|r| r.id == room).map(|r| r.name.clone()).unwrap_or_default();
             let space_id = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).map(|s| s.id.clone()).unwrap_or_default();
-            let input = cx.new(|cx| MessageBox::new(cx, tv("chat_input_placeholder_room", &[("room", name.into())])));
+            let placeholder = if thread.is_some() { t("chat_thread_placeholder") } else { tv("chat_input_placeholder_room", &[("room", name.into())]) };
+            let input = cx.new(|cx| MessageBox::new(cx, placeholder));
             let room_id = room.to_string();
+            let key_id = key.to_string();
+            let in_thread = thread.is_some();
             cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, window, cx| match ev {
                 MessageBoxEvent::Changed => {
                     // noteOwnTyping: a notice at most every 3 s in each chat (lib/typing.ts' noticeDue).
@@ -136,27 +165,27 @@ impl AppView {
                             .detach();
                         }
                     }
-                    this.refresh_suggestion(&room_id, cx);
+                    this.refresh_suggestion(&key_id, cx);
                 }
-                MessageBoxEvent::Submitted => this.send_from_box(&room_id, cx),
+                MessageBoxEvent::Submitted => this.send_from_box(&key_id, cx),
                 // handlePaste: a paste's pictures join the draft's files, after those it has.
                 MessageBoxEvent::Pasted(files) => {
-                    if let Some(v) = this.room_views.get_mut(&room_id) {
+                    if let Some(v) = this.room_views.get_mut(&key_id) {
                         v.files.extend(files.iter().cloned());
                         cx.notify();
                     }
                 }
-                MessageBoxEvent::MenuKey(key) if this.room_views.get(&room_id).is_some_and(|v| v.command_menu.is_some()) => match key {
+                MessageBoxEvent::MenuKey(key) if this.room_views.get(&key_id).is_some_and(|v| v.command_menu.is_some()) => match key {
                     MenuKey::Up | MenuKey::Down => {
-                        let n = this.command_count(&room_id).max(1);
-                        if let Some(m) = this.room_views.get_mut(&room_id).and_then(|v| v.command_menu.as_mut()) {
+                        let n = this.command_count(&key_id).max(1);
+                        if let Some(m) = this.room_views.get_mut(&key_id).and_then(|v| v.command_menu.as_mut()) {
                             m.selected = if *key == MenuKey::Up { (m.selected + n - 1) % n } else { (m.selected + 1) % n };
                             cx.notify();
                         }
                     }
-                    MenuKey::Pick => this.pick_command(&room_id, None, window, cx),
+                    MenuKey::Pick => this.pick_command(&key_id, None, window, cx),
                     MenuKey::Close => {
-                        if let Some(v) = this.room_views.get_mut(&room_id) {
+                        if let Some(v) = this.room_views.get_mut(&key_id) {
                             v.command_menu = None;
                             v.input.update(cx, |i, _| i.menu_open = false);
                         }
@@ -165,15 +194,17 @@ impl AppView {
                 },
                 MessageBoxEvent::MenuKey(key) => match key {
                     MenuKey::Up | MenuKey::Down => {
-                        if let Some(s) = this.room_views.get_mut(&room_id).and_then(|v| v.suggest.as_mut()) {
+                        if let Some(s) = this.room_views.get_mut(&key_id).and_then(|v| v.suggest.as_mut()) {
                             let n = s.items.len().max(1);
                             s.selected = if *key == MenuKey::Up { (s.selected + n - 1) % n } else { (s.selected + 1) % n };
                             cx.notify();
                         }
                     }
-                    MenuKey::Pick => this.pick_suggestion(&room_id, None, cx),
-                    MenuKey::Close => this.close_suggestion(&room_id, cx),
+                    MenuKey::Pick => this.pick_suggestion(&key_id, None, cx),
+                    MenuKey::Close => this.close_suggestion(&key_id, cx),
                 },
+                // A thread's box edits nothing with Arrow Up.
+                MessageBoxEvent::EditLast if in_thread => {}
                 MessageBoxEvent::EditLast => {
                     // Arrow Up in the empty box edits the user's last message there.
                     let st = &store(cx).read(cx).state;
@@ -183,8 +214,13 @@ impl AppView {
                         this.start_edit(&room_id, &m, window, cx);
                     }
                 }
+                // Escape closes the thread; the reply bar's × goes back to the root.
+                MessageBoxEvent::Escape if in_thread => {
+                    this.thread = None;
+                    cx.notify();
+                }
                 MessageBoxEvent::Escape => {
-                    if let Some(v) = this.room_views.get_mut(&room_id) {
+                    if let Some(v) = this.room_views.get_mut(&key_id) {
                         if v.reply.take().is_some() {
                             cx.notify();
                         }
@@ -194,9 +230,9 @@ impl AppView {
             })
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-            self.room_views.insert(room.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None });
+            let thread = thread.map(|root| (room.to_string(), root));
+            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread });
         }
-        self.room_views.get_mut(room).expect("just made")
     }
 
     /// The chat of a text room, in its pane.
@@ -433,7 +469,7 @@ impl AppView {
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
                     .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
                         Some(row) => d.child(row),
-                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, &th, cx)),
+                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, false, &th, cx)),
                     })),
             )
             .into_any_element()
@@ -544,6 +580,14 @@ fn skeleton(th: &Theme) -> impl IntoElement {
 }
 
 fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+    let inner = message_row_inner(row, room, space_id, names, seen, entity, th, cx);
+    match crate::chat::actions::row_menu(room, space_id, &row.message, entity) {
+        Some(on_menu) => div().w_full().on_mouse_down(gpui::MouseButton::Right, on_menu).child(inner).into_any_element(),
+        None => inner,
+    }
+}
+
+fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
     if let Some(n) = row.divider {
@@ -700,7 +744,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     };
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
-        body = body.child(reference_line(r, th));
+        body = body.child(reference_line(r, names, th));
     } else if let Some(used) = &m.interaction_metadata {
         body = body.child(interaction_line(used, &row.author, room, th));
     }
@@ -849,7 +893,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     if let Some(r) = &m.referenced_message {
-        column = column.child(reference_line(r, th));
+        column = column.child(reference_line(r, names, th));
     } else if let Some(used) = &m.interaction_metadata {
         column = column.child(interaction_line(used, &row.author, room, th));
     }
@@ -1024,9 +1068,17 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
 }
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
-pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &Theme) -> AnyElement {
+/// Its text through renderMarkdownLine, in the content face; one without text says so (chat_quote_without_text).
+pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme) -> AnyElement {
     let deleted = r.created_at.is_none();
-    let text = if deleted { t("chat_quote_deleted") } else { r.content.clone().unwrap_or_default().lines().next().unwrap_or("").to_string() };
+    let content = r.content.clone().filter(|c| !c.trim().is_empty());
+    let text: AnyElement = if deleted {
+        div().min_w_0().truncate().italic().child(t("chat_quote_deleted")).into_any_element()
+    } else if let Some(c) = content {
+        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, th.c.ink2, th, 0)).into_any_element()
+    } else {
+        div().min_w_0().truncate().italic().child(t("chat_quote_without_text")).into_any_element()
+    };
     let name = r.author_name.clone().map(|n| if r.mention_author == Some(true) { format!("@{n}") } else { n });
     div()
         .max_w(px(560.))
@@ -1038,7 +1090,7 @@ pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, th: &The
         .text_color(th.c.ink2)
         .child(ui::lucide("reply", 13., th.c.ink2))
         .children(name.filter(|_| !deleted).map(|n| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(n)))
-        .child(div().min_w_0().truncate().when(deleted, |d| d.italic()).child(text))
+        .child(text)
         .into_any_element()
 }
 
@@ -1258,12 +1310,24 @@ impl AppView {
             return;
         }
         self.box_error.remove(room);
-        let view = self.room_views.get_mut(room).expect("read above");
-        let reply = view.reply.take();
+        let reply = self.take_box_reply(room);
         input.update(cx, |i, cx| i.set_text("", cx));
-        let room = room.to_string();
-        store(cx).update(cx, |s, cx| s.send_room_message(&room, crate::store::messages::Outgoing { content: text, reply_to: reply, files, ..Default::default() }, cx));
+        let to = self.box_room(room);
+        store(cx).update(cx, |s, cx| s.send_room_message(&to, crate::store::messages::Outgoing { content: text, reply_to: reply, files, ..Default::default() }, cx));
         cx.notify();
+    }
+
+    /// What a box's next message replies to: a room's reply bar's message; in a thread the message picked with its
+    /// Reply, else the root, mentioning its author (sendThreadReply).
+    pub(crate) fn take_box_reply(&mut self, key: &str) -> Option<(String, bool)> {
+        let view = self.room_views.get_mut(key)?;
+        match view.thread.clone() {
+            Some((_, root)) => {
+                let picked = self.thread.as_mut().filter(|t| t.root.id == root).and_then(|t| t.reply_to.take());
+                Some(picked.unwrap_or((root, true)))
+            }
+            None => view.reply.take(),
+        }
     }
 
     /// checkAutocomplete: what the room's box suggests for the text before its caret, from the room's Space.
@@ -1279,8 +1343,9 @@ impl AppView {
             cx.notify();
             return;
         }
+        let real = self.box_room(room);
         let st = &store(cx).read(cx).state;
-        let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
+        let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == real)).cloned();
         let (members, rooms) = match space.as_ref() {
             Some(sp) => (
                 crate::chat::members::space_members(sp, st),
