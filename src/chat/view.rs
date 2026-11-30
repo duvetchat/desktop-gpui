@@ -470,6 +470,7 @@ impl AppView {
             .detach();
         }
         let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
+        let state_bar = conversation.as_ref().and_then(|c| self.conversation_state_bar(c, cx));
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
         let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));
@@ -486,6 +487,7 @@ impl AppView {
                     .px(px(28.))
                     .pb(px(14.))
                     .children(typing_line)
+                    .children(state_bar)
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))

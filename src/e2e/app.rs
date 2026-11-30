@@ -282,6 +282,62 @@ pub fn discard_message(conversation: &str, nonce: &str) {
     let _ = act(move |e| e.discard_message(&conversation, &nonce, true).map(|_| ()));
 }
 
+/// The app's words for the engine's and the core's refusals of a change of a conversation's members, by code
+/// (member-changes.ts' WORDS): the API's own words for its refusals, and `fallback` for any other.
+pub fn refusal_words(err: &anyhow::Error, fallback: &str) -> String {
+    let Some(core) = err.downcast_ref::<super::core::CoreError>() else { return crate::api::api_error(err, fallback) };
+    let key = match core.code.as_str() {
+        "too_many_members" => "e2e_group_full",
+        "unanswered" => "e2e_change_unanswered",
+        "not_ready" => "e2e_not_ready",
+        "blocked" => "e2e_members_blocked",
+        "exists" => "e2e_already_member",
+        "pending_commit" => "e2e_change_waits",
+        "not_in_group" => "e2e_leave_elsewhere",
+        _ => return fallback.to_string(),
+    };
+    crate::i18n::t(key)
+}
+
+/// Restart encryption in a blocked conversation (#46's client rule), off the main thread: whom it leaves out, while
+/// `leaving` doesn't name them, and nothing restarted; none once restarted. A refusal in the app's words.
+pub fn restart_group(conversation: &str, leaving: Vec<String>) -> Result<Vec<String>, String> {
+    let (tx, rx) = smol::channel::bounded(1);
+    let conversation = conversation.to_string();
+    let job: Job = Box::new(move |e: &mut Engine| {
+        let out = if !matches!(e.state(), EngineState::Ready { .. }) { Ok(vec![]) } else { e.conversation_restart(&conversation, &leaving) };
+        let _ = tx.try_send(out.map_err(|err| {
+            log::error!("[e2e] A restart failed: {err}");
+            let fallback = crate::i18n::t("e2e_restart_refused");
+            match err.downcast_ref::<super::core::CoreError>() {
+                Some(c) if c.code == "rule_violation" => fallback,
+                _ => refusal_words(&err, &fallback),
+            }
+        }));
+    });
+    match running().as_ref() {
+        Some(r) => {
+            let _ = r.jobs.send(job);
+        }
+        None => return Ok(vec![]),
+    }
+    smol::block_on(rx.recv()).unwrap_or_else(|_| Err(crate::i18n::t("e2e_restart_refused")))
+}
+
+/// The person's yes to the people its question named, in a conversation whose members changed.
+pub fn accept_members(conversation: &str, people: Value) -> smol::channel::Receiver<Result<(), String>> {
+    let conversation = conversation.to_string();
+    act(move |e| match super::engine::legacy::Record::of(&people) {
+        Some(record) => e.conversation_accept(&conversation, &record),
+        None => Ok(()),
+    })
+}
+
+/// What the conversation says over its message box of its group (ConversationState), none while it goes on.
+pub fn conversation_state(conversation: &str) -> Option<Value> {
+    shown().conversations.get(conversation).cloned()
+}
+
 /// The person opened a conversation: its group made, joined or applied, and who in it has no device.
 pub fn open_conversation(id: &str) {
     let id = id.to_string();

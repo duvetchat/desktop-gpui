@@ -2,6 +2,9 @@
 //! faces, pins and search) and its body. Conversations are end-to-end encrypted; on this platform the API answers a
 //! client without encryption 426 with no minimum (decisions 38 and 39), so the body says so (ConversationUnavailable,
 //! UpdateNotice's `no_e2e_here`), as the source's Linux app does before its `desktop-linux` entry.
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
 use gpui::{
     AnyElement, Context, Corner, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
@@ -346,4 +349,130 @@ pub(crate) fn open_in_engine(id: &str) {
 /// The engine started over (a READY, another account): every conversation opens in it again.
 pub(crate) fn forget_opened() {
     opened().clear();
+}
+
+/// The conversations whose state bar's button is running what the person asked for: it waits disabled meanwhile.
+fn state_busy() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    static BUSY: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    BUSY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A user's name as the app shows it (ConversationView's nameOf): a member's; one who left, as the API has them, or
+/// their ID without that. Off the main thread.
+fn name_of_user(members: &[crate::model::ConversationMember], user: &str) -> String {
+    if let Some(m) = members.iter().find(|m| m.user_id == user) {
+        return m.user.alias.clone().unwrap_or_else(|| m.user.username.clone());
+    }
+    crate::api::get::<crate::settings::developer::BotUser>(&format!("/api/users/{user}")).map(|u| u.alias.unwrap_or(u.username)).unwrap_or_else(|_| user.to_string())
+}
+
+impl AppView {
+    /// ConversationState: what a conversation says over its message box of its encrypted group, nothing while it goes
+    /// on. Blocked, its restart for whoever may make it and the wait for the others; waiting for its owner, or for
+    /// another member to let this device back in; members other than those this device first saw, with who they are
+    /// now and the person's yes; a group holding people the conversation doesn't show; who can't receive yet.
+    pub(crate) fn conversation_state_bar(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let said = crate::e2e::app::conversation_state(&conv.id)?;
+        let th = theme(cx).clone();
+        let name_of = |id: &str| conv.members.iter().find(|m| m.user_id == id).map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone())).unwrap_or_else(|| id.chars().take(8).collect());
+        let names = |list: Option<&serde_json::Value>| crate::i18n::format_conjunction(&list.and_then(|l| l.as_array()).map(|a| a.iter().filter_map(|u| u.as_str()).map(name_of).collect::<Vec<_>>()).unwrap_or_default());
+        let owner = name_of(&conv.owner_id);
+        enum Act {
+            Restart,
+            Accept(serde_json::Value),
+        }
+        let (text, act): (String, Option<(String, Act)>) = match said.get("name").and_then(|n| n.as_str())? {
+            "blocked" => match said.get("restart").and_then(|r| r.as_str()) {
+                Some("mine") => (t("e2e_blocked"), Some((t("e2e_blocked_restart"), Act::Restart))),
+                Some("owner") => (format!("{} {}", t("e2e_blocked"), crate::i18n::tv("e2e_blocked_wait", &[("owner", owner.into())])), None),
+                _ => (t("e2e_blocked"), None),
+            },
+            "wait_owner" => (crate::i18n::tv("e2e_wait_owner", &[("owner", owner.into())]), None),
+            "wait_rejoin" => (t("e2e_wait_rejoin"), None),
+            "members_changed" => {
+                let people = said.get("people").cloned().unwrap_or_default();
+                let detail = crate::i18n::tv("e2e_members_now", &[("names", names(people.get("members")).into())]);
+                (format!("{} {}", t("e2e_members_changed"), detail), Some((t("e2e_members_accept"), Act::Accept(people))))
+            }
+            "other_members" => (format!("{} {}", t("e2e_members_changed"), crate::i18n::tv("e2e_members_now", &[("names", names(said.get("users")).into())])), None),
+            "no_device" => (crate::i18n::tv("e2e_no_device", &[("name", names(said.get("users")).into())]), None),
+            _ => return None,
+        };
+        let id = conv.id.clone();
+        let busy = state_busy().contains(&id);
+        let button = act.map(|(label, act)| {
+            ui::button(SharedString::from(format!("e2e-state-{id}")), label, ui::Variant::Primary, ui::Size::Sm, busy, cx).on_click(cx.listener(move |this, _, _, cx| {
+                if !state_busy().insert(id.clone()) {
+                    return;
+                }
+                cx.notify();
+                match &act {
+                    Act::Restart => this.restart_encryption(&id, cx),
+                    Act::Accept(people) => {
+                        let rx = crate::e2e::app::accept_members(&id, people.clone());
+                        let id = id.clone();
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Err(e)) = rx.recv().await {
+                                log::error!("[e2e] What the person asked for failed: {e}");
+                            }
+                            state_busy().remove(&id);
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                    }
+                }
+            }))
+        });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(6.))
+                .pb(px(8.))
+                .text_size(px(12.5))
+                .line_height(relative(1.3))
+                .text_color(th.c.ink2)
+                .child(div().min_w_0().flex_1().child(text))
+                .children(button)
+                .into_any_element(),
+        )
+    }
+
+    /// Restart encryption (confirmRestart): whom it leaves out, those the group holds that the conversation no longer
+    /// has, named first, and it goes only on the person's yes; with nobody left out it goes at once. Someone else left
+    /// meanwhile, the dialog says the members changed. A refusal is a toast.
+    fn restart_encryption(&mut self, id: &str, cx: &mut Context<Self>) {
+        let members = store(cx).read(cx).state.conversations.iter().find(|c| c.id == id).map(|c| c.members.clone()).unwrap_or_default();
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let conv = id.clone();
+            let asked = cx
+                .background_executor().spawn(async move {
+                    let out = crate::e2e::app::restart_group(&conv, vec![])?;
+                    let names: Vec<String> = out.iter().map(|u| name_of_user(&members, u)).collect();
+                    Ok::<_, String>((out, names))
+                })
+                .await;
+            state_busy().remove(&id);
+            let _ = this.update(cx, |this, cx| {
+                cx.notify();
+                let (out, names) = match asked {
+                    Ok(asked) => asked,
+                    Err(words) => return this.toast(words, crate::ui::toast::Kind::Error, cx),
+                };
+                if out.is_empty() {
+                    return;
+                }
+                let message = crate::i18n::tv("e2e_restart_leaves_out", &[("names", crate::i18n::format_conjunction(&names).into())]);
+                let go: crate::chat::actions::ConfirmRun = std::sync::Arc::new(move || match crate::e2e::app::restart_group(&id, out.clone()) {
+                    Ok(again) if again.is_empty() => Ok(None),
+                    Ok(_) => Err(t("e2e_members_changed")),
+                    Err(words) => Err(words),
+                });
+                this.confirm_action(message, t("e2e_blocked_restart"), t("e2e_blocked_restart"), go, cx);
+            });
+        })
+        .detach();
+    }
 }
