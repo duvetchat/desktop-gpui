@@ -118,6 +118,8 @@ pub struct AppView {
     /// The modal a bot opened (InteractionModal), and whether its first field takes the focus at its next draw.
     pub(crate) interaction_modal: Option<crate::chat::interaction_modal::OpenedModal>,
     pub(crate) modal_focus_first: bool,
+    /// DefaultContextMenu, open where a right-click on a link, a picture or a video asked.
+    pub(crate) default_menu: Option<crate::chat::default_menu::DefaultMenu>,
     pub(crate) revealed: std::collections::HashSet<String>,
     /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
@@ -245,6 +247,7 @@ impl AppView {
             select_shown: HashMap::new(),
             interaction_modal: None,
             modal_focus_first: false,
+            default_menu: None,
             revealed: std::collections::HashSet::new(),
             picker: None,
             plus_menu: None,
@@ -651,6 +654,7 @@ impl Render for AppView {
             .children(self.member_menu_view(window, cx))
             .children(self.interaction_modal_view(window, cx))
             .children(self.component_select_view(window, cx))
+            .children(self.default_menu_view(cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.create_room_view(window, cx))

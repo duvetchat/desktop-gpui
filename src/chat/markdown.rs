@@ -12,6 +12,8 @@ use gpui::{
     StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, TextRun, UnderlineStyle, Window, div, px, relative,
 };
 
+use gpui::prelude::FluentBuilder as _;
+
 use crate::theme::{Theme, faces};
 
 pub const BOLD: u16 = 1;
@@ -84,6 +86,8 @@ pub struct Names {
     pub hits: Vec<String>,
     /// Clicks on links and mentions; without it the text is inert (a preview's notification text, a bio's names).
     pub on_click: Option<OnClick>,
+    /// Right-clicks on links (DefaultContextMenu's Open link and Copy link).
+    pub on_menu: Option<OnClick>,
 }
 
 fn is_word(c: char) -> bool {
@@ -673,6 +677,16 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
                     .absolute()
                     .size_full(),
                 )
+                .when_some(names.on_menu.clone(), |d, on_menu| {
+                    let (layout, links) = (layout.clone(), targets.iter().filter(|(_, t)| matches!(t, Target::Link(_))).cloned().collect::<Vec<_>>());
+                    d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                        let Ok(ix) = layout.index_for_position(ev.position) else { return };
+                        if let Some((_, target)) = links.iter().find(|(r, _)| r.contains(&ix)) {
+                            cx.stop_propagation();
+                            on_menu(target, ev.position, window, cx);
+                        }
+                    })
+                })
                 .on_click(move |ev, window, cx| {
                     let at = ev.position();
                     let Ok(ix) = layout.index_for_position(at) else { return };
