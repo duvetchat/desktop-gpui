@@ -82,9 +82,14 @@ impl AppView {
         let th = theme(cx).clone();
         let snap = crate::voice::snapshot();
         let connected = snap.room.as_deref() == Some(room_id);
+        if !connected && snap.room.is_none() {
+            // Out of voice, the camera's options go with the bar.
+            self.camera_menu = false;
+        }
         let room = space.rooms.iter().find(|r| r.id == room_id);
         let can_join = room.is_some_and(|r| has_permission(space, r, flag::VIEW_CHANNELS | flag::JOIN_VOICE));
         let can_speak = room.is_some_and(|r| has_permission(space, r, flag::SPEAK_IN_VOICE));
+        let can_video = room.is_some_and(|r| has_permission(space, r, flag::VIDEO));
         let people: Vec<_> = space.voice_states.iter().filter(|v| v.room_id == room_id).cloned().collect();
         let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
         let faces_only = crate::settings::app_media::voice_faces();
@@ -208,7 +213,56 @@ impl AppView {
                     }
                 }))
                 .child(media_button("vr-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
-                .child(media_button("vr-camera", "video-off", t("call_camera_turn_on"), false, false, false, true, &th))
+                // The camera, and its options' chevron.
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(1.))
+                        .child(
+                            media_button("vr-camera", "video-off", if can_video { t("call_camera_turn_on") } else { tv("call_video_not_allowed", &[("place", "room".into())]) }, false, false, false, !can_video, &th)
+                                .rounded_r(px(3.))
+                                .on_click(move |_, _, _| {
+                                    if can_video {
+                                        crate::voice::toggle_camera();
+                                    }
+                                }),
+                        )
+                        .child({
+                            let hover = th.c.hover;
+                            div()
+                                .id("vr-camera-options")
+                                .group("vr-camera-options")
+                                .relative()
+                                .h(px(38.))
+                                .w(px(18.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_l(px(3.))
+                                .rounded_r(px(12.))
+                                .bg(th.c.secondary_fill)
+                                .cursor_pointer()
+                                .child(div().absolute().inset_0().rounded_l(px(3.)).rounded_r(px(12.)).invisible().group_hover("vr-camera-options", move |s| s.visible().bg(hover)))
+                                .child(gpui::canvas(|b, _, _| CAMERA_OPTIONS.set(b), |_, _, _, _| {}).absolute().size_full())
+                                .tooltip(ui::tooltip::tip(t("call_camera_options"), None))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.camera_menu = !this.camera_menu;
+                                    if this.camera_menu {
+                                        cx.spawn(async move |this, cx| {
+                                            let found = cx.background_spawn(async { crate::camera::cameras() }).await;
+                                            let _ = this.update(cx, |this, cx| {
+                                                this.menu_cameras = found;
+                                                cx.notify();
+                                            });
+                                        })
+                                        .detach();
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(ui::lucide("chevron-up", 12., th.c.ink))
+                        }),
+                )
                 .child(media_button("vr-screen", "screen-share", t("call_share_screen"), false, false, false, true, &th))
                 .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(th.c.line))
                 .child(media_button("vr-leave", "phone-off", t("call_leave_voice_room"), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()))
@@ -286,7 +340,51 @@ impl AppView {
             .bg(th.c.bg)
             .child(div().flex_1().min_h_0().px(px(14.)).pt(px(14.)).pb(px(78.)).child(body))
             .child(div().absolute().left_0().right_0().bottom(px(16.)).flex().justify_center().px(px(14.)).child(bar))
+            .children(if connected && self.camera_menu { Some(self.camera_menu_view(cx)) } else { None })
             .into_any_element()
+    }
+}
+
+thread_local! {
+    /// The camera options' chevron, which their menu opens over.
+    static CAMERA_OPTIONS: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+}
+
+impl AppView {
+    /// cameraOptions: "Camera", each one (the one picked ticked) or "No cameras found", then Incoming video, which
+    /// keeps the menu open. Over the chevron, centred on it.
+    fn camera_menu_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let picked = crate::camera::chosen();
+        let mut items = vec![div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(11.5)).line_height(relative(1.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_camera")).into_any_element()];
+        if self.menu_cameras.is_empty() {
+            items.push(div().px(px(8.)).py(px(6.)).text_size(px(13.)).text_color(th.c.ink2).child(t("call_no_cameras")).into_any_element());
+        } else {
+            for (i, c) in self.menu_cameras.iter().enumerate() {
+                let id = c.id.clone();
+                items.push(ui::menu::check_item(SharedString::from(format!("vr-cam-{i}")), None, crate::camera::name(c, i), !c.id.is_empty() && c.id == picked, cx.listener(move |this, _, _, cx| {
+                    crate::camera::set_chosen(&id);
+                    this.camera_menu = false;
+                    cx.notify();
+                }), cx));
+            }
+        }
+        items.push(ui::menu::menu_separator(cx));
+        items.push(ui::menu::check_item_hint("vr-incoming-video", t("call_incoming_video"), t("call_incoming_video_hint"), crate::voice::incoming_video(), cx.listener(|_, _, _, cx| {
+            crate::voice::toggle_incoming_video();
+            cx.notify();
+        }), cx));
+        let b = CAMERA_OPTIONS.get();
+        // Centred on the chevron: GPUI anchors by a corner, so by the width this menu takes (its hint is its widest line).
+        let at = gpui::point(b.origin.x + b.size.width / 2. - px(141.), b.origin.y - px(6.));
+        let view = cx.entity().downgrade();
+        ui::menu::menu_panel(at, gpui::Corner::BottomLeft, items, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.camera_menu = false;
+                cx.notify();
+            });
+        }, cx)
+        .into_any_element()
     }
 }
 

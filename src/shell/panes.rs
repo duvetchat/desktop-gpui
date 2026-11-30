@@ -476,6 +476,15 @@ impl AppView {
                 .child(self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx))
                 .child(self.members_button(space, &room.as_ref().map(|r| r.id.clone()).unwrap_or_default(), roomy, cx));
         }
+        // A voice room: "Connected" while the user is in its voice, then its members' faces, which open in a popover.
+        if let Some(r) = room.as_ref().filter(|r| r.kind == crate::model::ROOM_VOICE) {
+            if crate::voice::snapshot().room.as_deref() == Some(r.id.as_str()) {
+                chat_actions = chat_actions.child(div().px(px(8.)).py(px(2.)).rounded_full().bg(th.c.accent_tint).text_size(px(12.)).line_height(px(16.)).font_weight(gpui::FontWeight::MEDIUM).text_color(th.c.accent_text).child(t("shell_voice_connected")));
+            }
+            if let Some(space) = active.as_ref().and_then(|t| st.space(&t.space_id).cloned()) {
+                chat_actions = chat_actions.child(self.members_button(&space, &r.id, false, cx));
+            }
+        }
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
             ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
                 .tooltip(ui::tooltip::tip(t("shell_more"), None))

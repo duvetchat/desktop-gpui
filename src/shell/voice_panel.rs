@@ -58,6 +58,10 @@ impl AppView {
             (Some(s), Some(r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::SPEAK_IN_VOICE),
             _ => true,
         };
+        let can_video = match (space, room) {
+            (Some(s), Some(r)) => crate::permissions::has_permission(s, r, crate::permissions::flag::VIDEO),
+            _ => true,
+        };
         let live = snap.conn == Conn::Connected;
         let title = match snap.conn {
             Conn::Connected => t("call_status_voice_connected"),
@@ -200,7 +204,11 @@ impl AppView {
             .child(div().flex().min_w_0().flex_grow().flex_basis(relative(0.)).w(relative(1.5 / 5.5)).child(mic))
             .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, false, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
             .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
-            .child(panel_button("vp-camera", "video-off", t("call_video_not_connected"), false, false, true, &th))
+            .child(panel_button("vp-camera", "video-off", if can_video { t("call_camera_turn_on") } else { crate::i18n::tv("call_video_not_allowed", &[("place", "room".into())]) }, false, false, !can_video, &th).on_click(move |_, _, _| {
+                if can_video {
+                    crate::voice::toggle_camera();
+                }
+            }))
             .child(panel_button("vp-screen", "screen-share", t("call_share_screen"), false, false, true, &th));
         let menu = self.mic_menu.map(|(at, corner)| self.mic_menu_view(at, corner, cx));
         Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).children(menu).into_any_element())

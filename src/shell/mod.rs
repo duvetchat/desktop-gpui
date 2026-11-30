@@ -123,6 +123,9 @@ pub struct AppView {
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
+    /// The camera options open over a voice room's bar, and the cameras as its last look found them.
+    pub(crate) camera_menu: bool,
+    pub(crate) menu_cameras: Vec<crate::camera::Camera>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
     /// The select menu open (ComponentSelect), and what each preview's select chose (by message and component).
@@ -280,6 +283,8 @@ impl AppView {
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,
+            camera_menu: false,
+            menu_cameras: vec![],
             component_waits: HashMap::new(),
             component_select: None,
             select_shown: HashMap::new(),
