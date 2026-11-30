@@ -598,6 +598,7 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.main_bounds = Some(window.bounds());
         stream_window::next_frame();
+        crate::capture::note_window(window);
         // The video frames no longer drawn let go of their textures.
         self.shown_frames.sweep();
         for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
