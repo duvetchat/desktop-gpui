@@ -6,7 +6,8 @@
 //! drawn); `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
 //! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`); `clip:path` offers that PNG on the
 //! clipboard (wlr-data-control), served until vpointer ends; `cliptext:path` offers that file's text as plain text (a
-//! file manager's copied files, as a list of `file://` URIs).
+//! file manager's copied files, as a list of `file://` URIs); `down:x,y` presses the left button there and `up` releases
+//! it where the pointer is, so `move:` steps between them drag (a shot taken before `up` shows the drag).
 use std::{thread::sleep, time::Duration};
 
 use wayland_client::{
@@ -207,6 +208,29 @@ fn main() {
                 queue.roundtrip(&mut state).expect("roundtrip");
                 sleep(Duration::from_millis(600));
             }
+            continue;
+        }
+        if let Some(at) = step.strip_prefix("down:") {
+            if let Some((x, y)) = at.split_once(',').and_then(|(x, y)| Some((x.parse::<u32>().ok()?, y.parse::<u32>().ok()?))) {
+                at_xy = (x, y);
+                pointer.motion_absolute(tick(10), x, y, w, h);
+                pointer.frame();
+                conn.flush().expect("flush");
+                sleep(Duration::from_millis(120));
+                pointer.button(tick(10), BTN_LEFT, ButtonState::Pressed);
+                pointer.frame();
+                conn.flush().expect("flush");
+                queue.roundtrip(&mut state).expect("roundtrip");
+                sleep(Duration::from_millis(300));
+            }
+            continue;
+        }
+        if step == "up" {
+            pointer.button(tick(10), BTN_LEFT, ButtonState::Released);
+            pointer.frame();
+            conn.flush().expect("flush");
+            queue.roundtrip(&mut state).expect("roundtrip");
+            sleep(Duration::from_millis(600));
             continue;
         }
         let slow = step.starts_with("slow:");
