@@ -338,6 +338,7 @@ pub fn join(room: &str) {
         e.generation
     };
     out(Out::Redraw);
+    measure_ping(generation);
     let room = room.to_string();
     runtime().spawn(Box::pin(async move {
         if let Err(err) = connect(room.clone(), generation).await {
@@ -393,6 +394,63 @@ fn close(e: &mut Engine) {
 struct Handler {
     room: String,
     generation: u64,
+}
+
+/// voicePing: the round trip to the API's health check while in voice, every 3 s; none until the first answer, or
+/// when one fails. Each stretch in voice has its number: a measure that answers after it ended says nothing.
+static PING: Mutex<Option<(u64, u32)>> = Mutex::new(None);
+const PING_EVERY: Duration = Duration::from_secs(3);
+
+pub fn ping() -> Option<u32> {
+    let generation = engine().generation;
+    PING.lock().unwrap_or_else(|e| e.into_inner()).filter(|(g, _)| *g == generation).map(|(_, ms)| ms)
+}
+
+fn measure_ping(generation: u64) {
+    *PING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let url = format!("{}/health", crate::common::host_url());
+    std::thread::Builder::new()
+        .name("voice-ping".into())
+        .spawn(move || {
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+            while current(generation) && engine().snap.room.is_some() {
+                let started = Instant::now();
+                let answered = agent.get(&url).call().is_ok();
+                let ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                if !current(generation) {
+                    break;
+                }
+                *PING.lock().unwrap_or_else(|e| e.into_inner()) = answered.then_some((generation, ms));
+                out(Out::Redraw);
+                std::thread::sleep(PING_EVERY);
+            }
+        })
+        .ok();
+}
+
+/// How the ping reads: fine under 100 ms, slow under 250 ms, poor beyond; unmeasured counts as fine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PingLevel {
+    Fine,
+    Slow,
+    Poor,
+}
+
+pub fn ping_level(ms: Option<u32>) -> PingLevel {
+    match ms {
+        None => PingLevel::Fine,
+        Some(ms) if ms < 100 => PingLevel::Fine,
+        Some(ms) if ms < 250 => PingLevel::Slow,
+        Some(_) => PingLevel::Poor,
+    }
+}
+
+/// pingLabel for a voice room: "Ping: N ms", or measuring.
+pub fn ping_label() -> String {
+    match ping() {
+        Some(ms) => crate::i18n::tv("call_ping", &[("ping", (ms as i64).into())]),
+        None => crate::i18n::t("call_ping_measuring"),
+    }
 }
 
 fn current(generation: u64) -> bool {
@@ -714,6 +772,15 @@ async fn process(kind: String, data: Value) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_ping_reads_fine_slow_or_poor() {
+        assert_eq!(ping_level(None), PingLevel::Fine);
+        assert_eq!(ping_level(Some(99)), PingLevel::Fine);
+        assert_eq!(ping_level(Some(100)), PingLevel::Slow);
+        assert_eq!(ping_level(Some(249)), PingLevel::Slow);
+        assert_eq!(ping_level(Some(250)), PingLevel::Poor);
+    }
 
     #[test]
     fn the_mouth_opens_from_speech_to_five_times_it() {

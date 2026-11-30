@@ -158,7 +158,7 @@ impl AppView {
                     media_square_ink("edge-place", "signal-high", [title, place].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_room(&space_id, &open_room, crate::shell::pane::OpenHow::Here, cx))),
                 )
-                .child(media_square("edge-leave", "phone-off", format!("{} · {}", t("call_disconnect"), t("call_ping_measuring")), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()));
+                .child(media_square("edge-leave", "phone-off", format!("{} · {}", t("call_disconnect"), crate::voice::ping_label()), false, false, true, false, &th).on_click(|_, _, _| crate::voice::leave()));
         }
         let muted = snap.muted;
         col = col

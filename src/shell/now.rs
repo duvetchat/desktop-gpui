@@ -124,11 +124,13 @@ impl AppView {
         let calls: Vec<String> = st.conversations_with_calls.iter().filter(|id| Some(*id) != open_conv.as_ref()).cloned().collect();
         let requests = if self.show_friends { vec![] } else { st.pending.clone() };
         let invites = st.team_invites.clone();
-        // The voice rooms of the user's Spaces with people in them, those they can join.
+        // The voice rooms of the user's Spaces with people in them, those they can join; not the one they're in, which
+        // is the call panel's.
         let mut rooms: Vec<((String, String), usize)> = vec![];
+        let mine = crate::voice::snapshot().room;
         for sp in &st.spaces {
             for r in shown_rooms(sp) {
-                if r.kind != ROOM_VOICE || !has_permission(sp, r, flag::JOIN_VOICE) {
+                if r.kind != ROOM_VOICE || !has_permission(sp, r, flag::JOIN_VOICE) || mine.as_deref() == Some(r.id.as_str()) {
                     continue;
                 }
                 let n = sp.voice_states.iter().filter(|v| v.room_id == r.id).count();
