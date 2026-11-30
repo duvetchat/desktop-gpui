@@ -558,8 +558,9 @@ impl State {
                     if let Some(v) = data.get("badges").and_then(Value::as_i64) {
                         u.badges = v;
                     }
-                    if let Some(v) = s(data, "custom") {
-                        u.custom = v;
+                    // An API from before bios sends none, and the one shown stays; null clears it.
+                    if let Some(v) = data.get("bio") {
+                        u.bio = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
                     }
                     // An API from before custom statuses sends neither, and the status shown stays (customStatusPatch).
                     if let Some(v) = data.get("status_text") {
@@ -585,8 +586,8 @@ impl State {
                         m.user.alias = s(data, "alias");
                         m.user.avatar = s(data, "avatar");
                         m.user.banner = s(data, "banner");
-                        if let Some(v) = s(data, "custom") {
-                            m.user.custom = Some(v);
+                        if let Some(v) = data.get("bio") {
+                            m.user.bio = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
                         }
                         if let Some(v) = data.get("status_text") {
                             m.user.status_text = v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
@@ -1273,5 +1274,20 @@ mod tests {
         assert_eq!(st.apply("FRIEND_REQUEST_CREATE", &json!({"sender_id": "a"})), vec![Effect::FetchSent]);
         st.apply("FRIEND_REQUEST_REJECT", &json!({"id": "q"}));
         assert!(st.pending.is_empty());
+    }
+
+    #[test]
+    fn a_user_update_sets_keeps_or_clears_the_bio() {
+        let mut st = State::default();
+        st.apply("READY", &json!({"user": {"id": "a", "username": "alice", "bio": "From READY"}, "sessionToken": "s", "guild_ids": []}));
+        let bio = |st: &State| st.current_user.as_ref().and_then(|u| u.bio.clone());
+        assert_eq!(bio(&st).as_deref(), Some("From READY"));
+        st.apply("USER_UPDATE", &json!({"id": "a", "username": "alice", "bio": "Hello"}));
+        assert_eq!(bio(&st).as_deref(), Some("Hello"));
+        // No bio, as from an API before bios, keeps the one shown; custom isn't one.
+        st.apply("USER_UPDATE", &json!({"id": "a", "username": "alice", "custom": "Old"}));
+        assert_eq!(bio(&st).as_deref(), Some("Hello"));
+        st.apply("USER_UPDATE", &json!({"id": "a", "username": "alice", "bio": null}));
+        assert_eq!(bio(&st), None);
     }
 }
