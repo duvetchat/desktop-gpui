@@ -60,14 +60,14 @@ fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voic
                 muted: if mine { snap.muted } else { v.muted },
                 deafened: if mine { snap.deafened } else { v.deafened },
                 camera: if mine { snap.camera } else { v.camera },
-                screen: v.screen_sharing,
+                screen: if mine { snap.screen } else { v.screen_sharing },
                 watching: v.watching.clone(),
             }
         })
         .collect();
     if let Some(me) = me.filter(|m| connected && !people.iter().any(|p| p.id == *m)) {
         if let Some(u) = space.users.iter().find(|u| u.id == me) {
-            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: false, watching: vec![] });
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: snap.screen, watching: vec![] });
         }
     }
     people
@@ -123,6 +123,14 @@ impl AppView {
         let voice_live = connected && snap.conn == crate::voice::Conn::Connected;
         let video_ready = voice_live && can_video;
         let camera_on = connected && snap.camera;
+        let sharing = connected && snap.screen;
+        let camera_tip_share = if !voice_live {
+            t("call_video_not_connected")
+        } else if !can_video {
+            tv("call_video_not_allowed", &[("place", "room".into())])
+        } else {
+            t("call_share_screen")
+        };
         let camera_tip = if !voice_live {
             t("call_video_not_connected")
         } else if !can_video {
@@ -212,7 +220,18 @@ impl AppView {
                                 .child(ui::lucide("chevron-up", 12., th.c.ink))
                         }),
                 )
-                .child(media_button("vr-screen", "screen-share", t("call_share_screen"), false, false, false, true, &th))
+                .child(if sharing && video_ready {
+                    media_button("vr-screen", "screen-share-off", t("call_stop_sharing"), true, false, false, false, &th).on_click(|_, _, _| crate::voice::screen::stop())
+                } else {
+                    // The system's own picker follows the menu: Duvet draws none.
+                    media_button("vr-screen", "screen-share", camera_tip_share.clone(), false, false, false, !video_ready, &th)
+                        .child(gpui::canvas(|b, _, _| SHARE_BUTTON.set(b), |_, _, _, _| {}).absolute().size_full())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if video_ready {
+                                this.open_share_menu(SHARE_BUTTON.get(), true, cx);
+                            }
+                        }))
+                })
                 .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(th.c.line))
                 .child(media_button("vr-leave", "phone-off", t("call_leave_voice_room"), false, false, true, false, &th).on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
                         s.disconnect_voice();
@@ -355,13 +374,13 @@ impl AppView {
                     muted: if mine { snap.muted } else { v.muted },
                     deafened: if mine { snap.deafened } else { v.deafened },
                     camera: if mine { snap.camera } else { v.camera },
-                    screen: v.screen_sharing,
+                    screen: if mine { snap.screen } else { v.screen_sharing },
                     watching: v.watching.clone(),
                 }
             })
             .collect();
         if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.id == u.id)) {
-            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: false, watching: vec![] });
+            people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, camera: snap.camera, screen: snap.screen, watching: vec![] });
         }
         // A staged tile makes the stage taller: min(46vh, 420).
         let staged = self.staged_tile(&conv.id, &people).is_some();
@@ -412,7 +431,17 @@ impl AppView {
                             .child(ui::lucide("chevron-up", 12., th.c.media_ink)),
                     ),
             )
-            .child(stage_button("cs-screen", "screen-share", video_tip.unwrap_or_else(|| t("call_share_screen")), false, false, false, true, &th))
+            .child(if snap.screen && voice_live {
+                stage_button("cs-screen", "screen-share-off", t("call_stop_sharing"), true, false, false, false, &th).on_click(|_, _, _| crate::voice::screen::stop())
+            } else {
+                stage_button("cs-screen", "screen-share", video_tip.unwrap_or_else(|| t("call_share_screen")), false, false, false, !voice_live, &th)
+                    .child(gpui::canvas(|b, _, _| SHARE_BUTTON.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if voice_live {
+                            this.open_share_menu(SHARE_BUTTON.get(), true, cx);
+                        }
+                    }))
+            })
             .child(div().mx(px(2.)).h(px(22.)).w(px(1.)).flex_none().bg(gpui::hsla(0., 0., 1., 0.14)))
             .child(stage_button("cs-leave", "phone-off", t("call_leave_call"), false, false, true, false, &th).on_click(|_, _, cx| {
                 crate::store::store(cx).update(cx, |s, cx| {
@@ -490,6 +519,8 @@ impl AppView {
 thread_local! {
     /// The camera options' chevron, which their menu opens over.
     static CAMERA_OPTIONS: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+    /// The share button, which its menu opens over.
+    static SHARE_BUTTON: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
 }
 
 impl AppView {

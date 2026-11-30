@@ -73,6 +73,19 @@ opt-level = 3
 [profile.dev.package.png]
 opt-level = 3
 
+# Video in voice: a frame encoded or decoded every 33 ms. The encoder's debug builds also decode and compare each
+# frame it makes, which a dev build doesn't need.
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.kessel-video]
+opt-level = 3
+
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
 

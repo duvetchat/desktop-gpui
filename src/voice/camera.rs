@@ -19,7 +19,7 @@ use super::{Out, current, engine, out, runtime, sync};
 const BITRATE: u32 = 500_000;
 const FPS: u32 = crate::capture::CAMERA_FPS;
 
-/// What the connection's camera sender takes: encoded frames, and keyframe requests.
+/// What a video sender takes: encoded frames, and keyframe requests.
 pub(super) struct Sending {
     pub tx: smol::channel::Sender<Vec<u8>>,
     pub keyframe: Arc<AtomicBool>,
@@ -35,17 +35,16 @@ fn vp8_codec() -> rtc::rtp_transceiver::rtp_sender::RTCRtpCodec {
     }
 }
 
-/// The camera's transceiver, sendonly, and the task that sends what the camera encodes on it once the connection is
-/// ready. Returns the transceiver (for its mid, once the offer is set) and where the frames go.
-pub(super) async fn add(pc: &Arc<dyn PeerConnection>, generation: u64) -> Result<(Arc<dyn webrtc::rtp_transceiver::RtpTransceiver>, Sending), String> {
+/// A VP8 track of this client's (the camera, a screen), with its SSRC.
+pub(super) fn video_track(id: &str) -> Result<(Arc<TrackLocalStaticSample>, u32), String> {
     let ssrc = super::random_ssrc();
     let track = Arc::new(
         TrackLocalStaticSample::new(
             Instant::now(),
             MediaStreamTrack::new(
-                "duvet-camera".to_string(),
-                "duvet-camera-video".to_string(),
-                "camera".to_string(),
+                format!("duvet-{id}"),
+                format!("duvet-{id}-video"),
+                id.to_string(),
                 rtc::rtp_transceiver::rtp_sender::RtpCodecKind::Video,
                 vec![rtc::rtp_transceiver::rtp_sender::RTCRtpEncodingParameters {
                     rtp_coding_parameters: rtc::rtp_transceiver::rtp_sender::RTCRtpCodingParameters { ssrc: Some(ssrc), ..Default::default() },
@@ -56,16 +55,12 @@ pub(super) async fn add(pc: &Arc<dyn PeerConnection>, generation: u64) -> Result
         )
         .map_err(|e| e.to_string())?,
     );
-    let transceiver = pc
-        .add_transceiver_from_track(
-            track.clone() as Arc<dyn TrackLocal>,
-            Some(rtc::rtp_transceiver::RTCRtpTransceiverInit { direction: rtc::rtp_transceiver::RTCRtpTransceiverDirection::Sendonly, streams: vec![], send_encodings: vec![] }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    let sender = transceiver.sender().await.map_err(|e| e.to_string())?.ok_or("no camera sender")?;
-    let keyframe = Arc::new(AtomicBool::new(true));
-    // The gateway's keyframe requests for the camera (a viewer joined, or lost a frame).
+    Ok((track, ssrc))
+}
+
+/// The tasks that send what's encoded on a track once the connection is ready, and turn the gateway's keyframe
+/// requests for it (a viewer joined, or lost a frame) into the next frame's keyframe.
+pub(super) fn send_on(track: Arc<TrackLocalStaticSample>, ssrc: u32, sender: Arc<dyn webrtc::rtp_transceiver::RtpSender>, generation: u64, fps: u32, keyframe: Arc<AtomicBool>, rx: smol::channel::Receiver<Vec<u8>>) {
     {
         let (track, keyframe) = (track.clone(), keyframe.clone());
         runtime().spawn(Box::pin(async move {
@@ -79,10 +74,9 @@ pub(super) async fn add(pc: &Arc<dyn PeerConnection>, generation: u64) -> Result
             }
         }));
     }
-    let (tx, rx) = smol::channel::bounded::<Vec<u8>>(8);
     runtime().spawn(Box::pin(async move {
         let mut payload_type = None;
-        let frame = Duration::from_secs(1) / FPS;
+        let frame = Duration::from_secs(1) / fps;
         while let Ok(data) = rx.recv().await {
             if !current(generation) {
                 break;
@@ -96,11 +90,58 @@ pub(super) async fn add(pc: &Arc<dyn PeerConnection>, generation: u64) -> Result
             let Some(pt) = payload_type else { continue };
             let sample = rtc::media::Sample { data: bytes::Bytes::from(data), duration: frame, ..rtc::media::Sample::new(Instant::now()) };
             if let Err(err) = track.sample_writer(ssrc, pt).write_sample(&sample).await {
-                log::debug!("[voice] a camera frame didn't go: {err}");
+                log::debug!("[voice] a video frame didn't go: {err}");
             }
         }
     }));
+}
+
+/// The camera's transceiver, sendonly, and what sends on it. Returns the transceiver (for its mid, once the offer is
+/// set) and where the frames go.
+pub(super) async fn add(pc: &Arc<dyn PeerConnection>, generation: u64) -> Result<(Arc<dyn webrtc::rtp_transceiver::RtpTransceiver>, Sending), String> {
+    let (track, ssrc) = video_track("camera")?;
+    let transceiver = pc
+        .add_transceiver_from_track(
+            track.clone() as Arc<dyn TrackLocal>,
+            Some(rtc::rtp_transceiver::RTCRtpTransceiverInit { direction: rtc::rtp_transceiver::RTCRtpTransceiverDirection::Sendonly, streams: vec![], send_encodings: vec![] }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let sender = transceiver.sender().await.map_err(|e| e.to_string())?.ok_or("no camera sender")?;
+    let keyframe = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = smol::channel::bounded::<Vec<u8>>(8);
+    send_on(track, ssrc, sender, generation, FPS, keyframe.clone(), rx);
     Ok((transceiver, Sending { tx, keyframe }))
+}
+
+/// Encodes a stream's frames for its sender: a new size (another camera or screen, the device's own change) is a new
+/// encoder, whose first frame is a keyframe; a keyframe request makes the next one a keyframe.
+pub(super) struct Encoding {
+    encoder: Option<vp8_encoder::Encoder>,
+    fps: u32,
+    bitrate: u32,
+}
+
+impl Encoding {
+    pub fn new(fps: u32, bitrate: u32) -> Self {
+        Self { encoder: None, fps, bitrate }
+    }
+
+    pub fn encode(&mut self, frame: &crate::capture::Frame, keyframe: &AtomicBool) -> Option<Vec<u8>> {
+        if self.encoder.as_ref().is_none_or(|e| (e.config().width, e.config().height) != (frame.width, frame.height)) {
+            self.encoder = vp8_encoder::Encoder::new(vp8_encoder::EncoderConfig::new(frame.width, frame.height, self.fps, self.bitrate)).ok();
+        }
+        let enc = self.encoder.as_mut()?;
+        let picture = vp8_encoder::Picture::from_i420(&frame.data, frame.width, frame.height)?;
+        match enc.encode(&picture, keyframe.swap(false, Ordering::SeqCst)) {
+            Ok(Some(encoded)) => Some(encoded.data.to_vec()),
+            Ok(None) => None,
+            Err(err) => {
+                log::debug!("[voice] a frame didn't encode: {err:?}");
+                None
+            }
+        }
+    }
 }
 
 /// isCameraOn.
@@ -126,7 +167,7 @@ pub fn start() {
     };
     std::thread::spawn(move || {
         let own = me.as_deref().map(super::video::camera_stream);
-        let mut encoder: Option<vp8_encoder::Encoder> = None;
+        let mut encoding = Encoding::new(FPS, BITRATE);
         let opened = crate::capture::open_camera(&crate::camera::chosen(), move |event| match event {
             crate::capture::Event::Frame(frame) => {
                 if !current(generation) {
@@ -135,18 +176,8 @@ pub fn start() {
                 if let Some(own) = &own {
                     super::video::show_own(own, &frame);
                 }
-                // A new size (another camera, the device's own change) is a new encoder, whose first frame is a keyframe.
-                if encoder.as_ref().is_none_or(|e| (e.config().width, e.config().height) != (frame.width, frame.height)) {
-                    encoder = vp8_encoder::Encoder::new(vp8_encoder::EncoderConfig::new(frame.width, frame.height, FPS, BITRATE)).ok();
-                }
-                let (Some(enc), Some(picture)) = (encoder.as_mut(), vp8_encoder::Picture::from_i420(&frame.data, frame.width, frame.height)) else { return };
-                let key = keyframe.swap(false, Ordering::SeqCst);
-                match enc.encode(&picture, key) {
-                    Ok(Some(encoded)) => {
-                        let _ = tx.try_send(encoded.data.to_vec());
-                    }
-                    Ok(None) => {}
-                    Err(err) => log::debug!("[voice] a camera frame didn't encode: {err:?}"),
+                if let Some(data) = encoding.encode(&frame, &keyframe) {
+                    let _ = tx.try_send(data);
                 }
             }
             crate::capture::Event::Lost => {

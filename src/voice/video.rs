@@ -35,7 +35,12 @@ pub fn camera_stream(user: &str) -> String {
 
 /// A frame of the user's own: their camera's (`<id>.camera`) or Settings' preview, mirrored as one sees oneself.
 pub fn show_own(stream: &str, frame: &crate::capture::Frame) {
-    let image = bgra_image_from(i420_to_bgra_mirrored(&frame.data, frame.width, frame.height, true), frame.width, frame.height);
+    show_local(stream, frame, true);
+}
+
+/// A frame of this client's own capture, mirrored or as it is (a screen).
+pub fn show_local(stream: &str, frame: &crate::capture::Frame, mirror: bool) {
+    let image = bgra_image_from(i420_to_bgra_mirrored(&frame.data, frame.width, frame.height, mirror), frame.width, frame.height);
     frames().lock().unwrap_or_else(|e| e.into_inner()).by_stream.insert(stream.to_string(), image);
 }
 

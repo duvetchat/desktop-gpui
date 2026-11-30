@@ -21,6 +21,7 @@ mod call_card;
 pub(crate) mod media_window;
 pub(crate) mod typing;
 pub(crate) mod voice_panel;
+mod share_menu;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -140,6 +141,8 @@ pub struct AppView {
     pub(crate) shown_frames: crate::chat::voice_tiles::ShownFrames,
     /// The camera options open over a voice room's bar, and the cameras as its last look found them.
     pub(crate) camera_menu: bool,
+    /// The screen-share button's menu, while it's open.
+    pub(crate) share_menu: Option<share_menu::ShareMenu>,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
     /// The components of each message waiting on a bot, and the spoilers a click revealed.
     pub(crate) component_waits: HashMap<String, crate::chat::embeds::Waits>,
@@ -307,6 +310,7 @@ impl AppView {
             stages: HashMap::new(),
             shown_frames: Default::default(),
             camera_menu: false,
+            share_menu: None,
             menu_cameras: vec![],
             component_waits: HashMap::new(),
             component_select: None,
@@ -774,6 +778,7 @@ impl Render for AppView {
             .children(self.call_card_view(window, cx))
             .children(self.mention_notices_view(window, cx))
             .children(self.mic_menu_view(cx))
+            .children(self.share_menu_view(cx))
             .children(self.output_volume_view(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
