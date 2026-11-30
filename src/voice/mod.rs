@@ -1078,6 +1078,7 @@ mod tests {
 
     #[test]
     fn muting_and_deafening_go_together_as_the_sources() {
+        let _voices = mixer::TEST_VOICES.lock().unwrap_or_else(|e| e.into_inner());
         toggle_deafen();
         let s = snapshot();
         assert!(s.deafened && s.muted);
