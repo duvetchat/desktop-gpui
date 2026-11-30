@@ -23,8 +23,94 @@ use crate::ui;
 
 /// WATCH_GRACE_MS.
 pub const WATCH_GRACE: Duration = Duration::from_secs(60);
-const WIDTH: f32 = 320.;
-const HEIGHT: f32 = 180.;
+
+// lib/stream-sizes.ts (desktop#697): how much room a stream takes where its box is the app's to size, saved on this
+// device. The floating stream window, by its width (its height follows, 16 to 9); a call's stage above its chat with a
+// tile on it, by its height.
+
+/// STREAM_SIZES_KEY.
+const STREAM_SIZES_KEY: &str = "duvet.streams.v1";
+pub const STREAM_WINDOW_MIN: f32 = 240.;
+pub const STREAM_WINDOW_DEFAULT: f32 = 480.;
+pub const STREAM_WINDOW_MAX: f32 = 1280.;
+/// How far from the app's edges the stream window at its widest keeps.
+const WINDOW_MARGIN: f32 = 16.;
+pub const CALL_STAGE_MIN: f32 = 200.;
+pub const CALL_STAGE_MAX: f32 = 1600.;
+/// What the arrow keys move either by.
+pub const SIZE_STEP: f32 = 16.;
+/// The resize corner's side.
+const CORNER: f32 = 14.;
+
+/// The streams' sizes: the stream window's width, and a call's stage's height (None: the app's own, a share of the
+/// window's height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamSizes {
+    pub window: f32,
+    pub call_stage: Option<f32>,
+}
+
+pub fn clamp_stream_window_width(width: f32) -> f32 {
+    if !width.is_finite() {
+        return STREAM_WINDOW_DEFAULT;
+    }
+    width.clamp(STREAM_WINDOW_MIN, STREAM_WINDOW_MAX).round()
+}
+
+pub fn clamp_call_stage_height(height: f32) -> f32 {
+    height.clamp(CALL_STAGE_MIN, CALL_STAGE_MAX).round()
+}
+
+/// streamWindowSize: the window's box for a width asked for, 16 to 9, never wider or taller than the app's window leaves
+/// room for, short of its narrowest. A view not measured yet (0) bounds nothing.
+pub fn stream_window_size(width: f32, view_width: f32, view_height: f32) -> (f32, f32) {
+    let across = if view_width > 0. { view_width - 2. * WINDOW_MARGIN } else { f32::INFINITY };
+    let down = if view_height > 0. { (view_height - 2. * WINDOW_MARGIN) * 16. / 9. } else { f32::INFINITY };
+    let widest = STREAM_WINDOW_MAX.min(across).min(down).max(STREAM_WINDOW_MIN);
+    let fitted = clamp_stream_window_width(width).min(widest.floor());
+    (fitted, (fitted * 9. / 16.).round())
+}
+
+/// draggedWindowWidth: the width as the top left corner is dragged by (dx, dy) from where the press began: the corner
+/// follows the pointer along whichever way it went farther, and the other side keeps 16 to 9.
+pub fn dragged_window_width(from: f32, dx: f32, dy: f32) -> f32 {
+    let (across, down) = (-dx, -dy * 16. / 9.);
+    clamp_stream_window_width(from + if across.abs() >= down.abs() { across } else { down })
+}
+
+/// parseStreamSizes: each size a saved value lacks, or holds something else in, at its default.
+pub fn parse_stream_sizes(raw: Option<&str>) -> StreamSizes {
+    let mut sizes = StreamSizes { window: STREAM_WINDOW_DEFAULT, call_stage: None };
+    let Some(saved) = raw.and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok()).filter(|v| v.is_object()) else { return sizes };
+    if let Some(w) = saved.get("window").and_then(serde_json::Value::as_f64) {
+        sizes.window = clamp_stream_window_width(w as f32);
+    }
+    if let Some(h) = saved.get("callStage").and_then(serde_json::Value::as_f64).filter(|h| h.is_finite()) {
+        sizes.call_stage = Some(clamp_call_stage_height(h as f32));
+    }
+    sizes
+}
+
+/// The sizes saved on this device.
+pub fn stream_sizes() -> StreamSizes {
+    parse_stream_sizes(crate::storage::Storage::shared().get(STREAM_SIZES_KEY).as_deref())
+}
+
+/// Saves the sizes, at once.
+pub fn save_stream_sizes(sizes: StreamSizes) {
+    let value = serde_json::json!({ "window": sizes.window, "callStage": sizes.call_stage });
+    crate::storage::Storage::shared().set(STREAM_SIZES_KEY, &value.to_string());
+}
+
+/// fullScreenToShow (lib/stream-full-screen.ts): the sharer asked for, as long as their stream is there to fill the
+/// screen, while the user watches it and it's here. Never the user's own, which would show itself inside itself.
+pub fn full_screen_to_show(asked: Option<&str>, me: Option<&str>, watched: &[String], available: &[String]) -> Option<String> {
+    let asked = asked?;
+    if Some(asked) == me {
+        return None;
+    }
+    (watched.iter().any(|w| w == asked) && available.iter().any(|a| a == asked)).then(|| asked.to_string())
+}
 /// A press that moves farther than this is a drag, not a click.
 const CLICK_SLOP: f32 = 4.;
 /// CORNER_MARGIN.
@@ -149,7 +235,28 @@ pub struct StreamState {
     on_list: bool,
     eye: Option<EyeOpen>,
     eye_turn: u64,
+    /// The corner's drag: where the press began and the width then; and the width while it's dragged.
+    resize: Option<(gpui::Point<Pixels>, f32)>,
+    drag_width: Option<f32>,
+    /// StreamFullScreen: whose stream fills the window, whether this app made its window full screen for it, and
+    /// until when its bar and the pointer show.
+    pub full_screen: Option<String>,
+    made_full_screen: bool,
+    active_until: Option<Instant>,
+    /// The call stage's edge, dragged: where the press began and the stage's height then; and the height meanwhile.
+    pub stage_resize: Option<(gpui::Point<Pixels>, f32)>,
+    pub stage_drag: Option<f32>,
 }
+
+impl StreamState {
+    /// Whether this app made its window full screen for a stream, which it no longer does.
+    pub fn take_made_full_screen(&mut self) -> bool {
+        std::mem::take(&mut self.made_full_screen)
+    }
+}
+
+/// How long the full screen's bar and the pointer stay once the pointer rests.
+const IDLE: Duration = Duration::from_millis(2500);
 
 fn clamp(v: f32, max: f32) -> f32 {
     v.min(max.max(0.)).max(0.)
@@ -325,13 +432,152 @@ impl AppView {
     }
 
     /// The window, while there's a stream to show and its view isn't on screen.
+    /// enterFullScreen: someone's stream fills the app's window, in place of the one that did.
+    pub(crate) fn enter_stream_full_screen(&mut self, sharer: &str, cx: &mut Context<Self>) {
+        self.streams.full_screen = Some(sharer.to_string());
+        self.streams.active_until = Some(Instant::now() + IDLE);
+        cx.notify();
+    }
+
+    /// leaveFullScreen: back to where the stream showed, and the window as it was.
+    pub(crate) fn leave_stream_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.streams.full_screen = None;
+        if std::mem::take(&mut self.streams.made_full_screen) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    /// The pointer moved over the full screen: its bar and the pointer show, until it rests.
+    fn wake_full_screen(&mut self, cx: &mut Context<Self>) {
+        self.streams.active_until = Some(Instant::now() + IDLE);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(IDLE + Duration::from_millis(50)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// StreamFullScreen: a stream the user watches, filling the app's window, and the display where the app makes its
+    /// window full screen (Linux and macOS, as the source; on Windows it fills the window as it is). Never the user's own
+    /// share. Esc, its button or a double click puts it away, and so does the stream going (stopped, no longer watched,
+    /// the voice left). Its bar and the pointer go 2.5 s after the pointer rests.
+    pub(crate) fn stream_full_screen_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let asked = self.streams.full_screen.clone()?;
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let me = st.me().map(str::to_string);
+        let place = voice_place(&st);
+        let available: Vec<String> = match &place {
+            Some(p) if crate::voice::incoming_video() => p.states.iter().filter(|(id, s, _)| *s && crate::voice::video::frame(id).is_some()).map(|(id, _, _)| id.clone()).collect(),
+            _ => vec![],
+        };
+        let (Some(place), Some(sharer)) = (place, full_screen_to_show(Some(&asked), me.as_deref(), &crate::voice::watching(), &available)) else {
+            // A stream that went takes its full screen with it: it doesn't come back full screen by itself.
+            self.leave_stream_full_screen(window, cx);
+            return None;
+        };
+        let frame = crate::voice::video::frame(&sharer)?;
+        self.shown_frames.shown(&sharer, &frame);
+        // The window follows: full screen while a stream fills it.
+        if cfg!(any(target_os = "linux", target_os = "macos")) && !self.streams.made_full_screen && !window.is_fullscreen() {
+            self.streams.made_full_screen = true;
+            window.toggle_fullscreen();
+        }
+        let th = theme(cx).clone();
+        let active = self.streams.active_until.is_some_and(|t| Instant::now() < t);
+        let watching_now = crate::voice::watching();
+        let states: Vec<(String, Vec<String>)> = place.states.iter().map(|(id, _, w)| (id.clone(), w.clone())).collect();
+        let viewers: Vec<Person> = crate::chat::voice_stage::viewers_of(&sharer, &states, me.as_deref().map(|m| (m, watching_now.as_slice()))).iter().map(|id| place.person(id)).collect();
+        let eye = self.eye_badge("stream-full-screen", viewers, me, cx);
+        let title = tv("call_stream_of", &[("name", place.person(&sharer).name.into())]);
+        let focus = self.streams_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if !focus.is_focused(window) {
+            window.focus(&focus);
+        }
+        Some(
+            div()
+                .id("stream-full-screen")
+                .track_focus(&focus)
+                .occlude()
+                .absolute()
+                .inset_0()
+                .bg(th.c.stage)
+                .when(!active, |d| d.cursor(gpui::CursorStyle::None))
+                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.leave_stream_full_screen(window, cx);
+                    }
+                }))
+                .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, cx| this.wake_full_screen(cx)))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+                    if e.click_count == 2 {
+                        this.leave_stream_full_screen(window, cx);
+                    } else {
+                        this.wake_full_screen(cx);
+                    }
+                }))
+                .child(gpui::img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .p(px(16.))
+                        .when(!active, |d| d.invisible())
+                        .child(eye)
+                        .child(div().min_w_0().truncate().px(px(12.)).py(px(6.)).rounded(px(10.)).bg(th.c.media_scrim).text_size(px(13.)).line_height(gpui::relative(1.2)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.media_ink).child(title))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .id("stream-full-screen-exit")
+                                .size(px(32.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(10.))
+                                .bg(th.c.media_scrim)
+                                .cursor_pointer()
+                                .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
+                                .tooltip(ui::tooltip::tip(t("call_exit_full_screen"), None))
+                                .child(ui::lucide("minimize", 16., th.c.media_ink))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _, window, cx| this.leave_stream_full_screen(window, cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The window, and none: the window going mid-drag (the stream stopped, or fills the screen) takes its drags with it,
+    /// as no release comes to end them, and shown again it would follow the pointer by itself (desktop#697's c4038f8).
     pub(crate) fn stream_window_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = self.stream_window(window, cx);
+        if shown.is_none() {
+            self.streams.drag = None;
+            self.streams.resize = None;
+            self.streams.drag_width = None;
+        }
+        shown
+    }
+
+    fn stream_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let st = &crate::store::store(cx).read(cx).state;
         let place = voice_place(st);
         let me = st.me().map(str::to_string);
         self.keep_watched_streams(place.as_ref());
         let place = place?;
-        if self.chats_on_screen().contains(&place.id) {
+        // A stream filling the screen needs no window while it does.
+        if self.chats_on_screen().contains(&place.id) || self.streams.full_screen.is_some() {
+            self.streams.drag = None;
+            self.streams.resize = None;
+            self.streams.drag_width = None;
             return None;
         }
         let incoming = crate::voice::incoming_video();
@@ -352,10 +598,16 @@ impl AppView {
         let watching_now: Vec<String> = crate::voice::watching();
         let states: Vec<(String, Vec<String>)> = place.states.iter().map(|(id, _, w)| (id.clone(), w.clone())).collect();
         let viewers: Vec<Person> = crate::chat::voice_stage::viewers_of(&sharer, &states, me.as_deref().map(|m| (m, watching_now.as_slice()))).iter().map(|id| place.person(id)).collect();
-        // Inside the app's window, which can shrink after a drag.
+        // As wide as the user made it, by its top left corner, and remembered: 16 to 9, and never more than the app's
+        // window has room for. While the corner is dragged the width is the drag's. Inside the app's window, which can
+        // shrink after a drag.
         let vp = window.viewport_size();
-        let right = clamp(self.streams.spot.right, f32::from(vp.width) - WIDTH);
-        let bottom = clamp(self.streams.spot.bottom, f32::from(vp.height) - HEIGHT);
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        let (width, height) = stream_window_size(self.streams.drag_width.unwrap_or(stream_sizes().window), vw, vh);
+        let right = clamp(self.streams.spot.right, vw - width);
+        let bottom = clamp(self.streams.spot.bottom, vh - height);
+        let resizing = self.streams.resize.is_some();
+        let full_screen_for = (!matches!(shown, Shown::Own)).then(|| sharer.clone());
         let eye = self.eye_badge("stream-window", viewers, me.clone(), cx);
         let own_share = shown == Shown::Own;
         let stop_tip = if own_share { t("call_stop_sharing") } else { t("call_stop_watching") };
@@ -369,8 +621,8 @@ impl AppView {
                 .absolute()
                 .right(px(right))
                 .bottom(px(bottom))
-                .w(px(WIDTH))
-                .h(px(HEIGHT))
+                .w(px(width))
+                .h(px(height))
                 .child(
                     div()
                         .id("stream-window")
@@ -401,6 +653,26 @@ impl AppView {
                                 .child(eye)
                                 .child(div().min_w_0().truncate().px(px(10.)).py(px(5.)).rounded(px(10.)).bg(th.c.media_scrim).text_size(px(12.)).line_height(gpui::relative(1.2)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.media_ink).child(title))
                                 .child(div().flex_1())
+                                // Someone else's stream fills the screen from here; the user's own can't.
+                                .children(full_screen_for.map(|sharer| {
+                                    div()
+                                        .id("stream-window-full")
+                                        .size(px(26.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(crate::theme::radius::TILE)
+                                        .bg(th.c.media_scrim)
+                                        .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
+                                        .tooltip(ui::tooltip::tip(t("call_full_screen"), None))
+                                        .child(ui::lucide("maximize", 13., th.c.media_ink))
+                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.enter_stream_full_screen(&sharer, cx);
+                                        }))
+                                }))
                                 .child(
                                     div()
                                         .id("stream-window-stop")
@@ -426,10 +698,65 @@ impl AppView {
                                         }),
                                 ),
                         )
+                        // The top left corner resizes the window, its bottom right one staying where it was put; a press
+                        // on it doesn't drag or open the window.
+                        .child(
+                            div()
+                                .id("stream-window-resize")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size(px(CORNER))
+                                .rounded_br(px(8.))
+                                .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+                                .when(resizing, |d| d.bg(th.c.accent))
+                                .when(!resizing, |d| d.bg(gpui::hsla(0., 0., 1., 0.45)).invisible().group_hover("stream-window", |s| s.visible()))
+                                .tooltip(ui::tooltip::tip(t("call_resize_stream_window"), None))
+                                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.streams.resize = Some((e.position, width));
+                                    this.streams.drag_width = Some(width);
+                                    cx.notify();
+                                })),
+                        )
                         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                             this.streams.drag = Some(Drag { from: e.position, spot: this.streams.spot, moved: false });
                             cx.notify();
                         }))
+                        // While the corner is held, the width follows the pointer; its release saves the width the
+                        // window has, which the app's window may have held under the drag's.
+                        .when(resizing, |d| {
+                            let view = view.clone();
+                            d.child(
+                                gpui::canvas(
+                                    |_, _, _| {},
+                                    move |_, _, window, _| {
+                                        let v = view.clone();
+                                        window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
+                                            let _ = v.update(cx, |this, cx| {
+                                                let Some((from, w)) = this.streams.resize else { return };
+                                                this.streams.drag_width = Some(dragged_window_width(w, f32::from(e.position.x - from.x), f32::from(e.position.y - from.y)));
+                                                cx.notify();
+                                            });
+                                        });
+                                        let v = view.clone();
+                                        window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, window, cx| {
+                                            let vp = window.viewport_size();
+                                            let _ = v.update(cx, |this, cx| {
+                                                if let Some(w) = this.streams.drag_width.take() {
+                                                    let (fitted, _) = stream_window_size(w, f32::from(vp.width), f32::from(vp.height));
+                                                    save_stream_sizes(StreamSizes { window: fitted, ..stream_sizes() });
+                                                }
+                                                this.streams.resize = None;
+                                                cx.notify();
+                                            });
+                                        });
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                        })
                         // While a press lasts, the window follows the pointer wherever it goes, and its release decides
                         // between a click and a drag.
                         .when(dragging, |d| {
@@ -447,7 +774,7 @@ impl AppView {
                                                     return;
                                                 }
                                                 drag.moved = true;
-                                                this.streams.spot = Spot { right: clamp(drag.spot.right - dx, f32::from(vp.width) - WIDTH), bottom: clamp(drag.spot.bottom - dy, f32::from(vp.height) - HEIGHT) };
+                                                this.streams.spot = Spot { right: clamp(drag.spot.right - dx, f32::from(vp.width) - width), bottom: clamp(drag.spot.bottom - dy, f32::from(vp.height) - height) };
                                                 cx.notify();
                                             });
                                         });
@@ -482,6 +809,55 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // stream-sizes.test.ts's cases.
+    #[test]
+    fn the_stream_window_is_16_to_9_within_its_bounds_and_the_app_window() {
+        assert_eq!(stream_window_size(480., 1280., 800.), (480., 270.));
+        assert_eq!(stream_window_size(320., 1280., 800.), (320., 180.));
+        assert_eq!(stream_window_size(10., 1920., 1200.).0, STREAM_WINDOW_MIN);
+        assert_eq!(stream_window_size(5000., 4000., 3000.).0, STREAM_WINDOW_MAX);
+        assert_eq!(stream_window_size(f32::NAN, 1920., 1200.).0, STREAM_WINDOW_DEFAULT);
+        assert_eq!(stream_window_size(1000., 800., 2000.).0, 768.);
+        assert_eq!(stream_window_size(1000., 2000., 500.), (832., 468.));
+        assert_eq!(stream_window_size(480., 200., 150.).0, STREAM_WINDOW_MIN);
+        assert_eq!(stream_window_size(480., 0., 0.), (480., 270.));
+    }
+
+    #[test]
+    fn its_corner_follows_the_pointer_the_way_it_went_farther() {
+        assert_eq!(dragged_window_width(480., -100., 0.), 580.);
+        assert_eq!(dragged_window_width(480., 100., 0.), 380.);
+        assert_eq!(dragged_window_width(480., 0., -90.), 640.);
+        assert_eq!(dragged_window_width(480., -40., -90.), 640.);
+        assert_eq!(dragged_window_width(480., -200., -90.), 680.);
+        assert_eq!(dragged_window_width(480., 2000., 2000.), STREAM_WINDOW_MIN);
+        assert_eq!(dragged_window_width(480., -5000., 0.), STREAM_WINDOW_MAX);
+    }
+
+    #[test]
+    fn the_call_stage_and_the_saved_sizes() {
+        assert_eq!(clamp_call_stage_height(10.), CALL_STAGE_MIN);
+        assert_eq!(clamp_call_stage_height(99999.), CALL_STAGE_MAX);
+        assert_eq!(clamp_call_stage_height(420.6), 421.);
+        let default = StreamSizes { window: STREAM_WINDOW_DEFAULT, call_stage: None };
+        for raw in [None, Some("{"), Some("[1, 2]"), Some(r#""480""#), Some(r#"{"window": "wide"}"#)] {
+            assert_eq!(parse_stream_sizes(raw), default, "{raw:?}");
+        }
+        assert_eq!(parse_stream_sizes(Some(r#"{"window": 640, "callStage": 500}"#)), StreamSizes { window: 640., call_stage: Some(500.) });
+        assert_eq!(parse_stream_sizes(Some(r#"{"window": 99999, "callStage": 5}"#)), StreamSizes { window: STREAM_WINDOW_MAX, call_stage: Some(CALL_STAGE_MIN) });
+        assert_eq!(parse_stream_sizes(Some(r#"{"callStage": null, "window": 300}"#)), StreamSizes { window: 300., call_stage: None });
+    }
+
+    // stream-full-screen.test.ts's cases.
+    #[test]
+    fn a_stream_fills_the_screen_while_it_is_watched_and_here_and_never_ones_own() {
+        assert_eq!(full_screen_to_show(None, Some("me"), &ids(&["ana"]), &ids(&["ana"])), None);
+        assert_eq!(full_screen_to_show(Some("ana"), Some("me"), &ids(&["ben", "ana"]), &ids(&["ana"])), Some("ana".into()));
+        assert_eq!(full_screen_to_show(Some("ana"), Some("me"), &ids(&["ben"]), &ids(&["ana"])), None);
+        assert_eq!(full_screen_to_show(Some("ana"), Some("me"), &ids(&["ana"]), &ids(&["ben"])), None);
+        assert_eq!(full_screen_to_show(Some("me"), Some("me"), &ids(&["me"]), &ids(&["me"])), None);
+    }
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

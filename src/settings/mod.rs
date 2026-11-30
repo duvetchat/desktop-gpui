@@ -320,6 +320,19 @@ impl AppView {
             crate::accounts::forget_account(&id);
         }
         self.settings = None;
+        // A stream filling the screen gives the window back (desktop#697's 42ad3d9), once this update is done.
+        self.streams.full_screen = None;
+        if self.streams.take_made_full_screen() {
+            cx.defer(|cx| {
+                if let Some(w) = cx.active_window() {
+                    let _ = w.update(cx, |_, window, _| {
+                        if window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        }
+                    });
+                }
+            });
+        }
         // Signing out closes the voice controls' window.
         self.put_back_media(cx);
         // The API hears of it with the tokens it still has; the window doesn't wait for its answer.

@@ -355,7 +355,7 @@ impl AppView {
     /// VoiceChannelView in callMode: the call of a DM or group in place above its chat, a dark stage whatever the theme,
     /// which folds to its bar alone. Its people in a row of tiles (180 × 136, their faces 64), then the bar: how the
     /// call's connection is, the controls (the microphone, the sound, the camera, the screen, Leave call), and the fold.
-    pub(crate) fn call_stage(&mut self, conv: &crate::model::Conversation, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn call_stage(&mut self, conv: &crate::model::Conversation, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let snap = crate::voice::snapshot();
@@ -387,8 +387,18 @@ impl AppView {
         if let Some(u) = me.as_ref().filter(|u| voice_live && !people.iter().any(|p| p.id == u.id)) {
             people.push(crate::chat::voice_tiles::VoicePerson { id: u.id.clone(), name: u.name().to_string(), avatar: u.avatar.clone(), muted: snap.muted, deafened: snap.deafened, server_muted: snap.server_muted, server_deafened: snap.server_deafened, camera: snap.camera, screen: snap.screen, watching: vec![] });
         }
-        // A staged tile makes the stage taller: min(46vh, 420).
+        // A staged tile makes the stage taller: as tall as the user made it, by the call's bottom edge, and remembered
+        // (desktop#697); until they do, min(60vh, 640). The chat under it keeps a quarter of the pane, so the stage can
+        // be shorter than what's asked for: a drag starts from the height it has.
         let staged = self.staged_tile(&conv.id, &people).is_some();
+        let vh = f32::from(window.viewport_size().height);
+        let stage_height = self.streams.stage_drag.or(crate::shell::stream_window::stream_sizes().call_stage).unwrap_or((vh * 0.6).min(640.));
+        // The edge going mid-drag (the tile left the stage, the call folded or ended) ends its drag.
+        if (!staged || self.call_folded) && self.streams.stage_resize.is_some() {
+            self.streams.stage_resize = None;
+            self.streams.stage_drag = None;
+        }
+        let resizing = self.streams.stage_resize.is_some();
         let row = self.voice_tiles(&conv.id, &people, true, voice_live, cx);
         let connected = voice_live && snap.conn == crate::voice::Conn::Connected;
         let status = match (voice_live, snap.conn) {
@@ -497,8 +507,75 @@ impl AppView {
                         .child(ui::lucide(if folded { "chevron-down" } else { "chevron-up" }, 15., th.c.media_ink)),
                 ),
             );
+        // The stage's own height as drawn, which a drag of the edge starts from.
+        let drawn = STAGE_DRAWN.with(|c| c.get());
+        let edge = (staged && !folded).then(|| {
+            let view = cx.entity().downgrade();
+            div()
+                .id("call-stage-edge")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(8.))
+                .flex()
+                .items_end()
+                .justify_center()
+                .pb(px(2.))
+                .cursor(gpui::CursorStyle::ResizeUpDown)
+                .group("call-edge")
+                .tooltip(ui::tooltip::tip(t("call_resize_call"), None))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    // A double click gives the stage the app's own height back.
+                    if e.click_count == 2 {
+                        this.streams.stage_resize = None;
+                        this.streams.stage_drag = None;
+                        crate::shell::stream_window::save_stream_sizes(crate::shell::stream_window::StreamSizes { call_stage: None, ..crate::shell::stream_window::stream_sizes() });
+                    } else {
+                        let from = crate::shell::stream_window::clamp_call_stage_height(drawn);
+                        this.streams.stage_resize = Some((e.position, drawn));
+                        this.streams.stage_drag = Some(from);
+                    }
+                    cx.notify();
+                }))
+                .child(div().w(px(40.)).h(px(4.)).rounded_full().map(|d| if resizing { d.bg(th.c.accent) } else { d.bg(gpui::hsla(0., 0., 1., 0.2)).group_hover("call-edge", |s| s.bg(gpui::hsla(0., 0., 1., 0.45))) }))
+                // While the edge is held, the stage follows the pointer; its release saves the height the stage has,
+                // which the pane may have held under the drag's.
+                .when(resizing, |d| {
+                    d.child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                let v = view.clone();
+                                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
+                                    let _ = v.update(cx, |this, cx| {
+                                        let Some((from, h)) = this.streams.stage_resize else { return };
+                                        this.streams.stage_drag = Some(crate::shell::stream_window::clamp_call_stage_height(h + f32::from(e.position.y - from.y)));
+                                        cx.notify();
+                                    });
+                                });
+                                let v = view.clone();
+                                window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, _, cx| {
+                                    let _ = v.update(cx, |this, cx| {
+                                        if this.streams.stage_resize.take().is_some() {
+                                            this.streams.stage_drag = None;
+                                            let height = crate::shell::stream_window::clamp_call_stage_height(STAGE_DRAWN.with(|c| c.get()));
+                                            crate::shell::stream_window::save_stream_sizes(crate::shell::stream_window::StreamSizes { call_stage: Some(height), ..crate::shell::stream_window::stream_sizes() });
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                })
+        });
         div()
             .flex_none()
+            .max_h(gpui::relative(0.75))
             .flex()
             .flex_col()
             .border_b_1()
@@ -506,6 +583,8 @@ impl AppView {
             .child(
                 div()
                     .m(px(12.))
+                    .relative()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -513,8 +592,24 @@ impl AppView {
                     .bg(th.c.stage)
                     .shadow(th.shadow.lifted.clone())
                     .text_color(th.c.media_ink)
-                    .when(!folded, |d| d.child(div().h(px(if staged { 420. } else { 184. })).flex().flex_col().gap(px(10.)).px(px(14.)).pt(px(14.)).child(row)))
-                    .child(bar),
+                    .when(!folded, |d| {
+                        d.child(
+                            div()
+                                .relative()
+                                .min_h_0()
+                                .flex_shrink()
+                                .h(px(if staged { stage_height } else { 184. }))
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.))
+                                .px(px(14.))
+                                .pt(px(14.))
+                                .child(gpui::canvas(|b, _, _| STAGE_DRAWN.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().size_full())
+                                .child(row),
+                        )
+                    })
+                    .child(bar)
+                    .children(edge),
             )
             .children(if voice_live && self.camera_menu { Some(self.camera_menu_view(cx)) } else { None })
             .into_any_element()
@@ -522,6 +617,8 @@ impl AppView {
 }
 
 thread_local! {
+    /// The call stage's height as it was last drawn.
+    static STAGE_DRAWN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     /// The camera options' chevron, which their menu opens over.
     static CAMERA_OPTIONS: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
     /// The share button, which its menu opens over.

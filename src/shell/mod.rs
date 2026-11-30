@@ -147,6 +147,8 @@ pub struct AppView {
     pub(crate) share_menu: Option<share_menu::ShareMenu>,
     /// The stream window, the eye's list and the watched streams' grace.
     pub(crate) streams: stream_window::StreamState,
+    /// The stream full screen's focus, which takes the keys while a stream fills the window.
+    pub(crate) streams_focus: Option<gpui::FocusHandle>,
     /// What the encryption gate keeps between frames.
     pub(crate) gate: e2e_gate::GateState,
     pub(crate) menu_cameras: Vec<crate::camera::Camera>,
@@ -336,6 +338,7 @@ impl AppView {
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
+            streams_focus: None,
             gate: Default::default(),
             menu_cameras: vec![],
             component_waits: HashMap::new(),
@@ -833,6 +836,7 @@ impl Render for AppView {
             .children(self.output_volume_view(window, cx))
             .children(self.e2e_gate_view(window, cx))
             .children(self.video_full_screen_view(window, cx))
+            .children(self.stream_full_screen_view(window, cx))
             .children(crate::media::element::menu_view(cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()

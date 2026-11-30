@@ -59,7 +59,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 25 | 6f5631f | merge #690 | merge | c74f4af, 4e259dc, be0cae8, a124b57, e6c6e7a, 4292e60 | ✅ #184, its commits as marked |
 | 26 | 9c8d2e2 | #691 | version | 1.2.7 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 27 | b65aa9a | merge #692 | merge | 9c8d2e2 | ✅ #184, with the version |
-| 28 | 55591bd | #697 | app | streams: the loader goes once it plays, full screen, the stream window and the call stage sized by the user | ⬜ |
+| 28 | 55591bd | #697 | app | streams: the loader goes once it plays, full screen, the stream window and the call stage sized by the user | ✅ #190: full screen, the stream window's corner, the call stage's edge, sizes kept; the loader fix ➖ (the port draws a stream's frames by its sharer, with no element to reuse) |
 | 29 | 9d64c53 | #694 | app, translations | custom status | ✅ #186 |
 | 30 | 5193abd | #672 | app, translations | voice moderation in the member menu; a moderator's hold locks the user's buttons | ✅ #188 |
 | 31 | b923e0a | #698 | app | a Space saved with a new image sends a cleared description or locale | ✅ #184 |
@@ -67,21 +67,21 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 33 | b342e5d | #672 | app | fixes #30 | ✅ #188 (the camera goes back on only for the join its move made) |
 | 34 | 71ac88a | #694 | app | fixes #29 | ✅ #186 (a status that's only a gone custom emoji reads :name: or :emoji:) |
 | 35 | ff395ea | #694 | app | fixes #29 | ✅ #186 (the port draws custom emojis from /emojis/{id}, retried as a message's) |
-| 36 | 1ec24d7 | #697 | app | fixes #28 | ⬜ with #28 |
-| 37 | 2c12a71 | #697 | app | fixes #28 | ⬜ with #28 |
+| 36 | 1ec24d7 | #697 | app | fixes #28 | ✅ #190 (the full screen takes the keys as it opens) |
+| 37 | 2c12a71 | #697 | app | fixes #28 | ➖ the port keeps no window place (desktop#421, from before the pin, isn't ported) |
 | 38 | c67436e | merge #699 | merge | 9d64c53, 5193abd, b923e0a, b342e5d, 71ac88a, ff395ea | ✅ #184 (#31), #186 (#29, #34, #35) and #188 (#30, #33) |
 | 39 | 6471f10 | #700 | version | 1.2.8 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 40 | 0389990 | merge #701 | merge | 6471f10 | ✅ #184, with the version |
-| 41 | c4038f8 | #697 | app | fixes #28 | ⬜ with #28 |
-| 42 | 42ad3d9 | #697 | app | fixes #28 | ⬜ with #28 |
-| 43 | b7f2f2d | merge in #697 | merge | dev into the branch: the call stage's height beside `tilesWithMenu`, `call_server_*` | ⬜ with #28 |
-| 44 | dc29c9c | merge in #697 | merge | dev into the branch, no conflict | ⬜ with #28 |
+| 41 | c4038f8 | #697 | app | fixes #28 | ✅ #190 (the window's and the stage's drags end when they go) |
+| 42 | 42ad3d9 | #697 | app | fixes #28 | ✅ #190 (a sign-out gives the window back) |
+| 43 | b7f2f2d | merge in #697 | merge | dev into the branch: the call stage's height beside `tilesWithMenu`, `call_server_*` | ✅ with #28 (the call stage's height beside the tiles' menu) |
+| 44 | dc29c9c | merge in #697 | merge | dev into the branch, no conflict | ✅ with #28 |
 | 45 | 2e64ed9 | #703 | app | fixes #32 | ⬜ with #32 |
 | 46 | d0e920e | #704 | CI | the web deploy builds on GitHub's runner | ➖ the port has no web build |
 | 47 | f30b93e | merge #705 | merge | d0e920e | ➖ with #46 |
 | 48 | 30c0bb3 | #706 | version | 1.2.9 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 49 | f5e590b | merge #707 | merge | 30c0bb3 | ✅ #184, with the version |
-| 50 | 743d412 | merge #697 | merge | 55591bd and its fixes | ⬜ with #28 |
+| 50 | 743d412 | merge #697 | merge | 55591bd and its fixes | ✅ with #28 |
 | 51 | daf269d | #712 | version | 1.2.10 | ✅ #184 (`APP_VERSION` 1.2.13) |
 | 52 | efb935f | merge #713 | merge | daf269d | ✅ #184, with the version |
 | 53 | 3c30a04 | #709 | app | the core pinned at 8896128 | ✅ #186: native/core at 8896128, the same bytes as the source's |

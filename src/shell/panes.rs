@@ -540,7 +540,7 @@ impl AppView {
                 Some(c) => {
                     // isInCall: the call this client is connected to, here.
                     let in_call = st.active_call.as_ref().is_some_and(|a| a.conversation_id == c.id && a.state == crate::store::calls::CallState::Connected);
-                    let stage = in_call.then(|| self.call_stage(c, cx));
+                    let stage = in_call.then(|| self.call_stage(c, window, cx));
                     let banner = self.call_banner(c, cx);
                     let on_screen = focused && !self.show_friends;
                     let body = self.conversation_body(c, conv_column, on_screen, window, cx);
