@@ -27,9 +27,10 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ Select by word, paste pictures ([#63](https://github.com/duvetchat/desktop-gpui/pull/63))
 - ✅ Bots' buttons and v2 layouts
 - ✅ Bots' select menus ([#65](https://github.com/duvetchat/desktop-gpui/pull/65))
-- 🚧 Bots' modals, and "used" headers on their replies ([#67](https://github.com/duvetchat/desktop-gpui/pull/67))
+- ✅ Bots' modals, and "used" headers on their replies ([#67](https://github.com/duvetchat/desktop-gpui/pull/67))
+- ✅ Emojis as Twemoji's pictures ([#75](https://github.com/duvetchat/desktop-gpui/pull/75))
 - ⬜ Code highlighting (Shiki's)
-- ⬜ The default right-click menu (copy, open and copy image or link)
+- ✅ The default right-click menu on links, pictures and videos ([#73](https://github.com/duvetchat/desktop-gpui/pull/73)); its selected-text items wait for text selection in messages
 - ⬜ Voice notes: recording and playback; playing audio and video in the app
 
 ## 4. People
@@ -65,5 +66,7 @@ Gaps reported or found along the way, each fixed in the pull request named:
 
 - ✅ Low-quality avatars and pictures ([#44](https://github.com/duvetchat/desktop-gpui/pull/44))
 - ✅ Animated avatars taking seconds to appear ([#59](https://github.com/duvetchat/desktop-gpui/pull/59))
+- ✅ Offline members' photos tinted by the default face under them ([#71](https://github.com/duvetchat/desktop-gpui/pull/71))
+- 🚧 Reactions showing custom emojis' names, cropped card pictures, a lone link shown over its card, animated pictures stuck on their first frame ([#77](https://github.com/duvetchat/desktop-gpui/pull/77))
 - ⬜ Shift+Home/End in one-line fields, Ctrl+Delete, Ctrl+Home/End in the message box
 - ⬜ Pasting a file copied in the file manager
