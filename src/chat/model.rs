@@ -103,6 +103,11 @@ pub struct GatewayMessage {
 }
 
 impl GatewayMessage {
+    /// previewReplacesText: a message whose whole text is one link with a preview shows the preview alone.
+    pub fn preview_replaces_text(&self) -> bool {
+        self.embeds.as_ref().is_some_and(|e| !e.is_empty()) && is_lone_link(self.content.as_deref().unwrap_or(""))
+    }
+
     /// A message still being sent: its ID is its nonce until the API's answer replaces it.
     pub fn is_pending(&self) -> bool {
         self.nonce.as_deref() == Some(self.id.as_str())
@@ -124,5 +129,27 @@ impl GatewayMessage {
 
     pub fn edited(&self) -> bool {
         !self.updated_at.is_empty() && self.updated_at != self.created_at
+    }
+}
+
+/// `^\s*https?://\S+\s*$`: the text is one http(s) link and nothing else.
+fn is_lone_link(text: &str) -> bool {
+    let t = text.trim();
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.chars().any(char::is_whitespace))
+}
+
+#[cfg(test)]
+mod lone_link_tests {
+    use super::is_lone_link;
+
+    #[test]
+    fn a_text_of_one_link_is_told_apart() {
+        assert!(is_lone_link("https://github.com/duvetchat/desktop-gpui/pull/75"));
+        assert!(is_lone_link("  http://a.example/x \n"));
+        assert!(!is_lone_link("see https://a.example"));
+        assert!(!is_lone_link("https://a.example and more"));
+        assert!(!is_lone_link("https://"));
+        assert!(!is_lone_link("HTTPS://a.example"));
     }
 }

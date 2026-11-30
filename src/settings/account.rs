@@ -568,7 +568,7 @@ impl AppView {
         let name = Some(f.alias.read(cx).text().trim().to_string()).filter(|a| !a.is_empty()).unwrap_or(username.clone());
         let bio = f.bio.read(cx).text().trim().to_string();
         // What each slot shows: the picture picked, or the one saved, shrunk to its box (ui::picture).
-        let shown = |staged: &Option<Staged>, saved: Option<&str>, w: f32, h: f32| -> Option<gpui::Img> {
+        let shown = |staged: &Option<Staged>, saved: Option<&str>, w: f32, h: f32| -> Option<gpui::Stateful<gpui::Img>> {
             match staged {
                 Some(Staged::Remove) => None,
                 Some(Staged::Picture { preview, .. }) => Some(crate::ui::picture::picture_bytes(preview.clone(), w, h, ObjectFit::Cover)),

@@ -88,10 +88,7 @@ impl AppView {
             let selected = x.key() == current.key();
             let key = x.key();
             let hover = th.c.hover;
-            let glyph: AnyElement = match &x.emoji_id {
-                Some(id) => crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), 18., 18., gpui::ObjectFit::Contain).size(px(18.)).into_any_element(),
-                None => crate::ui::twemoji::emoji_element(&x.emoji_name, 18.),
-            };
+            let glyph: AnyElement = crate::chat::view::reaction_emoji(x, 18.);
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("reactor-tab-{key}")))

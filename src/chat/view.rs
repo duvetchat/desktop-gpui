@@ -958,7 +958,7 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
     } else if flags & crate::chat::model::flags::IS_COMPONENTS_V2 != 0 {
         body.push(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
     } else {
-        if !content.is_empty() {
+        if !content.is_empty() && !m.preview_replaces_text() {
             let edited = m.edited().then(|| div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))));
             if crate::chat::markdown::large_emojis(&content) {
                 // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
@@ -1117,7 +1117,6 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
         let emoji = r.emoji_name.clone();
         let emoji_id = r.emoji_id.clone();
         let entity = entity.clone();
-        let hover = th.c.hover;
         row = row.child(
             div()
                 .id(SharedString::from(format!("react-{message}-{key}")))
@@ -1128,28 +1127,39 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
                         let _ = e.update(cx, |this, cx| this.show_reactors(&room, &message, Some(key.clone()), cx));
                     }
                 })
-                .h(px(26.))
+                .h(px(24.))
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap(px(4.))
                 .px(px(8.))
-                .rounded_full()
+                .rounded(px(12.))
                 .cursor_pointer()
-                .bg(if mine { th.c.accent_tint } else { th.c.secondary_fill })
-                .when(mine, |d| d.child(ui::ring(1., th.c.accent, px(13.)).top_0().left_0().right_0().bottom_0()))
-                .relative()
-                .hover(move |s| s.bg(hover))
+                .bg(if mine { th.c.chosen } else { th.c.secondary_fill })
                 .on_click(move |_, _, cx| {
                     let _ = entity.update(cx, |_, cx| crate::chat::view::toggle_reaction(&rid, &mid, &emoji, emoji_id.as_deref(), mine, cx));
                 })
-                .child(div().text_size(px(14.)).child(r.emoji_name.clone()))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if mine { th.c.accent_text } else { th.c.ink2 }).child(r.count.to_string())),
+                .child(reaction_emoji(r, 16.))
+                .child(div().text_size(px(11.5)).line_height(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if mine { th.c.chosen_ink } else { th.c.ink2 }).child(r.count.to_string())),
         );
     }
     row.into_any_element()
 }
 
-/// toggleReaction: the user's own reaction added or taken back; the gateway's event updates the list.
+/// ReactionEmoji: a custom emoji's picture from the API's /emojis/{id} (named `:name:`, or `:emoji:` when the name is
+/// an ID, once it fails), a Unicode one as its Twemoji.
+pub fn reaction_emoji(r: &MessageReaction, size: f32) -> AnyElement {
+    match &r.emoji_id {
+        Some(id) => {
+            let label = if crate::common::is_uuid(&r.emoji_name) { ":emoji:".to_string() } else { format!(":{}:", r.emoji_name) };
+            crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), size, size, gpui::ObjectFit::Contain)
+                .size(px(size))
+                .with_fallback(move || div().text_size(px(11.5)).child(label.clone()).into_any_element())
+                .into_any_element()
+        }
+        None => crate::ui::twemoji::emoji_element(&r.emoji_name, size),
+    }
+}
+
 /// toggleReaction: takes back the user's reaction with that emoji (by its key: a custom emoji's ID, else the Unicode
 /// emoji), or adds it with its name and ID in the body (addRoomReaction). A failure is only logged.
 pub fn toggle_reaction(room: &str, message: &str, emoji: &str, emoji_id: Option<&str>, mine: bool, cx: &mut gpui::App) {

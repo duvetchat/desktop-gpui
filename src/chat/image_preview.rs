@@ -113,11 +113,11 @@ impl AppView {
         let (bw, bh) = (w * fit * p.scale, h * fit * p.scale);
         let (fw, fh) = (w * fit, h * fit);
         let picture = match (&p.turned, p.turns) {
-            (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())),
+            (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())).id("preview-turned"),
             // Zoomed past the fitted box, the picture whole; the fitted one shows while it loads.
             _ if p.scale > 1. => {
                 let src = p.src.clone();
-                img(ImageSource::from(SharedString::from(p.src.clone()))).with_loading(move || crate::ui::picture::picture(src.clone(), fw, fh, ObjectFit::Contain).size_full().into_any_element())
+                img(ImageSource::from(SharedString::from(p.src.clone()))).with_loading(move || crate::ui::picture::picture(src.clone(), fw, fh, ObjectFit::Contain).size_full().into_any_element()).id("preview-whole")
             }
             _ => crate::ui::picture::picture(p.src.clone(), fw, fh, ObjectFit::Contain),
         };
