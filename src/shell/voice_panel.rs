@@ -44,7 +44,21 @@ fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
 }
 
 impl AppView {
+    /// The sidebar's block: the slim row while the controls are popped out, else the call panel while in voice.
     pub(super) fn voice_panel(&mut self, st: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.media_window.is_some() {
+            return self.popped_out_row(cx);
+        }
+        self.voice_panel_of(st, true, cx)
+    }
+
+    /// The panel as the pop-out draws it: without its card, and without the pop-out's own button.
+    pub(crate) fn voice_panel_unframed(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let st = crate::store::store(cx).read(cx).state.clone();
+        self.voice_panel_of(&st, false, cx)
+    }
+
+    fn voice_panel_of(&mut self, st: &State, framed: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snap = crate::voice::snapshot();
         let room_id = snap.room.clone()?;
         let th = theme(cx).clone();
@@ -141,6 +155,10 @@ impl AppView {
                     ),
             )
             .when(!people.is_empty(), |d| d.child(faces))
+            // Pop out, before Disconnect, in the sidebar.
+            .when(framed, |d| {
+                d.child(ui::icon_button("vp-pop-out", "picture-in-picture-2", ui::Size::Md, false, false, cx.listener(|this, _, _, cx| this.pop_out_media(cx)), cx).tooltip(ui::tooltip::tip(t("call_pop_out"), None)))
+            })
             .child(
                 div()
                     .id("vp-leave")
@@ -233,7 +251,8 @@ impl AppView {
                 }
             }))
             .child(panel_button("vp-screen", "screen-share", t("call_share_screen"), false, false, true, &th));
-        Some(div().flex().flex_col().gap(px(8.)).p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()).child(status).child(controls).into_any_element())
+        let block = div().flex().flex_col().gap(px(8.)).child(status).child(controls);
+        Some(if framed { block.p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()) } else { block }.into_any_element())
     }
 
     /// loadMics, then the menu open: the list is looked for again each time it opens.

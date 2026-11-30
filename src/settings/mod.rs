@@ -302,6 +302,8 @@ impl AppView {
             crate::accounts::forget_account(&id);
         }
         self.settings = None;
+        // Signing out closes the voice controls' window.
+        self.put_back_media(cx);
         // The API hears of it with the tokens it still has; the window doesn't wait for its answer.
         let (token, refresh) = (crate::storage::Storage::shared().get("duvet_session_token"), crate::storage::Storage::shared().get("duvet_refresh_token"));
         cx.background_spawn(async move { crate::api::auth::log_out_with(token, refresh) }).detach();
