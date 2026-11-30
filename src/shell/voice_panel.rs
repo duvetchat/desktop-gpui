@@ -68,6 +68,14 @@ impl AppView {
             (Some(r), Some(s)) => format!("{} · {}", r.name, s.name),
             _ => String::new(),
         };
+        // The signal's mark, whose tooltip is the ping: live under 100 ms, the warning colour under 250, the
+        // destructive one beyond.
+        let level = crate::voice::ping_level(crate::voice::ping());
+        let (tint, ink, glyph) = match level {
+            crate::voice::PingLevel::Fine => (crate::theme::mix_alpha(th.c.alive, 0.14), th.c.alive_text, "signal-high"),
+            crate::voice::PingLevel::Slow => (crate::theme::mix_alpha(th.c.warn, 0.15), th.c.warn, "signal-medium"),
+            crate::voice::PingLevel::Poor => (crate::theme::mix_alpha(th.c.danger, 0.15), th.c.danger, "signal-low"),
+        };
         let signal = div()
             .id("vp-signal")
             .size(px(30.))
@@ -76,9 +84,9 @@ impl AppView {
             .items_center()
             .justify_center()
             .rounded(px(10.))
-            .bg(if live { crate::theme::mix_alpha(th.c.alive, 0.14) } else { th.c.secondary_fill })
-            .tooltip(ui::tooltip::tip(t("call_ping_measuring"), None))
-            .child(ui::lucide("signal-high", 16., if live { th.c.alive_text } else { th.c.ink2 }));
+            .bg(if live { tint } else { th.c.secondary_fill })
+            .tooltip(ui::tooltip::tip(crate::voice::ping_label(), None))
+            .child(ui::lucide(glyph, 16., if live { ink } else { th.c.ink2 }));
         // Who's there, three faces at most.
         let people: Vec<_> = space.map(|s| s.voice_states.iter().filter(|v| v.room_id == room_id).filter_map(|v| s.users.iter().find(|u| u.id == v.user_id)).cloned().collect()).unwrap_or_default();
         // FaceStack: each face but the first 4 px over the one before, placed by hand (GPUI sizes a row of avatars
