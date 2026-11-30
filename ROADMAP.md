@@ -43,7 +43,8 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 - ✅ My account, profile, appearance, notifications, app and media, language
 - ✅ Attachments, S3 buckets, storage transfers, developer (teams, apps, bots), licenses
 - ✅ Space settings: overview, roles, members, invites, bans, emojis, stickers, webhooks, storage, attachments
-- ⬜ Audio, and voice and video (with phase 6)
+- 🚧 Audio: each sound's volume, with preview ([#90](https://github.com/duvetchat/desktop-gpui/pull/90))
+- ⬜ Voice and video (with phase 6)
 - ⬜ Devices (with end-to-end encryption)
 
 ## 6. Voice and video

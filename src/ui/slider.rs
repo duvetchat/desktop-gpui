@@ -1,0 +1,99 @@
+//! settings/Slider.svelte: a 150 px slider, a 4 px track in the accent up to its value under an 18 px white thumb, as
+//! the browser's range input draws it (DESIGN-MAP.md S-47). A press on it sets the value where it lands, and dragging
+//! from there follows the pointer anywhere in the window until the button is released; values are whole steps.
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, BoxShadow, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Styled, Window, canvas, div, hsla, point, px, relative};
+
+use crate::theme::theme;
+
+/// Whether a slider is being dragged.
+#[derive(Default)]
+struct Dragging(bool);
+
+/// The value at a pointer's x: the thumb's centre travels from 9 px in to 9 px from the end, as a range input's does;
+/// whole steps between `min` and `max`.
+pub fn value_at(x: f32, left: f32, width: f32, min: f32, max: f32) -> f32 {
+    let travel = (width - 18.).max(1.);
+    let share = ((x - left - 9.) / travel).clamp(0., 1.);
+    (min + share * (max - min)).round()
+}
+
+/// The slider, keyed by `id` (its drag lasts across frames); `on_change` gets each new value.
+pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id: ElementId = id.into();
+    let th = theme(cx).clone();
+    let state = window.use_keyed_state(id.clone(), cx, |_, _| Dragging(false));
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let fill = if max > min { ((value - min) / (max - min)).clamp(0., 1.) } else { 0. };
+    let set = {
+        let (bounds, on_change) = (bounds.clone(), on_change.clone());
+        move |x: Pixels, window: &mut Window, cx: &mut App| {
+            let b = bounds.get();
+            on_change(value_at(f32::from(x), f32::from(b.origin.x), f32::from(b.size.width), min, max), window, cx);
+        }
+    };
+    let watch = {
+        let (state, set, bounds) = (state.clone(), set.clone(), bounds.clone());
+        canvas(
+            move |b, _, _| bounds.set(b),
+            move |_, _, window, _| {
+                let (moving, ending) = (state.clone(), state.clone());
+                let set = set.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, _, window, cx| {
+                    if moving.read(cx).0 && ev.pressed_button == Some(MouseButton::Left) {
+                        set(ev.position.x, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                    if ending.read(cx).0 {
+                        ending.update(cx, |s, _| s.0 = false);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    };
+    let thumb_shadow = vec![
+        BoxShadow { color: hsla(0., 0., 0., 0.28), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) },
+        BoxShadow { color: hsla(0., 0., 0., 0.12), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(0.5) },
+    ];
+    div()
+        .id(id)
+        .relative()
+        .w(px(150.))
+        .h(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+            state.update(cx, |s, _| s.0 = true);
+            set(ev.position.x, window, cx);
+        })
+        .child(watch)
+        .child(div().w_full().h(px(4.)).rounded(px(2.)).bg(th.c.toggle_off).child(div().h_full().w(relative(fill)).rounded(px(2.)).bg(th.c.accent)))
+        .child(
+            // The thumb's centre: 9 px in, plus its share of the travel.
+            div().absolute().top_0().left(relative(fill)).ml(px(-18. * fill)).size(px(18.)).rounded_full().bg(gpui::white()).shadow(thumb_shadow),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_value_follows_the_thumbs_travel_in_whole_steps() {
+        // 150 px wide at x 100: the thumb's centre runs from 109 to 241.
+        assert_eq!(value_at(109., 100., 150., 0., 200.), 0.);
+        assert_eq!(value_at(241., 100., 150., 0., 200.), 200.);
+        assert_eq!(value_at(175., 100., 150., 0., 200.), 100.);
+        // Past either end, the end.
+        assert_eq!(value_at(0., 100., 150., 0., 200.), 0.);
+        assert_eq!(value_at(999., 100., 150., 0., 200.), 200.);
+    }
+}

@@ -12,6 +12,7 @@ pub mod menu;
 pub mod select;
 pub mod toast;
 pub mod tooltip;
+pub mod slider;
 pub mod twemoji;
 
 use gpui::{Focusable,
