@@ -408,6 +408,21 @@ pub fn poke() {
     }
 }
 
+/// The core's search of this device's database (search.ts' searchDevice): a page of what it found, with its total.
+pub fn search_device(cmd: Value) -> Result<Value, String> {
+    let mut cmd = cmd;
+    cmd["cmd"] = serde_json::json!("search");
+    ask(Err(crate::i18n::t("e2e_not_ready")), move |e| {
+        if e.state().name() != "ready" {
+            return Err(crate::i18n::t("e2e_not_ready"));
+        }
+        e.parts.core().handle(&cmd).map_err(|err| {
+            log::error!("[e2e] The device's search failed: {err}");
+            crate::i18n::t("chat_search_failed")
+        })
+    })
+}
+
 /// The person's Dismiss of a message that waits in a conversation, by the nonce they sent it with: the queue read
 /// first, a message it settles went.
 pub fn discard_message(conversation: &str, nonce: &str) {
