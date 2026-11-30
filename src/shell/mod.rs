@@ -636,6 +636,8 @@ impl Render for AppView {
         for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
             let _ = window.drop_image(frame);
         }
+        // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
+        self.keep_voice_people_known(cx);
         // The message a toast's click opens (takeClickedMessage), once the app is up.
         if store(cx).read(cx).state.friends_ready {
             let links = std::mem::take(&mut *crate::OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()));

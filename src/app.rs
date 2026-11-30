@@ -27,6 +27,8 @@ pub struct Navigate(pub Route);
 pub struct Router {
     route: Route,
     page: AnyView,
+    /// The window's place kept once it rests (MainWindowKeeper's moved), the last move's wait.
+    keeping: Option<gpui::Task<()>>,
 }
 
 fn open<V: Render + gpui::EventEmitter<Navigate> + 'static>(
@@ -48,7 +50,25 @@ impl Router {
             .find_map(|a| route_of_link(&a))
             .unwrap_or(if signed_in { Route::App } else { Route::SignIn });
         let page = Self::page_for(&route, window, cx);
-        Router { route, page }
+        // MainWindowKeeper (desktop#421): the window's place kept on this device once a move or a resize rests, again
+        // as the window closes, and as the app quits.
+        cx.observe_window_bounds(window, |this: &mut Router, window, cx| {
+            this.keeping = Some(cx.spawn_in(window, async move |_, cx| {
+                cx.background_executor().timer(crate::window_place::KEEP_AFTER).await;
+                let _ = cx.update(|window, _| crate::window_place::keep_now(window));
+            }));
+        })
+        .detach();
+        window.on_window_should_close(cx, |window, _| {
+            crate::window_place::keep_now(window);
+            true
+        });
+        cx.on_app_quit(|_, _| {
+            crate::window_place::keep_last();
+            async {}
+        })
+        .detach();
+        Router { route, page, keeping: None }
     }
 
     fn page_for(route: &Route, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
