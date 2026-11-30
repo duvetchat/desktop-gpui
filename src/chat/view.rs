@@ -257,9 +257,10 @@ impl AppView {
             _ => vec![],
         };
         let mut messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
-        if let Some(conv) = &conversation {
-            crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref());
-        }
+        // Ruling 15: rows from before the user joined that this device doesn't hold go, and the notice at the chat's
+        // start says why; the oldest numbered row loaded is where the pages go on from while the device holds older.
+        let oldest_seq = room_list.messages.iter().filter_map(|m| m.seq).min().map(|s| s as i64);
+        let before_joining = conversation.as_ref().is_some_and(|conv| crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref()));
         // The "new messages" line sits above the first message after the read position, kept for the visit.
         let last_read = st.last_read_rooms.get(room_id).cloned();
         let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
@@ -300,7 +301,7 @@ impl AppView {
                 }
             })
             .collect();
-        let has_more = room_list.has_more;
+        let has_more = room_list.has_more && (!before_joining || crate::chat::conversation::pages_past_joining(cx.entity().downgrade(), room_id, oldest_seq, cx));
         let more_below = room_list.has_more_below;
         let loading = room_list.loading;
         let failed = room_list.failed;
@@ -372,7 +373,7 @@ impl AppView {
             let room = room.clone();
             let newest = newest.clone();
             list_state.set_scroll_handler(move |ev, _, cx| {
-                if ev.visible_range.start <= 2 {
+                if ev.visible_range.start <= 2 && has_more {
                     let room = room.clone();
                     store(cx).update(cx, |s, cx| s.load_older(&room, cx));
                 }
@@ -408,13 +409,14 @@ impl AppView {
         let intro_th = th.clone();
         // Invite people, at the start of a room the user can make invites to.
         let can_invite = space.as_ref().is_some_and(|sp| sp.rooms.iter().find(|r| r.id == room_id).is_some_and(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::CREATE_INVITES)));
-        let conversation_intro = conversation.as_ref().map(|c| crate::chat::conversation::intro_line(c, &st));
+        let conversation_intro = conversation.as_ref().map(|c| crate::chat::conversation::intro(c, &st, before_joining));
+        let intro_view = cx.entity().downgrade();
         let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
         let list_el = list(list_state, move |ix, _window, cx| {
             let th = theme(cx).clone();
             if with_intro && ix == 0 {
-                if let Some(line) = &conversation_intro {
-                    return crate::chat::conversation::conversation_intro(&room_name_s, line, &intro_th);
+                if let Some(intro) = &conversation_intro {
+                    return crate::chat::conversation::conversation_intro(intro, intro_view.clone(), &intro_th, cx);
                 }
                 return chat_intro(&room_name_s, &space_name, intro_invite.clone(), &intro_th).into_any_element();
             }

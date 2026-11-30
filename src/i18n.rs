@@ -496,6 +496,11 @@ pub fn format_date_medium((y, m, d): (i32, u32, u32)) -> String {
     format!("{} {d}, {y}", MONTHS_SHORT[(m.clamp(1, 12) - 1) as usize])
 }
 
+/// formatDate(at, { dateStyle: "long" }), in English's words: "November 29, 2026".
+pub fn format_date_long((y, m, d): (i32, u32, u32)) -> String {
+    format!("{} {d}, {y}", MONTHS_LONG[(m.clamp(1, 12) - 1) as usize])
+}
+
 /// formatDate(at, { dateStyle: "long", timeStyle: "short" }) of an instant: "November 29, 2026 at 12:51 PM", on this
 /// device's clock and its 12- or 24-hour habit.
 pub fn format_date_long_time(secs: i64) -> String {

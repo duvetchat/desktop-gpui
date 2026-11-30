@@ -200,6 +200,15 @@ impl State {
         self.current_user.as_ref().map(|u| u.id.as_str())
     }
 
+    /// onMemberAdded: the member the owner's addition answered, in the group's list, once.
+    pub fn member_added(&mut self, conversation: &str, member: crate::model::ConversationMember) {
+        for c in self.conversations.iter_mut().filter(|c| c.id == conversation) {
+            if !c.members.iter().any(|m| m.id == member.id || m.user_id == member.user_id) {
+                c.members.push(member.clone());
+            }
+        }
+    }
+
     /// getUserOnlineStatus.
     pub fn status_of(&self, user: &str) -> u8 {
         self.statuses.get(user).map(|p| p.status_id).unwrap_or(0)
