@@ -261,7 +261,7 @@ impl AppView {
             .border_t_1()
             .border_color(th.c.sb_edge)
             .children(note_bar)
-            .when(docked, |d| d.child(self.profile_row(&st, cx)))
+            .when(docked, |d| d.children(self.voice_panel(&st, cx)).child(self.profile_row(&st, cx)))
             .child(self.filter_switch(&st, cx));
         div()
             .size_full()

@@ -11,6 +11,10 @@ use opus_pure::{Application, MAX_PACKET_BYTES, OpusEncoder};
 /// A frame: 20 ms at 48 kHz.
 pub const FRAME: usize = 960;
 
+/// Noise suppression (`duvet_noise_suppression`, on unless turned off): RNNoise over the microphone before it's
+/// encoded, as the source's worklet runs it.
+pub static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);
+
 /// An encoded frame, and its level (its RMS, 0 to 1).
 pub struct Packet {
     pub data: Vec<u8>,
@@ -134,6 +138,9 @@ fn encode(shared: Arc<Shared>, stop: Arc<AtomicBool>, out: smol::channel::Sender
     let mut resampler = Resampler::new(shared.rate.load(Ordering::SeqCst) as f64, 48_000.);
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 4);
     let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut denoise = nnnoiseless::DenoiseState::new();
+    let mut scaled = [0.0f32; nnnoiseless::FRAME_SIZE];
+    let mut clean = [0.0f32; nnnoiseless::FRAME_SIZE];
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(10));
         let got = std::mem::take(&mut *shared.samples.lock().unwrap_or_else(|e| e.into_inner()));
@@ -141,7 +148,19 @@ fn encode(shared: Arc<Shared>, stop: Arc<AtomicBool>, out: smol::channel::Sender
             resampler.feed(&got, &mut pending);
         }
         while pending.len() >= FRAME {
-            let frame: Vec<f32> = pending.drain(..FRAME).collect();
+            let mut frame: Vec<f32> = pending.drain(..FRAME).collect();
+            if NOISE_SUPPRESSION.load(Ordering::Relaxed) {
+                // RNNoise reads 480-sample frames on the 16-bit scale.
+                for half in frame.chunks_mut(nnnoiseless::FRAME_SIZE) {
+                    for (o, i) in scaled.iter_mut().zip(half.iter()) {
+                        *o = i * 32768.;
+                    }
+                    denoise.process_frame(&mut clean, &scaled);
+                    for (o, i) in half.iter_mut().zip(clean.iter()) {
+                        *o = i / 32768.;
+                    }
+                }
+            }
             let level = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt();
             let Ok(n) = enc.encode(&frame, FRAME, &mut packet) else { continue };
             if out.try_send(Packet { data: packet[..n].to_vec(), level }).is_err() && out.is_closed() {

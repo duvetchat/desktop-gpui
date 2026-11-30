@@ -310,6 +310,12 @@ impl Store {
     fn run(&mut self, fx: Effect, cx: &mut Context<Self>) {
         use crate::api::lists;
         match fx {
+            // The join and leave sounds of the room the user is in voice in (connection.ts's VOICE_STATE_UPDATE).
+            Effect::VoiceComeOrGo { room, joined } => {
+                if crate::voice::snapshot().room.as_deref() == Some(room.as_str()) {
+                    crate::sounds::play(if joined { crate::sounds::Sound::JoinVc } else { crate::sounds::Sound::LeaveVc });
+                }
+            }
             Effect::LoadLists => {
                 // The app shows once the friends, the requests, the conversations and the levels are in, failed or not.
                 cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {

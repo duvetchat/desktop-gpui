@@ -39,6 +39,7 @@ webrtc = { version = "=0.21.1", default-features = false, features = ["runtime-s
 rtc = { version = "0.21.1", default-features = false }
 async-trait = "0.1"
 bytes = "1"
+nnnoiseless = { version = "0.5.2", default-features = false }
 
 [workspace]
 members = ["crates/picture-shrink"]

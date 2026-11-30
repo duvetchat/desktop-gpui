@@ -167,6 +167,19 @@ pub fn ice_server(v: &Value) -> Option<RTCIceServer> {
     Some(RTCIceServer { urls, username: s("username"), credential: s("credential") })
 }
 
+/// noiseSuppression: the setting, kept as `duvet_noise_suppression`.
+pub fn noise_suppression() -> bool {
+    crate::storage::Storage::shared().get("duvet_noise_suppression").is_none_or(|v| v != "false")
+}
+
+/// toggleNoiseSuppression.
+pub fn toggle_noise_suppression() {
+    let on = !noise_suppression();
+    crate::storage::Storage::shared().set("duvet_noise_suppression", if on { "true" } else { "false" });
+    mic::NOISE_SUPPRESSION.store(on, Ordering::SeqCst);
+    out(Out::Redraw);
+}
+
 pub fn snapshot() -> Snapshot {
     engine().snap.clone()
 }
@@ -433,6 +446,7 @@ async fn connect(room: String, generation: u64) -> Result<(), String> {
     out(Out::Send("VOICE_JOIN", json!({ "room_id": room, "offer": offer, "tracks": {}, "video_off": false })));
     sync(&room, &snap);
     // The microphone, sent while unmuted once the answer came; its packets go on the track at the codec's payload type.
+    mic::NOISE_SUPPRESSION.store(noise_suppression(), Ordering::SeqCst);
     let (tx, rx) = smol::channel::bounded::<mic::Packet>(50);
     match mic::open(tx) {
         Ok(m) => engine().mic = Some(m),

@@ -24,6 +24,8 @@ pub enum Effect {
     /// The lists a new session asks for (askForLists), once READY has come.
     LoadLists,
     MentionCounts,
+    /// Someone came into a voice room or left it: its sound plays when it's the room the user is in voice in.
+    VoiceComeOrGo { room: String, joined: bool },
 }
 
 /// Someone typing, or recording a voice note, in a chat.
@@ -694,10 +696,14 @@ impl State {
                         };
                         match at {
                             Some(i) => space.voice_states[i] = state,
-                            None => space.voice_states.push(state),
+                            None => {
+                                space.voice_states.push(state);
+                                fx.push(Effect::VoiceComeOrGo { room: room.clone(), joined: true });
+                            }
                         }
                     } else if let Some(i) = at {
                         space.voice_states.remove(i);
+                        fx.push(Effect::VoiceComeOrGo { room: room.clone(), joined: false });
                     }
                 }
             }
