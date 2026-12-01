@@ -112,6 +112,13 @@ The source's commits from `4844d6f` to `8543e56` (version 1.2.15), each checked 
 - ✅ The release signs and publishes in jobs of their own that compile and install nothing, each with its own Bun, never one from Actions' cache (desktop#458) ([#204](https://github.com/duvetchat/desktop-gpui/pull/204))
 - ✅ Version 1.2.15 in `X-Duvet-Client` and the identify, and the port's own 0.2.2 ([#206](https://github.com/duvetchat/desktop-gpui/pull/206))
 
+## 9. Ahead of the source's `dev`
+
+The source's pull requests ported while still open, each in [SYNC.md](SYNC.md)'s last table.
+
+- ✅ The design review (desktop#746): the members button is its icon and word, a Space's emojis under Recently used, a tab dragged along the strip moves, one voice button with its panel, the Spaces tree's controls under the pointer and Collapse all, the profile row and the message box 48 px, no auto-hide ([#211](https://github.com/duvetchat/desktop-gpui/pull/211))
+- ✅ A formatting key writes Markdown in the message box and in a message's edit box (desktop#747) ([#212](https://github.com/duvetchat/desktop-gpui/pull/212))
+
 ## Found by using it
 
 Gaps reported or found along the way, each fixed in the pull request named:

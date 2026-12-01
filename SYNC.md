@@ -111,3 +111,18 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 77 | a5a6eab | merge #737 | merge | 59855a4, 442cc04 | ✅ #204 |
 | 78 | 81c535f | #739 | version | 1.2.15 | ✅ #206 (`APP_VERSION` 1.2.15) |
 | 79 | 8543e56 | merge #740 | merge | 81c535f | ✅ #206, with the version |
+
+## Open pull requests, ported before they reach `dev`
+
+The source's pull requests that were ported while still open, at their heads, on `8543e56`. Each joins the list above, with its merge, once it's on `dev`.
+
+| Commit | PR | Kind | What | Status |
+|---|---|---|---|---|
+| 08c5c3a3 | #746 | app | the bar's members button is the icon and the word, the last of a chat's actions; rows 48 px, the column 260 px | ✅ #211 |
+| 797c3d84 | #746 | app | in a Space, its emojis under Recently used; up and down by the cells' places | ✅ #211; the arrows ➖, as the port's pickers take no arrow keys (grid-keys.ts) |
+| f8992013 | #746 | app | a tab dragged along the strip moves; Alt on the drop joins; a room from the tree drops on the strip | ✅ #211; the drag's `dropEffect` and stale-element guard ➖ (the browser's) |
+| d1714bbd | #746 | app, translations | mute and deafen are one voice button, with a panel | ✅ #211 |
+| b264436e | #746 | app | rooms' and categories' controls under the pointer; a Space's arrow and … always shown, aligned | ✅ #211, with Collapse all; Join or create ➖ until AddSpaceModal is ported |
+| 54630260 | #746 | app | no online friends for now; the profile row and the message box 48 px | ✅ #211; `--composer-h` ➖ (the box is under the list, not over it) |
+| 06542813 | #746 | app, translations | no auto-hide; a hidden sidebar doesn't show over the chat on hover | ✅ #211 |
+| 1edf5610 | #747 | app | a formatting key writes Markdown in the message box and in a message's edit box | ✅ #212; formatInput ➖ (no web view, no app menu) |
