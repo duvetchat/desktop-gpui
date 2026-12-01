@@ -86,8 +86,25 @@ fn tab_base(id: SharedString, th: &Theme) -> gpui::Stateful<Div> {
     div().id(id).relative().h(px(34.)).min_w(px(112.)).flex_shrink().flex().items_center().gap(px(4.)).rounded(px(10.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2)
 }
 
+/// A line inside a tab's edge (a ring-inset).
+fn inset_ring(width: f32, color: gpui::Hsla) -> Div {
+    div().absolute().inset_0().rounded(px(10.)).border(px(width)).border_color(color)
+}
+
+// Every tab is a thing of its own on the strip: a faint fill within a hairline at rest, and the open one a raised card
+// within a firmer line.
 fn tab_active(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
-    d.bg(th.c.card).text_color(th.c.ink).shadow(th.shadow.raised.clone()).child(ui::ring(0.5, th.c.line, px(10.)))
+    d.bg(th.c.card).text_color(th.c.ink).shadow(th.shadow.raised.clone()).child(ui::ring(1., th.c.line, px(10.)))
+}
+
+fn tab_idle(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
+    let (hover, hover_ink) = (th.c.hover, th.c.ink);
+    d.bg(th.c.hover_soft).child(inset_ring(0.5, th.c.line)).hover(move |s| s.bg(hover).text_color(hover_ink))
+}
+
+/// The tab something would join, dropped on it: the accent's tint and line, in place of its own look.
+fn tab_join(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
+    d.bg(th.c.accent_tint).text_color(th.c.ink).child(inset_ring(1.5, th.c.accent))
 }
 
 impl AppView {
@@ -114,7 +131,7 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(4.))
-            .px(px(2.))
+            .px(px(4.))
             .py(px(4.))
             .overflow_hidden()
             .when(sidebar_over && !joining, |d| d.bg(th.c.accent_tint).rounded(px(12.)))
@@ -130,12 +147,14 @@ impl AppView {
                     }
                     return;
                 }
+                // Read from where the strip's tabs are drawn: they stay where they are while one is dragged, so a place
+                // read from them is a place among the strip's tabs. A tab of the strip moves, as a browser's does; with
+                // Alt held its drop on a tab's middle joins the two, side by side, as its menu's Split with does.
                 let rects = this.strip_rects.borrow().clone();
-                let (index, join) = pane::tab_drop_target(&rects, f32::from(ev.event.position.x));
                 let leaf = pane::find_leaf(&this.root, &this.focused).cloned();
-                // A tab can't join itself.
-                let join = if this.strip_drag_from(Some(&d), leaf.as_ref()).is_some() { join.filter(|j| *j != d.room) } else { join };
-                let next = StripOver { at: if join.is_some() { None } else { Some(index) }, join };
+                let own = this.strip_drag_from(Some(&d), leaf.as_ref()).map(|i| (i, d.room.as_str()));
+                let (at, join) = pane::strip_target(&rects, f32::from(ev.event.position.x), own, ev.event.modifiers.alt);
+                let next = StripOver { at, join };
                 if this.strip_over.as_ref() != Some(&next) {
                     this.strip_over = Some(next);
                     cx.notify();
@@ -158,22 +177,17 @@ impl AppView {
         let paired = halves.len() > 1 && !self.show_friends;
         let mut shown = 0;
         if let Some(leaf) = leaf {
-            // previewTabs: a tab of this strip dragged between two shows there already.
-            let mut order: Vec<(usize, &Tab)> = leaf.tabs.iter().enumerate().collect();
-            if let (Some(from), Some(at)) = (from, over.as_ref().and_then(|o| o.at)) {
-                if from < order.len() {
-                    let moved = order.remove(from);
-                    let insert = if at > from { at - 1 } else { at }.min(order.len());
-                    order.insert(insert, moved);
-                }
-            }
-            shown = order.len();
-            for (i, (orig, tab)) in order.into_iter().enumerate() {
+            // previewTabs: the tabs where they are. One being dragged stays in its place, dimmed, and a mark shows the
+            // gap it would go to: drawn in its new place while still held, it moved the tabs the pointer's place was
+            // read from, and the strip flickered between two orders.
+            shown = leaf.tabs.len();
+            for (i, tab) in leaf.tabs.iter().enumerate() {
                 let is_active = Some(&tab.channel_id) == leaf.active_channel_id.as_ref() && !self.show_friends;
                 let marks = TabMarks {
-                    dragged: from == Some(orig),
+                    dragged: from == Some(i),
                     join: over.as_ref().and_then(|o| o.join.as_deref()) == Some(tab.channel_id.as_str()),
-                    bar_before: over.as_ref().and_then(|o| o.at) == Some(i) && if from.is_none() { sidebar_over } else { from != Some(orig) },
+                    // dropMark: the gap a drag would drop into, at the left of the tab after it.
+                    bar_before: over.as_ref().and_then(|o| o.at) == Some(i) && (from.is_some() || sidebar_over),
                 };
                 bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, &st, &th, cx) });
             }
@@ -223,11 +237,15 @@ impl AppView {
         let id = tab.channel_id.clone();
         let close_id = tab.channel_id.clone();
         let middle_id = tab.channel_id.clone();
-        let hover = th.c.hover;
-        let hover_ink = th.c.ink;
         let group = SharedString::from(format!("tab-{}", tab.channel_id));
         let mut d = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone()).w(px(200.)).pr(px(4.)).pl(px(10.)).cursor_pointer();
-        d = if is_active { tab_active(d, th) } else { d.hover(move |s| s.bg(hover).text_color(hover_ink)) };
+        d = if marks.join {
+            tab_join(d, th)
+        } else if is_active {
+            tab_active(d, th)
+        } else {
+            tab_idle(d, th)
+        };
         d = self.with_marks(d, &tab.channel_id, marks, th);
         let mark = if tab.is_conversation() {
             None
@@ -253,7 +271,8 @@ impl AppView {
                 this.close_tabs(std::slice::from_ref(&close_id), cx);
             }))
             .child(ui::lucide("x", 12., th.c.ink2));
-        // A tab drags to another pane, or to an edge of its own, which splits it (TabBar's drag).
+        // A tab drags along the strip, which moves it, to another pane, or to an edge of its own, which splits it
+        // (TabBar's drag).
         let drag = crate::shell::room_drag::ChatDrag {
             space: tab.space_id.clone(),
             room: tab.channel_id.clone(),
@@ -290,7 +309,8 @@ impl AppView {
 
     /// The joined tab: each pane of the split, side by side, the focused one lit.
     fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut d = tab_active(tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th), th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.));
+        let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th);
+        let mut d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.));
         d = self.with_marks(d, &tab.channel_id, marks, th);
         for (i, half) in halves.iter().enumerate() {
             if i > 0 {
@@ -340,24 +360,30 @@ impl AppView {
         leaf?.tabs.iter().position(|t| t.channel_id == drag.room)
     }
 
-    /// A tab's drag marks, and its place noted for the strip's drop: dragged it fades to 40%, a join's target gets
-    /// the accent's tint inside its ring, and the gap a drop lands in its bar at the tab's left.
+    /// A tab's drag marks, and its place noted for the strip's drop: dragged it fades to 40%, and the gap a drop lands
+    /// in its bar at the tab's left. A join's target has its own look (tab_join).
     fn with_marks(&self, d: gpui::Stateful<Div>, id: &str, marks: TabMarks, th: &Theme) -> gpui::Stateful<Div> {
         let rects = self.strip_rects.clone();
         let id = id.to_string();
         let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().size_full();
         d.child(place)
             .when(marks.dragged, |d| d.opacity(0.4))
-            .when(marks.join, |d| d.bg(th.c.accent_tint).child(div().absolute().inset_0().rounded(px(10.)).border(px(1.5)).border_color(th.c.accent)))
             .when(marks.bar_before, |d| d.child(div().absolute().top(px(6.)).bottom(px(6.)).left(px(-3.)).w(px(2.)).rounded_full().bg(th.c.accent)))
     }
 
-    /// handleBarDrop: a tab of the strip splits with the one it's dropped on the middle of, or moves to the gap; a room
-    /// or a conversation opens beside the one it's on the middle of, or as a tab at the gap (dropInStrip, splitTabs).
+    /// handleBarDrop: a tab of the strip moves to the gap it's dropped at, or with Alt held splits with the one it's
+    /// dropped on the middle of; a room or a conversation opens beside the one it's on the middle of, or as a tab at
+    /// the gap (dropInStrip, splitTabs). The strip's own tab goes by where it is now: the tabs may have changed while
+    /// it was held, and one closed meanwhile drops nowhere.
     fn drop_in_strip(&mut self, d: &crate::shell::room_drag::ChatDrag, over: Option<StripOver>, cx: &mut Context<Self>) {
         let Some(tab) = d.tab.clone() else { return };
         let Some(leaf) = pane::find_leaf(&self.root, &self.focused).cloned() else { return };
         let from = self.strip_drag_from(Some(d), Some(&leaf));
+        let own = !self.show_friends && d.source_leaf.as_deref() == Some(self.focused.as_str());
+        if own && from.is_none() {
+            cx.notify();
+            return;
+        }
         let (at, join) = over.map(|o| (o.at, o.join)).unwrap_or((None, None));
         let Some(drop) = pane::strip_drop(&leaf.tabs, &tab, from, at, join.as_deref()) else {
             cx.notify();
