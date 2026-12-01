@@ -8,6 +8,7 @@ pub mod sheet;
 pub mod svg_image;
 pub mod text_input;
 pub mod message_box;
+pub mod edit_history;
 pub mod menu;
 pub mod select;
 pub mod toast;

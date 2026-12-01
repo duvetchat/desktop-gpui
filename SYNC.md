@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `8543e56` (dev,
-2026-12-01, version 1.2.15): 79 in all, the 28 merges into `dev`, the 3 merges inside a pull request, and the 48
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `5b60775` (dev,
+2026-12-01, version 1.2.16): 100 in all, the 33 merges into `dev`, the 4 merges inside a pull request, and the 63
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -27,6 +27,9 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 413f87a (#709) | 3c30a04: a start takes the core's marks of another group's welcome |
 | c8df875 (#714) | b923e0a (#698): the other half of clearing a Space's description, the event's |
 | b7f2f2d (merge in #697) | 55591bd against dev: the call stage's height beside `tilesWithMenu`, the `call_server_*` words |
+| ca96341 (#747) | 700bd03: in a message's edit box, Ctrl+Z after a formatting key takes it back, from the box's own history |
+| 7a99d0f (#746) | acc1230: a hidden column leaves the user's profile row to the folded edge |
+| f5c1940 (#746) | acc1230: the sidebar store's comment no longer names the spaces column's removed mode |
 
 ## The commits
 
@@ -111,21 +114,24 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 77 | a5a6eab | merge #737 | merge | 59855a4, 442cc04 | ✅ #204 |
 | 78 | 81c535f | #739 | version | 1.2.15 | ✅ #206 (`APP_VERSION` 1.2.15) |
 | 79 | 8543e56 | merge #740 | merge | 81c535f | ✅ #206, with the version |
-
-## Open pull requests, ported before they reach `dev`
-
-The source's pull requests that were ported while still open, at their heads, on `8543e56`. Each joins the list above, with its merge, once it's on `dev`.
-
-| Commit | PR | Kind | What | Status |
-|---|---|---|---|---|
-| 08c5c3a3 | #746 | app | the bar's members button is the icon and the word, the last of a chat's actions; rows 48 px, the column 260 px | ✅ #211 |
-| 797c3d84 | #746 | app | in a Space, its emojis under Recently used; up and down by the cells' places | ✅ #211; the arrows ➖, as the port's pickers take no arrow keys (grid-keys.ts) |
-| f8992013 | #746 | app | a tab dragged along the strip moves; Alt on the drop joins; a room from the tree drops on the strip | ✅ #211; the drag's `dropEffect` and stale-element guard ➖ (the browser's) |
-| d1714bbd | #746 | app, translations | mute and deafen are one voice button, with a panel | ✅ #211 |
-| b264436e | #746 | app | rooms' and categories' controls under the pointer; a Space's arrow and … always shown, aligned | ✅ #211, with Collapse all; Join or create ➖ until AddSpaceModal is ported |
-| 54630260 | #746 | app | no online friends for now; the profile row and the message box 48 px | ✅ #211; `--composer-h` ➖ (the box is under the list, not over it) |
-| 06542813 | #746 | app, translations | no auto-hide; a hidden sidebar doesn't show over the chat on hover | ✅ #211 |
-| 1edf5610 | #747 | app | a formatting key writes Markdown in the message box and in a message's edit box | ✅ #212; formatInput ➖ (no web view, no app menu) |
-| 017ddfaf | #748 | app | New chat is a button over the search field | ✅ #213 |
-| d9791764 | #748 | app | Call history is a row under Friends | ✅ #213 |
-| abd18d29 | #748 | app | All · Chats · Spaces in the title line; the profile row ends the foot | ✅ #213 |
+| 80 | 957dd68 | #738 | CI | the macOS build signed and notarized in a job of its own, which installs nothing, with Apple's secrets there alone | ➖ the port signs nothing with Apple: its macOS build ships unsigned, and none of its jobs holds an Apple secret |
+| 81 | e2e69ec | #738 | CI | a link in what the build hands on refused; notarytool's exit and the payload the extractor opens checked (fixes #80) | ➖ with #80 |
+| 82 | 71b0e9d | merge #743 | merge | 957dd68, e2e69ec | ➖ with #80 |
+| 83 | 7572daa | #744 | version | 1.2.16 | ✅ #210 (`APP_VERSION` 1.2.16) |
+| 84 | 16e9ccf | merge #745 | merge | 7572daa | ✅ #210, with the version |
+| 85 | 4498081 | #445 | app | right-click menus for messages and their parts, voice and calls, popovers and the Friends view | ✅ #215 (➖ a bot's ephemeral message, and Duvet's link chips and cards, which the port doesn't draw) |
+| 86 | 780b6f1 | merge #754 | merge | 4498081 | ✅ #215 |
+| 87 | 700bd03 | #747 | app | a formatting key writes Markdown in the message box and in a message's edit box (#731) | ✅ #212 (➖ formatInput, a web view's own formatting command, which the GPUI box has none of) |
+| 88 | ca96341 | #747 | app | fixes #87: the edit box keeps its own undo history, so Ctrl+Z after a formatting key takes it back in the box | ✅ #212 (➖ historyInput, a web view's own Undo and Redo) |
+| 89 | ee43bef | merge #747 | merge | 700bd03, ca96341 | ✅ #212 |
+| 90 | 9b0a4a0 | #746 | app | the bar's members button is the icon and the word, the last of a chat's actions; a member's row 48 px with a 35 px avatar, the column 260 px | ✅ #211 |
+| 91 | 19bf81f | #746 | app | in a Space, its emojis show under Recently used as the picker opens; up and down go by where the cells are | ✅ #211 (➖ up and down: the port's pickers take no arrow keys yet, grid-keys.ts) |
+| 92 | 721543e | #746 | app | a tab dragged along the strip moves, as a browser's does; Alt on a tab's middle joins the two; a room from the tree drops on the strip | ✅ #211 (➖ the drop effects and the stale tab elements, which GPUI's drags don't have) |
+| 93 | 517296d | #746 | app, translations | the profile row's mute and deafen are one voice button, with a panel | ✅ #211 |
+| 94 | 41fd187 | #746 | app | the Spaces tree: rooms' and categories' controls under the pointer; a Space's arrow and … always shown, aligned | ✅ #211, with Collapse all (➖ Join or create, until AddSpaceModal is ported) |
+| 95 | c866f8c | #746 | app | no online friends for now; the profile row and the message box's field 48 px | ✅ #211 (➖ `--composer-h`: the port lays the box out under the list, not over it) |
+| 96 | acc1230 | #746 | app, translations | no auto-hide, and a hidden sidebar no longer shows over the chat on hover | ✅ #211 |
+| 97 | 7a99d0f | #746 | app | fixes #96: a hidden column leaves the user's profile row to the folded edge | ➖ the port draws the column only while it's there: hidden, it has no second profile row, and the port has no menu bar's Settings… or Settings shortcut it could take |
+| 98 | f5c1940 | #746 | app | fixes #96: the sidebar store's comment no longer names the removed mode | ✅ #211 (the folded edge's comment, which still told of the auto-hide) |
+| 99 | 6f165b7 | merge in #746 | merge | dev into the branch: #747, and #754's `shell_menu_view` beside the voice panel's descriptions | ✅ #211 (its merges of `main` and of #212's branch) |
+| 100 | 5b60775 | merge #746 | merge | 9b0a4a0 to acc1230, 7a99d0f, f5c1940 | ✅ #211 |

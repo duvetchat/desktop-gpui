@@ -1,7 +1,7 @@
 //! lib/layout-prefs.ts (the layout's modes, `duvet.layout.panels.v1`) and SpaceEdge.svelte: the sidebar folded to a
 //! 60 px edge at the window's side, under the title line. Friends, the focused pane's tabs, the pinned Spaces and those
-//! with news (and the selected one), then the user's avatar and Settings. Pointing at it slides the sidebar out over
-//! the chat; it goes 350 ms after the pointer leaves.
+//! with news (and the selected one), then the user's avatar and Settings, while the sidebar is hidden. The title line's
+//! Show sidebar brings the whole sidebar back; pointing at the edge doesn't.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

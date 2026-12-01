@@ -1113,7 +1113,8 @@ impl AppView {
         let b = PROFILE_VOICE.get();
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(8.)), gpui::Corner::BottomRight, vec![body], move |window, cx| {
+            // A Popover's panel, as the Audio output popover's was: a press outside closes it and goes on to what's under it.
+            ui::menu::popover_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(8.)), gpui::Corner::BottomRight, vec![body], move |window, cx| {
                 // A press on the voice button is the button's, which closes it.
                 if PROFILE_VOICE.get().contains(&window.mouse_position()) {
                     return;
