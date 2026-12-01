@@ -101,9 +101,18 @@ pub fn parse_gifs(json: &Value) -> Vec<Gif> {
         .collect()
 }
 
-/// pickerGroups: each Space with items, the current one first, then the pinned, then the gateway's order; each
-/// group's items by name.
-pub fn groups<T: Clone>(spaces: &[crate::model::Space], pinned: &[String], current: Option<&str>, items: impl Fn(&str) -> Vec<T>, name: impl Fn(&T) -> String) -> Vec<(crate::model::Space, Vec<T>)> {
+/// PickerGroup: one Space's emojis or stickers, as a picker shows them, under the Space's name and icon. `current` marks
+/// the Space the user is writing in, whose emojis the emoji picker shows as it opens, under Recently used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerGroup<T> {
+    pub space: crate::model::Space,
+    pub items: Vec<T>,
+    pub current: bool,
+}
+
+/// pickerGroups: each Space with items, the current one first (marked as it), then the pinned, then the gateway's
+/// order; each group's items by name.
+pub fn groups<T: Clone>(spaces: &[crate::model::Space], pinned: &[String], current: Option<&str>, items: impl Fn(&str) -> Vec<T>, name: impl Fn(&T) -> String) -> Vec<PickerGroup<T>> {
     let mut ids: Vec<String> = vec![];
     for id in current.map(str::to_string).into_iter().chain(pinned.iter().cloned()).chain(spaces.iter().map(|s| s.id.clone())) {
         if !ids.contains(&id) {
@@ -118,9 +127,34 @@ pub fn groups<T: Clone>(spaces: &[crate::model::Space], pinned: &[String], curre
                 return None;
             }
             list.sort_by(|a, b| name(a).to_lowercase().cmp(&name(b).to_lowercase()));
-            Some((space, list))
+            Some(PickerGroup { current: current == Some(id.as_str()), space, items: list })
         })
         .collect()
+}
+
+/// What the emoji picker's grid shows while nothing is searched, on its tab `active` (EmojiPicker's showingRecent,
+/// shownGroup, hereGroup and shownCategory).
+#[derive(Debug, PartialEq)]
+enum Shown<'a, T> {
+    /// Recently used, and under it the emojis of the Space the user is writing in when it has some: they show as the
+    /// picker opens, with no tab to find first and nothing to search.
+    Recent(Option<&'a PickerGroup<T>>),
+    /// A Space's tab. Without anything used lately the current Space's tab is the first, and shows already.
+    Space(&'a PickerGroup<T>),
+    /// The dataset's category at this index.
+    Category(usize),
+}
+
+/// Recently used comes first while it has something to show, then the Spaces' tabs, then the dataset's categories.
+fn shown<T>(groups: &[PickerGroup<T>], has_recent: bool, active: usize) -> Shown<'_, T> {
+    let recent_tabs = usize::from(has_recent);
+    if has_recent && active == 0 {
+        return Shown::Recent(groups.iter().find(|g| g.current));
+    }
+    match active.checked_sub(recent_tabs).and_then(|i| groups.get(i)) {
+        Some(group) => Shown::Space(group),
+        None => Shown::Category(active.saturating_sub(recent_tabs + groups.len()).min(CATEGORIES.len() - 1)),
+    }
 }
 
 /// A Space's stickers, as the lists give them.
@@ -455,10 +489,10 @@ impl AppView {
         )
     }
 
-    fn emoji_panel(&mut self, emoji_groups: &[(crate::model::Space, Vec<CustomEmoji>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn emoji_panel(&mut self, emoji_groups: &[PickerGroup<CustomEmoji>], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let p = self.picker.as_ref().expect("open");
         let query = p.search.read(cx).text().trim().to_lowercase();
-        let custom_by_id: std::collections::HashMap<String, CustomEmoji> = emoji_groups.iter().flat_map(|(_, l)| l.iter().map(|e| (e.id.clone(), e.clone()))).collect();
+        let custom_by_id: std::collections::HashMap<String, CustomEmoji> = emoji_groups.iter().flat_map(|g| g.items.iter().map(|e| (e.id.clone(), e.clone()))).collect();
         // recentToShow: a custom emoji only while a group holds it.
         let recent: Vec<String> = p
             .recent
@@ -480,11 +514,23 @@ impl AppView {
                 let _ = e.update(a, |this, cx| this.pick_emoji(code.clone(), w, cx));
             }
         };
+        // A Space's emojis under its name: its tab's grid, and the current Space's section under Recently used.
+        let space_emojis = |group: &PickerGroup<CustomEmoji>, cx: &mut Context<Self>| {
+            let mut cells: Vec<AnyElement> = vec![];
+            for ce in &group.items {
+                let code = format!("<:{}:>", ce.id);
+                let f = pick(code.clone(), cx);
+                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
+            }
+            (group.space.name.clone(), cells)
+        };
         let mut panel = panel(th).child(search_field(&p.search, th));
-        let mut cells: Vec<AnyElement> = vec![];
-        let heading;
+        // The grid's sections, each a heading over its cells: one, or two while Recently used has the current Space's
+        // emojis under it.
+        let mut sections: Vec<(String, Vec<AnyElement>)> = vec![];
         if !query.is_empty() {
-            for ce in emoji_groups.iter().flat_map(|(_, l)| l.iter()).filter(|ce| ce.name.to_lowercase().contains(&query)) {
+            let mut cells: Vec<AnyElement> = vec![];
+            for ce in emoji_groups.iter().flat_map(|g| g.items.iter()).filter(|ce| ce.name.to_lowercase().contains(&query)) {
                 let code = format!("<:{}:>", ce.id);
                 let f = pick(code.clone(), cx);
                 cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
@@ -493,7 +539,9 @@ impl AppView {
                 let f = pick(e.emoji.clone(), cx);
                 cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
             }
-            heading = if cells.is_empty() { None } else { Some(t("media_search_results")) };
+            if !cells.is_empty() {
+                sections.push((t("media_search_results"), cells));
+            }
         } else {
             // The tabs: Recently used, each Space's, then the dataset's categories.
             let mut tabs = div().flex_none().flex().items_center().gap(px(2.)).px(px(10.)).pb(px(6.)).border_b_1().border_color(th.c.line).overflow_hidden();
@@ -524,7 +572,8 @@ impl AppView {
             if recent_tabs > 0 {
                 tabs = tabs.child(tab("pk-tab-recent".into(), 0, ui::lucide("clock", 17., th.c.ink).into_any_element(), t("media_emoji_recent"), cx));
             }
-            for (i, (space, _)) in emoji_groups.iter().enumerate() {
+            for (i, group) in emoji_groups.iter().enumerate() {
+                let space = &group.space;
                 let icon = crate::shell::sidebar::space_icon(space.icon.as_deref().and_then(|ic| crate::common::avatar_url(Some(ic))), &space.name, 18., th);
                 tabs = tabs.child(tab(format!("pk-tab-{}", space.id), i + recent_tabs, icon, space.name.clone(), cx));
             }
@@ -533,35 +582,38 @@ impl AppView {
                 tabs = tabs.child(tab(format!("pk-tab-{label}"), i + category_offset, glyph, t(label), cx));
             }
             panel = panel.child(tabs);
-            if recent_tabs > 0 && active == 0 {
-                heading = Some(t("media_emoji_recent"));
-                for code in &recent {
-                    let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).and_then(|id| custom_by_id.get(id));
-                    let title = custom.map(|c| format!(":{}:", c.name)).or_else(|| emoji_data::all().find(|e| &e.emoji == code).map(|e| e.name.clone())).unwrap_or_else(|| code.clone());
-                    let f = pick(code.clone(), cx);
-                    cells.push(cell(format!("pk-r-{code}"), emoji_glyph(code, custom), title, move |w, a| f(&(), w, a), th));
+            match shown(emoji_groups, recent_tabs > 0, active) {
+                Shown::Recent(here) => {
+                    let mut cells: Vec<AnyElement> = vec![];
+                    for code in &recent {
+                        let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).and_then(|id| custom_by_id.get(id));
+                        let title = custom.map(|c| format!(":{}:", c.name)).or_else(|| emoji_data::all().find(|e| &e.emoji == code).map(|e| e.name.clone())).unwrap_or_else(|| code.clone());
+                        let f = pick(code.clone(), cx);
+                        cells.push(cell(format!("pk-r-{code}"), emoji_glyph(code, custom), title, move |w, a| f(&(), w, a), th));
+                    }
+                    sections.push((t("media_emoji_recent"), cells));
+                    if let Some(group) = here {
+                        sections.push(space_emojis(group, cx));
+                    }
                 }
-            } else if let Some((space, items)) = active.checked_sub(recent_tabs).and_then(|i| emoji_groups.get(i)) {
-                heading = Some(space.name.clone());
-                for ce in items {
-                    let code = format!("<:{}:>", ce.id);
-                    let f = pick(code.clone(), cx);
-                    cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
-                }
-            } else {
-                let i = active.saturating_sub(category_offset).min(CATEGORIES.len() - 1);
-                heading = Some(t(CATEGORIES[i].0));
-                for e in &emoji_data::categories()[i] {
-                    let f = pick(e.emoji.clone(), cx);
-                    cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+                Shown::Space(group) => sections.push(space_emojis(group, cx)),
+                Shown::Category(i) => {
+                    let mut cells: Vec<AnyElement> = vec![];
+                    for e in &emoji_data::categories()[i] {
+                        let f = pick(e.emoji.clone(), cx);
+                        cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+                    }
+                    sections.push((t(CATEGORIES[i].0), cells));
                 }
             }
         }
         let mut body = div().id("picker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
-        if !query.is_empty() && cells.is_empty() {
+        if !query.is_empty() && sections.is_empty() {
             body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
         } else {
-            body = body.children(heading.map(|h| overline(h, th))).child(grid(cells, 8, 2.));
+            for (heading, cells) in sections {
+                body = body.child(overline(heading, th)).child(grid(cells, 8, 2.));
+            }
         }
         panel.child(body).into_any_element()
     }
@@ -635,7 +687,7 @@ impl AppView {
 
     /// StickerPicker: the default stickers first, a section for each pack, then the stickers of every Space the user is
     /// in, a section for each Space with stickers; a search looks in all of them, a default sticker's tags too.
-    fn sticker_panel(&mut self, sticker_groups: &[(crate::model::Space, Vec<Sticker>)], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn sticker_panel(&mut self, sticker_groups: &[PickerGroup<Sticker>], th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use crate::chat::default_stickers as defaults;
         defaults::want_manifest();
         let packs = defaults::manifest().map(|m| m.packs).unwrap_or_default();
@@ -644,7 +696,7 @@ impl AppView {
         let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
         let filtered: Vec<(crate::model::Space, Vec<Sticker>)> = sticker_groups
             .iter()
-            .map(|(s, l)| (s.clone(), l.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))
+            .map(|g| (g.space.clone(), g.items.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))
             .filter(|(_, l)| !l.is_empty())
             .collect();
         let filtered_packs: Vec<defaults::Pack> = packs
@@ -737,5 +789,48 @@ mod tests {
         assert_eq!(gifs[0].height, Some(50.));
         assert_eq!(gifs[1].url, "https://k.example/hd.gif");
         assert!(gifs_url("cat dog").ends_with("search?q=cat%20dog&per_page=20"));
+    }
+
+    fn space(id: &str) -> crate::model::Space {
+        crate::model::Space { id: id.into(), name: format!("Space {id}"), ..Default::default() }
+    }
+
+    fn group(id: &str, current: bool) -> PickerGroup<String> {
+        PickerGroup { space: space(id), items: vec![format!("{id}-emoji")], current }
+    }
+
+    // space-emojis.test.ts: the pickers group the user's emojis by Space, the one they write in first.
+    #[test]
+    fn only_the_current_spaces_group_is_marked_as_it() {
+        let spaces = [space("a"), space("b"), space("c"), space("d")];
+        let pinned = ["d".to_string(), "b".to_string()];
+        let of = |current| groups(&spaces, &pinned, current, |id| vec![id.to_string()], |s: &String| s.clone());
+        assert_eq!(of(Some("c")).iter().map(|g| g.current).collect::<Vec<_>>(), [true, false, false, false]);
+        assert!(!of(None).iter().any(|g| g.current));
+    }
+
+    // EmojiPicker.test.ts: in a Space, its emojis show as the picker opens, under Recently used and under its name: no
+    // tab to find first, and nothing to search. Another Space's stay behind their tab.
+    #[test]
+    fn the_current_spaces_emojis_show_under_recently_used_as_the_picker_opens() {
+        let here = [group("a", false), group("b", true)];
+        assert_eq!(shown(&here, true, 0), Shown::Recent(Some(&here[1])));
+        assert_eq!(shown(&here, true, 1), Shown::Space(&here[0]));
+        assert_eq!(shown(&here, true, 3), Shown::Category(0));
+    }
+
+    #[test]
+    fn in_a_conversation_or_a_space_with_no_emojis_only_recently_used_shows() {
+        let elsewhere = [group("a", false), group("b", false)];
+        assert_eq!(shown(&elsewhere, true, 0), Shown::Recent(None));
+        assert_eq!(shown::<String>(&[], true, 0), Shown::Recent(None));
+    }
+
+    // Without anything used lately the current Space's tab is the first, and shows already.
+    #[test]
+    fn without_anything_used_lately_the_current_spaces_tab_shows_first() {
+        let here = [group("b", true), group("a", false)];
+        assert_eq!(shown(&here, false, 0), Shown::Space(&here[0]));
+        assert_eq!(shown(&here, false, 2), Shown::Category(0));
     }
 }
