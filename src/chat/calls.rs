@@ -454,28 +454,33 @@ impl AppView {
         };
         let vp = window.viewport_size();
         let max_h = (f32::from(vp.height) * 0.72).min(560.);
+        // Beside its row under Friends (side right, align start, 8 px off), kept 10 px inside the window.
         let at = self.calls_trigger.get();
+        let panel = div()
+            .id("calls-popover")
+            .relative()
+            .w(px(360.))
+            .max_h(px(max_h))
+            .occlude()
+            .flex()
+            .flex_col()
+            .rounded(px(20.))
+            .bg(th.c.bg)
+            .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+            .shadow(th.shadow.float.clone())
+            // A press on its row is the row's, which closes it.
+            .on_mouse_down_out(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                if this.calls_trigger.get().contains(&ev.position) {
+                    return;
+                }
+                this.calls_popover = None;
+                cx.notify();
+            }))
+            .child(div().flex_none().px(px(16.)).pt(px(14.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
+            .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pb(px(8.)).child(body));
         Some(
-            div()
-                .id("calls-popover")
-                .absolute()
-                .left(at.origin.x)
-                .top(at.origin.y + at.size.height + px(6.))
-                .w(px(360.))
-                .max_h(px(max_h))
-                .occlude()
-                .flex()
-                .flex_col()
-                .rounded(px(20.))
-                .bg(th.c.bg)
-                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
-                .shadow(th.shadow.float.clone())
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.calls_popover = None;
-                    cx.notify();
-                }))
-                .child(div().flex_none().px(px(16.)).pt(px(14.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
-                .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pb(px(8.)).child(body))
+            gpui::deferred(gpui::anchored().position(gpui::point(at.origin.x + at.size.width + px(8.), at.origin.y)).anchor(gpui::Corner::TopLeft).snap_to_window_with_margin(px(10.)).child(panel))
+                .with_priority(1)
                 .into_any_element(),
         )
     }

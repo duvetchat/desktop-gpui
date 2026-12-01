@@ -1,5 +1,5 @@
-//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Call history, Hide sidebar); New chat, and the
-//! search field that opens the quick switcher; Chats (Friends, then the chats); Spaces, each a tree of its rooms under
+//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Hide sidebar); New chat, and the search field
+//! that opens the quick switcher; Chats (Friends, Call history, then the chats); Spaces, each a tree of its rooms under
 //! its row (pinned ones first, then those with news, then the quiet ones under their own row); and at its foot the
 //! profile row and the All · Chats · Spaces switch.
 use gpui::{
@@ -199,15 +199,6 @@ impl AppView {
             .pr(px(8.))
             .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
             .child(div().h_full().flex_1())
-            .child({
-                // Call history: its popover opens under the button (side bottom, align start).
-                let b = self.calls_trigger.clone();
-                let open = self.calls_popover.is_some();
-                div()
-                    .relative()
-                    .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
-                    .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
-            })
             .child(ui::icon_button(
                 "hide-sidebar",
                 "panel-left",
@@ -333,6 +324,33 @@ impl AppView {
                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
                 .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
+        );
+        // Call history, a row under Friends where the title line had its icon: the user's calls, in a panel beside the
+        // column (side right, align start).
+        let calls_open = self.calls_popover.is_some();
+        let b = self.calls_trigger.clone();
+        sec = sec.child(
+            div()
+                .id("call-history-row")
+                .relative()
+                .h(px(44.))
+                .w_full()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pl(px(8.))
+                .pr(px(10.))
+                .rounded(px(10.))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(calls_open, |d| d.bg(hover))
+                .when(!calls_open, |d| d.hover(move |s| s.bg(hover)))
+                .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_calls(cx)))
+                .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide("history", 16., th.c.accent_text)))
+                .child(div().min_w_0().flex_1().truncate().child(t("shell_call_history"))),
         );
         sec.child(self.dm_list(st, filter == Filter::All, cx))
     }

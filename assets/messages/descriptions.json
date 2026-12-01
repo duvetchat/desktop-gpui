@@ -1486,7 +1486,7 @@
 	"settings_voice_title": "Heading of the voice settings: the microphone, and faces in voice rooms.",
 	"shell_audio_output": "[short] The name of the part of the profile row's voice panel that sets the output volume, read by a screen reader.",
 	"shell_badge_silly": "[short] A badge's name, shown on a profile when hovering its picture.",
-	"shell_call_history": "[short] The sidebar's button and the panel that list the user's calls. A noun.",
+	"shell_call_history": "[short] The sidebar's row under Friends, and the panel it opens, that list the user's calls. A noun.",
 	"shell_call_untitled": "A call's name when the app can't tell whose it is.",
 	"shell_cancel": "[short] A button that closes a dialog without doing anything.",
 	"shell_cant_speak": "The microphone button's tooltip in a voice room where the user may not speak.",
