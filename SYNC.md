@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `16e9ccf` (dev,
-2026-12-01, version 1.2.16): 84 in all, the 30 merges into `dev`, the 3 merges inside a pull request, and the 51
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `780b6f1` (dev,
+2026-12-01, version 1.2.16): 86 in all, the 31 merges into `dev`, the 3 merges inside a pull request, and the 52
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -116,3 +116,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 82 | 71b0e9d | merge #743 | merge | 957dd68, e2e69ec | ➖ with #80 |
 | 83 | 7572daa | #744 | version | 1.2.16 | ✅ #210 (`APP_VERSION` 1.2.16) |
 | 84 | 16e9ccf | merge #745 | merge | 7572daa | ✅ #210, with the version |
+| 85 | 4498081 | #445 | app | right-click menus for messages and their parts, voice and calls, popovers and the Friends view | ✅ #215 (➖ a bot's ephemeral message, and Duvet's link chips and cards, which the port doesn't draw) |
+| 86 | 780b6f1 | merge #754 | merge | 4498081 | ✅ #215 |
