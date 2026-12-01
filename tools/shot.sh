@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the app in a headless sway and saves a PNG of it:
-#   tools/shot.sh <out.png> [seconds] [VAR=value ...] [-- app arguments, a link]
+#   [DUVET_BIN=<binary>] tools/shot.sh <out.png> [seconds] [VAR=value ...] [-- app arguments, a link]
+# The app is target/debug/duvet-desktop, or the binary DUVET_BIN names (CI's build: tools/ci-build.sh).
 # The app draws over Wayland with Mesa's lavapipe; grim captures the output (wlr-screencopy). The headless seat has
 # no pointer of its own: SHOT_CLICKS clicks through a virtual one (tools/vpointer).
 #   [SHOT_CLICKS="x,y …"] tools/shot.sh …
@@ -31,7 +32,7 @@ if [ -n "${SHOT_CLICKS:-}" ]; then
   clicker=$!
   sleep 0.5
 fi
-env DISPLAY= VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json "${envs[@]}" "$here/target/debug/duvet-desktop" "${args[@]}" > "$out.log" 2>&1 &
+env DISPLAY= VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json "${envs[@]}" "${DUVET_BIN:-$here/target/debug/duvet-desktop}" "${args[@]}" > "$out.log" 2>&1 &
 app=$!
 if [ -n "$clicker" ]; then
   wait "$clicker" || echo "vpointer failed"

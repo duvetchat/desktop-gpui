@@ -22,7 +22,11 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - GPUI has no letter-spacing: the wordmark's `tracking-[-0.03em]` is set into a Fraunces instance's advances
   (`assets/fonts/fraunces-wordmark.ttf`).
 - `vendor/xattr` is xattr 0.2.3 (pulled in by gpui_http_client) patched for libc's Linux `ENODATA`.
-- Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway.
+- Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
+  `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
+  request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which
+  `tools/ci-build.sh` downloads into `target/ci/` with a signed-in `gh`:
+  `DUVET_BIN=$(tools/ci-build.sh pr <number>) tools/shot.sh <out.png> 8` (`run <id>` for a run's).
 - Open in AuthScene: the four stickers (lib/stickers, fun-isometric's canvas player) are still to port.
 
 ## Routes

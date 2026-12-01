@@ -16,7 +16,9 @@ dirs = "5"
 unicode-segmentation = "1"
 unicode-properties = "0.1"
 smol = "2"
-rust-embed = "8"
+# debug-embed: a debug build's icons are in it too, as a release build's are. Without it, a debug build reads them from
+# the checkout it was built in, so CI's build (tools/ci-build.sh) drew none on another machine.
+rust-embed = { version = "8", features = ["debug-embed"] }
 env_logger = "0.11"
 log = "0.4"
 resvg = "0.45"
