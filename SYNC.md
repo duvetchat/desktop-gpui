@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `5b60775` (dev,
-2026-12-01, version 1.2.16): 100 in all, the 33 merges into `dev`, the 4 merges inside a pull request, and the 63
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `2194184` (dev,
+2026-12-01, version 1.2.16): 108 in all, the 34 merges into `dev`, the 6 merges inside a pull request, and the 68
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -30,6 +30,8 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | ca96341 (#747) | 700bd03: in a message's edit box, Ctrl+Z after a formatting key takes it back, from the box's own history |
 | 7a99d0f (#746) | acc1230: a hidden column leaves the user's profile row to the folded edge |
 | f5c1940 (#746) | acc1230: the sidebar store's comment no longer names the spaces column's removed mode |
+| 42ce5a2 (#748) | ea28808: the switch's unread dot is in its option's name |
+| 819296f (#748) | afd0e90: Call history has its row under every filter |
 
 ## The commits
 
@@ -135,3 +137,11 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 98 | f5c1940 | #746 | app | fixes #96: the sidebar store's comment no longer names the removed mode | ✅ #211 (the folded edge's comment, which still told of the auto-hide) |
 | 99 | 6f165b7 | merge in #746 | merge | dev into the branch: #747, and #754's `shell_menu_view` beside the voice panel's descriptions | ✅ #211 (its merges of `main` and of #212's branch) |
 | 100 | 5b60775 | merge #746 | merge | 9b0a4a0 to acc1230, 7a99d0f, f5c1940 | ✅ #211 |
+| 101 | 269d726 | #748 | app | New chat is a button over the search field | ✅ #213 |
+| 102 | afd0e90 | #748 | app | Call history is a row under Friends | ✅ #213 |
+| 103 | ea28808 | #748 | app | All · Chats · Spaces in the title line, its dots on the options; the profile row ends the foot, level with the message box | ✅ #213 (the dots go by what the sidebar shows unread, as they didn't in the port's foot) |
+| 104 | 78ad170 | merge in #748 | merge | the reviewed #746 branch into it: the hidden column's foot leaves the user out, around this branch's foot | ✅ #213 (its merge of #211's branch; the foot's guard ➖ with #97) |
+| 105 | 42ce5a2 | #748 | app | fixes #103: the switch's unread dot is in its option's name, for a screen reader | ➖ the port has no accessible names (GPUI 0.2.2 has no accessibility tree): the dot is drawn, and the option's tooltip, which this leaves as it was, says what it shows |
+| 106 | 819296f | #748 | app | fixes #102: Call history has its row under every filter: over the Spaces under the Spaces filter | ✅ #213 |
+| 107 | 5820881 | merge in #748 | merge | dev into the branch, no conflict | ✅ #213 |
+| 108 | 2194184 | merge #748 | merge | 269d726, afd0e90, ea28808, 42ce5a2, 819296f | ✅ #213 |
