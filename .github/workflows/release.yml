@@ -4,8 +4,11 @@
 # files to the rolling desktop-gpui-stable release of duvetchat/releases, the manifest last. Installed apps check that
 # release every 6 hours (src/updates.rs).
 #
-# Each job builds, signs and publishes its own system's files: the organisation's artifact storage can't hand a build
-# to another job (desktop-electrobun#458). Publishing needs RELEASES_TOKEN, a token that can write duvetchat/releases.
+# The build job holds neither the signing key nor RELEASES_TOKEN, a token that can write duvetchat/releases (#203, the
+# source's desktop-electrobun#458): its cargo build runs every dependency's build scripts and procedural macros, and a
+# process one of them leaves behind could read what a later step of that job is given. It hands its system's files on as
+# an artifact to the sign job, which compiles and installs nothing: it checks the scripts out, sets Bun up, signs with
+# scripts/sign-update.ts, which the build job first holds byte for byte to the sign-update it builds, and publishes.
 name: Release
 
 on:
@@ -20,8 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: ${{ matrix.platform }}
+  build:
+    name: build ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +73,81 @@ jobs:
         env:
           DUVET_CHANNEL: stable
         run: cargo build --release --locked --workspace --bin duvet-desktop --bin sign-update
+      - name: The files to publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          core=$(basename "${{ matrix.core }}")
+          mkdir out
+          cp "target/release/${{ matrix.exe }}" "out/${{ matrix.platform }}-${{ matrix.exe }}"
+          cp "${{ matrix.core }}" "out/${{ matrix.platform }}-$core"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+          # Its own download, never Actions' cache, where a build's dependencies could have left another Bun.
+          no-cache: true
+      # The sign job signs with scripts/sign-update.ts, as it compiles nothing: here, under a key made for this check
+      # and never the release's, it must write the very manifest sign-update writes for these files.
+      - name: scripts/sign-update.ts signs as sign-update does
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer=target/release/sign-update
+          [ -f "$signer.exe" ] && signer="$signer.exe"
+          core=$(basename "${{ matrix.core }}")
+          files=(
+            "${{ matrix.platform }}-${{ matrix.exe }}=${{ matrix.exe }}=out/${{ matrix.platform }}-${{ matrix.exe }}"
+            "${{ matrix.platform }}-$core=${{ matrix.core }}=out/${{ matrix.platform }}-$core"
+          )
+          mkdir check
+          public=$("$signer" keygen check/key)
+          key=$(cat check/key)
+          DESKTOP_GPUI_UPDATE_SIGNING_KEY="$key" "$signer" sign "${{ matrix.platform }}" "$VERSION" check/rust.json "${files[@]}"
+          DESKTOP_GPUI_UPDATE_SIGNING_KEY="$key" bun --no-install scripts/sign-update.ts "$public" "${{ matrix.platform }}" "$VERSION" check/bun.json "${files[@]}"
+          cmp check/rust.json check/bun.json
+      - name: The files, to the sign job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Signs each system's files and publishes them (#203): the signing key and RELEASES_TOKEN are in this job alone, which
+  # compiles and installs nothing. It runs on Linux for every system, as the manifest names its platform itself.
+  sign:
+    name: sign ${{ matrix.platform }}
+    needs: build
+    # One system's build failing leaves the others' releases as they go: its own sign finds no files to sign.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The build job's systems.
+        include:
+          - platform: stable-win-x64
+            exe: duvet-desktop.exe
+            core: native/core/win-x64/duvet_e2e_ffi.dll
+          - platform: stable-linux-x64
+            exe: duvet-desktop
+            core: native/core/linux-x64/libduvet_e2e_ffi.so
+          - platform: stable-macos-arm64
+            exe: duvet-desktop
+            core: native/core/macos-arm64/libduvet_e2e_ffi.dylib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+          # Its own download, never Actions' cache, where a build's dependencies could have left another Bun.
+          no-cache: true
+      - name: The files, from the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: out
       - name: Sign
         shell: bash
         env:
@@ -80,19 +158,15 @@ jobs:
             echo "DESKTOP_GPUI_UPDATE_SIGNING_KEY isn't set: nothing is signed."
             exit 1
           fi
-          signer=target/release/sign-update
-          [ -f "$signer.exe" ] && signer="$signer.exe"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           core=$(basename "${{ matrix.core }}")
-          mkdir out
-          cp "target/release/${{ matrix.exe }}" "out/${{ matrix.platform }}-${{ matrix.exe }}"
-          cp "${{ matrix.core }}" "out/${{ matrix.platform }}-$core"
-          "$signer" sign "${{ matrix.platform }}" "$VERSION" "out/${{ matrix.platform }}-update.json" \
+          # What the app will check, checked here first: the signature, under the public key it ships, before the
+          # manifest is written.
+          key=$(sed -n 's/^pub const UPDATE_PUBLIC_KEY: &str = "\(.*\)";/\1/p' src/updates.rs)
+          bun --no-install scripts/sign-update.ts "$key" "${{ matrix.platform }}" "$version" "out/${{ matrix.platform }}-update.json" \
             "${{ matrix.platform }}-${{ matrix.exe }}=${{ matrix.exe }}=out/${{ matrix.platform }}-${{ matrix.exe }}" \
             "${{ matrix.platform }}-$core=${{ matrix.core }}=out/${{ matrix.platform }}-$core"
-          # What the app will check, checked here first: the manifest under the public key it ships, and each file.
-          key=$(sed -n 's/^pub const UPDATE_PUBLIC_KEY: &str = "\(.*\)";/\1/p' src/updates.rs)
-          "$signer" verify "$key" "out/${{ matrix.platform }}-update.json" \
-            "out/${{ matrix.platform }}-${{ matrix.exe }}" "out/${{ matrix.platform }}-$core"
       - name: Publish
         shell: bash
         env:
