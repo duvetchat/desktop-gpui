@@ -11,8 +11,36 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 /** crates/update-manifest's HEADER, the first of the lines a signature covers. */
 const HEADER = "duvet desktop-gpui update v1";
+/** crates/update-manifest's MOST_FILES and MOST_BYTES. */
+const MOST_FILES = 8;
+const MOST_BYTES = 512 * 1024 * 1024;
 
 export type File = { name: string; path: string; size: number; sha256: string };
+
+/** A name or a path's part as crates/update-manifest's `segment_ok` takes one. */
+const segmentOk = (s: string) => s.length <= 128 && s !== "." && s !== ".." && /^[A-Za-z0-9._-]+$/.test(s);
+
+/** crates/update-manifest's `well_formed`: what `sign-update sign` refuses to sign, and the app to take. */
+export function wellFormed(platform: string, version: string, files: File[]): boolean {
+	const fileOk = (f: File) => {
+		const parts = f.path.split("/");
+		return (
+			segmentOk(f.name) &&
+			parts.length <= 4 &&
+			parts.every(segmentOk) &&
+			f.size <= MOST_BYTES &&
+			/^[0-9a-f]{64}$/.test(f.sha256)
+		);
+	};
+	return (
+		/^[a-z]{1,16}-(win|macos|linux)-(x64|arm64)$/.test(platform) &&
+		/^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/.test(version) &&
+		files.length >= 1 &&
+		files.length <= MOST_FILES &&
+		files.every(fileOk) &&
+		new Set(files.map((f) => f.path)).size === files.length
+	);
+}
 
 /** The bytes a signature covers, as crates/update-manifest's `bytes` makes them: one line each. */
 export function signedBytes(platform: string, version: string, files: File[]): Uint8Array {
@@ -62,9 +90,10 @@ async function main([publicKey, platform, version, out, ...specs]: string[]): Pr
 	if (!publicKey || !platform || !version || !out || specs.length === 0) {
 		throw new Error("usage: sign-update.ts <public key> <platform> <version> <manifest-out> <name>=<path>=<file>...");
 	}
+	const files = specs.map(listed);
+	if (!wellFormed(platform, version, files)) throw new Error("the update's facts aren't well formed");
 	const key = process.env.DESKTOP_GPUI_UPDATE_SIGNING_KEY?.trim();
 	if (!key) throw new Error("DESKTOP_GPUI_UPDATE_SIGNING_KEY isn't set");
-	const files = specs.map(listed);
 	const bytes = signedBytes(platform, version, files);
 	const signing = await crypto.subtle.importKey("pkcs8", asV1(Buffer.from(key, "base64")), "Ed25519", false, ["sign"]);
 	const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signing, bytes));
