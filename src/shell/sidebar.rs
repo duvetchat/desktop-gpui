@@ -1,7 +1,7 @@
-//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Hide sidebar); New chat, and the search field
-//! that opens the quick switcher; Chats (Friends, Call history, then the chats); Spaces, each a tree of its rooms under
-//! its row (pinned ones first, then those with news, then the quiet ones under their own row); and at its foot the
-//! profile row and the All · Chats · Spaces switch.
+//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, the All · Chats · Spaces switch, Hide sidebar);
+//! New chat, and the search field that opens the quick switcher; Chats (Friends, Call history, then the chats); Spaces,
+//! each a tree of its rooms under its row (pinned ones first, then those with news, then the quiet ones under their own
+//! row); and at its foot the playback bar, the call panel and the profile row.
 use gpui::{
     AnyElement, ClickEvent, Context, MouseButton, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Transformation, div, prelude::*, px, relative, svg,
@@ -199,15 +199,19 @@ impl AppView {
             .pr(px(8.))
             .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
             .child(div().h_full().flex_1())
-            .child(ui::icon_button(
-                "hide-sidebar",
-                "panel-left",
-                Size::Md,
-                false,
-                false,
-                cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
-                cx,
-            ));
+            // The All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow sidebar cuts the
+            // picked option's words short rather than the line.
+            .child(
+                div().min_w_0().flex_shrink().flex().items_center().gap(px(4.)).child(self.filter_switch(&st, cx)).child(ui::icon_button(
+                    "hide-sidebar",
+                    "panel-left",
+                    Size::Md,
+                    false,
+                    false,
+                    cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
+                    cx,
+                )),
+            );
         // New chat, a button of its own above the search field: a direct message or a group (the new chat dialog). Then
         // the search field, which opens the quick switcher.
         let (card_hover, line) = (th.c.hover, th.c.line);
@@ -263,20 +267,21 @@ impl AppView {
         if filter != Filter::Chats {
             rows = rows.child(self.spaces_section(&st, cx));
         }
+        // The foot: the playback bar, the call panel while in voice, and the profile row, the last, level with the message
+        // box across the column's edge: the same room under each (14 px), and the same 48 px.
         let foot = div()
             .flex_none()
             .flex()
             .flex_col()
             .gap(px(4.))
             .px(px(10.))
-            .pt(px(4.))
-            .pb(px(10.))
+            .pt(px(8.))
+            .pb(px(14.))
             .border_t_1()
             .border_color(th.c.sb_edge)
             .children(note_bar)
             .children(self.voice_panel(&st, cx))
-            .child(self.profile_row(&st, cx))
-            .child(self.filter_switch(&st, cx));
+            .child(self.profile_row(&st, cx));
         div()
             .size_full()
             .flex()
@@ -1122,51 +1127,53 @@ impl AppView {
         )
     }
 
-    /// The All · Chats · Spaces switch (ui/Segmented, align "start"), and the dot on a side not listed.
+    /// SidebarFilterSwitch: the All · Chats · Spaces switch in the sidebar's half of the title line. The line has little
+    /// room, so only the picked option shows its words beside its icon; the others are their icon (30 px), named by
+    /// their tooltip, and carry a dot while something on their side, which isn't listed, is unread.
     fn filter_switch(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
-        let options = [(Filter::All, "shell_filter_all", "layers"), (Filter::Chats, "shell_chats", "message-circle"), (Filter::Spaces, "shell_spaces", "layout-grid")];
+        let options = [
+            (Filter::All, "shell_filter_all", "shell_filter_all_title", "layers"),
+            (Filter::Chats, "shell_chats", "shell_filter_chats_title", "message-circle"),
+            (Filter::Spaces, "shell_spaces", "shell_filter_spaces_title", "layout-grid"),
+        ];
         let picked = self.sidebar_prefs.filter;
-        let mut track = div().relative().flex().w_full().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
-        for (value, label, glyph) in options {
+        let unread_chats = !st.unread_conversations.is_empty();
+        let unread_rooms = !st.unread_rooms.is_empty();
+        let mut track = div().min_w_0().flex_shrink().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(10.)).bg(th.c.seg_track);
+        for (value, label, title, glyph) in options {
             let chosen = value == picked;
             let ink = if chosen { th.c.ink } else { th.c.ink2 };
             let hover_ink = th.c.ink;
+            let dot = filter_dot(value, picked, unread_chats, unread_rooms);
+            let accent = th.c.accent;
             track = track.child(
                 div()
                     .id(SharedString::from(format!("filter-{label}")))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(28.))
+                    .relative()
+                    .h(px(26.))
                     .flex()
                     .items_center()
-                    .pl(px(6.))
-                    .pr(px(4.))
                     .rounded(px(8.))
                     .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(relative(1.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
                     .cursor_pointer()
-                    .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
-                    .when(!chosen, |d| d.hover(move |s| s.text_color(hover_ink)))
+                    .tooltip(ui::tooltip::tip(t(title), None))
+                    .when(chosen, |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)).bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
+                    .when(!chosen, |d| d.w(px(30.)).flex_none().justify_center().hover(move |s| s.text_color(hover_ink)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar_prefs.filter = value;
                         crate::shell::prefs::save_sidebar(&this.sidebar_prefs);
                         cx.notify();
                     }))
-                    .child(svg().path(icon(glyph)).size(px(14.)).flex_none().mr(px(5.)).text_color(ink))
-                    .child(div().flex_1().min_w_0().flex().justify_center().truncate().child(t(label))),
+                    .child(svg().path(icon(glyph)).size(px(15.)).flex_none().text_color(ink))
+                    .when(chosen, |d| d.child(div().min_w_0().truncate().child(t(label))))
+                    .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent))),
             );
         }
-        let unread_chats = !st.unread_conversations.is_empty();
-        let unread_rooms = !st.unread_rooms.is_empty();
-        let accent = th.c.accent;
-        let dot = move || div().absolute().top(px(6.)).size(px(5.)).rounded_full().bg(accent);
-        div()
-            .relative()
-            .child(track)
-            .when(picked == Filter::Spaces && unread_chats, |d| d.child(dot().left(relative(0.6666)).ml(px(-12.))))
-            .when(picked == Filter::Chats && unread_rooms, |d| d.child(dot().right(px(9.))))
+        track
     }
 }
 
@@ -1188,6 +1195,16 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
         .hover(move |s| s.bg(hover).text_color(hover_ink))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(svg().path(icon(glyph)).size(px(size)).text_color(th.c.ink2))
+}
+
+/// The dot on an option whose side isn't listed while something there is unread: Chats under Spaces, Spaces under
+/// Chats.
+fn filter_dot(option: Filter, picked: Filter, unread_chats: bool, unread_rooms: bool) -> bool {
+    match (option, picked) {
+        (Filter::Chats, Filter::Spaces) => unread_chats,
+        (Filter::Spaces, Filter::Chats) => unread_rooms,
+        _ => false,
+    }
 }
 
 /// voiceLabel's state: deafened hears no one and says nothing, so it comes before muted.
@@ -1259,7 +1276,21 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::voice_state;
+    use super::{Filter, filter_dot, voice_state};
+
+    // The dot marks the side that isn't listed while something there is unread; a listed side shows its own news.
+    #[test]
+    fn the_filter_dots_the_side_that_isnt_listed() {
+        assert!(filter_dot(Filter::Chats, Filter::Spaces, true, false));
+        assert!(!filter_dot(Filter::Chats, Filter::Spaces, false, true));
+        assert!(filter_dot(Filter::Spaces, Filter::Chats, false, true));
+        assert!(!filter_dot(Filter::Spaces, Filter::Chats, true, false));
+        for picked in [Filter::All, Filter::Chats, Filter::Spaces] {
+            assert!(!filter_dot(Filter::All, picked, true, true));
+            assert!(!filter_dot(picked, picked, true, true));
+        }
+        assert!(!filter_dot(Filter::Chats, Filter::All, true, true));
+    }
 
     #[test]
     fn the_voice_button_says_deafened_before_muted() {
