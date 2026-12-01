@@ -129,8 +129,8 @@ pub struct AppView {
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
-    /// The profile row's Audio output popover, open.
-    pub(crate) output_menu: bool,
+    /// The profile row's voice panel (mute, deafen, the microphone, the output volume), open.
+    pub(crate) voice_menu: bool,
     /// A call's stage folded to its bar alone.
     pub(crate) call_folded: bool,
     /// When the redraw for the next typing notice to end is due.
@@ -328,7 +328,7 @@ impl AppView {
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,
-            output_menu: false,
+            voice_menu: false,
             call_folded: false,
             typing_redraw_at: None,
             media_window: None,
@@ -835,7 +835,7 @@ impl Render for AppView {
             .children(self.mic_menu_view(cx))
             .children(self.share_menu_view(cx))
             .children(self.eye_list_view(cx))
-            .children(self.output_volume_view(window, cx))
+            .children(self.voice_menu_view(window, cx))
             .children(self.e2e_gate_view(window, cx))
             .children(self.video_full_screen_view(window, cx))
             .children(self.stream_full_screen_view(window, cx))

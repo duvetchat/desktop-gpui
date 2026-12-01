@@ -1963,6 +1963,7 @@
 	"shell_update_ready_title": "Duvet {version} đã sẵn sàng",
 	"shell_update_restart": "Khởi động lại để cập nhật",
 	"shell_update_restarting": "Đang khởi động…",
+	"shell_voice_button": "{state, select, deafened {Điều khiển thoại, đã tắt tiếng} muted {Điều khiển thoại, đã tắt âm} other {Điều khiển thoại}}",
 	"shell_voice_camera_on": "Camera đang bật",
 	"shell_voice_connected": "Đã kết nối",
 	"shell_voice_deafened": "Đã tắt tiếng",

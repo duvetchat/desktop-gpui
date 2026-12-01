@@ -1963,6 +1963,7 @@
 	"shell_update_ready_title": "Duvet {version} готов к установке",
 	"shell_update_restart": "Перезапустить",
 	"shell_update_restarting": "Перезапускаем…",
+	"shell_voice_button": "{state, select, deafened {Управление звуком, звук выключен} muted {Управление звуком, микрофон выключен} other {Управление звуком}}",
 	"shell_voice_camera_on": "Камера включена",
 	"shell_voice_connected": "На связи",
 	"shell_voice_deafened": "Звук выключен",

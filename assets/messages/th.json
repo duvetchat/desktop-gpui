@@ -1963,6 +1963,7 @@
 	"shell_update_ready_title": "Duvet {version} พร้อมแล้ว",
 	"shell_update_restart": "เริ่มใหม่เพื่ออัปเดต",
 	"shell_update_restarting": "กำลังเริ่มใหม่…",
+	"shell_voice_button": "{state, select, deafened {ตัวควบคุมเสียง, ปิดการได้ยินอยู่} muted {ตัวควบคุมเสียง, ปิดไมค์อยู่} other {ตัวควบคุมเสียง}}",
 	"shell_voice_camera_on": "เปิดกล้องอยู่",
 	"shell_voice_connected": "เชื่อมต่อแล้ว",
 	"shell_voice_deafened": "ปิดการได้ยินอยู่",

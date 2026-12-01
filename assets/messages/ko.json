@@ -1963,6 +1963,7 @@
 	"shell_update_ready_title": "Duvet {version}을(를) 설치할 준비가 됐어요",
 	"shell_update_restart": "재시작하여 업데이트",
 	"shell_update_restarting": "재시작하는 중…",
+	"shell_voice_button": "{state, select, deafened {음성 컨트롤, 헤드셋 음소거됨} muted {음성 컨트롤, 음소거됨} other {음성 컨트롤}}",
 	"shell_voice_camera_on": "카메라 켜짐",
 	"shell_voice_connected": "연결됨",
 	"shell_voice_deafened": "헤드셋 음소거됨",
