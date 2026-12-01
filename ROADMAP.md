@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `a5a6eab` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `8543e56` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `a5a6eab` (version 1.2.14), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `8543e56` (version 1.2.15), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -110,6 +110,7 @@ The source's commits from `4844d6f` to `a5a6eab` (version 1.2.14), each checked 
 - ✅ The bio read and sent as `bio`, null when there's none, as the API names it since api#466 (desktop#733) ([#199](https://github.com/duvetchat/desktop-gpui/pull/199))
 - ✅ Version 1.2.14 in `X-Duvet-Client` and the identify, and the port's own 0.2.1 ([#201](https://github.com/duvetchat/desktop-gpui/pull/201))
 - ✅ The release signs and publishes in jobs of their own that compile and install nothing, each with its own Bun, never one from Actions' cache (desktop#458) ([#204](https://github.com/duvetchat/desktop-gpui/pull/204))
+- ✅ Version 1.2.15 in `X-Duvet-Client` and the identify, and the port's own 0.2.2 ([#206](https://github.com/duvetchat/desktop-gpui/pull/206))
 
 ## Found by using it
 
