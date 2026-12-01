@@ -7,7 +7,8 @@
 //! It grows to 132 px, then scrolls; copying puts the names in the plain text and the raw text beside it.
 //!
 //! In the message box and a message's edit box (`formatting`), Ctrl or ⌘ with B, I or U, and with Shift and X, write
-//! Markdown's marks around the selection, and take them off again (#731, `format_key` and `toggle_format`).
+//! Markdown's marks around the selection, and take them off again (#731, `format_key` and `toggle_format`). A message's
+//! edit box keeps its own undo history (`keep_own_history`, ui/edit_history.rs), as the source's InlineMessageEditor does.
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -22,6 +23,7 @@ use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::{faces, mix_alpha, theme};
+use crate::ui::edit_history::{EditHistory, EditStep};
 
 actions!(
     message_box,
@@ -33,9 +35,13 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(bindings());
+}
+
+fn bindings() -> Vec<KeyBinding> {
     use crate::ui::text_input::keys;
     let ctx = Some("MessageBox");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
         KeyBinding::new("left", Left, ctx),
@@ -75,8 +81,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Tab, ctx),
         KeyBinding::new("secondary-z", Undo, ctx),
         KeyBinding::new("secondary-shift-z", Redo, ctx),
-        KeyBinding::new("secondary-y", Redo, ctx),
-    ]);
+        // Ctrl Y redoes too, and ⌘Y on macOS everywhere but in a message's edit box, as the source's historyKey has it.
+        KeyBinding::new("secondary-y", Redo, Some(if cfg!(target_os = "macos") { "MessageBox && !EditBox" } else { "MessageBox" })),
+    ]
 }
 
 /// The keys a suggestions menu takes while it's open.
@@ -581,6 +588,8 @@ pub struct MessageBox {
     pub area: bool,
     /// A formatting key writes Markdown's marks over the selection (#731): the message box's and a message's edit box's.
     pub formatting: bool,
+    /// A message's edit box's own undo history (lib/edit-history.ts), in place of `undo` and `redo`: keep_own_history.
+    edits: Option<EditHistory>,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBox {}
@@ -608,6 +617,7 @@ impl MessageBox {
             max_height: px(132.),
             area: false,
             formatting: false,
+            edits: None,
         }
     }
 
@@ -631,18 +641,52 @@ impl MessageBox {
         self.selected_range = end..end;
         self.undo.clear();
         self.redo.clear();
+        if self.edits.is_some() {
+            self.keep_own_history();
+        }
         self.autoscroll = true;
         cx.emit(MessageBoxEvent::Changed);
         cx.notify();
     }
 
+    /// InlineMessageEditor's history (#731): Ctrl+Z goes back through the box's own steps, from what it holds now:
+    /// typing, which joins the typing less than 400 ms before it, and each change of its own (a formatting key, a
+    /// suggestion picked), with what was selected right before it.
+    pub fn keep_own_history(&mut self) {
+        self.edits = Some(EditHistory::new(self.step()));
+    }
+
+    /// Whether the newest change was typing, after which a message's edit box looks for suggestions at the caret: after
+    /// one of its own, an undo or a redo, it closes them (applyFormat's, applySuggestion's and travel's closeSuggestions).
+    pub fn typed_last(&self) -> bool {
+        self.edits.as_ref().is_none_or(EditHistory::typing)
+    }
+
+    fn step(&self) -> EditStep {
+        EditStep { raw: self.content.clone(), start: self.selected_range.start, end: self.selected_range.end }
+    }
+
+    /// The box's own change (a suggestion picked, a formatting key): one step to undo, from the box right before it.
+    fn own_change(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.step();
+        if self.edits.is_none() {
+            self.push_undo();
+        }
+        change(self);
+        let after = self.step();
+        if let Some(edits) = self.edits.as_mut() {
+            edits.changed(before, after);
+        }
+    }
+
     /// Replaces a raw range (a suggestion's query) with text, the caret after it, as one undo step.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
-        self.push_undo();
-        let range = range.start.min(self.content.len())..range.end.min(self.content.len());
-        self.content.replace_range(range.clone(), text);
-        let at = range.start + text.len();
-        self.selected_range = at..at;
+        self.own_change(|this| {
+            let range = range.start.min(this.content.len())..range.end.min(this.content.len());
+            this.content.replace_range(range.clone(), text);
+            let at = range.start + text.len();
+            this.selected_range = at..at;
+        });
         self.autoscroll = true;
         cx.emit(MessageBoxEvent::Changed);
         cx.notify();
@@ -939,9 +983,10 @@ impl MessageBox {
     /// and the message keeps. A step of its own to undo, with what was selected still selected.
     fn apply_format(&mut self, format: Format, cx: &mut Context<Self>) {
         let next = toggle_format(&self.content, self.selected_range.start, self.selected_range.end, format);
-        self.push_undo();
-        self.content = next.raw;
-        self.selected_range = next.start..next.end;
+        self.own_change(|this| {
+            this.content = next.raw;
+            this.selected_range = next.start..next.end;
+        });
         self.selection_reversed = false;
         self.goal_x = None;
         self.autoscroll = true;
@@ -954,6 +999,11 @@ impl MessageBox {
     }
 
     fn undo_step(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edits) = self.edits.as_mut() {
+            let step = edits.undo();
+            self.travel(step, cx);
+            return;
+        }
         if let Some((text, sel)) = self.undo.pop() {
             self.redo.push((std::mem::replace(&mut self.content, text), self.selected_range.clone()));
             self.selected_range = sel.start.min(self.content.len())..sel.end.min(self.content.len());
@@ -964,6 +1014,11 @@ impl MessageBox {
     }
 
     fn redo_step(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edits) = self.edits.as_mut() {
+            let step = edits.redo();
+            self.travel(step, cx);
+            return;
+        }
         if let Some((text, sel)) = self.redo.pop() {
             self.undo.push((std::mem::replace(&mut self.content, text), self.selected_range.clone()));
             self.selected_range = sel.start.min(self.content.len())..sel.end.min(self.content.len());
@@ -971,6 +1026,19 @@ impl MessageBox {
             cx.emit(MessageBoxEvent::Changed);
             cx.notify();
         }
+    }
+
+    /// travel: the box as it was at a step of its own history, with what was selected in it then.
+    fn travel(&mut self, step: Option<EditStep>, cx: &mut Context<Self>) {
+        let Some(step) = step else { return };
+        self.content = step.raw;
+        self.selected_range = step.start.min(self.content.len())..step.end.min(self.content.len());
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.goal_x = None;
+        self.autoscroll = true;
+        cx.emit(MessageBoxEvent::Changed);
+        cx.notify();
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -1174,10 +1242,13 @@ impl EntityInputHandler for MessageBox {
         // Typing one character more joins the step before; anything else (a paste, a deletion of a selection, a line
         // break) is a step of its own.
         let joins = self.marked_range.is_some() || (new_text.chars().count() == 1 && new_text != "\n" && range.is_empty());
-        if !joins || self.undo.is_empty() {
-            self.push_undo();
-        } else {
-            self.redo.clear();
+        // A message's edit box keeps its own history, which takes the typing below.
+        if self.edits.is_none() {
+            if !joins || self.undo.is_empty() {
+                self.push_undo();
+            } else {
+                self.redo.clear();
+            }
         }
         self.content.replace_range(range.clone(), new_text);
         let at = range.start + new_text.len();
@@ -1186,6 +1257,13 @@ impl EntityInputHandler for MessageBox {
         self.marked_range = None;
         self.goal_x = None;
         self.autoscroll = true;
+        // A message's edit box: what's typed, a paste, a deletion or a line break, into its own history (handleInput).
+        if self.edits.is_some() {
+            let step = self.step();
+            if let Some(edits) = self.edits.as_mut() {
+                edits.typed(step, crate::common::now_ms());
+            }
+        }
         cx.emit(MessageBoxEvent::Changed);
         cx.notify();
     }
@@ -1463,7 +1541,8 @@ impl Render for MessageBox {
         div()
             .flex()
             .w_full()
-            .key_context("MessageBox")
+            // A message's edit box keeps its own history, whose keys are historyKey's.
+            .key_context(if self.edits.is_some() { "MessageBox EditBox" } else { "MessageBox" })
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
@@ -1702,5 +1781,23 @@ mod tests {
         assert_eq!(toggle_format("a\u{3000}", 0, 4, Format::Strike), toggled("~~a~~\u{3000}", 2, 3));
         // An offset inside a character leaves the text as it is.
         assert_eq!(toggle_format("é", 1, 1, Format::Bold), toggled("é", 1, 1));
+    }
+
+    // message-box.test.ts's historyKey (#731): a message's edit box undoes with Z, and redoes with Shift as well or with
+    // Ctrl Y off macOS; ⌘Y redoes nothing there. The message box keeps ChatInput's keys, ⌘Y among them.
+    #[test]
+    fn an_undo_or_a_redo_in_a_messages_edit_box_is_z_and_shift_z_and_ctrl_y_off_macos() {
+        let keymap = gpui::Keymap::new(bindings());
+        let does = |keys: &str, context: &str, action: &dyn gpui::Action| {
+            let stack = [gpui::KeyContext::parse(context).expect("a context")];
+            keymap.bindings_for_input(&[Keystroke::parse(keys).expect("a keystroke")], &stack).0.iter().any(|b| b.action().partial_eq(action))
+        };
+        for context in ["MessageBox", "MessageBox EditBox"] {
+            assert!(does("secondary-z", context, &Undo));
+            assert!(does("secondary-shift-z", context, &Redo));
+            assert!(!does("secondary-alt-z", context, &Undo));
+        }
+        assert!(does("secondary-y", "MessageBox", &Redo));
+        assert_eq!(does("secondary-y", "MessageBox EditBox", &Redo), !cfg!(target_os = "macos"));
     }
 }
