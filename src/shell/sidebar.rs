@@ -901,7 +901,7 @@ impl AppView {
         let Some(me) = st.current_user.clone() else { return div().into_any_element() };
         let choice = if me.status == Some(2) { 2 } else { 1 };
         let label = if choice == 2 { t("status_dnd") } else { t("status_online") };
-        let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 30.);
+        let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 36.);
         let hover = th.c.sb_hover;
         div()
             .w_full()
@@ -913,13 +913,14 @@ impl AppView {
             .child(
                 div()
                     .id("status-menu")
+                    // 48 px, as the message box's field it stands beside.
+                    .h(px(48.))
                     .min_w_0()
                     .flex_1()
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .px(px(6.))
-                    .py(px(4.))
                     .rounded(px(12.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -933,19 +934,19 @@ impl AppView {
                         this.toggle_status_menu(&trigger, cx);
                     }))
                     // Speaking, the face gets the live ring.
-                    .child(div().relative().rounded_full().child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(15.)))))
+                    .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
+                            .child(div().truncate().text_size(px(14.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
                             // Do not disturb, else the custom status they set, else Online (desktop#694).
                             .child(
-                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 11.5, th.c.ink2, &th, 0, true)).flatten() {
-                                    Some(status) => div().w_full().h(px(15.)).overflow_hidden().line_height(px(15.)).child(status),
-                                    None => div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
+                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 12., th.c.ink2, &th, 0, true)).flatten() {
+                                    Some(status) => div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status),
+                                    None => div().truncate().text_size(px(12.)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
                                 },
                             ),
                     )

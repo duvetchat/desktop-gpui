@@ -138,7 +138,7 @@ impl AppView {
         let seconds = r.seconds();
         let (hover, hover_ink) = (th.c.hover, th.c.ink);
         let (r1, r2, r3) = (room.to_string(), room.to_string(), room.to_string());
-        let square = |id: &'static str| div().id(id).my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer();
+        let square = |id: &'static str| div().id(id).my(px(7.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).cursor_pointer();
         let discard = square("rec-cancel")
             .hover(move |s| s.bg(hover))
             .tooltip(ui::tooltip::tip(t("chat_recording_cancel"), None))
@@ -178,7 +178,7 @@ impl AppView {
             .child(ui::lucide(if paused { "play-filled" } else { "pause-filled" }, 16., th.c.ink2));
         let send = div()
             .id("rec-send")
-            .my(px(4.))
+            .my(px(7.))
             .size(px(34.))
             .flex_none()
             .flex()
@@ -194,7 +194,7 @@ impl AppView {
         Some(
             div()
                 .relative()
-                .min_h(px(42.))
+                .min_h(px(48.))
                 .flex()
                 .items_center()
                 .gap(px(8.))

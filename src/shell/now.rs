@@ -1,6 +1,6 @@
 //! NowSection.svelte and lib/now.ts: what's going on now, between the sidebar's rows and its foot. What asks the user
 //! something (a call to join, a friend request, a team invite), the voice rooms with people in them, and the online
-//! friends. Nothing when there's none. Its folds are kept in `duvet.nav.now.v1`.
+//! friends (off for now: SHOW_ONLINE_FRIENDS). Nothing when there's none. Its folds are kept in `duvet.nav.now.v1`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,6 +26,10 @@ pub const NOW_PREFS_KEY: &str = "duvet.nav.now.v1";
 pub const NOW_ROOMS: usize = 3;
 /// The faces a room's or a call's row shows before "+N".
 pub const NOW_ROOM_FACES: usize = 4;
+/// The online friends' group, off for now: it isn't drawn, and it doesn't make the section show by itself. Everything of
+/// it stays (its heading, its faces, its fold in the prefs), as it may come back: true here brings it back as it was.
+pub const SHOW_ONLINE_FRIENDS: bool = false;
+
 /// The online friends' faces before "+N".
 pub const NOW_FRIENDS: usize = 8;
 
@@ -143,6 +147,7 @@ impl AppView {
         let online: Vec<(String, Option<String>, String, u8, bool)> = st
             .friends
             .iter()
+            .filter(|_| SHOW_ONLINE_FRIENDS)
             .filter_map(|f| {
                 let u = f.other(me.as_deref());
                 let status = st.status_of(&u.id);
@@ -436,6 +441,14 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
+    // The online friends' group is off for now, and kept: with no friend to list, its heading and faces aren't drawn
+    // and it doesn't make the section show.
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn the_online_friends_are_off_for_now() {
+        assert!(!super::SHOW_ONLINE_FRIENDS);
+    }
+
     use super::*;
 
     #[test]
