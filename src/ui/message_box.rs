@@ -5,15 +5,20 @@
 //! Enter sends; Shift+Enter puts one line break at the caret. While a suggestions menu is open, Up, Down, Tab, Enter
 //! and Escape are the menu's (`MessageBoxEvent::MenuKey`). Arrow Up in an empty box asks to edit the last message.
 //! It grows to 132 px, then scrolls; copying puts the names in the plain text and the raw text beside it.
+//!
+//! In the message box and a message's edit box (`formatting`), Ctrl or ⌘ with B, I or U, and with Shift and X, write
+//! Markdown's marks around the selection, and take them off again (#731, `format_key` and `toggle_format`).
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use gpui::{
     App, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, SharedString, Style, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, size,
+    EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, Hsla, KeyBinding, KeyDownEvent, Keystroke, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, SharedString, Style,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, size,
 };
+use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::{faces, mix_alpha, theme};
@@ -200,6 +205,305 @@ pub fn raw_of(pieces: &[Piece], shown: usize) -> usize {
     pieces.last().map(|p| p.raw.end).unwrap_or(0)
 }
 
+// ── Formatting (#731) ────────────────────────────────────────────────────────
+// The box holds raw text, and what a message keeps is its Markdown (chat/markdown.rs): a formatting key writes the
+// Markdown's marks around the selection, as text the person sees and can edit. Offsets are the raw text's bytes, as the
+// box's selection is, where the source's are UTF-16 units: what's counted is marks and line breaks, one of either.
+
+/// Format: a formatting a key writes as Markdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+}
+
+impl Format {
+    /// FORMAT_MARKS: the Markdown marks each formatting is written with, as chat/markdown.rs reads them.
+    pub fn mark(self) -> &'static str {
+        match self {
+            Format::Bold => "**",
+            Format::Italic => "*",
+            Format::Underline => "__",
+            Format::Strike => "~~",
+        }
+    }
+}
+
+/// formatKey: the formatting a key asks for: B, I and U with ⌘ on macOS and Ctrl elsewhere, and X with Shift as well
+/// for a strikethrough. None with Alt, which makes other characters of them on some layouts. On a layout whose keys
+/// give no Latin letter (Russian, Greek), GPUI's `key` is already the Latin letter at that key's place (the source's
+/// `code`), and a Latin layout's own letter wins over its place (AZERTY's, Dvorak's), as there.
+pub fn format_key(keystroke: &Keystroke, mac: bool) -> Option<Format> {
+    let m = &keystroke.modifiers;
+    let primary = if mac { m.platform && !m.control } else { m.control && !m.platform };
+    if !primary || m.alt {
+        return None;
+    }
+    let key = keystroke.key.to_ascii_lowercase();
+    if m.shift {
+        return (key == "x").then_some(Format::Strike);
+    }
+    match key.as_str() {
+        "b" => Some(Format::Bold),
+        "i" => Some(Format::Italic),
+        "u" => Some(Format::Underline),
+        _ => None,
+    }
+}
+
+/// run (step -1): how many of `mark` end at `at`.
+fn run_before(raw: &str, at: usize, mark: u8) -> usize {
+    raw.as_bytes().get(..at).map_or(0, |b| b.iter().rev().take_while(|&&c| c == mark).count())
+}
+
+/// run (step 1): how many of `mark` start at `at`.
+fn run_after(raw: &str, at: usize, mark: u8) -> usize {
+    raw.as_bytes().get(at..).map_or(0, |b| b.iter().take_while(|&&c| c == mark).count())
+}
+
+/// holds: whether `count` of a mark's character on each side hold the mark: two or more for a mark of two, and for a
+/// mark of one an odd number, as two of them are another mark (* in **, which *** holds with it).
+fn holds(count: usize, width: usize) -> bool {
+    if width == 2 { count >= 2 } else { count % 2 == 1 }
+}
+
+/// blank: nothing, or a space.
+fn blank(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+fn char_before(raw: &str, at: usize) -> Option<char> {
+    raw.get(..at)?.chars().next_back()
+}
+
+fn char_at(raw: &str, at: usize) -> Option<char> {
+    raw.get(at..)?.chars().next()
+}
+
+/// BLOCK_START: what starts a line that Markdown reads as a block (a quote, a heading, a list's item): a line's marks
+/// go after it, as around it they'd make it text (chat/markdown.rs).
+static BLOCK_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:#{1,3} |-# |>>> |> |\s*[-*]\s+|\s*[0-9]+[.)]\s+)").expect("a valid pattern"));
+
+/// unmarked: the text from `from` to `to` without the mark it holds inside: each run of the mark's character that
+/// holds it loses it. A run with a space (or nothing) on both sides is no mark but a character of the text ("2 * 3"),
+/// and stays.
+fn unmarked(raw: &str, from: usize, to: usize, mark: u8, width: usize) -> String {
+    let b = raw.as_bytes();
+    let mut out = String::with_capacity(to - from);
+    let mut i = from;
+    while i < to {
+        if b[i] != mark {
+            let next = b[i..to].iter().position(|&c| c == mark).map_or(to, |n| i + n);
+            out.push_str(&raw[i..next]);
+            i = next;
+            continue;
+        }
+        let mut end = i;
+        while end < to && b[end] == mark {
+            end += 1;
+        }
+        let count = end - i;
+        let is_mark = holds(count, width) && !(blank(char_before(raw, i)) && blank(char_at(raw, end))) && count < to - from;
+        out.extend(std::iter::repeat_n(mark as char, if is_mark { count - width } else { count }));
+        i = end;
+    }
+    out
+}
+
+/// The text and the selection after a formatting (toggleFormat's `Toggled`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toggled {
+    pub raw: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// standing: how a stretch of the selection stands to the mark: `on` when it holds it whole, right outside it or at
+/// its ends.
+struct Standing {
+    outside: bool,
+    on: bool,
+    opened: bool,
+    closed: bool,
+}
+
+fn standing(raw: &str, from: usize, to: usize, mark: u8, width: usize) -> Standing {
+    let before = run_before(raw, from, mark);
+    let after = run_after(raw, to, mark);
+    let leading = run_after(raw, from, mark);
+    let trailing = run_before(raw, to, mark);
+    let outside = holds(before.min(after), width);
+    let ends = leading + trailing < to - from && holds(leading, width) && holds(trailing, width);
+    Standing { outside, on: outside || ends, opened: holds(before, width), closed: holds(after, width) }
+}
+
+/// toggleStretch: the formatting of one stretch, on one line, with text at both its ends: off when it's `on`, else on.
+fn toggle_stretch(raw: &str, from: usize, to: usize, mark: &str) -> Toggled {
+    let width = mark.len();
+    let ch = mark.as_bytes()[0];
+    let at = standing(raw, from, to, ch, width);
+    let inner = unmarked(raw, from, to, ch, width);
+    let marked = inner.len() != to - from;
+
+    // On, its marks right outside: off, with any it holds inside ("**a** and **b**" between its outer marks).
+    if at.outside {
+        let start = from - width;
+        return Toggled { raw: format!("{}{inner}{}", &raw[..start], &raw[to + width..]), start, end: start + inner.len() };
+    }
+    // On, its marks at its ends: off, every one of them.
+    if at.on {
+        return Toggled { raw: format!("{}{inner}{}", &raw[..from], &raw[to..]), start: from, end: from + inner.len() };
+    }
+
+    let line_start = raw[..from].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = raw[to..].find('\n').map_or(raw.len(), |i| to + i);
+
+    // It starts where a formatted stretch does, and ends short of its end or past it.
+    if at.opened && !at.closed {
+        // Past its end ("bold** plain" of "**bold** plain"): the stretch grows to hold all of it.
+        if marked {
+            return Toggled { raw: format!("{}{inner}{mark}{}", &raw[..from], &raw[to..]), start: from, end: from + inner.len() };
+        }
+        // Short of it ("hello" of "**hello world**"): the formatting leaves what's selected, and starts after it.
+        if raw[to..line_end].contains(mark) {
+            let next = line_end - raw[to..line_end].trim_start().len();
+            let rest = if raw[next..].starts_with(mark) { raw[next + width..].to_string() } else { format!("{mark}{}", &raw[next..]) };
+            return Toggled { raw: format!("{}{}{rest}", &raw[..from - width], &raw[from..next]), start: from - width, end: to - width };
+        }
+        return Toggled { raw: format!("{}{mark}{}", &raw[..to], &raw[to..]), start: from, end: to };
+    }
+    // The same from the other end: it ends where a formatted stretch does.
+    if at.closed && !at.opened {
+        if marked {
+            return Toggled { raw: format!("{}{mark}{inner}{}", &raw[..from], &raw[to..]), start: from + width, end: from + width + inner.len() };
+        }
+        if raw[line_start..from].contains(mark) {
+            let prev = line_start + raw[line_start..from].trim_end().len();
+            if raw[..prev].ends_with(mark) {
+                return Toggled {
+                    raw: format!("{}{}{}", &raw[..prev - width], &raw[prev..to], &raw[to + width..]),
+                    start: from - width,
+                    end: to - width,
+                };
+            }
+            return Toggled {
+                raw: format!("{}{mark}{}{}", &raw[..prev], &raw[prev..to], &raw[to + width..]),
+                start: from + width,
+                end: to + width,
+            };
+        }
+        return Toggled { raw: format!("{}{mark}{}", &raw[..from], &raw[from..]), start: from + width, end: to + width };
+    }
+
+    // Off: on, around all of it, in place of any it held inside.
+    Toggled { raw: format!("{}{mark}{inner}{mark}{}", &raw[..from], &raw[to..]), start: from + width, end: from + width + inner.len() }
+}
+
+/// stretches: the stretches of a selection that take the marks: one for each of its lines with text, as Markdown reads
+/// its marks a line at a time, each without the spaces at its ends, where Markdown wants none inside the marks, and
+/// without what starts its line as a quote, a heading or a list's item.
+fn stretches(raw: &str, from: usize, to: usize) -> Vec<Range<usize>> {
+    let mut found = vec![];
+    let mut line_start = raw[..from].rfind('\n').map_or(0, |i| i + 1);
+    while line_start <= to {
+        let newline = raw[line_start..].find('\n').map(|i| line_start + i);
+        let line_end = newline.unwrap_or(raw.len());
+        let block = BLOCK_START.find(&raw[line_start..line_end]).map_or(0, |m| m.end());
+        let start = from.max(line_start + block);
+        let end = to.min(line_end);
+        if start < end {
+            let text = raw[start..end].trim_start();
+            let start = end - text.len();
+            let end = start + text.trim_end().len();
+            if start < end {
+                found.push(start..end);
+            }
+        }
+        match newline {
+            Some(n) => line_start = n + 1,
+            None => break,
+        }
+    }
+    found
+}
+
+/// toggleFormat: the text and the selection after a formatting is asked for over the selection (from `start` to
+/// `end`): its marks go around it, or come off when it holds them already, right outside it or at its ends. They hug
+/// its text, leaving the spaces at its ends outside, and go around each of its lines, after what starts a quote or a
+/// list's item. Over several lines they come off only when every line holds them; else each line that lacks them takes
+/// them. With nothing selected the marks go in at the caret, which stays between them, and the same key takes them out
+/// again.
+pub fn toggle_format(raw: &str, start: usize, end: usize, format: Format) -> Toggled {
+    let mark = format.mark();
+    let width = mark.len();
+    let ch = mark.as_bytes()[0];
+    let from = start.min(end).min(raw.len());
+    let to = start.max(end).min(raw.len());
+    // The box's selection is always between two characters; any other offset leaves the text as it is.
+    if !raw.is_char_boundary(from) || !raw.is_char_boundary(to) {
+        return Toggled { raw: raw.to_string(), start: from, end: to };
+    }
+
+    // A stretch that takes in the marks of one end alone, the others right outside it ("one**" of "**one**", as a
+    // line of a selection of several comes), is the text between them.
+    let parts: Vec<Range<usize>> = stretches(raw, from, to)
+        .into_iter()
+        .map(|part| {
+            let leading = run_after(raw, part.start, ch);
+            let trailing = run_before(raw, part.end, ch);
+            if leading + trailing >= part.len() {
+                return part;
+            }
+            if leading == 0 && holds(run_before(raw, part.start, ch).min(trailing), width) {
+                return part.start..part.end - trailing;
+            }
+            if trailing == 0 && holds(leading.min(run_after(raw, part.end, ch)), width) {
+                return part.start + leading..part.end;
+            }
+            part
+        })
+        .collect();
+    // A caret, or nothing but spaces: the marks go around it as it is, or come off from right outside it.
+    if parts.is_empty() {
+        if holds(run_before(raw, from, ch).min(run_after(raw, to, ch)), width) {
+            return Toggled {
+                raw: format!("{}{}{}", &raw[..from - width], &raw[from..to], &raw[to + width..]),
+                start: from - width,
+                end: to - width,
+            };
+        }
+        return Toggled { raw: format!("{}{mark}{}{mark}{}", &raw[..from], &raw[from..to], &raw[to..]), start: from + width, end: to + width };
+    }
+
+    // Each line's stretch, the last first, so the places of those before it stay as they were found.
+    let all_on = parts.iter().all(|part| standing(raw, part.start, part.end, ch, width).on);
+    let mut text = raw.to_string();
+    let (mut first, mut last, mut grown) = (from, to, 0isize);
+    for (i, part) in parts.iter().enumerate().rev() {
+        let keep = !all_on && standing(&text, part.start, part.end, ch, width).on;
+        let (start, end) = if keep {
+            (part.start, part.end)
+        } else {
+            let next = toggle_stretch(&text, part.start, part.end, mark);
+            if i != parts.len() - 1 {
+                grown += next.raw.len() as isize - text.len() as isize;
+            }
+            text = next.raw;
+            (next.start, next.end)
+        };
+        if i == parts.len() - 1 {
+            last = end;
+        }
+        if i == 0 {
+            first = start;
+        }
+    }
+    Toggled { raw: text, start: first, end: last.saturating_add_signed(grown) }
+}
+
 struct Layout {
     lines: Vec<WrappedLine>,
     /// Each paragraph's start in the shown text.
@@ -275,6 +579,8 @@ pub struct MessageBox {
     max_height: Pixels,
     /// A textarea's keys: Enter puts a line break, Ctrl/Cmd+Enter submits (BanDialog's reason).
     pub area: bool,
+    /// A formatting key writes Markdown's marks over the selection (#731): the message box's and a message's edit box's.
+    pub formatting: bool,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBox {}
@@ -301,6 +607,7 @@ impl MessageBox {
             was_focused: false,
             max_height: px(132.),
             area: false,
+            formatting: false,
         }
     }
 
@@ -614,6 +921,32 @@ impl MessageBox {
             cx.emit(MessageBoxEvent::MenuKey(MenuKey::Close));
         }
         self.replace_text_in_range(None, "\n", window, cx);
+    }
+
+    /// ChatInput's and InlineMessageEditor's formatting key (formatKey): Markdown's marks around the selection, in
+    /// place of what the key would do, while nothing is being composed.
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.formatting || self.marked_range.is_some() {
+            return;
+        }
+        if let Some(format) = format_key(&event.keystroke, cfg!(target_os = "macos")) {
+            cx.stop_propagation();
+            self.apply_format(format, cx);
+        }
+    }
+
+    /// applyFormat: a formatting's Markdown marks around the selection, or off it (toggle_format): text the person sees
+    /// and the message keeps. A step of its own to undo, with what was selected still selected.
+    fn apply_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        let next = toggle_format(&self.content, self.selected_range.start, self.selected_range.end, format);
+        self.push_undo();
+        self.content = next.raw;
+        self.selected_range = next.start..next.end;
+        self.selection_reversed = false;
+        self.goal_x = None;
+        self.autoscroll = true;
+        cx.emit(MessageBoxEvent::Changed);
+        cx.notify();
     }
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
@@ -1168,6 +1501,7 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::tab))
             .on_action(cx.listener(Self::undo_step))
             .on_action(cx.listener(Self::redo_step))
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1203,5 +1537,170 @@ mod tests {
         assert_eq!(raw_of(&pieces, 4), chip.raw.start);
         assert_eq!(raw_of(&pieces, 6), chip.raw.end);
         assert_eq!(raw_of(&pieces, 8), chip.raw.end + 1);
+    }
+
+    // message-box.test.ts's cases (#731): Ctrl+B drew a web view's own bold in the edit box, which no saved message had,
+    // and the message box had no such key. A formatting key writes the Markdown the message keeps, as text.
+
+    /// A key pressed with others held, named as GPUI names them ("ctrl-shift").
+    fn key(pressed: &str, held: &str) -> Keystroke {
+        let has = |name: &str| held.split('-').any(|h| h == name);
+        let modifiers = gpui::Modifiers { control: has("ctrl"), platform: has("cmd"), alt: has("alt"), shift: has("shift"), function: false };
+        Keystroke { modifiers, key: pressed.into(), key_char: None }
+    }
+
+    fn toggled(raw: &str, start: usize, end: usize) -> Toggled {
+        Toggled { raw: raw.into(), start, end }
+    }
+
+    #[test]
+    fn a_formatting_key_is_b_i_or_u_with_ctrl_or_with_cmd_on_macos_and_x_with_shift_as_well() {
+        assert_eq!(format_key(&key("b", "ctrl"), false), Some(Format::Bold));
+        assert_eq!(format_key(&key("I", "ctrl"), false), Some(Format::Italic));
+        assert_eq!(format_key(&key("u", "cmd"), true), Some(Format::Underline));
+        assert_eq!(format_key(&key("X", "ctrl-shift"), false), Some(Format::Strike));
+    }
+
+    #[test]
+    fn a_formatting_key_is_none_without_the_systems_own_key_with_alt_or_for_another_letter() {
+        assert_eq!(format_key(&key("b", ""), false), None);
+        assert_eq!(format_key(&key("b", "cmd"), false), None);
+        assert_eq!(format_key(&key("b", "ctrl"), true), None);
+        assert_eq!(format_key(&key("b", "ctrl-alt"), false), None);
+        assert_eq!(format_key(&key("B", "ctrl-shift"), false), None);
+        assert_eq!(format_key(&key("x", "ctrl"), false), None);
+        assert_eq!(format_key(&key("k", "ctrl"), false), None);
+    }
+
+    // The source reads `code` where `key` is no Latin letter. GPUI's `key` is that letter already (macOS's command
+    // layout, the US key at its place on Linux, the virtual key on Windows); the layout's own character, when there is
+    // one, is `key_char`, which a formatting key doesn't read.
+    #[test]
+    fn a_formatting_key_on_a_layout_with_no_latin_letters_is_the_key_where_a_latin_one_has_the_letter() {
+        let typed = |k: Keystroke, c: &str| Keystroke { key_char: Some(c.into()), ..k };
+        assert_eq!(format_key(&typed(key("b", "ctrl"), "и"), false), Some(Format::Bold));
+        assert_eq!(format_key(&typed(key("x", "ctrl-shift"), "Ч"), false), Some(Format::Strike));
+        // A Latin layout's own letter wins over where its key is (AZERTY's, Dvorak's).
+        assert_eq!(format_key(&key("x", "ctrl"), false), None);
+        assert_eq!(format_key(&key("1", "ctrl"), false), None);
+    }
+
+    #[test]
+    fn a_formatting_writes_its_markdown_marks_around_the_selection_and_keeps_it_selected() {
+        assert_eq!(toggle_format("hello world", 6, 11, Format::Bold), toggled("hello **world**", 8, 13));
+        assert_eq!(toggle_format("hello world", 0, 5, Format::Italic), toggled("*hello* world", 1, 6));
+        assert_eq!(toggle_format("a b", 2, 3, Format::Underline), toggled("a __b__", 4, 5));
+        assert_eq!(toggle_format("a b", 0, 1, Format::Strike), toggled("~~a~~ b", 2, 3));
+    }
+
+    #[test]
+    fn a_formatting_takes_a_selection_made_backwards() {
+        assert_eq!(toggle_format("hello world", 11, 6, Format::Bold), toggled("hello **world**", 8, 13));
+    }
+
+    #[test]
+    fn a_formatting_leaves_the_spaces_at_the_selections_ends_outside_the_marks_where_markdown_reads_them() {
+        assert_eq!(toggle_format("say hi there", 3, 7, Format::Italic), toggled("say *hi* there", 5, 7));
+        // Nothing but spaces: the marks go around them as they are.
+        assert_eq!(toggle_format("a  b", 1, 3, Format::Bold), toggled("a**  **b", 3, 5));
+    }
+
+    #[test]
+    fn a_formatting_with_nothing_selected_puts_the_caret_between_the_marks_and_the_same_key_takes_them_out() {
+        let on = toggle_format("hi ", 3, 3, Format::Bold);
+        assert_eq!(on, toggled("hi ****", 5, 5));
+        assert_eq!(toggle_format(&on.raw, on.start, on.end, Format::Bold), toggled("hi ", 3, 3));
+    }
+
+    #[test]
+    fn a_formatting_takes_its_marks_off_when_theyre_right_outside_the_selection() {
+        assert_eq!(toggle_format("hello **world**", 8, 13, Format::Bold), toggled("hello world", 6, 11));
+        assert_eq!(toggle_format("~~a~~ b", 2, 3, Format::Strike), toggled("a b", 0, 1));
+    }
+
+    #[test]
+    fn a_formatting_takes_its_marks_off_when_the_selection_holds_them_at_its_ends() {
+        assert_eq!(toggle_format("hello **world**", 6, 15, Format::Bold), toggled("hello world", 6, 11));
+        assert_eq!(toggle_format("*hi* there", 0, 4, Format::Italic), toggled("hi there", 0, 2));
+    }
+
+    #[test]
+    fn bold_and_italic_share_a_character_and_each_key_takes_only_its_own_marks() {
+        // Italic over bold text adds to it; over text that's both, it leaves the bold.
+        assert_eq!(toggle_format("**hi**", 2, 4, Format::Italic), toggled("***hi***", 3, 5));
+        assert_eq!(toggle_format("***hi***", 3, 5, Format::Italic), toggled("**hi**", 2, 4));
+        assert_eq!(toggle_format("***hi***", 3, 5, Format::Bold), toggled("*hi*", 1, 3));
+        // Bold over italic text adds to it.
+        assert_eq!(toggle_format("*hi*", 1, 3, Format::Bold), toggled("***hi***", 3, 5));
+    }
+
+    // Markdown reads its marks a line at a time (chat/markdown.rs): a pair around two lines would show as asterisks.
+    #[test]
+    fn a_formatting_goes_around_each_line_of_a_selection_of_several_and_comes_off_them_all() {
+        let on = toggle_format("one\ntwo", 0, 7, Format::Bold);
+        assert_eq!(on, toggled("**one**\n**two**", 2, 13));
+        assert_eq!(toggle_format(&on.raw, on.start, on.end, Format::Bold), toggled("one\ntwo", 0, 7));
+        // A blank line between them takes none.
+        assert_eq!(toggle_format("a\n\nb", 0, 4, Format::Italic).raw, "*a*\n\n*b*");
+    }
+
+    #[test]
+    fn a_formatting_over_several_lines_some_with_it_already_gives_it_to_those_without() {
+        assert_eq!(toggle_format("**one**\ntwo", 0, 11, Format::Bold).raw, "**one**\n**two**");
+    }
+
+    #[test]
+    fn a_formatting_goes_after_what_starts_a_quote_a_heading_or_a_lists_item() {
+        assert_eq!(toggle_format("> quoted", 0, 8, Format::Bold), toggled("> **quoted**", 4, 10));
+        assert_eq!(toggle_format("# Title", 0, 7, Format::Italic).raw, "# *Title*");
+        assert_eq!(toggle_format("- one\n- two", 0, 11, Format::Strike).raw, "- ~~one~~\n- ~~two~~");
+        assert_eq!(toggle_format("1. first", 0, 8, Format::Underline).raw, "1. __first__");
+    }
+
+    #[test]
+    fn a_formatting_comes_off_every_stretch_a_selection_holds_not_only_its_ends() {
+        assert_eq!(toggle_format("**a** and **b**", 0, 15, Format::Bold), toggled("a and b", 0, 7));
+        assert_eq!(toggle_format("*a* *b*", 0, 7, Format::Italic).raw, "a b");
+        assert_eq!(toggle_format("~~a~~ x ~~b~~", 0, 13, Format::Strike).raw, "a x b");
+        assert_eq!(toggle_format("**a** and **b**", 2, 13, Format::Bold), toggled("a and b", 0, 7));
+    }
+
+    #[test]
+    fn a_formatting_over_the_start_or_the_end_of_a_formatted_stretch_takes_it_from_whats_selected_alone() {
+        assert_eq!(toggle_format("**hello world**", 2, 7, Format::Bold), toggled("hello **world**", 0, 5));
+        assert_eq!(toggle_format("**hello world**", 8, 13, Format::Bold), toggled("**hello** world", 10, 15));
+        assert_eq!(toggle_format("~~abc~~", 2, 3, Format::Strike), toggled("a~~bc~~", 0, 1));
+    }
+
+    #[test]
+    fn a_formatting_from_inside_a_formatted_stretch_to_past_its_end_grows_it_over_all_thats_selected() {
+        assert_eq!(toggle_format("**bold** plain", 2, 14, Format::Bold), toggled("**bold plain**", 2, 12));
+        assert_eq!(toggle_format("plain **bold**", 0, 12, Format::Bold), toggled("**plain bold**", 2, 12));
+        assert_eq!(toggle_format("**bold** plain", 0, 14, Format::Bold), toggled("**bold plain**", 2, 12));
+    }
+
+    #[test]
+    fn a_formatting_leaves_an_asterisk_that_is_a_character_of_the_text_not_a_mark() {
+        assert_eq!(toggle_format("5 * x * 3", 3, 6, Format::Italic), toggled("5 * *x* * 3", 5, 6));
+        assert_eq!(toggle_format("2 * 3 = 6", 0, 9, Format::Italic).raw, "*2 * 3 = 6*");
+        assert_eq!(toggle_format("snake_case_name", 0, 15, Format::Underline).raw, "__snake_case_name__");
+    }
+
+    #[test]
+    fn a_formatting_goes_around_a_mentions_raw_form_as_around_any_text() {
+        let raw = "hey <@01a15f8c-0000-7000-8000-0000000000a1>";
+        assert_eq!(toggle_format(raw, 4, raw.len(), Format::Bold).raw, "hey **<@01a15f8c-0000-7000-8000-0000000000a1>**");
+    }
+
+    // The port's own: its offsets are the raw text's bytes, where the source's are UTF-16 units.
+    #[test]
+    fn a_formatting_counts_bytes_around_text_that_isnt_ascii() {
+        assert_eq!(toggle_format("¿qué tal? 👋", 2, 6, Format::Bold), toggled("¿**qué** tal? 👋", 4, 8));
+        assert_eq!(toggle_format("¿**qué** tal? 👋", 4, 8, Format::Bold), toggled("¿qué tal? 👋", 2, 6));
+        assert_eq!(toggle_format("👋 hi", 0, 7, Format::Italic), toggled("*👋 hi*", 1, 8));
+        // An ideographic space at the selection's end stays outside the marks, as a space does.
+        assert_eq!(toggle_format("a\u{3000}", 0, 4, Format::Strike), toggled("~~a~~\u{3000}", 2, 3));
+        // An offset inside a character leaves the text as it is.
+        assert_eq!(toggle_format("é", 1, 1, Format::Bold), toggled("é", 1, 1));
     }
 }
