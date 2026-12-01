@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use gpui::{
     Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    Styled, Window, div, prelude::*, px,
 };
 
 use crate::app::{Navigate, Route};
@@ -237,9 +237,6 @@ pub struct AppView {
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
-    /// The folded sidebar slid out over the chat (navRevealed), and the hide's turn, so a newer reveal outlives it.
-    pub(crate) nav_revealed: bool,
-    nav_hide_turn: u64,
     /// A drag of the sidebar's edge: where it started and the width then.
     resizing: Option<(f32, f32)>,
     pub(crate) chats_expanded: bool,
@@ -403,8 +400,6 @@ impl AppView {
                 f
             },
             layout: edge::load_layout_prefs(),
-            nav_revealed: false,
-            nav_hide_turn: 0,
             resizing: None,
             chats_expanded: false,
             settings: None,
@@ -762,43 +757,11 @@ impl Render for AppView {
                 )
                 .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).children(main.take()))
             })
+            // Hidden, the sidebar is its folded edge under the strip; pointing at the edge doesn't bring it out.
             .when(!docked, |d| {
                 let st = store(cx).read(cx).state.clone();
-                let edge = div()
-                    .id("edge-wrap")
-                    .relative()
-                    .h_full()
-                    .flex_none()
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if *hovered {
-                            this.reveal_nav(cx);
-                        }
-                    }))
-                    .child(self.space_edge(&st, cx));
-                let overlay = self.nav_revealed.then(|| {
-                    div()
-                        .id("nav-overlay")
-                        .occlude()
-                        .absolute()
-                        .top_0()
-                        .left(px(60.))
-                        .h_full()
-                        .w(px(width))
-                        .rounded_r(px(18.))
-                        .overflow_hidden()
-                        .shadow(th.shadow.float.clone())
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.reveal_nav(cx);
-                            } else {
-                                this.schedule_nav_hide(cx);
-                            }
-                        }))
-                        .child(self.sidebar(None, cx))
-                });
-                d.flex_col()
-                    .child(self.title_strip(cx))
-                    .child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()).children(overlay))
+                let edge = div().id("edge-wrap").relative().h_full().flex_none().child(self.space_edge(&st, cx));
+                d.flex_col().child(self.title_strip(cx)).child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()))
             })
             .children(self.switcher_view(window, cx))
             .children(self.message_menu_view(window, cx))
@@ -858,30 +821,6 @@ impl AppView {
         let size = (f32::from(vp.width), f32::from(vp.height));
         let el = crate::media::element::video(crate::media::element::VideoSpec { key, url, poster: None, preload: true, muted, fit: gpui::ObjectFit::Contain, radius: px(0.), size }, true, &th, cx);
         Some(gpui::deferred(div().id("video-full-screen").occlude().absolute().inset_0().bg(gpui::black()).child(el)).with_priority(950).into_any_element())
-    }
-
-    fn reveal_nav(&mut self, cx: &mut Context<Self>) {
-        self.nav_hide_turn += 1;
-        if !self.nav_revealed {
-            self.nav_revealed = true;
-            cx.notify();
-        }
-    }
-
-    /// scheduleNavHide: the folded sidebar goes 350 ms after the pointer leaves, unless it comes back meanwhile.
-    fn schedule_nav_hide(&mut self, cx: &mut Context<Self>) {
-        self.nav_hide_turn += 1;
-        let turn = self.nav_hide_turn;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.nav_hide_turn == turn && this.pane_menu.is_none() && this.switcher.is_none() {
-                    this.nav_revealed = false;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous of the focused pane's tabs, going round.

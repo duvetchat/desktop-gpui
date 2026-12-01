@@ -213,12 +213,10 @@ impl AppView {
             .when(self.nav_docked(), |d| d.border_l_1().border_color(th.c.line))
             // Folded, the strip is the whole title line, and leads with the button that shows the sidebar again.
             .when(!self.nav_docked(), |d| {
-                d.when(self.layout.spaces_column == "fixed", |d| {
-                    d.child(
-                        ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
-                            .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&tv("keys_ctrl_shift_with", &[("key", "S".into())])))),
-                    )
-                })
+                d.child(
+                    ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
+                        .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&tv("keys_ctrl_shift_with", &[("key", "S".into())])))),
+                )
             })
             .child(bar)
             .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))

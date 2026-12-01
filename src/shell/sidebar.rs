@@ -189,8 +189,6 @@ impl AppView {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let filter = self.sidebar_prefs.filter;
-        // Folded and slid out, the sidebar has no profile row (the edge has the user) and no Hide button.
-        let docked = self.nav_docked();
         let ink = th.c.ink;
         let header = div()
             .h(px(52.))
@@ -211,7 +209,7 @@ impl AppView {
                     .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
             })
             .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, cx.listener(|this, _, _, cx| this.open_new_chat(cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_chat"), None)))
-            .when(docked, |d| d.child(ui::icon_button(
+            .child(ui::icon_button(
                 "hide-sidebar",
                 "panel-left",
                 Size::Md,
@@ -219,7 +217,7 @@ impl AppView {
                 false,
                 cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
                 cx,
-            )));
+            ));
         let search = div().flex_none().px(px(10.)).pb(px(8.)).child(
             div()
                 .id("switcher")
@@ -261,7 +259,8 @@ impl AppView {
             .border_t_1()
             .border_color(th.c.sb_edge)
             .children(note_bar)
-            .when(docked, |d| d.children(self.voice_panel(&st, cx)).child(self.profile_row(&st, cx)))
+            .children(self.voice_panel(&st, cx))
+            .child(self.profile_row(&st, cx))
             .child(self.filter_switch(&st, cx));
         div()
             .size_full()

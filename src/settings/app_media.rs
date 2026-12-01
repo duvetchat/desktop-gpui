@@ -261,7 +261,6 @@ impl AppView {
             }, cx)
         };
         let rows = vec![
-            recipes::row(None, t("settings_sidebar_label"), Some(t("settings_sidebar_line")), false, vec![seg("seg-sidebar", ["settings_sidebar_fixed", "settings_sidebar_auto_hide"], lp.spaces_column == "fixed", |l, first| l.spaces_column = if first { "fixed" } else { "auto-hide" }.into(), cx)], cx),
             recipes::row(None, t("settings_open_chats_label"), Some(t("settings_open_chats_line")), false, vec![seg("seg-chats", ["settings_open_chats_tabs", "settings_open_chats_vertical"], lp.open_chats == "tabs", |l, first| l.open_chats = if first { "tabs" } else { "vertical" }.into(), cx)], cx),
             recipes::row(None, t("settings_keyboard_label"), Some(t("settings_keyboard_line")), false, vec![seg("seg-keys", ["settings_keyboard_off", "settings_keyboard_on"], !lp.keyboard_navigation, |l, first| l.keyboard_navigation = !first, cx)], cx),
         ];

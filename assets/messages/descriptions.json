@@ -1443,8 +1443,6 @@
 	"settings_section_security": "[short] A section of Settings, in the side panel.",
 	"settings_section_voice_video": "[short] A section of Settings, in the side panel: the microphone and the camera.",
 	"settings_sending": "[short] On a button while its e-mail is sent.",
-	"settings_sidebar_auto_hide": "[short] One of two choices: the sidebar folds away until pointed at.",
-	"settings_sidebar_fixed": "[short] One of two choices: the sidebar always shows.",
 	"settings_sign_in_title": "Noun. Heading over the password and e-mail settings.",
 	"settings_sign_out": "[short] At the foot of Settings' side panel, and in the sign-out dialog: signs the person out of Duvet (a verb).",
 	"settings_sign_out_text": "In the sign-out dialog: signing out keeps this device's encrypted conversations; deleting them is a button of its own there (e2e_delete_device).",
