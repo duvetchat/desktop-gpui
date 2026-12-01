@@ -1,7 +1,8 @@
 //! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, the All · Chats · Spaces switch, Hide sidebar);
-//! New chat, and the search field that opens the quick switcher; Chats (Friends, Call history, then the chats); Spaces,
-//! each a tree of its rooms under its row (pinned ones first, then those with news, then the quiet ones under their own
-//! row); and at its foot the playback bar, the call panel and the profile row.
+//! New chat, and the search field that opens the quick switcher; Chats (Friends, Call history, then the chats), or Call
+//! history alone under the Spaces filter; Spaces, each a tree of its rooms under its row (pinned ones first, then those
+//! with news, then the quiet ones under their own row); and at its foot the playback bar, the call panel and the profile
+//! row.
 use gpui::{
     AnyElement, ClickEvent, Context, MouseButton, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Transformation, div, prelude::*, px, relative, svg,
@@ -261,11 +262,12 @@ impl AppView {
                 .child(kbd(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" }, &th)),
         );
         let mut rows = div().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(12.));
-        if filter != Filter::Spaces {
-            rows = rows.child(self.chats_section(&st, filter, cx));
-        }
-        if filter != Filter::Chats {
-            rows = rows.child(self.spaces_section(&st, cx));
+        for part in rows_of(filter) {
+            rows = rows.child(match part {
+                Rows::Chats => self.chats_section(&st, filter, cx).into_any_element(),
+                Rows::CallHistory => self.call_history_row(cx).into_any_element(),
+                Rows::Spaces => self.spaces_section(&st, cx).into_any_element(),
+            });
         }
         // The foot: the playback bar, the call panel while in voice, and the profile row, the last, level with the message
         // box across the column's edge: the same room under each (14 px), and the same 48 px.
@@ -330,34 +332,38 @@ impl AppView {
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
                 .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
         );
-        // Call history, a row under Friends where the title line had its icon: the user's calls, in a panel beside the
-        // column (side right, align start).
+        sec = sec.child(self.call_history_row(cx));
+        sec.child(self.dm_list(st, filter == Filter::All, cx))
+    }
+
+    /// Call history: the user's calls, in a panel beside the column (side right, align start). A row under Friends, where
+    /// the title line had its icon; under the Spaces filter, which leaves the Chats out, over the Spaces (rows_of).
+    fn call_history_row(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let th = theme(cx).clone();
+        let hover = th.c.sb_hover;
         let calls_open = self.calls_popover.is_some();
         let b = self.calls_trigger.clone();
-        sec = sec.child(
-            div()
-                .id("call-history-row")
-                .relative()
-                .h(px(44.))
-                .w_full()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .pl(px(8.))
-                .pr(px(10.))
-                .rounded(px(10.))
-                .text_size(px(13.5))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(calls_open, |d| d.bg(hover))
-                .when(!calls_open, |d| d.hover(move |s| s.bg(hover)))
-                .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_calls(cx)))
-                .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide("history", 16., th.c.accent_text)))
-                .child(div().min_w_0().flex_1().truncate().child(t("shell_call_history"))),
-        );
-        sec.child(self.dm_list(st, filter == Filter::All, cx))
+        div()
+            .id("call-history-row")
+            .relative()
+            .h(px(44.))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .pl(px(8.))
+            .pr(px(10.))
+            .rounded(px(10.))
+            .text_size(px(13.5))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .when(calls_open, |d| d.bg(hover))
+            .when(!calls_open, |d| d.hover(move |s| s.bg(hover)))
+            .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_calls(cx)))
+            .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide("history", 16., th.c.accent_text)))
+            .child(div().min_w_0().flex_1().truncate().child(t("shell_call_history")))
     }
 
     /// DMSidebar: the chats, the pinned first, then the others, the latest first; under All, the six latest.
@@ -1198,6 +1204,26 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
         .child(svg().path(icon(glyph)).size(px(size)).text_color(th.c.ink2))
 }
 
+/// What the sidebar lists under its filter, in order (SpaceNav's sections).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rows {
+    /// Chats: Friends, then Call history, then the chats.
+    Chats,
+    /// Call history alone, where the Chats aren't listed.
+    CallHistory,
+    Spaces,
+}
+
+/// The sidebar's rows under each filter: Call history has its row under every one, under Friends while the Chats are
+/// listed, and over the Spaces under the Spaces filter, where nothing else would open the call history.
+fn rows_of(filter: Filter) -> &'static [Rows] {
+    match filter {
+        Filter::All => &[Rows::Chats, Rows::Spaces],
+        Filter::Chats => &[Rows::Chats],
+        Filter::Spaces => &[Rows::CallHistory, Rows::Spaces],
+    }
+}
+
 /// The dot on an option whose side isn't listed while something there is unread: Chats under Spaces, Spaces under
 /// Chats.
 fn filter_dot(option: Filter, picked: Filter, unread_chats: bool, unread_rooms: bool) -> bool {
@@ -1277,7 +1303,16 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, filter_dot, voice_state};
+    use super::{Filter, Rows, filter_dot, rows_of, voice_state};
+
+    // SpaceNav.test.ts (819296f): Call history couldn't be opened under the Spaces filter, as its row was the Chats
+    // section's, which that filter leaves out; its button had been in the title line, there under every filter.
+    #[test]
+    fn call_history_has_its_row_under_every_filter() {
+        assert_eq!(rows_of(Filter::All), [Rows::Chats, Rows::Spaces]);
+        assert_eq!(rows_of(Filter::Chats), [Rows::Chats]);
+        assert_eq!(rows_of(Filter::Spaces), [Rows::CallHistory, Rows::Spaces]);
+    }
 
     // The dot marks the side that isn't listed while something there is unread; a listed side shows its own news.
     #[test]
