@@ -1145,8 +1145,7 @@ impl AppView {
             (Filter::Spaces, "shell_spaces", "shell_filter_spaces_title", "layout-grid"),
         ];
         let picked = self.sidebar_prefs.filter;
-        let unread_chats = !st.unread_conversations.is_empty();
-        let unread_rooms = !st.unread_rooms.is_empty();
+        let (unread_chats, unread_rooms) = unread_sides(st);
         let mut track = div().min_w_0().flex_shrink().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(10.)).bg(th.c.seg_track);
         for (value, label, title, glyph) in options {
             let chosen = value == picked;
@@ -1222,6 +1221,18 @@ fn rows_of(filter: Filter) -> &'static [Rows] {
         Filter::Chats => &[Rows::Chats],
         Filter::Spaces => &[Rows::CallHistory, Rows::Spaces],
     }
+}
+
+/// SpaceNav's unreadChats and unreadRooms, what the switch's dots go by: a chat unread that isn't quiet, or a friend
+/// request; a Space's news, its quiet rooms' aside, and none of a Space at nothing (sumSpaces leaves it out).
+fn unread_sides(st: &State) -> (bool, bool) {
+    let levels = &st.notification_levels;
+    let chats = !st.pending.is_empty() || st.unread_conversations.iter().any(|c| !crate::shell::conversation_quiet(levels, c));
+    let rooms = st.spaces.iter().filter(|sp| levels.get(&sp.id).copied().unwrap_or(sp.default_notifications.unwrap_or(1)) != 2).any(|sp| {
+        let quiet = |room: &str| crate::shell::room_quiet(levels, &sp.id, sp.default_notifications, room);
+        space_news(sp, st, &quiet).unread
+    });
+    (chats, rooms)
 }
 
 /// The dot on an option whose side isn't listed while something there is unread: Chats under Spaces, Spaces under
@@ -1303,7 +1314,41 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, Rows, filter_dot, rows_of, voice_state};
+    use super::{Filter, Rows, filter_dot, rows_of, unread_sides, voice_state};
+
+    // SpaceNav's unreadChats and unreadRooms: the switch's dots went by every unread chat and room, a quiet one's and a
+    // silenced Space's too, and not by a friend request.
+    #[test]
+    fn the_switch_dots_go_by_what_the_sidebar_shows_unread() {
+        use crate::model::{FriendRequest, GatewayRole, GatewayRoom, Space};
+        use crate::store::state::State;
+        let view = crate::permissions::flag::VIEW_CHANNELS as i64;
+        let space = |id: &str, room: &str| Space {
+            id: id.into(),
+            roles: vec![GatewayRole { id: id.into(), permissions: view, ..Default::default() }],
+            rooms: vec![GatewayRoom { id: room.into(), kind: crate::model::ROOM_TEXT, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = State::default();
+        st.spaces = vec![space("s", "r"), space("t", "u")];
+        assert_eq!(unread_sides(&st), (false, false));
+        st.unread_rooms.insert("r".into());
+        st.unread_conversations.insert("c".into());
+        assert_eq!(unread_sides(&st), (true, true));
+        // A quiet chat, a quiet room and a Space at nothing light nothing.
+        st.notification_levels.insert("c".into(), 2);
+        st.notification_levels.insert("r".into(), 2);
+        assert_eq!(unread_sides(&st), (false, false));
+        st.notification_levels.remove("r");
+        st.notification_levels.insert("s".into(), 2);
+        assert_eq!(unread_sides(&st), (false, false));
+        st.notification_levels.insert("r".into(), 0);
+        assert_eq!(unread_sides(&st).1, false);
+        // A room's mention lights its side; a friend request lights the chats'.
+        st.mention_counts.insert("u".into(), 1);
+        st.pending.push(FriendRequest::default());
+        assert_eq!(unread_sides(&st), (true, true));
+    }
 
     // SpaceNav.test.ts (819296f): Call history couldn't be opened under the Spaces filter, as its row was the Chats
     // section's, which that filter leaves out; its button had been in the title line, there under every filter.
