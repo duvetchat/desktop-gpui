@@ -360,7 +360,9 @@ impl AppView {
             .cursor_pointer()
             .when(calls_open, |d| d.bg(hover))
             .when(!calls_open, |d| d.hover(move |s| s.bg(hover)))
-            .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
+            // The row's own box from its corner, which the panel opens 8 px beside (sideOffset): left to itself, the
+            // canvas would stand after the row's 8 px of padding.
+            .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_calls(cx)))
             .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide("history", 16., th.c.accent_text)))
             .child(div().min_w_0().flex_1().truncate().child(t("shell_call_history")))
