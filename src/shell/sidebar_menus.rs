@@ -164,7 +164,9 @@ impl AppView {
         }
     }
 
-    pub(crate) fn open_create_room(&mut self, space: &str, cx: &mut Context<Self>) {
+    /// openCreateChannel: from the Space's menu with no category picked; from a category's + with that one, so the room
+    /// is made in it.
+    pub(crate) fn open_create_room(&mut self, space: &str, category: Option<String>, cx: &mut Context<Self>) {
         let name = cx.new(|cx| {
             let mut i = TextInput::new(cx, t("shell_room_name_placeholder"));
             i.set_max_len(64);
@@ -177,7 +179,7 @@ impl AppView {
             cx.notify();
         })
         .detach();
-        self.create_room = Some(CreateRoom { space: space.to_string(), kind: 1, category: None, name, creating: false, open_select: None, type_field: Default::default(), category_field: Default::default() });
+        self.create_room = Some(CreateRoom { space: space.to_string(), kind: 1, category, name, creating: false, open_select: None, type_field: Default::default(), category_field: Default::default() });
         cx.notify();
     }
 
@@ -412,7 +414,7 @@ impl AppView {
                 // The API creates a room for ManageChannels in the space.
                 if has_space_permission(&sp, flag::MANAGE_CHANNELS) {
                     let i3 = id.clone();
-                    items.push(item("create-room", "plus", t("shell_room_create"), None, false, false, Rc::new(move |this, _, cx| this.open_create_room(&i3, cx)), cx));
+                    items.push(item("create-room", "plus", t("shell_room_create"), None, false, false, Rc::new(move |this, _, cx| this.open_create_room(&i3, None, cx)), cx));
                 }
                 let i4 = id.clone();
                 items.push(item("read-all", "check-check", t("shell_mark_all_read"), None, false, false, Rc::new(move |this, _, cx| this.mark_all_read(&i4, cx)), cx));

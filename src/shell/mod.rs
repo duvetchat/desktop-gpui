@@ -131,6 +131,9 @@ pub struct AppView {
     pub(crate) mics_loaded: bool,
     /// The profile row's voice panel (mute, deafen, the microphone, the output volume), open.
     pub(crate) voice_menu: bool,
+    /// The Spaces tree's room or category under the pointer, whose controls show in place of its marks. GPUI applies a
+    /// hover's style after the layout, so a hover can't take the marks out: the row is drawn again without them.
+    pub(crate) tree_hover: Option<String>,
     /// A call's stage folded to its bar alone.
     pub(crate) call_folded: bool,
     /// When the redraw for the next typing notice to end is due.
@@ -329,6 +332,7 @@ impl AppView {
             mics: vec![],
             mics_loaded: false,
             voice_menu: false,
+            tree_hover: None,
             call_folded: false,
             typing_redraw_at: None,
             media_window: None,

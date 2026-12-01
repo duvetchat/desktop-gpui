@@ -522,7 +522,28 @@ impl AppView {
         div()
             .flex()
             .flex_col()
-            .child(div().h(px(30.)).flex().items_end().justify_between().pr(px(4.)).pb(px(2.)).pl(px(10.)).child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces"))))
+            .child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .pr(px(4.))
+                    .pb(px(2.))
+                    .pl(px(10.))
+                    .child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces")))
+                    // Collapse all, at rest as the Spaces' arrows are, each of which stands under it: its middle 44 px
+                    // from the end. The place after it is Join or create's, which waits for AddSpaceModal.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(1.))
+                            .mb(px(-4.))
+                            .child(ui::icon_button("collapse-all", "chevrons-down-up", Size::Sm, false, false, cx.listener(|this, _, _, cx| this.collapse_everything(cx)), cx).tooltip(ui::tooltip::tip(t("shell_collapse_all"), None)))
+                            .child(div().size(px(26.)).flex_none()),
+                    ),
+            )
             .child(list)
     }
 
@@ -547,7 +568,8 @@ impl AppView {
             .items_center()
             .gap(px(7.))
             .pl(px(6.))
-            .pr(px(40.))
+            // The arrow's middle 44 px from the end, under Collapse all: 38 and its 12 px.
+            .pr(px(38.))
             .rounded(px(10.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
@@ -562,7 +584,8 @@ impl AppView {
             .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).line_height(relative(1.2)).font_weight(if news.unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(th.c.ink).child(sp.name.clone()))
             .when(pinned, |d| d.child(ui::lucide("pin", 11., th.c.ink2)))
             .when(news.in_voice > 0, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).text_size(px(11.5)).text_color(th.c.ink2).child(div().size(px(7.)).rounded_full().bg(th.c.alive)).child(news.in_voice.to_string())))
-            .when(news.mentions > 0, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
+            // Folded, the Space says what its rooms have: open, the rooms say it themselves.
+            .when(news.mentions > 0 && !open, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
             .when(news.mentions == 0 && news.unread && !open, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.ink)))
             .child(chevron(open, &th))
             // A Space's menu, the same from a right click on its row and from its … button.
@@ -571,14 +594,14 @@ impl AppView {
                 this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ev.position, cx);
             }))
             .child(
+                // Always shown, as the arrow is: at the row's end, 4 px in, under the Spaces' head's Join or create.
                 div()
                     .absolute()
-                    .right(px(26.))
+                    .right(px(4.))
                     .top_0()
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .when(!menu_open, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                     .child(
                         ui::icon_button(SharedString::from(format!("space-menu-{}", sp.id)), "ellipsis", Size::Sm, menu_open, false, cx.listener(move |this, ev: &ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -625,6 +648,8 @@ impl AppView {
             let unread = inside.iter().any(|r| r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || st.mention_counts.get(&r.id).copied().unwrap_or(0) > 0));
             let cid = c.id.clone();
             let ink = th.c.ink;
+            let manage = can_move(c);
+            let hovered = manage && self.tree_hover.as_deref() == Some(c.id.as_str());
             let header = div()
                     .id(SharedString::from(format!("cat-{}", c.id)))
                     .h(px(36.))
@@ -634,6 +659,7 @@ impl AppView {
                     .gap(px(4.))
                     .pl(px(12.))
                     .pr(px(8.))
+                    .when(hovered, |d| d.pr(px(64.)))
                     .rounded(px(6.))
                     .text_color(th.c.ink2)
                     .text_size(px(10.5))
@@ -655,9 +681,38 @@ impl AppView {
                     }))
                     .child(chevron(open, &th))
                     .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
-                    .when(mentions > 0 && !open, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
-                    .when(mentions == 0 && unread && !open, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)))
-                    .into_any_element();
+                    .when(mentions > 0 && !open && !hovered, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
+                    .when(mentions == 0 && unread && !open && !hovered, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)));
+            // For who may manage the category, under the pointer: its edit, as a room's settings, and a new room in it,
+            // the create room dialog with the category already picked.
+            let header = div()
+                .id(SharedString::from(format!("cat-head-{}", c.id)))
+                .relative()
+                .when(manage, |d| d.on_hover(self.tree_hover_listener(&c.id, cx)))
+                .child(header)
+                .when(hovered, |d| {
+                    let (s1, r1, s2, r2) = (sp.id.clone(), c.id.clone(), sp.id.clone(), c.id.clone());
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .mr(px(4.))
+                            .flex()
+                            .items_center()
+                            .gap(px(1.))
+                            .child(row_action(SharedString::from(format!("cat-edit-{}", c.id)), "pencil", 13., t("shell_category_edit"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_room_settings(&s1, &r1, cx);
+                            })))
+                            .child(row_action(SharedString::from(format!("cat-new-room-{}", c.id)), "plus", 14., t("shell_room_create"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_create_room(&s2, Some(r2.clone()), cx);
+                            }))),
+                    )
+                })
+                .into_any_element();
             let header = self.drag_row(header, &sp.id, c, index_of(&c.id), can_move(c), drag_rows.clone(), cx);
             tree = tree.child(header);
             if open {
@@ -684,6 +739,9 @@ impl AppView {
         let hover = th.c.sb_hover;
         let hover_ink = th.c.ink;
         let mark = if r.kind == ROOM_VOICE { "volume-2" } else { "hash" };
+        // Who may manage the room has its settings under the pointer at the row's end, in place of its marks.
+        let manage = has_permission(sp, r, flag::MANAGE_CHANNELS);
+        let hovered = manage && self.tree_hover.as_deref() == Some(r.id.as_str());
         let lit_voice = r.kind == ROOM_VOICE && !voice.is_empty();
         let mark_ink = if lit_voice { th.c.alive_text } else { ink };
         let mut row = div()
@@ -695,6 +753,7 @@ impl AppView {
             .gap(px(7.))
             .pl(px(12.))
             .pr(px(8.))
+            .when(hovered, |d| d.pr(px(32.)))
             .rounded(radius::TILE)
             .text_size(px(13.5))
             .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
@@ -715,7 +774,9 @@ impl AppView {
                     .when(!can_join, |d| d.child(div().absolute().right(px(-8.)).bottom(px(-4.)).rounded_full().bg(th.c.sb_ring).child(ui::lucide("lock", 14., th.c.danger)))),
             )
             .child(div().min_w_0().flex_1().truncate().child(r.name.clone()));
-        if r.kind == ROOM_TEXT && mentions > 0 {
+        if hovered {
+            // The settings' button stands where the marks were.
+        } else if r.kind == ROOM_TEXT && mentions > 0 {
             row = row.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent).ml(px(4.)));
         } else if unread && !active && r.kind == ROOM_TEXT {
             row = row.child(div().ml(px(4.)).size(px(6.)).flex_none().rounded_full().bg(th.c.ink));
@@ -735,7 +796,23 @@ impl AppView {
                 this.open_room(&space_id, &room_id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx)
             }));
         }
-        let mut col = div().flex().flex_col().child(row);
+        let head = div().id(SharedString::from(format!("room-head-{}", r.id))).relative().when(manage, |d| d.on_hover(self.tree_hover_listener(&r.id, cx))).child(row).when(hovered, |d| {
+            let (s, rm) = (sp.id.clone(), r.id.clone());
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(4.))
+                    .flex()
+                    .items_center()
+                    .child(row_action(SharedString::from(format!("room-settings-{}", r.id)), "settings", 14., t("shell_room_settings"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_room_settings(&s, &rm, cx);
+                    }))),
+            )
+        });
+        let mut col = div().flex().flex_col().child(head);
         if !voice.is_empty() {
             let mut people = div().flex().flex_col().pb(px(2.)).pl(px(30.));
             for v in voice {
@@ -792,6 +869,31 @@ impl AppView {
             col = col.child(people);
         }
         col.into_any_element()
+    }
+
+    /// Keeps tree_hover: the row the pointer came to, until it leaves that row.
+    fn tree_hover_listener(&self, id: &str, cx: &mut Context<Self>) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
+        let id = id.to_string();
+        cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered {
+                this.tree_hover = Some(id.clone());
+            } else if this.tree_hover.as_deref() == Some(id.as_str()) {
+                this.tree_hover = None;
+            }
+            cx.notify();
+        })
+    }
+
+    /// collapseEverything: the active room's Space alone open, every category folded but the active room's.
+    fn collapse_everything(&mut self, cx: &mut Context<Self>) {
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let space = self.selected_space_id();
+        let channel = self.active_channel();
+        let active_category = space.as_deref().and_then(|s| st.space(s)).and_then(|sp| sp.rooms.iter().find(|r| Some(&r.id) == channel.as_ref())).and_then(|r| r.parent_id.clone());
+        let categories = st.spaces.iter().flat_map(|sp| sp.rooms.iter().filter(|r| r.kind == ROOM_CATEGORY).map(|r| r.id.clone())).collect();
+        self.space_tree.collapse_all(space.as_deref(), active_category.as_deref(), categories);
+        self.save_tree(cx);
+        cx.notify();
     }
 
     fn profile_row(&mut self, st: &State, cx: &mut Context<Self>) -> AnyElement {
@@ -1024,6 +1126,26 @@ impl AppView {
             .when(picked == Filter::Spaces && unread_chats, |d| d.child(dot().left(relative(0.6666)).ml(px(-12.))))
             .when(picked == Filter::Chats && unread_rooms, |d| d.child(dot().right(px(9.))))
     }
+}
+
+/// A room's or a category's control under the pointer (iconButtonClass("sm"), 26 px): the pointer's alone, as the
+/// row's menu holds the same for the keys.
+fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let th = theme(cx);
+    let (hover, hover_ink) = (th.c.sb_hover, th.c.ink);
+    div()
+        .id(id)
+        .size(px(26.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_color(th.c.ink2)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(svg().path(icon(glyph)).size(px(size)).text_color(th.c.ink2))
 }
 
 /// voiceLabel's state: deafened hears no one and says nothing, so it comes before muted.
