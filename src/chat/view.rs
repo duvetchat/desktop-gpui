@@ -670,13 +670,18 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
 }
 
 /// MessageList's author target: a right-click on an author's picture or name opens their member menu, whose Profile
-/// opens beside them; a webhook's has no menu, nor the message's under it.
-fn author_menu(row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+/// opens beside them. A webhook's has none, nor the message's under it: its picture (`picture`, for the avatar's target)
+/// has the default menu's items, as any picture.
+fn author_menu(row: &Row, room: &str, space_id: &str, picture: bool, entity: &WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
     let m = &row.message;
     let (e, user, space, room, name, bot, webhook) = (entity.clone(), m.author(), space_id.to_string(), room.to_string(), row.author.clone(), row.is_bot, m.webhook_id.is_some());
-    move |ev, _, cx| {
+    let avatar = picture.then(|| row.avatar.clone()).flatten();
+    move |ev, window, cx| {
         cx.stop_propagation();
         if webhook {
+            if let Some(src) = &avatar {
+                crate::chat::default_menu::media_menu(e.clone(), false, src.clone())(ev, window, cx);
+            }
             return;
         }
         let at = ev.position;
@@ -840,7 +845,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                     let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true, cx));
                 })
             })
-            .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, entity))
+            .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, true, entity))
             .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.))
             .into_any_element()
     } else {
@@ -871,7 +876,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child({
-                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, entity)).child(row.author.clone());
+                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
                     if row.member {
                         let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
                         name.cursor_pointer().hover(|s| s.underline()).on_click(move |ev, _, cx| {
@@ -988,7 +993,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     };
     let mut column = div().relative().max_w(relative(0.65)).min_w_0().flex().flex_col().gap(px(4.)).map(|d| if mine { d.items_end() } else { d.items_start() });
     if !mine && row.shape.first {
-        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, entity)).child(row.author.clone());
+        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
         let name = if row.member { name.cursor_pointer().hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
         column = column.child(
             div()
@@ -1025,7 +1030,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                     .id(SharedString::from(format!("msg-avb-{}", m.id)))
                     .rounded_full()
                     .when(row.member, |d| d.cursor_pointer().on_click(profile.clone()))
-                    .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, entity))
+                    .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, true, entity))
                     .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 28.)),
             );
         }

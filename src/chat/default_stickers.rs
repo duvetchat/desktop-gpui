@@ -296,11 +296,11 @@ pub fn forget_failed() {
     stickers().draws.retain(|_, d| *d != Draw::Failed);
 }
 
-/// The name of a default sticker drawn (`found.name`), which its menu copies: none while it's on its way, for one given
-/// up, or for one drawn by its files' names alone.
+/// The name of a default sticker drawn as its picture (`found.name`), which its menu copies: "" for one drawn by its
+/// files' names alone; none while it's on its way or once it's given up, when no picture shows.
 pub fn drawn_name(id: &str) -> Option<String> {
     match stickers().draws.get(id) {
-        Some(Draw::Ready { name, .. }) if !name.is_empty() => Some(name.clone()),
+        Some(Draw::Ready { name, .. }) => Some(name.clone()),
         _ => None,
     }
 }

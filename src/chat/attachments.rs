@@ -389,21 +389,37 @@ fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui:
 }
 
 /// A picture's right-click (#445): View first, as its click, then the default menu's items; a conversation's picture
-/// only once this device opened it, which then offers Copy image alone, as bytes (data-decrypted). Under its spoiler's
-/// cover it has none (inert), and the message's own menu opens.
+/// only once this device opened it, which then offers Copy image alone, as bytes (data-decrypted). Its thumbnail meanwhile
+/// is a picture with nothing to offer (leftToDefault: no menu at all), and what shows without one is the message's.
+/// Under its spoiler's cover it has none (inert), and the message's own menu opens.
 fn picture_menu(place: &Place, a: &Attachment, hidden: bool) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut App) + 'static {
     use crate::chat::default_menu::{Lead, Media, MenuTarget, target_menu};
     let (entity, src, alt) = (place.entity.clone(), src_of(a), display_name(&a.filename));
     let size = a.width.zip(a.height).map(|(w, h)| (w as f32, h as f32));
-    let sealed = a.sealed.as_ref().map(|s| s.file.id.clone());
+    let sealed = a.sealed.as_ref().map(|s| (s.file.id.clone(), sealed_thumbnail(s).is_some()));
     move |ev, window, cx| {
-        let opened = sealed.as_deref().is_none_or(|id| matches!(crate::e2e::decrypted::state(id), Some(crate::e2e::decrypted::State::Ready { image: Some(_), .. })));
-        if hidden || !opened {
+        if hidden {
             return;
+        }
+        if let Some((id, thumbnail)) = &sealed {
+            if !matches!(crate::e2e::decrypted::state(id), Some(crate::e2e::decrypted::State::Ready { image: Some(_), .. })) {
+                if *thumbnail {
+                    cx.stop_propagation();
+                }
+                return;
+            }
         }
         let target = MenuTarget { media: Some(Media { video: false, src: src.clone(), decrypted: sealed.is_some() }), lead: Some(Lead::View { src: src.clone(), alt: alt.clone(), size }), ..Default::default() };
         target_menu(entity.clone(), target)(ev, window, cx)
     }
+}
+
+/// A conversation's picture's thumbnail, the one inside its message: a JPEG or a PNG whose header says 320 px a side at
+/// most.
+fn sealed_thumbnail(sealed: &crate::chat::model::SealedAttachment) -> Option<std::sync::Arc<gpui::Image>> {
+    let bytes = sealed.file.thumbnail.as_deref().and_then(crate::e2e::cbor::canonical_bytes).filter(|b| crate::e2e::files::thumbnail_drawn(b))?;
+    let fmt = if crate::e2e::files::sniff_type(&bytes) == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
+    Some(std::sync::Arc::new(gpui::Image::from_bytes(fmt, bytes)))
 }
 
 fn picture(a: &Attachment, fit: ObjectFit, round: gpui::Pixels, hidden: bool, (bw, bh): (f32, f32), th: &Theme) -> AnyElement {
@@ -443,17 +459,7 @@ fn sealed_picture(sealed: &crate::chat::model::SealedAttachment, fit: ObjectFit,
         Some(State::Failed(reason)) => base.flex().items_center().justify_center().p(px(12.)).text_center().text_size(px(12.5)).text_color(th.c.ink2).child(sealed_failure(reason)).into_any_element(),
         Some(State::Ready { image: None, .. }) => base.flex().items_center().justify_center().text_size(px(12.5)).text_color(th.c.ink2).child(t("e2e_file_unavailable")).into_any_element(),
         _ => {
-            let thumb = sealed
-                .file
-                .thumbnail
-                .as_deref()
-                .and_then(crate::e2e::cbor::canonical_bytes)
-                .filter(|b| crate::e2e::files::thumbnail_drawn(b))
-                .map(|b| {
-                    let fmt = if crate::e2e::files::sniff_type(&b) == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
-                    std::sync::Arc::new(gpui::Image::from_bytes(fmt, b))
-                });
-            match thumb {
+            match sealed_thumbnail(sealed) {
                 Some(image) => base.child(crate::ui::picture::picture_bytes(image, bw, bh, fit).size_full().rounded(round).opacity(if hidden { 0. } else { 0.6 })).into_any_element(),
                 None => base.flex().items_center().justify_center().child(ui::spinner(SharedString::from(format!("sealed-{}", sealed.file.id)), 18., th.c.line, th.c.ink2)).into_any_element(),
             }
@@ -649,7 +655,13 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
     if let Some(id) = m.default_sticker_id.as_ref() {
         let (entity, sticker) = (place.entity.clone(), id.clone());
         let menu = move |ev: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut App| {
+            // Its picture has nothing of the message's (leftToDefault), and only its name, when it has one; its box while
+            // it loads, or once it's given up, is the message's.
             let Some(name) = crate::chat::default_stickers::drawn_name(&sticker) else { return };
+            if name.is_empty() {
+                cx.stop_propagation();
+                return;
+            }
             crate::chat::default_menu::target_menu(entity.clone(), crate::chat::default_menu::MenuTarget { sticker: Some((name, None)), ..Default::default() })(ev, window, cx)
         };
         return Some(div().flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::chat::default_stickers::sticker_image(id, 136., th)).into_any_element());
