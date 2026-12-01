@@ -1,6 +1,7 @@
 //! What a message's row offers (MessageList's hoverBar and messageItems): three quick reactions, Add reaction, Reply,
 //! Edit for the user's own and More, whose menu has five quick reactions, Reply, Copy text, Copy link, Edit, Pin or
-//! Unpin and Delete; InlineMessageEditor (Enter saves, Escape discards); and ConfirmDialog before a deletion.
+//! Unpin and Delete; InlineMessageEditor (Enter saves, Escape discards, a formatting key writes Markdown, Ctrl+Z goes
+//! back through its own history); and ConfirmDialog before a deletion.
 use gpui::{
     AnyElement, App, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px, relative,
@@ -335,20 +336,36 @@ impl AppView {
     /// startEdit: the message's text in the editor, its caret at the end.
     pub(crate) fn start_edit(&mut self, room: &str, m: &GatewayMessage, window: &mut Window, cx: &mut Context<Self>) {
         use crate::ui::message_box::{MenuKey, MessageBox, MessageBoxEvent};
-        let input = cx.new(|cx| MessageBox::new(cx, t("chat_edit_placeholder")));
+        // Its formatting keys write Markdown, as the message box's do (#731).
+        let input = cx.new(|cx| {
+            let mut b = MessageBox::new(cx, t("chat_edit_placeholder"));
+            b.formatting = true;
+            b
+        });
         let names = crate::chat::view::chip_names(room, &store(cx).read(cx).state);
         input.update(cx, |i, cx| {
             i.set_names(names, cx);
             i.set_text(m.content.clone().unwrap_or_default(), cx);
+            // What Ctrl+Z goes back through, from the text the box opens with, its caret at the end (#731).
+            i.keep_own_history();
         });
-        cx.subscribe_in(&input, window, |this, _, ev: &MessageBoxEvent, _, cx| match ev {
+        cx.subscribe_in(&input, window, |this, input, ev: &MessageBoxEvent, _, cx| match ev {
             MessageBoxEvent::Submitted => this.save_edit(cx),
             // Escape discards the edit; with its suggestions open, it closes them first.
             MessageBoxEvent::Escape => {
                 this.editing = None;
                 cx.notify();
             }
-            MessageBoxEvent::Changed => this.refresh_edit_suggestion(cx),
+            // Typing looks for suggestions at the caret; a formatting key, a suggestion picked, an undo or a redo closes
+            // them (#731).
+            MessageBoxEvent::Changed if input.read(cx).typed_last() => this.refresh_edit_suggestion(cx),
+            MessageBoxEvent::Changed => {
+                if let Some(e) = this.editing.as_mut() {
+                    e.suggest = None;
+                    e.input.update(cx, |i, _| i.menu_open = false);
+                }
+                cx.notify();
+            }
             MessageBoxEvent::MenuKey(key) => match key {
                 MenuKey::Up | MenuKey::Down => {
                     if let Some(s) = this.editing.as_mut().and_then(|e| e.suggest.as_mut()) {

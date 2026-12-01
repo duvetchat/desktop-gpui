@@ -152,7 +152,12 @@ impl AppView {
                 (None, Some(title)) => tv("people_conversation_placeholder", &[("name", title.into())]),
                 (None, None) => tv("chat_input_placeholder_room", &[("room", name.into())]),
             };
-            let input = cx.new(|cx| MessageBox::new(cx, placeholder));
+            // Its formatting keys write Markdown (#731).
+            let input = cx.new(|cx| {
+                let mut b = MessageBox::new(cx, placeholder);
+                b.formatting = true;
+                b
+            });
             let room_id = room.to_string();
             let key_id = key.to_string();
             let in_thread = thread.is_some();
