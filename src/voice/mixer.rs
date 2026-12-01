@@ -23,6 +23,11 @@ fn voices() -> &'static Mutex<Voices> {
     V.get_or_init(Default::default)
 }
 
+/// Held by every test that touches the voices, here or through deafening: the harness runs tests at once, and a mix
+/// takes every buffer, sets every level, and plays nothing while deafened.
+#[cfg(test)]
+pub(crate) static TEST_VOICES: Mutex<()> = Mutex::new(());
+
 /// A person's decoded samples, to play.
 pub fn push(user: &str, samples: &[f32]) {
     let mut v = voices().lock().unwrap_or_else(|e| e.into_inner());
@@ -139,6 +144,7 @@ mod tests {
 
     #[test]
     fn voices_mix_and_never_lag() {
+        let _voices = TEST_VOICES.lock().unwrap_or_else(|e| e.into_inner());
         push("mixer-test-a", &vec![0.25; 480]);
         push("mixer-test-b", &vec![0.5; 480]);
         let mut mix = Mix { block: vec![], at: 0 };
@@ -158,6 +164,7 @@ mod track_keys {
 
     #[test]
     fn a_persons_tracks_play_apart_and_count_as_theirs() {
+        let _voices = TEST_VOICES.lock().unwrap_or_else(|e| e.into_inner());
         push("u1#voice", &[0.5; 10]);
         push("u1#screen", &[0.5; 10]);
         push("u10#voice", &[0.5; 10]);

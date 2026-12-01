@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `dceeb98` (dev,
-2026-11-30, version 1.2.13): 72 in all, the 25 merges into `dev`, the 3 merges inside a pull request, and the 44
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `0de2e86` (dev,
+2026-11-30, version 1.2.14): 74 in all, the 26 merges into `dev`, the 3 merges inside a pull request, and the 45
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -104,3 +104,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 70 | 4897190 | merge #729 | merge | 8bdb4c0 | ✅ #184, with the version |
 | 71 | 52d9215 | #732 | app | the bio read and sent as `bio`, null when there's none (api#466) | ✅ #199 |
 | 72 | dceeb98 | merge #733 | merge | 52d9215 | ✅ #199 |
+| 73 | 2f37ba8 | #734 | version | 1.2.14 | ✅ #201 (`APP_VERSION` 1.2.14) |
+| 74 | 0de2e86 | merge #735 | merge | 2f37ba8 | ✅ #201, with the version |
