@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `8543e56` (dev,
-2026-12-01, version 1.2.15): 79 in all, the 28 merges into `dev`, the 3 merges inside a pull request, and the 48
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `780b6f1` (dev,
+2026-12-01, version 1.2.16): 86 in all, the 31 merges into `dev`, the 3 merges inside a pull request, and the 52
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -111,6 +111,13 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 77 | a5a6eab | merge #737 | merge | 59855a4, 442cc04 | ✅ #204 |
 | 78 | 81c535f | #739 | version | 1.2.15 | ✅ #206 (`APP_VERSION` 1.2.15) |
 | 79 | 8543e56 | merge #740 | merge | 81c535f | ✅ #206, with the version |
+| 80 | 957dd68 | #738 | CI | the macOS build signed and notarized in a job of its own, which installs nothing, with Apple's secrets there alone | ➖ the port signs nothing with Apple: its macOS build ships unsigned, and none of its jobs holds an Apple secret |
+| 81 | e2e69ec | #738 | CI | a link in what the build hands on refused; notarytool's exit and the payload the extractor opens checked (fixes #80) | ➖ with #80 |
+| 82 | 71b0e9d | merge #743 | merge | 957dd68, e2e69ec | ➖ with #80 |
+| 83 | 7572daa | #744 | version | 1.2.16 | ✅ #210 (`APP_VERSION` 1.2.16) |
+| 84 | 16e9ccf | merge #745 | merge | 7572daa | ✅ #210, with the version |
+| 85 | 4498081 | #445 | app | right-click menus for messages and their parts, voice and calls, popovers and the Friends view | ✅ #215 (➖ a bot's ephemeral message, and Duvet's link chips and cards, which the port doesn't draw) |
+| 86 | 780b6f1 | merge #754 | merge | 4498081 | ✅ #215 |
 
 ## Open pull requests, ported before they reach `dev`
 

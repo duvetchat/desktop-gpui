@@ -196,6 +196,19 @@ fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Wind
         .into_any_element()
 }
 
+/// A sticker's menu in the picker (#445): Send, as its click, and the Space a Space's sticker comes from.
+fn sticker_menu(view: gpui::WeakEntity<AppView>, sticker: String, space: Option<String>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    crate::chat::context_menus::on_right_click(view, move |_, _, cx| {
+        use crate::chat::context_menus::Item;
+        let send = sticker.clone();
+        let mut items = vec![Item::new("send-horizontal", t("chat_send"), move |this, window, cx| this.pick_sticker(send.clone(), window, cx))];
+        if let Some(from) = space.as_ref().and_then(|id| store(cx).read(cx).state.space(id).cloned()) {
+            items.push(Item::new("arrow-up-right", tv("shell_menu_open_space", &[("name", from.name.clone().into())]), move |this, _, cx| this.open_place(&from.id, None, crate::shell::pane::OpenHow::Here, cx)));
+        }
+        vec![items]
+    })
+}
+
 fn emoji_glyph(code: &str, custom: Option<&CustomEmoji>) -> AnyElement {
     match custom {
         Some(ce) => crate::ui::picture::picture(attachment_src(&ce.attachment_id), 22., 22., ObjectFit::Contain).size(px(22.)).into_any_element(),
@@ -383,7 +396,7 @@ impl AppView {
     }
 
     /// A GIF's pick sends its link, replying as the box's next message would (in a thread, to the thread).
-    fn pick_gif(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pick_gif(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Target::Box(key)) = self.picker.as_ref().map(|p| p.target.clone()) {
             let reply = self.take_box_reply(&key);
             let room = self.box_room(&key);
@@ -477,7 +490,12 @@ impl AppView {
                 .left(left)
                 .top(top)
                 .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_picker(window, cx)))
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    // A menu over it (a sticker's, a GIF's) takes the press first.
+                    if !this.a_menu_is_open() {
+                        this.close_picker(window, cx);
+                    }
+                }))
                 .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                     if ev.keystroke.key == "escape" {
                         cx.stop_propagation();
@@ -664,6 +682,14 @@ impl AppView {
                     .overflow_hidden()
                     .cursor_pointer()
                     .hover(move |s| s.border_2().border_color(accent))
+                    // Its right-click offers Send first, as its click, then its picture's items (the default menu's, #445).
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        crate::chat::default_menu::target_menu(
+                            cx.entity().downgrade(),
+                            crate::chat::default_menu::MenuTarget { lead: Some(crate::chat::default_menu::Lead::Send(url.clone())), media: Some(crate::chat::default_menu::Media { video: false, src: g.preview.clone(), decrypted: false }), ..Default::default() },
+                        ),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| this.pick_gif(url.clone(), window, cx)))
                     .child(crate::ui::picture::picture(g.preview.clone(), col_w, h, ObjectFit::Cover).w(px(col_w)).h(px(h)).rounded(px(12.)));
                 if lh <= rh {
@@ -732,6 +758,7 @@ impl AppView {
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
+                            .on_mouse_down(gpui::MouseButton::Right, sticker_menu(cx.entity().downgrade(), s.id.clone(), None))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(id.clone(), window, cx)))
                             .child(defaults::sticker_image(&s.id, 100., th))
                             .into_any_element()
@@ -756,6 +783,7 @@ impl AppView {
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
+                            .on_mouse_down(gpui::MouseButton::Right, sticker_menu(cx.entity().downgrade(), s.attachment_id.clone(), Some(space.id.clone())))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(att.clone(), window, cx)))
                             .child(crate::ui::picture::picture(attachment_src(&s.attachment_id), 100., 100., ObjectFit::Contain).size_full())
                             .tooltip(ui::tooltip::tip(s.name.clone(), None))

@@ -291,6 +291,28 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .into_any_element()
 }
 
+impl AppView {
+    /// toggleSpoiler: a draft's file again, its name with or without SPOILER_.
+    pub(crate) fn toggle_draft_spoiler(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
+        if let Some(f) = self.room_views.get_mut(key).and_then(|v| v.files.get_mut(index)) {
+            let shown = crate::chat::attachments::display_name(&f.name);
+            f.name = if crate::chat::attachments::is_spoiler(&f.name) { shown } else { format!("SPOILER_{shown}") };
+            cx.notify();
+        }
+    }
+
+    /// removePendingFile: a file out of the draft.
+    pub(crate) fn remove_draft_file(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
+        if let Some(v) = self.room_views.get_mut(key) {
+            if index < v.files.len() {
+                v.files.remove(index);
+            }
+        }
+        self.box_error.remove(key);
+        cx.notify();
+    }
+}
+
 /// The draft's files over the box: each one's name, size, spoiler switch and ×.
 pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
     if files.is_empty() {
@@ -330,30 +352,16 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
                 .shadow(th.shadow.raised.clone())
                 .child(div().truncate().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name.clone()))
                 .child(div().flex_none().text_size(px(11.)).text_color(th.c.ink2).child(crate::i18n::chat_file_size(f.bytes.len() as u64)))
+                .on_mouse_down(gpui::MouseButton::Right, crate::chat::context_menus::draft_file_menu(cx.entity().downgrade(), room.to_string(), i))
                 .child(
                     small(format!("spoil-{room}-{i}"), if spoiler { "eye-off" } else { "eye" }, spoiler, th)
                         .tooltip(ui::tooltip::tip(t(if spoiler { "chat_file_spoiler_remove" } else { "chat_file_spoiler_mark" }), None))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // toggleSpoiler: the file again, its name with or without SPOILER_.
-                            if let Some(f) = this.room_views.get_mut(&r1).and_then(|v| v.files.get_mut(i)) {
-                                let shown = crate::chat::attachments::display_name(&f.name);
-                                f.name = if crate::chat::attachments::is_spoiler(&f.name) { shown } else { format!("SPOILER_{shown}") };
-                                cx.notify();
-                            }
-                        })),
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_draft_spoiler(&r1, i, cx))),
                 )
                 .child(
                     small(format!("unfile-{room}-{i}"), "x", false, th)
                         .tooltip(ui::tooltip::tip(tv("chat_file_remove", &[("name", name.into())]), None))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(v) = this.room_views.get_mut(&r2) {
-                                if i < v.files.len() {
-                                    v.files.remove(i);
-                                }
-                            }
-                            this.box_error.remove(&r2);
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_draft_file(&r2, i, cx))),
                 ),
         );
     }

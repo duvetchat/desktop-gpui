@@ -1,6 +1,7 @@
 //! VoiceNoteBar: the playback bar at the sidebar's foot while a voice note plays (the mobile app's playback_bar.dart).
 //! A line of progress on top, which a press seeks along; play or pause; what plays (an audio file's name, else its
-//! author) with its room and how far it is; its speed, the volume, and Stop. It draws nothing while nothing plays.
+//! author) with its room and how far it is; its speed, the volume, and Stop. It draws nothing while nothing plays. A
+//! right-click offers its play button, its Stop, and the message the note is in (#445).
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, canvas, div, px, relative};
@@ -96,8 +97,17 @@ impl AppView {
             .tooltip(ui::tooltip::tip(t("media_stop"), None))
             .on_click(|_, _, _| vn::stop())
             .child(ui::lucide("x", 14., th.c.ink2));
+        // A note that ends takes its bar away, and the bar's menu with it.
+        let menu = crate::chat::context_menus::on_right_click(cx.entity().downgrade(), |_, _, _| {
+            use crate::chat::context_menus::Item;
+            let Some(note) = vn::note() else { return vec![] };
+            let own = vec![Item::new(if note.playing { "pause" } else { "play" }, t(if note.playing { "media_pause" } else { "media_play" }), |_, _, _| vn::toggle()), Item::new("square", t("media_stop"), |_, _, _| vn::stop())];
+            let jump = note.link.map(|link| vec![Item::new("message-square-share", t("chat_jump_to_message"), move |this, _, cx| this.jump_to_link(&link, cx))]).unwrap_or_default();
+            vec![own, jump]
+        });
         Some(
             div()
+                .on_mouse_down(MouseButton::Right, menu)
                 .mx(px(10.))
                 .mb(px(8.))
                 .flex_none()

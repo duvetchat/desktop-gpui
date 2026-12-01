@@ -386,27 +386,12 @@ impl AppView {
             .justify_center()
             .overflow_hidden()
             .cursor_pointer()
-            // A tile's member menu on a right-click (desktop#672), as the sidebar's voice people have it: in a Space's
-            // voice room, for the tile's person, with the voice items the user may use on them.
-            .when_some((!call).then(|| (scope.to_string(), person.id.clone(), person.name.clone())), |d, (room, user, name)| {
-                d.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                    let st = crate::store::store(cx).read(cx).state.clone();
-                    let Some(sp) = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)) else { return };
-                    cx.stop_propagation();
-                    let member_id = sp.members.iter().find(|m| m.user_id == user).map(|m| m.id.clone());
-                    let bot = sp.users.iter().find(|u| u.id == user).is_some_and(|u| u.is_bot);
-                    let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, Some(sp));
-                    let at = ev.position;
-                    let state = crate::chat::member_menu::MemberMenuState::new(person, Some(sp.id.clone()), None, gpui::point(at.x + px(20.), at.y - px(20.)), true);
-                    this.open_member_menu(state, at, cx);
-                }))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let (scope, key, tiles) = (&press.0, &press.1, &press.2);
-                let state = this.stages.entry(scope.clone()).or_default();
-                state.choice = voice_stage::press_tile(tiles, &state.choice, key);
-                cx.notify();
-            }));
+            // A tile's menu on a right-click: its person's member menu (desktop#672), as the sidebar's voice people have
+            // it, with the voice items the user may use on them in a Space's voice room, or a conversation's in a call;
+            // then the tile's own (#445): Focus or Back to grid, as its click, and on someone's screen Watch stream or
+            // Stop watching.
+            .on_mouse_down(gpui::MouseButton::Right, tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade()))
+            .on_click(cx.listener(move |this, _, _, cx| this.press_tile(&press.0, &press.2, &press.1, cx)));
         el = match size {
             Size::Strip => el.h_full().max_w(px(150.)).flex_1().rounded(px(16.)),
             Size::Call => el.w(px(180.)).h(px(136.)).flex_none().rounded(px(18.)),
@@ -424,6 +409,75 @@ impl AppView {
             .child(label)
             .when(tile_speaking, |d| d.child(ui::ring(2., th.c.alive, px(if size == Size::Call { 18. } else if small { 16. } else { 20. }))))
             .into_any_element()
+    }
+}
+
+/// A tile's right-click (pickTile): its person as the Space has them (a room) or as the conversation lists them (a
+/// call), whose Profile opens beside the tile while they're known there, whose Mention writes in the call's box (a
+/// Space's voice room has none), and whose Share history is the call's conversation's; then the tile's own items, worked
+/// out at each draw (tile_menu), which close the menu once the tile is gone.
+fn tile_menu(scope: &str, tile: &Tile, person: &VoicePerson, call: bool, connected: bool, tiles: &[Tile], view: gpui::WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let (scope, key, user, name, screen, tiles) = (scope.to_string(), tile.key.clone(), person.id.clone(), person.name.clone(), tile.kind == TileKind::Screen, tiles.to_vec());
+    move |ev, _, cx| {
+        let at = ev.position;
+        let opened = view
+            .update(cx, |this, cx| {
+                let st = crate::store::store(cx).read(cx).state.clone();
+                let space = (!call).then(|| st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == scope)).cloned()).flatten();
+                let (member_id, known_name, bot, known) = match &space {
+                    Some(sp) => {
+                        let member = sp.members.iter().find(|m| m.user_id == user);
+                        (member.map(|m| m.id.clone()), None, sp.users.iter().find(|u| u.id == user).is_some_and(|u| u.is_bot), member.is_some())
+                    }
+                    None => {
+                        let member = st.conversations.iter().find(|c| c.id == scope).and_then(|c| crate::chat::members::conversation_members(c, &st).into_iter().find(|m| m.user_id == user));
+                        (None, member.as_ref().map(|m| m.name.clone()), member.as_ref().is_some_and(|m| m.bot), member.is_some())
+                    }
+                };
+                if !call && space.is_none() {
+                    return false;
+                }
+                let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), known_name.as_deref().unwrap_or(&name), bot, space.as_ref());
+                let mut state = crate::chat::member_menu::MemberMenuState::new(person, space.as_ref().map(|s| s.id.clone()), call.then(|| scope.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                state.profile = known;
+                state.remove_from_group = false;
+                let (scope, key, user, tiles) = (scope.clone(), key.clone(), user.clone(), tiles.clone());
+                state.extra = Some(std::rc::Rc::new(move |this: &mut AppView, _: &mut gpui::Window, cx: &mut gpui::Context<AppView>| {
+                    use crate::chat::context_menus::{Item, TileFocus, TileNow, TileOf, TileStream, tile_menu};
+                    let me = crate::store::store(cx).read(cx).state.me().map(str::to_string);
+                    let staged = this.stages.get(&scope).and_then(|s| voice_stage::staged_key(&tiles, &s.choice));
+                    let (focus, stream) = tile_menu(
+                        TileOf { screen, own: connected && me.as_deref() == Some(user.as_str()) },
+                        TileNow { staged: staged.as_deref() == Some(key.as_str()), connected, incoming_video: crate::voice::incoming_video(), watched: crate::voice::watching().iter().any(|w| w == &user) },
+                    );
+                    let (s1, k1, t1, u1, u2) = (scope.clone(), key.clone(), tiles.clone(), user.clone(), user.clone());
+                    let mut items = vec![match focus {
+                        TileFocus::Grid => Item::new("layout-grid", crate::i18n::t("call_tile_grid"), move |this, _, cx| this.press_tile(&s1, &t1, &k1, cx)),
+                        TileFocus::Focus => Item::new("focus", crate::i18n::t("call_tile_focus"), move |this, _, cx| this.press_tile(&s1, &t1, &k1, cx)),
+                    }];
+                    match stream {
+                        Some(TileStream::Watch) => items.push(Item::new("screen-share", crate::i18n::t("call_watch_stream"), move |_, _, _| crate::voice::start_watching(&u1))),
+                        Some(TileStream::Stop) => items.push(Item::new("screen-share-off", crate::i18n::t("call_stop_watching"), move |_, _, _| crate::voice::stop_watching(&u2))),
+                        None => {}
+                    }
+                    vec![items]
+                }));
+                this.open_member_menu(state, at, cx);
+                true
+            })
+            .unwrap_or(false);
+        if opened {
+            cx.stop_propagation();
+        }
+    }
+}
+
+impl AppView {
+    /// A tile's click (pressTile): it goes on the stage, or the staged one gives the grid back.
+    fn press_tile(&mut self, scope: &str, tiles: &[Tile], key: &str, cx: &mut Context<Self>) {
+        let state = self.stages.entry(scope.to_string()).or_default();
+        state.choice = voice_stage::press_tile(tiles, &state.choice, key);
+        cx.notify();
     }
 }
 

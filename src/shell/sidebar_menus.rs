@@ -19,12 +19,14 @@ use crate::store::store;
 use crate::theme::theme;
 use crate::ui::{self, Size, Variant, menu, select, text_input::TextInput, toast::Kind};
 
-/// What a column menu is about.
+/// What a column menu is about. A room's mention in a message's text has the room's menu too (MessagePartItems, #445):
+/// Open room, Open in new tab, Open beside, Copy room ID and its notifications.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuOf {
     Space(String),
     Room { space: String, room: String },
     Conversation(String),
+    Mention { space: String, room: String },
 }
 
 pub struct SidebarMenu {
@@ -49,6 +51,10 @@ pub struct CreateRoom {
 
 impl AppView {
     pub(crate) fn open_sidebar_menu(&mut self, of: MenuOf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.message_menu = None;
+        self.member_menu = None;
+        self.default_menu = None;
+        self.context_menu = None;
         self.sidebar_menu = Some(SidebarMenu { of, at, notify_open: false });
         cx.notify();
     }
@@ -466,6 +472,23 @@ impl AppView {
                         let (s5, r5, n5) = (space.clone(), room.clone(), r.name.clone());
                         items.push(item("delete", "trash-2", t("shell_room_delete"), None, true, false, Rc::new(move |this, _, cx| this.ask_delete_room(s5.clone(), r5.clone(), n5.clone(), false, cx)), cx));
                     }
+                }
+            }
+            MenuOf::Mention { space, room } => {
+                let (sp, r) = crate::chat::context_menus::viewable_room(&st.spaces, room).map(|(s, r)| (s.clone(), r.clone()))?;
+                let (s1, r1) = (space.clone(), room.clone());
+                items.push(item("open", "hash", t("shell_open_room"), None, false, false, Rc::new(move |this, _, cx| this.open_place(&s1, Some(&r1), OpenHow::Here, cx)), cx));
+                let (s2, r2) = (space.clone(), room.clone());
+                items.push(item("tab", "app-window", t("shell_open_in_new_tab"), None, false, false, Rc::new(move |this, _, cx| this.open_place(&s2, Some(&r2), OpenHow::Tab, cx)), cx));
+                let (s3, r3) = (space.clone(), room.clone());
+                items.push(item("beside", "columns-2", t("shell_open_beside"), None, false, false, Rc::new(move |this, _, cx| this.open_place(&s3, Some(&r3), OpenHow::Beside, cx)), cx));
+                items.push(menu::menu_separator(cx));
+                let rid = room.clone();
+                items.push(item("copy-id", "copy", t("shell_room_copy_id"), None, false, false, Rc::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(rid.clone()))), cx));
+                // Only text rooms hold messages to notify of; their default is their Space's level.
+                if r.kind == ROOM_TEXT {
+                    let inherited = st.notification_levels.get(&sp.id).copied().unwrap_or(sp.default_notifications.unwrap_or(1));
+                    items.push(notifications(room.clone(), 1, Some(inherited), cx));
                 }
             }
             MenuOf::Conversation(id) => {

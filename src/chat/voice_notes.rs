@@ -39,6 +39,8 @@ pub struct NoteState {
     pub channel_name: Option<String>,
     /// An audio file's name (AudioFilePlayer's), shown in the bar in the author's place.
     pub filename: Option<String>,
+    /// The message it's in, which the bar's menu jumps to (#445); none where the player doesn't know it.
+    pub link: Option<crate::chat::context_menus::MessageLink>,
     pub playing: bool,
     pub current: f64,
     pub duration: f64,
@@ -271,7 +273,7 @@ fn resigned(attachment_id: &str, src: &str) -> String {
 
 /// playVoiceNote: the note from its start (or `at`), or, when it's the note playing, its pause or its play. It plays
 /// once it has its samples, unless another note was asked for or a stop came meanwhile.
-pub fn play(attachment_id: &str, src: &str, author_name: &str, channel_name: Option<&str>, filename: Option<&str>, at: Option<f64>) {
+pub fn play(attachment_id: &str, src: &str, author_name: &str, channel_name: Option<&str>, filename: Option<&str>, link: Option<crate::chat::context_menus::MessageLink>, at: Option<f64>) {
     {
         let s = store();
         if s.waiting.as_ref().is_some_and(|(id, _)| id == attachment_id) {
@@ -322,7 +324,7 @@ pub fn play(attachment_id: &str, src: &str, author_name: &str, channel_name: Opt
         keep(&mut s.samples, MAX_SAMPLES, id.clone(), samples.clone());
         let duration = samples.duration();
         let rate = s.rates.get(&id).copied().unwrap_or(1.);
-        let state = NoteState { attachment_id: id, author_name: author, channel_name: channel, filename: file, playing: true, current: start_at, duration };
+        let state = NoteState { attachment_id: id, author_name: author, channel_name: channel, filename: file, link, playing: true, current: start_at, duration };
         drop(s);
         let sink = sink_at(&samples, start_at, rate, true);
         let mut s = store();
@@ -471,7 +473,7 @@ mod tests {
     #[test]
     fn a_note_goes_on_at_its_new_speed() {
         let samples = Arc::new(Audio { channels: 1, rate: RATE, data: vec![0.1f32; RATE as usize * 6] });
-        let state = NoteState { attachment_id: "note-c".into(), author_name: String::new(), channel_name: None, filename: None, playing: true, current: 0., duration: 6. };
+        let state = NoteState { attachment_id: "note-c".into(), author_name: String::new(), channel_name: None, filename: None, link: None, playing: true, current: 0., duration: 6. };
         store().now = Some(Playing { state, samples, sink: None, from: 0., rate: 1., banked: 0., started: Some(std::time::Instant::now()) });
         std::thread::sleep(Duration::from_millis(300));
         cycle_rate("note-c");

@@ -637,6 +637,39 @@ impl AppView {
         let (place_id, space_id, is_call) = (place.id.clone(), place.space_id.clone(), place.call);
         let dragging = self.streams.drag.is_some();
         let view = cx.entity().downgrade();
+        // A right-click opens its room or call, as its click does, stops it, as its ✕ does, and puts it back in its
+        // corner (#445). The menu goes with the stream: once the user no longer shares it, or watches it, there.
+        let menu = {
+            let (place_id, space_id, name, sharer) = (place_id.clone(), space_id.clone(), place.name.clone(), sharer.clone());
+            crate::chat::context_menus::on_right_click(view.clone(), move |_, _, cx| {
+                use crate::chat::context_menus::Item;
+                let here = voice_place(&crate::store::store(cx).read(cx).state).is_some_and(|p| p.id == place_id);
+                let on = if own_share { crate::voice::screen::sharing() } else { crate::voice::watching().contains(&sharer) };
+                if !here || !on {
+                    return vec![];
+                }
+                let (place_id, space_id, sharer) = (place_id.clone(), space_id.clone(), sharer.clone());
+                vec![
+                    vec![
+                        Item::new("arrow-up-right", tv("call_open_place", &[("place", name.clone().into())]), move |this, _, cx| {
+                            if is_call {
+                                this.open_conversation(&place_id, crate::shell::pane::OpenHow::Here, cx);
+                            } else if let Some(space) = &space_id {
+                                this.open_room(space, &place_id, crate::shell::pane::OpenHow::Here, cx);
+                            }
+                        }),
+                        Item::new("x", t(if own_share { "call_stop_sharing" } else { "call_stop_watching" }), move |_, _, _| {
+                            if own_share {
+                                crate::voice::screen::stop();
+                            } else {
+                                crate::voice::stop_watching(&sharer);
+                            }
+                        }),
+                    ],
+                    vec![Item::new("rotate-ccw", t("call_stream_window_reset"), |this, _, _| this.streams.spot = Spot::default())],
+                ]
+            })
+        };
         let red = th.c.call_red;
         Some(
             div()
@@ -649,6 +682,7 @@ impl AppView {
                     div()
                         .id("stream-window")
                         .group("stream-window")
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .occlude()
                         .relative()
                         .size_full()

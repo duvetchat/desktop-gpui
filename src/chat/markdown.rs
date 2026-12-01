@@ -57,12 +57,15 @@ impl Seg {
     }
 }
 
-/// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention.
+/// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention. A
+/// right-click also lands on a custom emoji (by its ID) and a code block (its code), which take no click.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Link(String),
     User(String),
     Room(String),
+    Emoji(String),
+    Code(String),
 }
 
 /// What the view does with a click on a target, at the pointer's place: MessageText's handlers (a link opens in the
@@ -79,7 +82,8 @@ pub struct Names {
     pub hits: Vec<String>,
     /// Clicks on links and mentions; without it the text is inert (a preview's notification text, a bio's names).
     pub on_click: Option<OnClick>,
-    /// Right-clicks on links (DefaultContextMenu's Open link and Copy link).
+    /// Right-clicks on what the text draws: its links (DefaultContextMenu's Open link and Copy link), its mentions, its
+    /// custom emojis and its code blocks (their own menus, #445). The handler stops the right-click where it opens a menu.
     pub on_menu: Option<OnClick>,
 }
 
@@ -479,12 +483,15 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
     out
 }
 
-/// The runs of a line's segments, on the content font at `size`.
-fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>) {
+/// The runs of a line's segments, on the content font at `size`: the text, what its clicks land on, the pictures drawn
+/// over it, and where its custom emojis are (by their IDs), which only a right-click lands on.
+#[allow(clippy::type_complexity)]
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>) {
     let mut text = String::new();
     let mut runs = vec![];
     let mut targets = vec![];
     let mut customs = vec![];
+    let mut emojis = vec![];
     for s in segs {
         if s.text.is_empty() {
             continue;
@@ -493,7 +500,9 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         if s.style & CUSTOM != 0 {
             let start = text.len();
             text.push_str(room);
-            customs.push((start..text.len(), format!("{}/emojis/{}", crate::common::host_url(), s.data.clone().unwrap_or_default())));
+            let id = s.data.clone().unwrap_or_default();
+            emojis.push((start..text.len(), Target::Emoji(id.clone())));
+            customs.push((start..text.len(), format!("{}/emojis/{id}", crate::common::host_url())));
             runs.push(TextRun { len: room.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });
             continue;
         }
@@ -552,7 +561,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             targets.push((start..text.len(), target));
         }
     }
-    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs)
+    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs, emojis)
 }
 
 /// The emojis' pictures (Twemoji's, and custom ones from /emojis/{id}) over the room the text left them, where its
@@ -594,17 +603,19 @@ fn target_of(s: &Seg) -> Option<Target> {
     None
 }
 
-/// The drawn text, its links and mentions taking clicks when the view hands it a handler.
+/// The drawn text, its links and mentions taking clicks when the view hands it a handler, and right-clicks with its
+/// custom emojis when it hands one for them.
 fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
-    let (text, targets, customs) = styled(segs, size, base_weight, ink, th);
+    let (text, targets, customs, emojis) = styled(segs, size, base_weight, ink, th);
     // A text with custom emojis draws their pictures over it, from its own layout.
-    let emojis = (!customs.is_empty()).then(|| custom_emojis_layer(text.layout().clone(), customs, if size >= 40. { 40. } else { size * 1.375 }));
+    let pictures = (!customs.is_empty()).then(|| custom_emojis_layer(text.layout().clone(), customs, if size >= 40. { 40. } else { size * 1.375 }));
     let layout = text.layout().clone();
-    let text = match emojis {
+    let text = match pictures {
         Some(layer) => div().relative().child(text).child(layer).into_any_element(),
         None => text.into_any_element(),
     };
-    match (&names.on_click, targets.is_empty()) {
+    let menus = names.on_menu.is_some() && !emojis.is_empty();
+    match (&names.on_click, targets.is_empty() && !menus) {
         (Some(on_click), false) => {
             let on_click = on_click.clone();
             let id = {
@@ -634,12 +645,12 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
                     .absolute()
                     .size_full(),
                 )
+                // What a right-click lands on goes to the view's menus, which stop it where they open one.
                 .when_some(names.on_menu.clone(), |d, on_menu| {
-                    let (layout, links) = (layout.clone(), targets.iter().filter(|(_, t)| matches!(t, Target::Link(_))).cloned().collect::<Vec<_>>());
+                    let (layout, parts) = (layout.clone(), targets.iter().chain(emojis.iter()).cloned().collect::<Vec<_>>());
                     d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                         let Ok(ix) = layout.index_for_position(ev.position) else { return };
-                        if let Some((_, target)) = links.iter().find(|(r, _)| r.contains(&ix)) {
-                            cx.stop_propagation();
+                        if let Some((_, target)) = parts.iter().find(|(r, _)| r.contains(&ix)) {
                             on_menu(target, ev.position, window, cx);
                         }
                     })
@@ -921,8 +932,9 @@ fn copied_blocks() -> &'static std::sync::Mutex<HashMap<u64, std::time::Instant>
 /// A code block (msg-code-block, with message-styles' look): the code's own fill, radius 10, 12.5 px; each line with
 /// its number (msg-ln: 10 px, ink2 at 70%, right-aligned in 2rem with 0.75rem each side); its language in small
 /// capitals in the corner (msg-code-lang); and a Copy button (msg-code-copy) that shows under the pointer and, once
-/// clicked, a check for 1.5 s. Lines don't wrap: a long one scrolls the block sideways.
-fn code_block(lang: Option<&str>, code: &str, th: &Theme) -> AnyElement {
+/// clicked, a check for 1.5 s. Lines don't wrap: a long one scrolls the block sideways. A right-click on it goes to the
+/// view's menus (Copy code, #445), with its code.
+fn code_block(lang: Option<&str>, code: &str, on_menu: Option<OnClick>, th: &Theme) -> AnyElement {
     let dark = th.mode == crate::theme::Mode::Dark;
     let runs = lang.and_then(|l| crate::chat::highlight::highlight(code, l, dark));
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1012,6 +1024,10 @@ fn code_block(lang: Option<&str>, code: &str, th: &Theme) -> AnyElement {
         .line_height(relative(1.5))
         .text_color(th.c.ink)
         .min_w_0()
+        .when_some(on_menu, |d, on_menu| {
+            let code = code.to_string();
+            d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| on_menu(&Target::Code(code.clone()), ev.position, window, cx))
+        })
         .child(div().id(SharedString::from(format!("code-scroll-{key:x}"))).w_full().overflow_x_scroll().child(lines))
         .children(lang.filter(|l| !l.is_empty()).map(|l| {
             // Small capitals, 0.06em apart: a hair space between the letters.
@@ -1044,7 +1060,7 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
     let mut col: Div = div().flex().flex_col().max_w_full().min_w_0();
     for (n, b) in blocks(content).into_iter().enumerate() {
         col = col.child(match b {
-            Block::Code(lang, code) => code_block(lang.as_deref(), &code, th),
+            Block::Code(lang, code) => code_block(lang.as_deref(), &code, names.on_menu.clone(), th),
             Block::Heading(level, text) => {
                 let size = base
                     * match level {

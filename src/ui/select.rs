@@ -38,7 +38,7 @@ pub fn select_menu(field: Bounds<Pixels>, options: Vec<AnyElement>, on_dismiss: 
     // As wide as its field, as a native select's list is: a strut inside the panel's 6 px padding.
     let mut items = vec![div().w(field.size.width - px(12.)).h(px(0.)).into_any_element()];
     items.extend(options);
-    super::menu::menu_panel(point(field.origin.x, field.origin.y + field.size.height + px(4.)), Corner::TopLeft, items, on_dismiss, cx).into_any_element()
+    super::menu::popover_panel(point(field.origin.x, field.origin.y + field.size.height + px(4.)), Corner::TopLeft, items, on_dismiss, cx).into_any_element()
 }
 
 /// pillClass: a 28 px chip, the chosen one in the chosen fill and its ink, the others raised.

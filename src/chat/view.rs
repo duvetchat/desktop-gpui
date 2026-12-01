@@ -355,7 +355,8 @@ impl AppView {
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
             on_click: Some(text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
-            on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+            // Its parts' menus (#445): a member's Mention in this chat's own box.
+            on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: Some(room_id.to_string()), conversation: conversation.as_ref().map(|c| c.id.clone()) })),
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
@@ -459,7 +460,11 @@ impl AppView {
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = messages.iter().find(|m| m.id == id)?;
             let (name, _, _) = author_of(row, space.as_ref());
-            Some(reply_bar(room_id, &name, mention, &th, cx))
+            // Its menu (#445): the message it replies to, its @ while the reply may mention its author, Cancel reply.
+            let link = crate::chat::context_menus::message_in(space.as_ref().map(|s| s.id.as_str()).unwrap_or(""), room_id, &row.id);
+            let mentions = crate::chat::context_menus::can_mention(row, st.me());
+            let menu = crate::chat::context_menus::reply_menu(cx.entity().downgrade(), crate::chat::context_menus::BoxOf::Chat(room_id.to_string()), link, name.clone(), mentions);
+            Some(reply_bar(room_id, &name, mention, menu, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus).
         if focused && self.focused_room.as_deref() != Some(room_id) {
@@ -658,9 +663,36 @@ fn skeleton(th: &Theme) -> impl IntoElement {
 
 fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let inner = message_row_inner(row, room, space_id, names, seen, entity, th, cx);
-    match crate::chat::actions::row_menu(room, space_id, &row.message, entity) {
+    match crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity) {
         Some(on_menu) => div().w_full().on_mouse_down(gpui::MouseButton::Right, on_menu).child(inner).into_any_element(),
         None => inner,
+    }
+}
+
+/// MessageList's author target: a right-click on an author's picture or name opens their member menu, whose Profile
+/// opens beside them. A webhook's has none, nor the message's under it: its picture (`picture`, for the avatar's target)
+/// has the default menu's items, as any picture.
+fn author_menu(row: &Row, room: &str, space_id: &str, picture: bool, entity: &WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    let m = &row.message;
+    let (e, user, space, room, name, bot, webhook) = (entity.clone(), m.author(), space_id.to_string(), room.to_string(), row.author.clone(), row.is_bot, m.webhook_id.is_some());
+    let avatar = picture.then(|| row.avatar.clone()).flatten();
+    move |ev, window, cx| {
+        cx.stop_propagation();
+        if webhook {
+            if let Some(src) = &avatar {
+                crate::chat::default_menu::media_menu(e.clone(), false, src.clone())(ev, window, cx);
+            }
+            return;
+        }
+        let at = ev.position;
+        let _ = e.update(cx, |this, cx| {
+            let st = crate::store::store(cx).read(cx).state.clone();
+            let sp = st.space(&space);
+            let member_id = sp.and_then(|s| s.members.iter().find(|x| x.user_id == user)).map(|x| x.id.clone());
+            let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, sp);
+            let state = crate::chat::member_menu::MemberMenuState::new(person, Some(space.clone()), Some(room.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
+            this.open_member_menu(state, at, cx);
+        });
     }
 }
 
@@ -813,22 +845,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                     let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true, cx));
                 })
             })
-            // A right-click opens their menu (MemberMenu), whose Profile opens beside the picture; a webhook has none.
-            .when(m.webhook_id.is_none(), |d| {
-                let (e, user, space, room, name, bot) = (entity.clone(), m.author(), space_id.to_string(), room.to_string(), row.author.clone(), row.is_bot);
-                d.on_mouse_down(gpui::MouseButton::Right, move |ev, _, cx| {
-                    cx.stop_propagation();
-                    let at = ev.position;
-                    let _ = e.update(cx, |this, cx| {
-                        let st = crate::store::store(cx).read(cx).state.clone();
-                        let sp = st.space(&space);
-                        let member_id = sp.and_then(|s| s.members.iter().find(|x| x.user_id == user)).map(|x| x.id.clone());
-                        let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, sp);
-                        let state = crate::chat::member_menu::MemberMenuState::new(person, Some(space.clone()), Some(room.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
-                        this.open_member_menu(state, at, cx);
-                    });
-                })
-            })
+            .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, true, entity))
             .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 36.))
             .into_any_element()
     } else {
@@ -844,9 +861,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     };
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
-        body = body.child(reference_line(r, names, th));
+        body = body.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
-        body = body.child(interaction_line(used, &row.author, room, th));
+        body = body.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
     if row.shape.first {
         body = body.child(
@@ -859,7 +876,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child({
-                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).child(row.author.clone());
+                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
                     if row.member {
                         let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
                         name.cursor_pointer().hover(|s| s.underline()).on_click(move |ev, _, cx| {
@@ -890,9 +907,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(head_time(&m.created_at))),
         );
     }
-    body = body.children(message_content(row, room, names, seen, entity, th, cx));
+    body = body.children(message_content(row, room, space_id, names, seen, entity, th, cx));
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
-        body = body.child(reactions_row(reactions, &m.id, room, entity, th, cx));
+        body = body.child(reactions_row(reactions, &m.id, room, true, entity, th, cx));
     }
     let mut r = div()
         .id(SharedString::from(format!("msg-{}", m.id)))
@@ -976,7 +993,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     };
     let mut column = div().relative().max_w(relative(0.65)).min_w_0().flex().flex_col().gap(px(4.)).map(|d| if mine { d.items_end() } else { d.items_start() });
     if !mine && row.shape.first {
-        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).child(row.author.clone());
+        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
         let name = if row.member { name.cursor_pointer().hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
         column = column.child(
             div()
@@ -994,11 +1011,11 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     if let Some(r) = &m.referenced_message {
-        column = column.child(reference_line(r, names, th));
+        column = column.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
-        column = column.child(interaction_line(used, &row.author, room, th));
+        column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
-    column = column.children(message_content(row, room, names, seen, entity, th, cx));
+    column = column.children(message_content(row, room, space_id, names, seen, entity, th, cx));
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
     if (row.hovered || menu_on_this) && !m.is_pending() && !m.is_ephemeral() && row.editing.is_none() {
         let time = (!row.shape.last).then(|| crate::chat::groups::clock_time(&m.created_at));
@@ -1013,6 +1030,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                     .id(SharedString::from(format!("msg-avb-{}", m.id)))
                     .rounded_full()
                     .when(row.member, |d| d.cursor_pointer().on_click(profile.clone()))
+                    .on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, true, entity))
                     .child(avatar(SharedString::from(format!("msg-av-{}", m.id)), row.avatar.clone(), &row.author, 28.)),
             );
         }
@@ -1057,7 +1075,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                 .flex_col()
                 .gap(px(4.))
                 .map(|d| if mine { d.items_end() } else { d.items_start().ml(px(36.)) })
-                .children(reactions.map(|rs| reactions_row(rs, &m.id, room, entity, th, cx)))
+                .children(reactions.map(|rs| reactions_row(rs, &m.id, room, true, entity, th, cx)))
                 .when(row.shape.last, |d| d.child(div().px(px(4.)).text_size(px(11.)).line_height(relative(1.3)).text_color(th.c.ink2).child(crate::chat::groups::clock_time(&m.created_at)))),
         );
     }
@@ -1083,11 +1101,12 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
 
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
-fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
+fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
     let m = &row.message;
     let mut body: Vec<AnyElement> = vec![];
     let content = m.content.clone().unwrap_or_default();
-    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, compact: false, entity, seen };
+    let link = crate::chat::context_menus::message_in(space_id, room, &m.id);
+    let place = crate::chat::embeds::Place { room: Some(room), message: &m.id, link: Some(link), compact: false, entity, seen };
     let flags = m.flags.unwrap_or(0);
     if row.editing.is_some() {
         if let Some(e) = entity.upgrade() {
@@ -1195,6 +1214,14 @@ fn message_content(row: &Row, room: &str, names: &crate::chat::markdown::Names, 
     body
 }
 
+/// A reply's quote, or a command's line, with its menu (#445) where it names a message.
+pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &str, room: &str, entity: &WeakEntity<AppView>) -> AnyElement {
+    match crate::chat::context_menus::reference_menu(m, space, room, entity) {
+        Some(menu) => div().max_w_full().min_w_0().on_mouse_down(gpui::MouseButton::Right, menu).child(line).into_any_element(),
+        None => line,
+    }
+}
+
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
 /// Its text through renderMarkdownLine, in the content face; one without text says so (chat_quote_without_text).
 pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme) -> AnyElement {
@@ -1286,8 +1313,10 @@ fn deferred_response(m: &GatewayMessage, author: &str, th: &Theme) -> AnyElement
         .into_any_element()
 }
 
-/// MessageReactions: each reaction's chip, lit when it's the user's own; a click adds or takes back theirs.
-pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
+/// MessageReactions: each reaction's chip, lit when it's the user's own; a click adds or takes back theirs, and a right
+/// click opens its menu (#445): the same, who reacted with it (their menus' Mention in the chat's box when `in_chat`,
+/// the chat's own list), and its emoji to copy.
+pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: &str, in_chat: bool, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let me = store(cx).read(cx).state.me().map(str::to_string);
     let mut row = div().flex().flex_wrap().gap(px(4.));
     for r in reactions {
@@ -1301,11 +1330,20 @@ pub(crate) fn reactions_row(reactions: &[MessageReaction], message: &str, room: 
             div()
                 .id(SharedString::from(format!("react-{message}-{key}")))
                 .on_mouse_down(gpui::MouseButton::Right, {
-                    let (e, room, message, key) = (entity.clone(), room.to_string(), message.to_string(), key.clone());
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        let _ = e.update(cx, |this, cx| this.show_reactors(&room, &message, Some(key.clone()), cx));
-                    }
+                    let (room, message, key, reaction) = (room.to_string(), message.to_string(), key.clone(), r.clone());
+                    crate::chat::context_menus::on_right_click(entity.clone(), move |_, _, cx| {
+                        use crate::chat::context_menus::{Item, Toggle, reaction_menu};
+                        let menu = reaction_menu(&reaction, store(cx).read(cx).state.me());
+                        let (r1, m1, name, id) = (room.clone(), message.clone(), reaction.emoji_name.clone(), reaction.emoji_id.clone());
+                        let toggle = match menu.toggle {
+                            Toggle::Remove => Item::new("circle-minus", t("media_reaction_remove"), move |_, _, cx| toggle_reaction(&r1, &m1, &name, id.as_deref(), true, cx)),
+                            Toggle::React => Item::new("smile-plus", tv("chat_react_with", &[("emoji", menu.copy.clone().into())]), move |_, _, cx| toggle_reaction(&r1, &m1, &name, id.as_deref(), false, cx)),
+                        };
+                        let (r2, m2, k2) = (room.clone(), message.clone(), key.clone());
+                        let who = Item::new("users", t("media_reactions_who"), move |this, _, cx| this.show_reactors(&r2, &m2, Some(k2.clone()), in_chat, cx));
+                        let copy = Item::copy("copy", t(if menu.custom { "media_reaction_copy_name" } else { "media_reaction_copy" }), menu.copy.clone());
+                        vec![vec![toggle, who], vec![copy]]
+                    })
                 })
                 .h(px(24.))
                 .flex()
@@ -1365,9 +1403,10 @@ pub fn encode(s: &str) -> String {
 }
 
 /// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
-fn reply_bar(room: &str, name: &str, mention: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+fn reply_bar(room: &str, name: &str, mention: bool, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
     div()
+        .on_mouse_down(gpui::MouseButton::Right, menu)
         .mb(px(6.))
         .h(px(32.))
         .flex()
@@ -1550,6 +1589,8 @@ pub(crate) fn text_clicks(space: Option<String>, view: WeakEntity<AppView>) -> c
                 this.open_room(&sp.id.clone(), room, crate::shell::pane::OpenHow::Here, cx);
             });
         }
+        // Custom emojis and code blocks take no click.
+        crate::chat::markdown::Target::Emoji(_) | crate::chat::markdown::Target::Code(_) => {}
     })
 }
 
@@ -1574,7 +1615,7 @@ impl AppView {
 
 /// Retry of a message that didn't go: in a conversation, after the person's yes where a verified contact's key changed
 /// (askBeforeSend).
-fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>, cx: &mut gpui::App) {
+pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>, cx: &mut gpui::App) {
     if !store(cx).read(cx).is_conversation(room) {
         store(cx).update(cx, |s, cx| s.retry_failed(room, nonce, cx));
         return;

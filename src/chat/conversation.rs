@@ -490,13 +490,41 @@ pub(crate) fn intro(conv: &Conversation, st: &crate::store::state::State, before
 }
 
 
+/// The DM's other person's member menu, from their picture (MemberMenu with the conversation's members): no Space, the
+/// conversation's box for Mention and its history for Share history. A person the conversation doesn't list has none.
+fn intro_member_menu(view: gpui::WeakEntity<AppView>, conversation: String, user: String) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    move |ev, _, cx| {
+        let at = ev.position;
+        let opened = view
+            .update(cx, |this, cx| {
+                let st = crate::store::store(cx).read(cx).state.clone();
+                let Some(c) = st.conversations.iter().find(|c| c.id == conversation) else { return false };
+                let Some(m) = crate::chat::members::conversation_members(c, &st).into_iter().find(|m| m.user_id == user) else { return false };
+                let person = crate::chat::member_menu::person_of(&user, None, &m.name, m.bot, None);
+                let mut state = crate::chat::member_menu::MemberMenuState::new(person, None, Some(conversation.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                state.remove_from_group = false;
+                this.open_member_menu(state, at, cx);
+                true
+            })
+            .unwrap_or(false);
+        if opened {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// ChatIntro of a conversation: a DM's other person (their avatar, @username, status and activity, the start's line,
 /// the Spaces shared with them), a group's faces and people; then Add people for a group's owner and Call while no call
 /// goes on there; then what its encryption says (ConversationStart): when the messages from before it went, and that
 /// those from before the user joined aren't on this device.
 pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>, th: &crate::theme::Theme, cx: &gpui::App) -> AnyElement {
     let face: AnyElement = match &intro.other {
-        Some((id, avatar, _, _, _)) => ui::avatar::avatar(SharedString::from(format!("intro-{id}")), crate::common::avatar_url(avatar.as_deref()), &intro.title, 64.),
+        // Their picture has their member menu, as in the members list, its Profile beside it (#445).
+        Some((id, avatar, _, _, _)) => div()
+            .rounded_full()
+            .on_mouse_down(gpui::MouseButton::Right, intro_member_menu(view.clone(), intro.id.clone(), id.clone()))
+            .child(ui::avatar::avatar(SharedString::from(format!("intro-{id}")), crate::common::avatar_url(avatar.as_deref()), &intro.title, 64.))
+            .into_any_element(),
         None => {
             let n = intro.faces.len();
             div()
@@ -539,11 +567,19 @@ pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>,
         }
     }
     let mut actions = div().mt(px(8.)).flex().flex_wrap().items_center().justify_center().gap(px(8.));
-    // pillClass with the Space's icon first.
+    // pillClass with the Space's icon first; a right-click opens the Space (#445).
     for (id, icon, name) in &intro.shared {
+        let menu = {
+            let (id, name) = (id.clone(), name.clone());
+            crate::chat::context_menus::on_right_click(view.clone(), move |_, _, _| {
+                let id = id.clone();
+                vec![vec![crate::chat::context_menus::Item::new("arrow-up-right", crate::i18n::tv("shell_menu_open_space", &[("name", name.clone().into())]), move |this, _, cx| this.open_place(&id, None, crate::shell::pane::OpenHow::Here, cx))]]
+            })
+        };
         actions = actions.child(
             div()
                 .id(SharedString::from(format!("intro-space-{id}")))
+                .on_mouse_down(gpui::MouseButton::Right, menu)
                 .h(px(28.))
                 .flex_none()
                 .flex()
