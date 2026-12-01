@@ -1,4 +1,4 @@
-//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Call history, New chat, Hide sidebar); the
+//! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, Call history, Hide sidebar); New chat, and the
 //! search field that opens the quick switcher; Chats (Friends, then the chats); Spaces, each a tree of its rooms under
 //! its row (pinned ones first, then those with news, then the quiet ones under their own row); and at its foot the
 //! profile row and the All · Chats · Spaces switch.
@@ -208,7 +208,6 @@ impl AppView {
                     .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full())
                     .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
             })
-            .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, cx.listener(|this, _, _, cx| this.open_new_chat(cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_chat"), None)))
             .child(ui::icon_button(
                 "hide-sidebar",
                 "panel-left",
@@ -218,7 +217,32 @@ impl AppView {
                 cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
                 cx,
             ));
-        let search = div().flex_none().px(px(10.)).pb(px(8.)).child(
+        // New chat, a button of its own above the search field: a direct message or a group (the new chat dialog). Then
+        // the search field, which opens the quick switcher.
+        let (card_hover, line) = (th.c.hover, th.c.line);
+        let new_chat = div()
+            .id("new-chat")
+            .h(px(32.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .rounded(px(10.))
+            .bg(th.c.card)
+            .shadow(th.shadow.raised.clone())
+            .relative()
+            .child(ui::ring(0.5, line, px(10.)))
+            .text_color(th.c.ink)
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(move |s| s.bg(card_hover))
+            .on_click(cx.listener(|this, _, _, cx| this.open_new_chat(cx)))
+            .child(ui::lucide("square-pen", 15., th.c.ink))
+            .child(div().min_w_0().flex_1().truncate().child(t("shell_new_chat")));
+        let search = div().flex_none().flex().flex_col().gap(px(8.)).px(px(10.)).pb(px(8.)).child(new_chat).child(
             div()
                 .id("switcher")
                 .h(px(32.))

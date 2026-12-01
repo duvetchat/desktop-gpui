@@ -1547,7 +1547,7 @@
 	"shell_more": "[short] The pane's ⋯ menu button, for a screen reader.",
 	"shell_more_chats": "[short] The row under the sidebar's latest chats that shows the rest of them.",
 	"shell_mute": "[short] The microphone button: a press mutes it. Its name, and the words on it in the profile row's voice panel. A verb.",
-	"shell_new_chat": "[short] The sidebar's button (and its tooltip) that starts a direct message or a group.",
+	"shell_new_chat": "[short] The sidebar's button over its search field that starts a direct message or a group.",
 	"shell_new_tab": "[short] A tab with no chat in it, and the button (and its tooltip) that opens one.",
 	"shell_no_other_tabs": "[short] The only item of the Split with menu when no other tab is open.",
 	"shell_nothing_unread": "A notice after the key for the next unread chat found none.",
