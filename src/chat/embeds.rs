@@ -27,6 +27,8 @@ pub struct Waits {
 pub struct Place<'a> {
     pub room: Option<&'a str>,
     pub message: &'a str,
+    /// The message, as the players' bar jumps to it (#445).
+    pub link: Option<crate::chat::context_menus::MessageLink>,
     pub compact: bool,
     pub entity: &'a WeakEntity<AppView>,
     /// What the view holds for it, read once by the caller: AppView can't be read while it renders.
@@ -133,6 +135,23 @@ pub fn fit(width: f64, height: f64, max_w: f64, max_h: f64) -> (f32, f32) {
 
 fn open(url: String) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
     move |_, _, cx| cx.open_url(&url)
+}
+
+/// A right-click on a card opens and copies the page it previews, as its floating buttons do (#445); its pictures, its
+/// video and its links keep the default menu, which takes their right-clicks first.
+fn card_menu(place: &Place, url: String) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut App) + 'static {
+    crate::chat::context_menus::on_right_click(place.entity.clone(), move |_, _, _| {
+        let open = url.clone();
+        vec![vec![
+            crate::chat::context_menus::Item::new("external-link", t("shell_menu_open_link"), move |_, _, cx| cx.open_url(&open)),
+            crate::chat::context_menus::Item::copy("copy", t("shell_menu_copy_link"), url.clone()),
+        ]]
+    })
+}
+
+/// A picture's or a video's default menu (Open, Copy image, Copy link), for one from the network.
+fn media_menu(place: &Place, video: bool, src: String) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut App) + 'static {
+    crate::chat::default_menu::media_menu(place.entity.clone(), video, src)
 }
 
 fn waits_of(place: &Place, _: &App) -> Waits {
@@ -281,6 +300,7 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
                         .rounded(radius::CARD)
                         .bg(th.c.secondary_fill)
                         .cursor_pointer()
+                        .when(!hidden, |d| d.on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), media_src(&c["file"]))))
                         .on_click(open(media_src(&c["file"])))
                         .when(hidden, |d| d.opacity(0.))
                         .child(ui::lucide("file-text", 24., th.c.accent_text))
@@ -386,7 +406,7 @@ fn button(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme) -> Any
     b = b.cursor_pointer().hover(|s| s.opacity(0.94));
     if st == style::LINK {
         if let Some(href) = href {
-            b = b.on_click(open(href));
+            b = b.on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), href.clone())).on_click(open(href));
         }
     } else if let (Some(room), Some(id)) = (place.room, custom_id) {
         let (room, message, entity) = (room.to_string(), place.message.to_string(), place.entity.clone());
@@ -407,6 +427,7 @@ fn thumbnail(c: &Value, key: &str, place: &Place, _th: &Theme, cx: &App) -> AnyE
         .flex_none()
         .size(px(side))
         .overflow_hidden()
+        .when(!hidden, |d| d.on_mouse_down(gpui::MouseButton::Right, media_menu(place, false, media_src(media))))
         .child(picture(media_src(media), ObjectFit::Cover, radius::CARD, (side, side)).size_full().when(hidden, |i| i.opacity(0.)))
         .when(hidden, |d| d.child(spoiler_cover(place, key, radius::CARD)))
         .into_any_element()
@@ -559,16 +580,22 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     let image = card["image"]["url"].as_str().map(str::to_string);
     let video = card["video"]["url"].as_str().map(str::to_string);
     let thumb = card["thumbnail"]["url"].as_str().map(str::to_string);
+    let url = s("url");
+    // The card's menu, on whichever shape it takes, while it has a page to open (#445).
+    let with_menu = |d: Div| match url.clone() {
+        Some(u) => d.on_mouse_down(gpui::MouseButton::Right, card_menu(place, u)),
+        None => d,
+    };
 
     // The linked page's own card, drawn as a message's components.
     if let Some(list) = card["components"].as_array().filter(|l| !l.is_empty()) {
-        let sub = Place { room: None, message: place.message, compact, entity: place.entity, seen: place.seen };
+        let sub = Place { room: None, message: place.message, link: place.link.clone(), compact, entity: place.entity, seen: place.seen };
         let _ = key;
-        return Some(div().w_full().max_w(px(432.)).child(components(list, &sub, th, cx)).into_any_element());
+        return Some(with_menu(div().w_full().max_w(px(432.))).child(components(list, &sub, th, cx)).into_any_element());
     }
     if kind == "sticker" {
         let src = image?;
-        return Some(picture(src, ObjectFit::Contain, px(0.), (136., 136.)).size(px(136.)).into_any_element());
+        return Some(with_menu(div().size(px(136.))).child(picture(src.clone(), ObjectFit::Contain, px(0.), (136., 136.)).size(px(136.)).on_mouse_down(gpui::MouseButton::Right, media_menu(place, false, src))).into_any_element());
     }
     let (fit_w, fit_h) = if compact { (320., 240.) } else { (550., 350.) };
     let bare = !is_tiktok(&card)
@@ -577,8 +604,8 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         if let Some(v) = video {
             // preload none: the video is asked for only when it's played, as its host sees each request.
             let poster = thumb.clone().or(image.clone());
-            let el = video_el(format!("embed-{}-{key}", place.message), v, poster, false, kind == "gifv", ObjectFit::Contain, radius::CARD, (fit_w, fit_w * 9. / 16.), th, cx);
-            return Some(div().w(px(fit_w)).h(px(fit_w * 9. / 16.)).max_h(px(fit_h)).rounded(radius::CARD).shadow(th.shadow.raised.clone()).child(el).into_any_element());
+            let el = video_el(format!("embed-{}-{key}", place.message), v.clone(), poster, false, kind == "gifv", ObjectFit::Contain, radius::CARD, (fit_w, fit_w * 9. / 16.), th, cx);
+            return Some(with_menu(div().w(px(fit_w)).h(px(fit_w * 9. / 16.)).max_h(px(fit_h)).rounded(radius::CARD).shadow(th.shadow.raised.clone())).child(div().size_full().on_mouse_down(gpui::MouseButton::Right, media_menu(place, true, v)).child(el)).into_any_element());
         }
         let src = image?;
         let (w, h) = match (card["image"]["width"].as_f64(), card["image"]["height"].as_f64()) {
@@ -586,8 +613,9 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
             _ => (fit_w, fit_h),
         };
         let natural = card["image"]["width"].as_f64().zip(card["image"]["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
+        // The card's menu takes what the picture leaves: its picture's is the default menu's.
         return Some(
-            div()
+            with_menu(div())
                 .id(SharedString::from(format!("bare-{}-{key}", place.message)))
                 .rounded(radius::CARD)
                 .shadow(th.shadow.raised.clone())
@@ -596,8 +624,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .max_w_full()
                 .cursor_pointer()
                 .on_click(preview_on(place, src.clone(), natural))
-                .on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src.clone()))
-                .child(picture(src, ObjectFit::Contain, radius::CARD, (w, h)).size_full())
+                .child(div().size_full().on_mouse_down(gpui::MouseButton::Right, media_menu(place, false, src.clone())).child(picture(src, ObjectFit::Contain, radius::CARD, (w, h)).size_full()))
                 .into_any_element(),
         );
     }
@@ -606,9 +633,8 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     if !is_tiktok(&card) && title.is_none() && description.is_none() && video.is_none() && image.is_none() {
         return None;
     }
-    let url = s("url");
     let tiktok = is_tiktok(&card);
-    let mut root = div()
+    let mut root = with_menu(div())
         .relative()
         .flex()
         .flex_col()
@@ -624,7 +650,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     let title_el = |t: String| {
         let d = div().line_clamp(2).text_size(px(14.5)).line_height(relative(1.3)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t);
         match url.clone() {
-            Some(u) => d.id(SharedString::from(format!("etitle-{}-{key}", place.message))).cursor_pointer().hover(|s| s.underline()).on_click(open(u)).into_any_element(),
+            Some(u) => d.id(SharedString::from(format!("etitle-{}-{key}", place.message))).cursor_pointer().hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u)).into_any_element(),
             None => d.into_any_element(),
         }
     };
@@ -638,7 +664,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         }
         root = root.child(head);
         if let Some(v) = video {
-            root = root.child(player_poster(v, image.or(thumb), 320. * 16. / 9., th));
+            root = root.child(player_poster(v, image.or(thumb), 320. * 16. / 9., place, th));
         }
         return Some(root.into_any_element());
     }
@@ -649,14 +675,14 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
             let author_url = card["author"]["url"].as_str().map(str::to_string);
             let mut name_el = div().truncate().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(name.to_string()).id(SharedString::from(format!("eauthor-{}-{key}", place.message)));
             if let Some(u) = author_url {
-                name_el = name_el.cursor_pointer().hover(|s| s.underline()).on_click(open(u));
+                name_el = name_el.cursor_pointer().hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u));
             }
             text = text.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .children(card["author"]["icon_url"].as_str().map(|icon| crate::ui::picture::picture(icon.to_string(), 16., 16., ObjectFit::Cover).size(px(16.)).rounded_full()))
+                    .children(card["author"]["icon_url"].as_str().map(|icon| div().flex_none().on_mouse_down(gpui::MouseButton::Right, media_menu(place, false, icon.to_string())).child(crate::ui::picture::picture(icon.to_string(), 16., 16., ObjectFit::Cover).size(px(16.)).rounded_full())))
                     .child(name_el),
             );
         }
@@ -691,7 +717,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                 .px(px(14.))
                 .py(px(12.))
                 .child(text)
-                .children(thumb.clone().map(|src| div().size(px(64.)).flex_none().overflow_hidden().child(picture(src, ObjectFit::Cover, radius::ROW, (64., 64.)).size_full()))),
+                .children(thumb.clone().map(|src| div().size(px(64.)).flex_none().overflow_hidden().on_mouse_down(gpui::MouseButton::Right, media_menu(place, false, src.clone())).child(picture(src, ObjectFit::Cover, radius::ROW, (64., 64.)).size_full()))),
         );
     }
     let bottom_round = |d: Div| d.rounded_b(radius::CARD);
@@ -699,9 +725,9 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         if is_direct_video(&card["video"]) {
             let poster = image.clone().or(thumb.clone());
             let card_w = if compact { 320. } else { 380. };
-            root = root.child(bottom_round(div().w_full().h(px(214.)).child(video_el(format!("embed-{}-{key}", place.message), v, poster, false, true, ObjectFit::Contain, px(0.), (card_w, 214.), th, cx))));
+            root = root.child(bottom_round(div().w_full().h(px(214.)).on_mouse_down(gpui::MouseButton::Right, media_menu(place, true, v.clone())).child(video_el(format!("embed-{}-{key}", place.message), v, poster, false, true, ObjectFit::Contain, px(0.), (card_w, 214.), th, cx))));
         } else {
-            root = root.child(player_poster(v, image.or(thumb), 214., th));
+            root = root.child(player_poster(v, image.or(thumb), 214., place, th));
         }
     } else if let Some(src) = image {
         let natural = card["image"]["width"].as_f64().zip(card["image"]["height"].as_f64()).map(|(w, h)| (w as f32, h as f32));
@@ -727,9 +753,13 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
 }
 
 /// EmbedPlayer before its click: the poster with a play mark, which here opens the player's page in the browser,
-/// as the packaged app does for a page it can't frame.
-fn player_poster(url: String, poster: Option<String>, height: f32, th: &Theme) -> AnyElement {
+/// as the packaged app does for a page it can't frame; so its right-click is that link's and its poster's (the default
+/// menu's).
+fn player_poster(url: String, poster: Option<String>, height: f32, place: &Place, th: &Theme) -> AnyElement {
+    use crate::chat::default_menu::{Media, MenuTarget, target_menu};
+    let target = MenuTarget { link: Some(url.clone()), media: poster.clone().map(|src| Media { video: false, src, decrypted: false }), ..Default::default() };
     div()
+        .on_mouse_down(gpui::MouseButton::Right, target_menu(place.entity.clone(), target))
         .relative()
         .w_full()
         .h(px(height))

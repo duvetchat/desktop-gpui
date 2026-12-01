@@ -162,6 +162,8 @@ pub struct AppView {
     pub(crate) modal_focus_first: bool,
     /// DefaultContextMenu, open where a right-click on a link, a picture or a video asked.
     pub(crate) default_menu: Option<crate::chat::default_menu::DefaultMenu>,
+    /// The right-click menu of what has actions of its own (#445): a message's part, a voice tile's, a popover's row.
+    pub(crate) context_menu: Option<crate::chat::context_menus::ContextMenu>,
     /// Duvet's notices of the messages that notify (MentionNotices), and what decides them.
     pub(crate) notices: notices::Notices,
     /// The window is focused.
@@ -347,6 +349,7 @@ impl AppView {
             interaction_modal: None,
             modal_focus_first: false,
             default_menu: None,
+            context_menu: None,
             notices: Default::default(),
             window_active: window.is_window_active(),
             room_drag_over: None,
@@ -577,6 +580,11 @@ impl AppView {
     /// handleGuildSelect with spaceLanding: the Space's room shown last, else its first text room; a Space with no text
     /// room only unfolds.
     pub(crate) fn open_space_here(&mut self, space_id: &str, cx: &mut Context<Self>) {
+        self.open_space(space_id, OpenHow::Here, cx);
+    }
+
+    /// handleGuildSelect: as open_space_here, its first text room opened as `how` says (a tab of it is gone to as it is).
+    pub(crate) fn open_space(&mut self, space_id: &str, how: OpenHow, cx: &mut Context<Self>) {
         let st = &store(cx).read(cx).state;
         let Some(space) = st.space(space_id) else { return };
         let first = sidebar::first_text_room(space);
@@ -590,7 +598,7 @@ impl AppView {
                 self.focused = leaf_id;
                 self.activate_tab(&channel_id, cx);
             }
-            Some(SpaceLanding::Room(room)) => self.open_room(space_id, &room, OpenHow::Here, cx),
+            Some(SpaceLanding::Room(room)) => self.open_room(space_id, &room, how, cx),
             None => cx.notify(),
         }
     }
@@ -815,6 +823,7 @@ impl Render for AppView {
             .children(self.interaction_modal_view(window, cx))
             .children(self.component_select_view(window, cx))
             .children(self.default_menu_view(cx))
+            .children(self.context_menu_view(window, cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.add_member_view(window, cx))

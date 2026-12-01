@@ -90,8 +90,8 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     let author = author_of(m);
     let channel = room_name(place, cx);
     let play = {
-        let (id, src, author, channel) = (id.clone(), src.clone(), author.clone(), channel.clone());
-        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), None, at)
+        let (id, src, author, channel, link) = (id.clone(), src.clone(), author.clone(), channel.clone(), place.link.clone());
+        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), None, link.clone(), at)
     };
     let size = if compact { 28. } else { 34. };
     let button = {
@@ -132,14 +132,17 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
             let bounds = bounds.clone();
             gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full()
         })
-        .on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
-            cx.stop_propagation();
-            if duration <= 0. {
-                return;
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let play = play.clone();
+            move |ev, _, cx| {
+                cx.stop_propagation();
+                if duration <= 0. {
+                    return;
+                }
+                let b = bounds.get();
+                let ratio = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width).max(1.)).clamp(0., 1.) as f64;
+                play(Some(ratio * duration));
             }
-            let b = bounds.get();
-            let ratio = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width).max(1.)).clamp(0., 1.) as f64;
-            play(Some(ratio * duration));
         });
     let n = bars.len().max(1);
     for (i, h) in bars.iter().enumerate() {
@@ -148,6 +151,24 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     }
     let time = div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(crate::audio::decode::format_duration(if lit { current } else { duration }));
     let mut player = div().bg(th.c.card).shadow(th.shadow.raised.clone()).flex().items_center().child(button).child(line).child(time);
+    // A right-click offers its play button and its speed, as their buttons do (#445); the compact player, which has no
+    // speed, has no menu. Speed keeps the menu open, so each press steps to the next.
+    if !compact {
+        let (id, play) = (id.clone(), play.clone());
+        player = player.on_mouse_down(
+            gpui::MouseButton::Right,
+            crate::chat::context_menus::on_right_click(place.entity.clone(), move |_, _, _| {
+                use crate::chat::context_menus::Item;
+                let playing = vn::note().is_some_and(|n| n.attachment_id == id && n.playing);
+                let (play, rid) = (play.clone(), id.clone());
+                let rate = vn::rate_of(&id);
+                vec![vec![
+                    Item::new(if playing { "pause" } else { "play" }, t(if playing { "media_pause" } else { "media_play" }), move |_, _, _| play(None)),
+                    Item::new("gauge", tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), move |_, _, _| vn::cycle_rate(&rid)).keeps_open(),
+                ]]
+            }),
+        );
+    }
     player = if compact { player.min_w_0().gap(px(8.)).rounded(px(12.)).px(px(8.)).py(px(6.)) } else { player.w(px(300.)).max_w_full().gap(px(10.)).rounded(px(18.)).py(px(7.)).pl(px(7.)).pr(px(10.)) };
     if !compact {
         let rate = vn::rate_of(&id);
@@ -198,8 +219,8 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
     let author = author_of(m);
     let channel = room_name(place, cx);
     let play = {
-        let (id, src, author, channel, name) = (id.clone(), src.clone(), author.clone(), channel.clone(), name.to_string());
-        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), Some(&name), at)
+        let (id, src, author, channel, name, link) = (id.clone(), src.clone(), author.clone(), channel.clone(), name.to_string(), place.link.clone());
+        move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), Some(&name), link.clone(), at)
     };
     let button = {
         let play = play.clone();
@@ -279,7 +300,29 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
         })
         .child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(rate as f64))]));
     let volume = ui::volume::volume_control(&format!("af-volume-{}", a.id), vn::volume(), 96., std::rc::Rc::new(|v, _, _| vn::set_volume(v)), cx);
+    // A right-click offers its play button, its link and its download, as its play button and its name do (#445); a
+    // decrypted file has no link to hand out (Review Focus 6), and its download saves its bytes.
+    let menu = {
+        let (id, play, src) = (id.clone(), play.clone(), src.clone());
+        let save = a.sealed.as_ref().map(|sealed| std::rc::Rc::new(save_sealed(sealed, place)));
+        crate::chat::context_menus::on_right_click(place.entity.clone(), move |_, _, _| {
+            use crate::chat::context_menus::Item;
+            let playing = vn::note().is_some_and(|n| n.attachment_id == id && n.playing);
+            let play = play.clone();
+            let mut items = vec![Item::new(if playing { "pause" } else { "play" }, t(if playing { "media_pause" } else { "media_play" }), move |_, _, _| play(None))];
+            match save.clone() {
+                Some(save) => items.push(Item::new("download", t("shell_menu_download"), move |_, window, cx| save(&gpui::ClickEvent::default(), window, cx))),
+                None => {
+                    let open = src.clone();
+                    items.push(Item::copy("link", t("shell_menu_copy_link"), src.clone()));
+                    items.push(Item::new("download", t("shell_menu_download"), move |_, _, cx| cx.open_url(&open)));
+                }
+            }
+            vec![items]
+        })
+    };
     div()
+        .on_mouse_down(gpui::MouseButton::Right, menu)
         .w(px(340.))
         .max_w_full()
         .flex()
@@ -342,6 +385,24 @@ fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui:
     let size = a.width.zip(a.height).map(|(w, h)| (w as f32, h as f32));
     move |_, _, cx| {
         let _ = entity.update(cx, |this, cx| this.open_preview(src.clone(), alt.clone(), size, cx));
+    }
+}
+
+/// A picture's right-click (#445): View first, as its click, then the default menu's items; a conversation's picture
+/// only once this device opened it, which then offers Copy image alone, as bytes (data-decrypted). Under its spoiler's
+/// cover it has none (inert), and the message's own menu opens.
+fn picture_menu(place: &Place, a: &Attachment, hidden: bool) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut App) + 'static {
+    use crate::chat::default_menu::{Lead, Media, MenuTarget, target_menu};
+    let (entity, src, alt) = (place.entity.clone(), src_of(a), display_name(&a.filename));
+    let size = a.width.zip(a.height).map(|(w, h)| (w as f32, h as f32));
+    let sealed = a.sealed.as_ref().map(|s| s.file.id.clone());
+    move |ev, window, cx| {
+        let opened = sealed.as_deref().is_none_or(|id| matches!(crate::e2e::decrypted::state(id), Some(crate::e2e::decrypted::State::Ready { image: Some(_), .. })));
+        if hidden || !opened {
+            return;
+        }
+        let target = MenuTarget { media: Some(Media { video: false, src: src.clone(), decrypted: sealed.is_some() }), lead: Some(Lead::View { src: src.clone(), alt: alt.clone(), size }), ..Default::default() };
+        target_menu(entity.clone(), target)(ev, window, cx)
     }
 }
 
@@ -445,7 +506,7 @@ fn tiles(list: &[&Attachment], place: &Place, th: &Theme, cx: &App) -> AnyElemen
             .relative()
             .w(px(tw))
             .h(px(th_))
-            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src_of(a))).child(picture(a, ObjectFit::Cover, px(4.), hidden, (tw, th_), th)))
+            .child(div().id(SharedString::from(format!("tile-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, picture_menu(place, a, hidden)).child(picture(a, ObjectFit::Cover, px(4.), hidden, (tw, th_), th)))
             .when(hidden, |d| d.child(cover(place, &a.id, px(4.))))
     };
     let grid = match list.len() {
@@ -500,7 +561,22 @@ fn file_card(a: &Attachment, name: &str, hidden: bool, place: &Place, th: &Theme
                 .cursor_pointer()
                 .map(|d| match a.sealed.as_ref() {
                     Some(sealed) => d.on_click(save_sealed(sealed, place)),
-                    None => d.on_click(move |_, _, cx| cx.open_url(&src)),
+                    // Its menu opens it and copies its link, as its card's link does (#445); a conversation's file, saved
+                    // as bytes and never opened (Review Focus 6), has none.
+                    None => {
+                        let (open, link) = (src.clone(), src.clone());
+                        d.on_mouse_down(
+                            gpui::MouseButton::Right,
+                            crate::chat::context_menus::on_right_click(place.entity.clone(), move |_, _, _| {
+                                let open = open.clone();
+                                vec![vec![
+                                    crate::chat::context_menus::Item::new("external-link", t("shell_menu_open"), move |_, _, cx| cx.open_url(&open)),
+                                    crate::chat::context_menus::Item::copy("link", t("shell_menu_copy_link"), link.clone()),
+                                ]]
+                            }),
+                        )
+                        .on_click(move |_, _, cx| cx.open_url(&src))
+                    }
                 })
                 .when(hidden, |d| d.opacity(0.))
                 .child(div().size(px(40.)).flex_none().rounded(radius::ROW).bg(th.c.secondary_fill).flex().items_center().justify_center().child(ui::lucide("file-text", 20., th.c.accent_text)))
@@ -569,12 +645,27 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                 .into_any_element(),
         });
     }
-    // One of the default stickers: its own animated picture, for the theme.
+    // One of the default stickers: its own animated picture, for the theme. Its right-click copies its name (#445).
     if let Some(id) = m.default_sticker_id.as_ref() {
-        return Some(crate::chat::default_stickers::sticker_image(id, 136., th));
+        let (entity, sticker) = (place.entity.clone(), id.clone());
+        let menu = move |ev: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut App| {
+            let Some(name) = crate::chat::default_stickers::drawn_name(&sticker) else { return };
+            crate::chat::default_menu::target_menu(entity.clone(), crate::chat::default_menu::MenuTarget { sticker: Some((name, None)), ..Default::default() })(ev, window, cx)
+        };
+        return Some(div().flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::chat::default_stickers::sticker_image(id, 136., th)).into_any_element());
     }
+    // A Space's sticker: its right-click offers View, its name and its Space (while it's one of the user's Spaces'), then
+    // its picture's items (#445).
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
-        return Some(crate::ui::picture::picture(format!("{}/attachments/{sticker}", crate::common::host_url()), 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain).into_any_element());
+        let src = format!("{}/attachments/{sticker}", crate::common::host_url());
+        let (entity, attachment, shown) = (place.entity.clone(), sticker.clone(), src.clone());
+        let menu = move |ev: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut App| {
+            use crate::chat::default_menu::{Lead, Media, MenuTarget, target_menu};
+            let found = crate::chat::context_menus::sticker_of(&attachment, &crate::store::store(cx).read(cx).state.stickers).filter(|(name, _)| !name.is_empty());
+            let target = MenuTarget { media: Some(Media { video: false, src: shown.clone(), decrypted: false }), lead: Some(Lead::View { src: shown.clone(), alt: String::new(), size: None }), sticker: found.map(|(name, space)| (name, Some(space))), ..Default::default() };
+            target_menu(entity.clone(), target)(ev, window, cx)
+        };
+        return Some(div().size(px(136.)).flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::ui::picture::picture(src, 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain)).into_any_element());
     }
     if atts.is_empty() {
         return None;
@@ -624,7 +715,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
                     .rounded(radius::CARD)
                     .bg(th.c.sunk)
                     .shadow(th.shadow.raised.clone())
-                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::media_menu(place.entity.clone(), false, src_of(a))).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, (w, h), th)))
+                    .child(div().id(SharedString::from(format!("pic-{}", a.id))).size_full().cursor_pointer().on_click(opens(place, a)).on_mouse_down(gpui::MouseButton::Right, picture_menu(place, a, hidden)).child(picture(a, ObjectFit::Contain, radius::CARD, hidden, (w, h), th)))
                     .when(hidden, |d| d.child(cover(place, &a.id, radius::CARD))),
             );
         } else if a.content_type.starts_with("video/") {

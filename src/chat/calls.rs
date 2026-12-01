@@ -19,6 +19,24 @@ use crate::store::store;
 use crate::theme::{faces, theme};
 use crate::ui::{self, avatar::avatar};
 
+/// What a call button does in its conversation (callBackAction), as the call history's rows and a call notice's menu
+/// offer it: call the conversation, or join the call going on there, as its banner does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallBack {
+    Call,
+    Join,
+}
+
+/// callBackAction: join the call going on there, or call it. Nothing while the user is in a call, places one or one
+/// rings them, as the conversation's own call button; nor while their own call there still rings the others from
+/// another device (callingFromAnotherDevice), which has nothing to join until someone answers.
+pub fn call_back_action(conversation: &str, with_calls: &HashSet<String>, own_ringing: &HashSet<String>, call: Option<&crate::store::calls::ActiveCall>) -> Option<CallBack> {
+    if call.is_some() || crate::store::calls::calling_from_another_device(conversation, own_ringing, call) {
+        return None;
+    }
+    Some(if with_calls.contains(conversation) { CallBack::Join } else { CallBack::Call })
+}
+
 /// CALLS_PAGE_SIZE.
 pub const CALLS_PAGE_SIZE: usize = 50;
 /// MessageType.Call.
@@ -229,6 +247,24 @@ pub struct CallsPopover {
 }
 
 impl AppView {
+    /// callBack: what a row of the call history, or a call notice's menu, does with its call button: joins the call
+    /// going on in the conversation, as its banner does, or calls it; nothing while call_back_action says so.
+    pub(crate) fn call_back(&mut self, conversation: &str, cx: &mut Context<Self>) {
+        let st = store(cx).read(cx).state.clone();
+        match call_back_action(conversation, &st.conversations_with_calls, &st.own_calls_ringing, st.active_call.as_ref()) {
+            Some(CallBack::Join) => {
+                let members: Vec<String> = st.conversations.iter().find(|c| c.id == conversation).map(|c| c.members.iter().map(|m| m.user_id.clone()).collect()).unwrap_or_default();
+                let id = conversation.to_string();
+                store(cx).update(cx, |s, cx| {
+                    s.join_conversation_call(&id, members);
+                    cx.notify();
+                });
+            }
+            Some(CallBack::Call) => self.start_conversation_call(conversation, false, cx),
+            None => {}
+        }
+    }
+
     pub(crate) fn toggle_calls(&mut self, cx: &mut Context<Self>) {
         self.calls_popover = match self.calls_popover {
             Some(_) => None,
@@ -351,12 +387,10 @@ impl AppView {
             placeholder(crate::auth_form::Mood::Peek, t("call_history_empty"), t("call_history_empty_line"), false, cx)
         } else {
             let mut col = div().flex().flex_col();
-            let busy = false;
             for (row, conv) in rows {
                 let ink = if row.missed { th.c.danger } else { th.c.ink };
                 let line_ink = if row.missed { th.c.danger } else { th.c.ink2 };
-                let join = st.conversations_with_calls.contains(&row.conversation_id);
-                let action = (conv.is_some() && !busy).then_some(if join { "join" } else { "call" });
+                let action = conv.as_ref().and_then(|_| call_back_action(&row.conversation_id, &st.conversations_with_calls, &st.own_calls_ringing, st.active_call.as_ref()));
                 let hover = th.c.hover;
                 let face: AnyElement = if row.group {
                     crate::shell::sidebar::group_mark(32., &th)
@@ -364,10 +398,33 @@ impl AppView {
                     avatar(gpui::SharedString::from(format!("call-av-{}", row.id)), row.avatar.clone(), &row.title, 32.)
                 };
                 let (cid, nid) = (row.conversation_id.clone(), row.id.clone());
-                let tip = if action == Some("join") { t("call_history_join_tip") } else { t("call_history_call_tip") };
+                let tip = if action == Some(CallBack::Join) { t("call_history_join_tip") } else { t("call_history_call_tip") };
+                // Its menu (#445): Open the chat, as its click, its call button's Call or Join, and Copy message link, of
+                // the call's notice.
+                let menu = {
+                    let (cid, nid) = (row.conversation_id.clone(), row.id.clone());
+                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                        use crate::chat::context_menus::{Item, message_in, message_link_url};
+                        let st = store(cx).read(cx).state.clone();
+                        let known = st.conversations.iter().any(|c| c.id == cid);
+                        let action = known.then(|| call_back_action(&cid, &st.conversations_with_calls, &st.own_calls_ringing, st.active_call.as_ref())).flatten();
+                        let open = cid.clone();
+                        let mut items = vec![Item::new("message-circle", t("call_card_open_chat"), move |this, _, cx| {
+                            this.calls_popover = None;
+                            this.open_conversation(&open, crate::shell::pane::OpenHow::Here, cx);
+                        })];
+                        if let Some(action) = action {
+                            let back = cid.clone();
+                            items.push(Item::new("phone", t(if action == CallBack::Join { "call_history_join_tip" } else { "call_history_call_tip" }), move |this, _, cx| this.call_back(&back, cx)));
+                        }
+                        items.push(Item::copy("link", t("chat_copy_link"), message_link_url(&message_in("", &cid, &nid))));
+                        vec![items]
+                    })
+                };
                 col = col.child(
                     div()
                         .id(gpui::SharedString::from(format!("call-{}", row.id)))
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .flex()
                         .items_center()
                         .gap(px(4.))
@@ -425,12 +482,7 @@ impl AppView {
                         )
                         .child({
                             let cid = row.conversation_id.clone();
-                            ui::icon_button(gpui::SharedString::from(format!("call-back-{}", row.id)), "phone", ui::Size::Md, action.is_none(), false, cx.listener(move |this, _, _, cx| {
-                                if let Some(a) = action {
-                                    this.start_conversation_call(&cid, false, cx);
-                                    let _ = a;
-                                }
-                            }), cx)
+                            ui::icon_button(gpui::SharedString::from(format!("call-back-{}", row.id)), "phone", ui::Size::Md, action.is_none(), false, cx.listener(move |this, _, _, cx| this.call_back(&cid, cx)), cx)
                             .tooltip(ui::tooltip::tip(tip, None))
                         }),
                 );
@@ -471,6 +523,10 @@ impl AppView {
                 .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
                 .shadow(th.shadow.float.clone())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    // A row's menu over it takes the press first.
+                    if this.a_menu_is_open() {
+                        return;
+                    }
                     this.calls_popover = None;
                     cx.notify();
                 }))
@@ -495,6 +551,20 @@ mod tests {
             member_alias: None,
             call: Some(CallNotice { participants: participants.iter().map(|s| s.to_string()).collect(), started_at: "2026-11-29T10:00:00Z".into(), ended_at: "2026-11-29T10:05:30Z".into() }),
         }
+    }
+
+    #[test]
+    fn a_call_back_joins_the_call_going_on_or_calls_but_never_during_a_call() {
+        use crate::store::calls::{ActiveCall, CallState};
+        let none = HashSet::new();
+        let going: HashSet<String> = ["c".to_string()].into_iter().collect();
+        assert_eq!(call_back_action("c", &none, &none, None), Some(CallBack::Call));
+        assert_eq!(call_back_action("c", &going, &none, None), Some(CallBack::Join));
+        // In a call, placing one or rung: nothing.
+        let call = ActiveCall { conversation_id: "d".into(), initiator_id: "me".into(), initiator_name: "Me".into(), initiator_avatar: None, state: CallState::Connected, member_ids: vec![], video: false };
+        assert_eq!(call_back_action("c", &going, &none, Some(&call)), None);
+        // The user's own call there still ringing from another device has nothing to join yet.
+        assert_eq!(call_back_action("c", &going, &going, None), None);
     }
 
     #[test]

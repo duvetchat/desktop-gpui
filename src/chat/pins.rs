@@ -47,7 +47,8 @@ pub fn clamps(text: &str) -> bool {
 pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let (author, av, is_bot) = crate::chat::view::author_of(m, space);
     let color = space.and_then(|s| crate::chat::members::space_members(s, &store(cx).read(cx).state).into_iter().find(|x| Some(&x.user_id) == m.author_id.as_ref())).and_then(|x| crate::chat::members::name_color(&x));
-    let place = Place { room: None, message: &m.id, compact: true, entity, seen };
+    let link = crate::chat::context_menus::message_in(space.map(|s| s.id.as_str()).unwrap_or(""), room, &m.id);
+    let place = Place { room: None, message: &m.id, link: Some(link), compact: true, entity, seen };
     let mut body = div().flex().flex_col().flex_1().min_w_0();
     body = body.child(
         div()
@@ -109,12 +110,12 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
         }
     }
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
-        body = body.child(crate::chat::view::reactions_row(reactions, &m.id, room, entity, th, cx));
+        body = body.child(crate::chat::view::reactions_row(reactions, &m.id, room, false, entity, th, cx));
     }
     div()
         .flex()
         .flex_col()
-        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::reference_line(r, names, th)))
+        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::with_reference_menu(crate::chat::view::reference_line(r, names, th), m, space.map(|s| s.id.as_str()).unwrap_or(""), room, entity)))
         .child(div().flex().items_start().gap(px(10.)).child(div().mt(px(2.)).flex_none().child(avatar(SharedString::from(format!("pv-av-{}", m.id)), av, &author, 32.))).child(body))
         .into_any_element()
 }
@@ -151,6 +152,14 @@ impl AppView {
             });
         })
         .detach();
+    }
+
+    /// A pin's Jump: the list closes and the chat goes to the message.
+    fn jump_to_pin(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
+        self.pins_panel = None;
+        let (r, id) = (room.to_string(), id.to_string());
+        store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
+        cx.notify();
     }
 
     fn unpin(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
@@ -196,7 +205,7 @@ impl AppView {
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
             on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
-            on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+            on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: None, conversation: conversation.as_ref().map(|c| c.id.clone()) })),
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);
@@ -211,6 +220,22 @@ impl AppView {
             let hover = th.c.hover;
             let (r1, r2, id1, id2) = (room.clone(), room.clone(), m.id.clone(), m.id.clone());
             let group = SharedString::from(format!("pin-{}", m.id));
+            // A pin's menu (#445): Jump, Copy message link, Copy text and Unpin, as its buttons and its message's menu;
+            // its text's parts have their own. Its link names the room in its Space, or the conversation (linkOf).
+            let menu = {
+                use crate::chat::context_menus::{Item, message_in, message_link_url};
+                let link = message_in(if conversation.is_some() { "" } else { space.as_ref().map(|s| s.id.as_str()).unwrap_or("") }, &room, &m.id);
+                let (r, id, text) = (room.clone(), m.id.clone(), m.text());
+                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, _| {
+                    let (r1, r2, id1, id2) = (r.clone(), r.clone(), id.clone(), id.clone());
+                    let mut own = vec![Item::new("message-square-share", t("chat_pins_jump"), move |this, _, cx| this.jump_to_pin(&r1, &id1, cx)), Item::copy("link", t("chat_copy_link"), message_link_url(&link))];
+                    if !text.is_empty() {
+                        own.push(Item::copy("copy", t("chat_copy_text"), text.clone()));
+                    }
+                    let unpin = if can_pin { vec![Item::new("pin-off", t("chat_unpin"), move |this, _, cx| this.unpin(&r2, &id2, cx)).danger()] } else { vec![] };
+                    vec![own, unpin]
+                })
+            };
             list = list.child(
                 div()
                     .id(group.clone())
@@ -222,6 +247,7 @@ impl AppView {
                     .p(px(8.))
                     .rounded(px(12.))
                     .hover(move |s| s.bg(hover))
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .child(preview(m, space.as_ref(), &room, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx))
                     .child(
                         div()
@@ -247,12 +273,7 @@ impl AppView {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(th.c.accent_text)
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.pins_panel = None;
-                                        let (r, id) = (r1.clone(), id1.clone());
-                                        store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
-                                        cx.notify();
-                                    }))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.jump_to_pin(&r1, &id1, cx)))
                                     .child(t("chat_pins_jump")),
                             )
                             .when(can_pin, |d| {
@@ -298,6 +319,10 @@ impl AppView {
                 .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
                 .shadow(th.shadow.float.clone())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    // A menu over the list takes the press first.
+                    if this.a_menu_is_open() {
+                        return;
+                    }
                     this.pins_panel = None;
                     cx.notify();
                 }))

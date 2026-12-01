@@ -19,16 +19,19 @@ pub struct Reactors {
     pub room: String,
     pub message: String,
     pub picked: String,
+    /// Opened from the chat's own list, whose box each person's menu's Mention writes in (#445); a preview's (the pins, a
+    /// search result, a thread) has none to give.
+    pub mention: bool,
     /// What the API said of each person it was asked about: their name, username and avatar, or None for someone it
     /// couldn't say (a deleted user).
     pub profiles: HashMap<String, Option<(String, String, Option<String>)>>,
 }
 
 impl AppView {
-    pub(crate) fn show_reactors(&mut self, room: &str, message: &str, picked: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn show_reactors(&mut self, room: &str, message: &str, picked: Option<String>, mention: bool, cx: &mut Context<Self>) {
         let first = store(cx).read(cx).state.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == message)).and_then(|m| m.reactions.as_ref()).and_then(|r| r.first()).map(|r| r.key());
         self.message_menu = None;
-        self.reactors = Some(Reactors { room: room.to_string(), message: message.to_string(), picked: picked.or(first).unwrap_or_default(), profiles: HashMap::new() });
+        self.reactors = Some(Reactors { room: room.to_string(), message: message.to_string(), picked: picked.or(first).unwrap_or_default(), mention, profiles: HashMap::new() });
         cx.notify();
     }
 
@@ -67,7 +70,12 @@ impl AppView {
         }
         let current = reactions.iter().find(|x| x.key() == r.picked).unwrap_or(&reactions[0]).clone();
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|x| x.id == r.room)).cloned();
-        let members = space.as_ref().map(|s| crate::chat::members::space_members(s, &st)).unwrap_or_default();
+        // The view's members name them (reactorOf): the Space's, or the conversation's.
+        let members = match (&space, st.conversations.iter().find(|c| c.id == r.room)) {
+            (Some(s), _) => crate::chat::members::space_members(s, &st),
+            (None, Some(c)) => crate::chat::members::conversation_members(c, &st),
+            _ => vec![],
+        };
         let mut people = vec![];
         let mut ask = vec![];
         for u in &current.users {
@@ -114,9 +122,32 @@ impl AppView {
             );
         }
         let mut list = div().id("reactors-list").min_w_0().flex_1().overflow_y_scroll().pl(px(8.)).flex().flex_col().gap(px(2.));
+        let (space_id, room_id, mention) = (space.as_ref().map(|s| s.id.clone()), r.room.clone(), r.mention);
         for (id, name, username, av) in &people {
+            // Their member menu on a right-click (#445): a member as the Space has them, their Profile beside their row;
+            // anyone else as the dialog shows them. Its Mention, from the chat's own list, closes the dialog and puts
+            // them in that chat's box.
+            let menu = {
+                let (user, name, space_id, room_id) = (id.clone(), name.clone(), space_id.clone(), room_id.clone());
+                let member = members.iter().find(|m| &m.user_id == id).map(|m| (m.member_id.clone(), m.bot));
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let st = store(cx).read(cx).state.clone();
+                    let sp = space_id.as_ref().and_then(|s| st.space(s));
+                    let (member_id, bot) = member.clone().unwrap_or((None, false));
+                    let person = crate::chat::member_menu::person_of(&user, member_id.as_deref(), &name, bot, sp);
+                    let at = ev.position;
+                    let mut state = crate::chat::member_menu::MemberMenuState::new(person, space_id.clone(), mention.then(|| room_id.clone()), gpui::point(at.x + px(20.), at.y - px(20.)), true);
+                    state.conversation = None;
+                    state.remove_from_group = false;
+                    state.profile = member.is_some();
+                    this.open_member_menu(state, at, cx);
+                })
+            };
             list = list.child(
                 div()
+                    .id(SharedString::from(format!("reactor-row-{id}")))
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .flex()
                     .items_center()
                     .gap(px(10.))
