@@ -29,5 +29,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --locked --workspace
+      # The app for screenshots without a local build (tools/ci-build.sh downloads it for tools/shot.sh's DUVET_BIN):
+      # Linux's, stripped of its symbols (the dev profile has no debug info), kept a day.
+      - name: Strip the app
+        if: runner.os == 'Linux'
+        run: |
+          strip -o "$RUNNER_TEMP/duvet-desktop" target/debug/duvet-desktop
+          ls -l target/debug/duvet-desktop "$RUNNER_TEMP/duvet-desktop"
+      - name: The app, as an artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duvet-desktop-linux
+          path: ${{ runner.temp }}/duvet-desktop
+          if-no-files-found: error
+          retention-days: 1
+          # A re-run of the job replaces the run's earlier one, whose name it takes.
+          overwrite: true
       - name: Test
         run: cargo test --locked --workspace
