@@ -1,11 +1,13 @@
-//! sign-update: the release workflow's signer (the source's scripts/sign-update.ts).
+//! sign-update: the manifest's signer (the source's scripts/sign-update.ts). The release signs with this repository's
+//! scripts/sign-update.ts, in a job that compiles nothing, which its build job first holds byte for byte to this one's
+//! `sign`, under a key it makes (#203).
 //!
 //! - `sign-update keygen <private-key-file>`: a new key pair; the private half (PKCS #8, base64) goes to the file, made
 //!   readable by this user alone, and the public half (32 raw bytes, base64) is printed, for the app to ship.
 //! - `sign-update sign <platform> <version> <manifest-out> <name>=<path>=<local file>...`: the manifest of those files,
 //!   signed with the key in DESKTOP_GPUI_UPDATE_SIGNING_KEY (base64 PKCS #8), which is never printed.
 //! - `sign-update verify <public key> <manifest> <local file>...`: the manifest verifies under the public key, and each
-//!   local file is the one it names, in its order: what the workflow checks before it publishes anything.
+//!   local file is the one it names, in its order.
 use std::io::Write as _;
 
 use base64::Engine as _;
