@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `a5a6eab` (dev,
-2026-12-01, version 1.2.14): 77 in all, the 27 merges into `dev`, the 3 merges inside a pull request, and the 47
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `8543e56` (dev,
+2026-12-01, version 1.2.15): 79 in all, the 28 merges into `dev`, the 3 merges inside a pull request, and the 48
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -109,3 +109,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 75 | 59855a4 | #458 | CI | the update signed and published in a job of its own, which installs nothing | ✅ #204 (the port's sign job, with a Bun signer the build checks against the Rust one) |
 | 76 | 442cc04 | #458 | CI | every job's Bun downloaded, never Actions' cache (fixes #75) | ✅ #204 (`no-cache` in both jobs) |
 | 77 | a5a6eab | merge #737 | merge | 59855a4, 442cc04 | ✅ #204 |
+| 78 | 81c535f | #739 | version | 1.2.15 | ✅ #206 (`APP_VERSION` 1.2.15) |
+| 79 | 8543e56 | merge #740 | merge | 81c535f | ✅ #206, with the version |
