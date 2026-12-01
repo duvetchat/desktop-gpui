@@ -178,8 +178,9 @@ impl AppView {
             }, None))
             .relative()
             .child({
+                // The button's own box, its padding included, which the popover's right edge goes by.
                 let b = bounds.clone();
-                gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()
+                gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
             })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
