@@ -116,6 +116,31 @@ impl AppView {
                 cx.notify();
             }))));
         }
+        // Its menu (#445): Accept and Decline, or Cancel, as its buttons, then Open the chat, as its name does. It goes
+        // with the card, once the call is answered or over.
+        let menu = crate::chat::context_menus::on_right_click(cx.entity().downgrade(), |_, _, cx| {
+            use crate::chat::context_menus::Item;
+            let Some(call) = store(cx).read(cx).state.active_call.clone().filter(|c| c.state != CallState::Connected) else { return vec![] };
+            let own = if call.state == CallState::Ringing {
+                vec![
+                    Item::new("phone", t("call_accept_call"), |_, _, cx| store(cx).update(cx, |s, cx| {
+                        s.accept_call();
+                        cx.notify();
+                    })),
+                    Item::new("phone-off", t("call_decline_call"), |_, _, cx| store(cx).update(cx, |s, cx| {
+                        s.decline_call();
+                        cx.notify();
+                    })).danger(),
+                ]
+            } else {
+                vec![Item::new("phone-off", t("call_cancel_call"), |_, _, cx| store(cx).update(cx, |s, cx| {
+                        s.cancel_call();
+                        cx.notify();
+                    })).danger()]
+            };
+            let conv = call.conversation_id.clone();
+            vec![own, vec![Item::new("message-circle", t("call_card_open_chat"), move |this, _, cx| this.open_conversation(&conv, crate::shell::pane::OpenHow::Here, cx))]]
+        });
         Some(
             div()
                 .absolute()
@@ -125,6 +150,7 @@ impl AppView {
                 .child(
                     div()
                         .id("call-card")
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .occlude()
                         .relative()
                         .w_full()

@@ -311,7 +311,22 @@ impl AppView {
                         .into_any_element()
                 });
                 let (dm_user, profile_user) = (user_id.clone(), user_id.clone());
+                // Its menu (#445): the friend's member menu, which holds the row's Message and Remove, their Profile below
+                // them as their name's click opens it.
+                let menu = {
+                    let (user, name, bot) = (user_id.clone(), name.clone(), u.is_bot);
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let at = ev.position;
+                        let person = crate::chat::member_menu::person_of(&user, None, &name, bot, None);
+                        let mut state = crate::chat::member_menu::MemberMenuState::new(person, None, None, at, false);
+                        let profile_user = user.clone();
+                        state.on_profile = Some(std::rc::Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| this.open_profile_below(&profile_user, gpui::point(at.x - px(40.), at.y + px(24.)), cx)));
+                        this.open_member_menu(state, at, cx);
+                    })
+                };
                 row = row
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .child(
                         // PersonButton: their profile opens below them (side bottom).
                         div()
@@ -361,8 +376,29 @@ impl AppView {
             let (accept_id, reject_id) = (req.id.clone(), req.id.clone());
             let decline_hover = th.c.danger;
             let hover_bg = th.c.bg;
+            // Its menu (#445): Accept and Decline, as its buttons, then the person's Profile and their ID.
+            let menu = {
+                let (id, user) = (req.id.clone(), other.id.clone());
+                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                    use crate::chat::context_menus::Item;
+                    if !crate::store::store(cx).read(cx).state.pending.iter().any(|r| r.id == id) {
+                        return vec![];
+                    }
+                    // Their card below them, from where the menu was opened, as their name's click opens it.
+                    let at = this.context_menu.as_ref().map(|m| m.at).unwrap_or_default();
+                    let (a, d, p) = (id.clone(), id.clone(), user.clone());
+                    vec![
+                        vec![Item::new("user-check", t("people_requests_accept"), move |_, _, cx| accept_request(&a, cx)), Item::new("user-x", t("people_requests_decline"), move |_, _, cx| delete_request(&d, "decline", cx)).danger()],
+                        vec![
+                            Item::new("user", t("people_menu_profile"), move |this, _, cx| this.open_profile_below(&p, gpui::point(at.x - px(40.), at.y + px(24.)), cx)),
+                            Item::copy("copy", t("people_menu_copy_id"), user.clone()),
+                        ],
+                    ]
+                })
+            };
             ul = ul.child(
                 div()
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -401,15 +437,7 @@ impl AppView {
                             .font_weight(FontWeight::BOLD)
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.94))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let id = accept_id.clone();
-                                cx.background_spawn(async move {
-                                    if let Err(e) = friends_api::accept_friend_request(&id) {
-                                        log::warn!("accept: {}", api::api_error(&e, "accept"));
-                                    }
-                                })
-                                .detach();
-                            }))
+                            .on_click(move |_, _, cx| accept_request(&accept_id, cx))
                             .child(ui::lucide("user-check", 16., th.c.on_accent))
                             .child(t("people_requests_accept")),
                     )
@@ -425,15 +453,7 @@ impl AppView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg).text_color(decline_hover))
                             .tooltip(ui_tooltip(t("people_requests_decline")))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let id = reject_id.clone();
-                                cx.background_spawn(async move {
-                                    if let Err(e) = friends_api::delete_friend_request(&id) {
-                                        log::warn!("decline: {e}");
-                                    }
-                                })
-                                .detach();
-                            }))
+                            .on_click(move |_, _, cx| delete_request(&reject_id, "decline", cx))
                             .child(gpui::svg().path(crate::assets::icon("x")).size(px(16.)).text_color(th.c.ink2)),
                     ),
             );
@@ -457,8 +477,21 @@ impl AppView {
             let id = req.id.clone();
             let hover_bg = th.c.bg;
             let danger = th.c.danger;
+            // Its menu (#445): Cancel request, as its button, and the person's ID.
+            let menu = {
+                let (id, user) = (req.id.clone(), other.id.clone());
+                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                    use crate::chat::context_menus::Item;
+                    if !crate::store::store(cx).read(cx).state.sent.iter().any(|r| r.id == id) {
+                        return vec![];
+                    }
+                    let c = id.clone();
+                    vec![vec![Item::new("x", t("people_requests_cancel"), move |_, _, cx| delete_request(&c, "cancel", cx)), Item::copy("copy", t("people_menu_copy_id"), user.clone())]]
+                })
+            };
             ul = ul.child(
                 div()
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -481,15 +514,7 @@ impl AppView {
                             .text_color(th.c.ink2)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg).text_color(danger))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                let id = id.clone();
-                                cx.background_spawn(async move {
-                                    if let Err(e) = friends_api::delete_friend_request(&id) {
-                                        log::warn!("cancel: {e}");
-                                    }
-                                })
-                                .detach();
-                            }))
+                            .on_click(move |_, _, cx| delete_request(&id, "cancel", cx))
                             .child(t("dialog_cancel")),
                     ),
             );
@@ -642,6 +667,28 @@ impl AppView {
     }
 }
 
+
+/// A request received, accepted: the API's answer comes back as the gateway's events.
+fn accept_request(id: &str, cx: &mut gpui::App) {
+    let id = id.to_string();
+    cx.background_spawn(async move {
+        if let Err(e) = friends_api::accept_friend_request(&id) {
+            log::warn!("accept: {}", api::api_error(&e, "accept"));
+        }
+    })
+    .detach();
+}
+
+/// A request declined (received) or cancelled (sent): the same route.
+fn delete_request(id: &str, what: &'static str, cx: &mut gpui::App) {
+    let id = id.to_string();
+    cx.background_spawn(async move {
+        if let Err(e) = friends_api::delete_friend_request(&id) {
+            log::warn!("{what}: {e}");
+        }
+    })
+    .detach();
+}
 
 fn ui_tooltip(text: String) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
     crate::ui::tooltip::tip(text, None)

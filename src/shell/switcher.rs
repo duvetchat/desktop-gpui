@@ -167,6 +167,8 @@ pub struct Switcher {
     pub input: Entity<TextInput>,
     pub active: usize,
     pub how: OpenHow,
+    /// Where the highlighted result is drawn, which the menu key opens its menu below.
+    active_row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
 impl AppView {
@@ -185,7 +187,7 @@ impl AppView {
         })
         .detach();
         input.read(cx).focus_handle(cx).focus(window);
-        self.switcher = Some(Switcher { input, active: 0, how });
+        self.switcher = Some(Switcher { input, active: 0, how, active_row: Default::default() });
         cx.notify();
     }
 
@@ -207,12 +209,27 @@ impl AppView {
     fn choose(&mut self, item: Item, how: OpenHow, cx: &mut Context<Self>) {
         self.switcher = None;
         match item {
-            Item::Space { id, .. } => self.open_space_here(&id, cx),
+            Item::Space { id, .. } => self.open_space(&id, how, cx),
             Item::Room { id, space_id, .. } => self.open_room(&space_id, &id, how, cx),
             Item::Conversation { id, .. } => self.open_conversation(&id, how, cx),
             Item::Friend { user_id, .. } => self.open_friend_dm(&user_id, how, cx),
         }
         cx.notify();
+    }
+
+    /// A result's menu (#445): Open, as its click, Open in new tab and Open beside. The box keeps the keyboard.
+    fn open_switcher_menu(&mut self, item: Item, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let items: crate::chat::context_menus::Items = std::rc::Rc::new(move |this, _, _| {
+            use crate::chat::context_menus::Item as MenuItem;
+            let Some(how) = this.switcher.as_ref().map(|s| s.how) else { return vec![] };
+            let (a, b, c) = (item.clone(), item.clone(), item.clone());
+            vec![vec![
+                MenuItem::new("corner-down-left", t("shell_switcher_open"), move |this, _, cx| this.choose(a.clone(), how, cx)),
+                MenuItem::new("app-window", t("shell_open_in_new_tab"), move |this, _, cx| this.choose(b.clone(), OpenHow::Tab, cx)),
+                MenuItem::new("columns-2", t("shell_open_beside"), move |this, _, cx| this.choose(c.clone(), OpenHow::Beside, cx)),
+            ]]
+        });
+        self.open_context_menu(at, items, window, cx)
     }
 
     /// openFriendDM: the direct conversation with a friend, the one there is or a new one.
@@ -290,6 +307,8 @@ impl AppView {
             let (unread, mentions) = item.news().unwrap_or((false, 0));
             let pick = item.clone();
             let how = s.how;
+            let menu_item = item.clone();
+            let active_row = s.active_row.clone();
             rows = rows.child(
                 div()
                     .id(SharedString::from(format!("sw-row-{}", item.key())))
@@ -311,6 +330,12 @@ impl AppView {
                         }
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(pick.clone(), how, cx)))
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                        if this.open_switcher_menu(menu_item.clone(), ev.position, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .when(is_active, |d| d.child(gpui::canvas(move |b, _, _| active_row.set(b), |_, _, _, _| {}).absolute().size_full()))
                     .child(mark)
                     .child(div().max_w(relative(0.6)).min_w_0().truncate().text_size(px(13.5)).font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM }).child(item.name()))
                     .child(div().min_w_0().flex_1().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(sub))
@@ -351,6 +376,13 @@ impl AppView {
                     cx.notify();
                 } else if k.key == "enter" {
                     this.choose_active(window, cx);
+                } else if crate::chat::default_menu::is_menu_key(k) {
+                    // The box keeps the keys: the menu key opens the highlighted result's menu, at its bottom left.
+                    let Some(s) = this.switcher.as_ref() else { return };
+                    let st = store_state(cx);
+                    let Some(item) = results(&all_items(&st), s.input.read(cx).text()).get(s.active).cloned() else { return };
+                    let at = crate::chat::default_menu::key_menu_point(s.active_row.get(), window.viewport_size());
+                    this.open_switcher_menu(item, at, window, cx);
                 } else {
                     return;
                 }

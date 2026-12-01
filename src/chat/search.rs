@@ -781,6 +781,23 @@ impl AppView {
     }
 
     /// The popovers under the boxes: suggestions, then the results.
+    /// A result's click: the results step aside for the chat the message is in, which opens (from the Friends view,
+    /// onOpenMessage leaves it for the room: openMentioned), and the list jumps to it.
+    fn open_search_result(&mut self, leaf: &str, conversation: Option<String>, space: &str, room: &str, id: &str, cx: &mut Context<Self>) {
+        let everywhere = self.searches.get(leaf).is_some_and(|b| b.space == EVERYWHERE);
+        if let Some(b) = self.searches.get_mut(leaf) {
+            b.hidden = true;
+        }
+        if let Some(conv) = &conversation {
+            self.open_conversation(conv, crate::shell::pane::OpenHow::Here, cx);
+        } else if everywhere {
+            self.open_room(space, room, crate::shell::pane::OpenHow::Here, cx);
+        }
+        let (r, id) = (room.to_string(), id.to_string());
+        store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
+        cx.notify();
+    }
+
     pub(crate) fn search_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let leaves: Vec<String> = self.searches.keys().cloned().collect();
         leaves.into_iter().filter_map(|leaf| self.search_view(&leaf, window, cx)).collect()
@@ -918,7 +935,11 @@ impl AppView {
                 emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
                 hits: b.search.as_ref().map(|s| hit_words(&s.query)).unwrap_or_default(),
                 on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
-                on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+                // Everywhere, a part's menu goes by no Space or conversation, as its members are everyone's.
+                on_menu: Some(crate::chat::context_menus::part_menu(
+                    cx.entity().downgrade(),
+                    crate::chat::context_menus::PartsOf { space: if everywhere { None } else { space.as_ref().map(|s| s.id.clone()) }, mention_room: None, conversation: if everywhere { None } else { conv_here.as_ref().map(|c| c.id.clone()) } },
+                )),
             };
             let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
             if let Some(f) = &b.failure {
@@ -943,6 +964,25 @@ impl AppView {
                 let found_space = result_space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
                 let hover = th.c.hover;
                 let (k, r, id) = (leaf.to_string(), room_id.clone(), m.id.clone());
+                // Its menu (#445): Jump to message, as its click, Copy message link and Copy text; its text's parts have
+                // their own. A result's message is a room's in its Space, or a conversation's (linkOf).
+                let menu = {
+                    let (k, r, id, conv_target, found_space, text) = (k.clone(), r.clone(), id.clone(), conv_target.clone(), found_space.clone(), m.text());
+                    let in_conversation = conv_target.is_some() || conv_here.is_some();
+                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, _| {
+                        use crate::chat::context_menus::{Item, message_in, message_link_url};
+                        let link = message_in(if in_conversation { "" } else { &found_space }, &r, &id);
+                        let (k, r, id, conv_target, found_space) = (k.clone(), r.clone(), id.clone(), conv_target.clone(), found_space.clone());
+                        let mut items = vec![
+                            Item::new("message-square-share", t("chat_jump_to_message"), move |this, _, cx| this.open_search_result(&k, conv_target.clone(), &found_space, &r, &id, cx)),
+                            Item::copy("link", t("chat_copy_link"), message_link_url(&link)),
+                        ];
+                        if !text.is_empty() {
+                            items.push(Item::copy("copy", t("chat_copy_text"), text.clone()));
+                        }
+                        vec![items]
+                    })
+                };
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sres-{}", m.id)))
@@ -954,22 +994,8 @@ impl AppView {
                         .rounded(px(12.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // The results are over the chat the message is in: they step aside for it.
-                            let everywhere = this.searches.get(&k).is_some_and(|b| b.space == EVERYWHERE);
-                            if let Some(b) = this.searches.get_mut(&k) {
-                                b.hidden = true;
-                            }
-                            let (r, id) = (r.clone(), id.clone());
-                            // From the Friends view, onOpenMessage leaves it for the room (openMentioned).
-                            if let Some(conv) = &conv_target {
-                                this.open_conversation(conv, crate::shell::pane::OpenHow::Here, cx);
-                            } else if everywhere {
-                                this.open_room(&found_space, &r, crate::shell::pane::OpenHow::Here, cx);
-                            }
-                            store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx));
-                            cx.notify();
-                        }))
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_search_result(&k, conv_target.clone(), &found_space, &r, &id, cx)))
                         .when(conv_here.is_none(), |d| d.child(div().flex().items_center().gap(px(2.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).when(!is_conv, |d| d.child(ui::lucide("hash", 12., th.c.ink2))).child(room_name)))
                         .child(crate::chat::pins::preview(m, result_space.as_ref(), &room_id, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx)),
                 );
@@ -1009,6 +1035,10 @@ impl AppView {
                 .w(w)
                 .max_h(px(560.).min(size.height * 0.72))
                 .on_mouse_down_out(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    // A result's menu over it takes the press first.
+                    if this.a_menu_is_open() {
+                        return;
+                    }
                     if let Some(b) = this.searches.get_mut(&k) {
                         if b.bounds.get().is_some_and(|bb| bb.contains(&ev.position)) {
                             return;

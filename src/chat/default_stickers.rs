@@ -296,6 +296,15 @@ pub fn forget_failed() {
     stickers().draws.retain(|_, d| *d != Draw::Failed);
 }
 
+/// The name of a default sticker drawn as its picture (`found.name`), which its menu copies: "" for one drawn by its
+/// files' names alone; none while it's on its way or once it's given up, when no picture shows.
+pub fn drawn_name(id: &str) -> Option<String> {
+    match stickers().draws.get(id) {
+        Some(Draw::Ready { name, .. }) => Some(name.clone()),
+        _ => None,
+    }
+}
+
 /// DefaultStickerImage: a default sticker's picture for the theme, `size` a side, with its name as its tooltip. While
 /// it loads, an empty box; given up, a dashed box that says "Sticker".
 pub fn sticker_image(id: &str, size: f32, th: &Theme) -> AnyElement {

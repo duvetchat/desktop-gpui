@@ -599,6 +599,10 @@ impl AppView {
                 .shadow(th.shadow.float.clone())
                 .text_color(th.c.ink)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    // A link's menu over it (the bio's) takes the press first.
+                    if this.a_menu_is_open() {
+                        return;
+                    }
                     this.profile = None;
                     cx.notify();
                 }))

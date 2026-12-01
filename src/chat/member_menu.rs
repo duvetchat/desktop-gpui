@@ -215,6 +215,16 @@ pub struct MemberMenuState {
     pub space: Option<String>,
     /// The text room whose box Mention writes in.
     pub room: Option<String>,
+    /// The conversation the list is of, whose history the user may share with its members (MemberMenu's
+    /// conversationId): the mention's room unless the list says otherwise.
+    pub conversation: Option<String>,
+    /// Remove from group, where the list takes a group's members out (MemberMenu's onRemoveFromGroup).
+    pub remove_from_group: bool,
+    /// The list's own items, after the person's (a voice tile's Focus and Watch stream, #445).
+    pub extra: Option<crate::chat::context_menus::Items>,
+    /// Profile, where the list knows them (MemberMenu's onProfile): a mention or a reaction of someone it doesn't has
+    /// none.
+    pub profile: bool,
     /// Where Profile opens their card, and on which side of it.
     pub profile_at: Point<Pixels>,
     pub profile_right: bool,
@@ -230,7 +240,8 @@ pub struct MemberMenuState {
 
 impl MemberMenuState {
     pub fn new(person: MenuPerson, space: Option<String>, room: Option<String>, profile_at: Point<Pixels>, profile_right: bool) -> Self {
-        MemberMenuState { person, space, room, profile_at, profile_right, roles_open: false, move_open: false, wanted: HashMap::new(), changing: HashSet::new(), on_profile: None }
+        let conversation = room.clone();
+        MemberMenuState { person, space, room, conversation, remove_from_group: true, extra: None, profile: true, profile_at, profile_right, roles_open: false, move_open: false, wanted: HashMap::new(), changing: HashSet::new(), on_profile: None }
     }
 }
 
@@ -252,6 +263,9 @@ pub struct FlagsEdit {
 impl AppView {
     pub(crate) fn open_member_menu(&mut self, state: MemberMenuState, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.message_menu = None;
+        self.context_menu = None;
+        self.default_menu = None;
+        self.sidebar_menu = None;
         self.member_menu = Some((state, at));
         cx.notify();
     }
@@ -373,6 +387,7 @@ impl AppView {
     pub(crate) fn member_items(&mut self, holder: Holder, left: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(s) = self.member_state(holder) else { return vec![] };
         let (person, space_id, room, profile_at, profile_right, roles_open) = (s.person.clone(), s.space.clone(), s.room.clone(), s.profile_at, s.profile_right, s.roles_open);
+        let (conversation, remove_from_group, known) = (s.conversation.clone(), s.remove_from_group, s.profile);
         let on_profile = s.on_profile.clone();
         let wanted = s.wanted.clone();
         let st = store(cx).read(cx).state.clone();
@@ -380,7 +395,7 @@ impl AppView {
         let me = st.current_user.as_ref().map(|u| (u.id.clone(), u.flags & FLAG_STAFF != 0));
         let ties = me.as_ref().map(|(id, _)| ties_of(&person.id, id, &st)).unwrap_or_default();
         // A profile beside them only for a member the Space has loaded; Mention only into a text room's box.
-        let profile = space.as_ref().is_none_or(|sp| sp.users.iter().any(|u| u.id == person.id));
+        let profile = known && space.as_ref().is_none_or(|sp| sp.users.iter().any(|u| u.id == person.id));
         let items = member_menu_items(me.as_ref().map(|(id, staff)| (id.as_str(), *staff)), &person, space.as_ref(), ties, false, profile, room.is_some());
         let e = cx.entity().downgrade();
         let mut groups: Vec<Vec<AnyElement>> = (0..6).map(|_| vec![]).collect();
@@ -428,8 +443,10 @@ impl AppView {
             let user = person.id.clone();
             groups[0].push(item("mention", "at-sign", t("people_menu_mention"), false, Rc::new(move |this, window, cx| {
                 this.close_menus(cx);
-                // What opens elsewhere closes the members popover first (onOpenElsewhere), as Mention's focus does.
+                // What opens elsewhere closes the members popover first (onOpenElsewhere), as Mention's focus does, and Who
+                // reacted closes before its box takes the focus (#445).
                 this.members_popover = None;
+                this.reactors = None;
                 this.mention_in_room(&room, &user, window, cx);
             }), cx));
         }
@@ -454,7 +471,7 @@ impl AppView {
             }), cx));
         }
         // Share history: with a person who's a member of the conversation the menu opened in (Task 30).
-        let in_conversation = room.as_ref().and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.members.iter().any(|m| m.user_id == person.id)));
+        let in_conversation = conversation.as_ref().and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.members.iter().any(|m| m.user_id == person.id)));
         if let (Some(conv), Some((me_id, _))) = (in_conversation, me.as_ref()) {
             if person.id != *me_id && !person.is_bot {
                 let (conv, user, name) = (conv.id.clone(), person.id.clone(), person.name.clone());
@@ -525,7 +542,7 @@ impl AppView {
             }), cx));
         }
         // Remove from group: a group's owner takes another member out, from the group's members (#423).
-        let group = room.as_ref().and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.kind == 2));
+        let group = conversation.as_ref().filter(|_| remove_from_group).and_then(|r| st.conversations.iter().find(|c| &c.id == r && c.kind == 2));
         if let (Some(conv), Some((me_id, _))) = (group, me.as_ref()) {
             if &conv.owner_id == me_id && person.id != *me_id {
                 let (conv, user, name) = (conv.id.clone(), person.id.clone(), person.name.clone());
@@ -633,14 +650,18 @@ impl AppView {
         out
     }
 
-    /// A member's own menu, from a right-click: at the pointer.
+    /// A member's own menu, from a right-click: at the pointer, with the list's own items after the person's.
     pub(crate) fn member_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.member_menu.as_ref()?.1;
+        let (at, extra) = self.member_menu.as_ref().map(|(s, at)| (*at, s.extra.clone()))?;
         // A context menu flips to the pointer's left where the right has no room for it, and so does its Roles submenu.
         let width = f32::from(window.viewport_size().width);
         let flip = f32::from(at.x) + 224. + 10. > width;
         let left = flip || f32::from(at.x) + 224. + 232. > width;
-        let items = self.member_items(Holder::Own, left, window, cx);
+        let mut items = self.member_items(Holder::Own, left, window, cx);
+        if let Some(extra) = extra {
+            let groups = extra(self, window, cx);
+            items.extend(crate::chat::context_menus::member_extra(groups, &cx.entity().downgrade(), cx));
+        }
         Some(
             menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, items, {
                 let e = cx.entity().downgrade();
