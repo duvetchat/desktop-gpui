@@ -1,7 +1,8 @@
-//! MembersColumn, MembersPanel, MemberList and MembersButton, with lib/members.ts's memberGroups and memberFaces and
-//! lib/name-colors.ts's nameColor: a Space's members at the pane's right (240 px), under their highest hoisted role
-//! while online, the other online ones under Online, everyone offline under Offline, each by name; and the bar's faces
-//! that open and close the column, which each kind of chat keeps in the layout prefs.
+//! MembersColumn, MembersPanel, MemberList and MembersButton, with lib/members.ts's memberGroups and
+//! lib/name-colors.ts's nameColor: a Space's members at the pane's right (260 px), under their highest hoisted role
+//! while online, the other online ones under Online, everyone offline under Offline, each by name, a row 48 px with a
+//! 35 px avatar; and the bar's button, the members' icon and the word, that opens and closes the column, which each
+//! kind of chat keeps in the layout prefs.
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
@@ -18,8 +19,15 @@ use crate::ui::{self, avatar::avatar};
 
 /// MEMBERS_COLUMN_MIN_PANE: under it a pane's members open in a popover instead.
 pub const MEMBERS_COLUMN_MIN_PANE: f32 = 700.;
-/// MEMBER_FACES: the bar's faces before "+N".
-pub const MEMBER_FACES: usize = 4;
+/// MembersColumn's width (its w-65).
+pub const MEMBERS_COLUMN: f32 = 260.;
+/// MEMBER_ROW: a members list's row (MEMBER_ROW_TRIGGER's h-12), within its 8 px margins.
+pub const MEMBER_ROW: f32 = 48.;
+const ROW_MARGIN: f32 = 8.;
+/// PersonButton's avatar in a members list (its `sm` size).
+pub const MEMBER_AVATAR: f32 = 35.;
+/// MemberBanner behind a row of the column: the row's width.
+const BANNER_W: f32 = MEMBERS_COLUMN - 2. * ROW_MARGIN;
 
 #[derive(Clone)]
 pub struct Member {
@@ -130,39 +138,23 @@ fn overline(text: String, th: &Theme) -> Div {
 }
 
 impl AppView {
-    /// The bar's faces over a Space's text room: the rooms' column's toggle where the pane has room for it, else the
+    /// The bar's members button over a Space's room: the rooms' column's toggle where the pane has room for it, else the
     /// popover (MembersButton).
     pub(crate) fn members_button(&mut self, space: &Space, room: &str, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
-        let st = crate::store::store(cx).read(cx).state.clone();
-        let members = space_members(space, &st);
         let column_open = roomy && self.layout.members_column.rooms;
-        self.members_button_of(members, roomy.then_some(false), column_open, MembersOf::Space(space.id.clone()), t("people_members_title"), Some(room.to_string()), cx)
+        self.members_button_of(roomy.then_some(false), column_open, MembersOf::Space(space.id.clone()), t("people_members_title"), Some(room.to_string()), cx)
     }
 
-    /// MembersButton over any chat's members: with a column (`Some(group)`) it toggles the rooms' column or the groups';
-    /// without one (a DM, a narrow pane) it opens the member list in a popover under it, its right edge at the button's.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn members_button_of(&mut self, members: Vec<Member>, column: Option<bool>, column_open: bool, of: MembersOf, title: String, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    /// MembersButton over any chat's members: the members' icon and the word, where a few of their faces were, which
+    /// read as people to press rather than as the list's button. With a column (`Some(group)`) it toggles the rooms'
+    /// column or the groups'; without one (a DM, a narrow pane) it opens the member list in a popover under it, its
+    /// right edge at the button's. It is the last of a chat's actions, right before the pane's More.
+    pub(crate) fn members_button_of(&mut self, column: Option<bool>, column_open: bool, of: MembersOf, title: String, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let popover_open = column.is_none() && self.members_popover.as_ref().is_some_and(|p| p.of == of);
         let column_open = column_open || popover_open;
         let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
         let th = theme(cx).clone();
-        let mut ordered: Vec<&Member> = members.iter().filter(|m| m.status != 0).collect();
-        ordered.extend(members.iter().filter(|m| m.status == 0));
-        let faces: Vec<&Member> = ordered.iter().take(MEMBER_FACES).copied().collect();
-        let more = members.len().saturating_sub(faces.len());
         let hover = th.c.hover;
-        let mut stack = div().flex().items_center();
-        for (i, m) in faces.iter().enumerate() {
-            stack = stack.child(
-                div()
-                    .relative()
-                    .when(i > 0, |d| d.ml(px(-6.)))
-                    .when(m.status == 0, |d| d.opacity(0.6))
-                    .child(avatar(SharedString::from(format!("bar-face-{}", m.user_id)), m.avatar.clone(), &m.name, 18.))
-                    .child(ui::ring(2., if column_open { th.c.accent_tint } else { th.c.bg }, px(9.))),
-            );
-        }
         div()
             .id("members-button")
             .h(px(30.))
@@ -210,8 +202,8 @@ impl AppView {
                 crate::shell::edge::save_layout_prefs(&this.layout);
                 cx.notify();
             }))
-            .child(if faces.is_empty() { ui::lucide("users", 16., th.c.ink2).into_any_element() } else { stack.into_any_element() })
-            .when(more > 0, |d| d.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(format!("+{more}"))))
+            .child(ui::lucide("users", 16., th.c.ink2))
+            .child(t("people_members_title"))
             .into_any_element()
     }
 
@@ -228,7 +220,7 @@ impl AppView {
         let th = theme(cx).clone();
         let ground = th.c.bg;
         div()
-            .w(px(240.))
+            .w(px(MEMBERS_COLUMN))
             .h_full()
             .flex_none()
             .flex()
@@ -267,8 +259,8 @@ impl AppView {
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("member-{}", m.user_id)))
-                        .mx(px(8.))
-                        .h(px(40.))
+                        .mx(px(ROW_MARGIN))
+                        .h(px(MEMBER_ROW))
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -302,7 +294,7 @@ impl AppView {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .child(crate::ui::picture::picture(src, 224., 40., gpui::ObjectFit::Cover).absolute().inset_0().w(px(224.)).h(px(40.)).opacity(if offline { 0.15 } else { 0.25 }))
+                                .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW)).opacity(if offline { 0.15 } else { 0.25 }))
                                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
                         }))
                         .child({
@@ -311,7 +303,7 @@ impl AppView {
                                 .relative()
                                 .flex_none()
                                 .when(offline, |d| d.opacity(0.6))
-                                .child(avatar(SharedString::from(format!("col-av-{}", m.user_id)), m.avatar.clone(), &m.name, 30.))
+                                .child(avatar(SharedString::from(format!("col-av-{}", m.user_id)), m.avatar.clone(), &m.name, MEMBER_AVATAR))
                                 .child(match typing {
                                     // The typing bubble: three dots, or a microphone while recording, ringed in the ground.
                                     Some(tp) => div()

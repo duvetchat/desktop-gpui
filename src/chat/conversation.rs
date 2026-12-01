@@ -1,7 +1,8 @@
-//! ConversationView in a pane: its actions in the pane's bar (the call and its menu, a group owner's Add, the members'
-//! faces, pins and search) and its body. Conversations are end-to-end encrypted; on this platform the API answers a
-//! client without encryption 426 with no minimum (decisions 38 and 39), so the body says so (ConversationUnavailable,
-//! UpdateNotice's `no_e2e_here`), as the source's Linux app does before its `desktop-linux` entry.
+//! ConversationView in a pane: its actions in the pane's bar (the call and its menu, a group owner's Add, pins and
+//! search, then the members' button) and its body. Conversations are end-to-end encrypted; on this platform the API
+//! answers a client without encryption 426 with no minimum (decisions 38 and 39), so the body says so
+//! (ConversationUnavailable, UpdateNotice's `no_e2e_here`), as the source's Linux app does before its `desktop-linux`
+//! entry.
 use std::collections::HashSet;
 
 use gpui::AppContext as _;
@@ -98,11 +99,6 @@ impl AppView {
                     .child(t("people_group_bar_add")),
             );
         }
-        let members = crate::chat::members::conversation_members(conv, &st);
-        // A group's column where the pane has room for one; a DM's members, or a narrow pane's, in the popover.
-        let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
-        let column = (conv.kind == 2 && roomy).then_some(true);
-        row = row.child(self.members_button_of(members, column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, Some(id.clone()), cx));
         let pins_open = self.pins_panel.as_ref().is_some_and(|p| p.room == id);
         let (pins_id, entity) = (id.clone(), cx.entity().downgrade());
         row = row.child(
@@ -114,6 +110,12 @@ impl AppView {
             .tooltip(ui::tooltip::tip(t("chat_pins_title"), None)),
         );
         row = row.child(self.search_field(leaf, &id, false, window, cx));
+        // The chat's members, as a room's: a group's column where the pane has room for one; a DM's members, or a narrow
+        // pane's, in the popover. The last of the chat's actions, right before the pane's More, where a room's is
+        // (panes.rs): one place in every chat.
+        let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
+        let column = (conv.kind == 2 && roomy).then_some(true);
+        row = row.child(self.members_button_of(column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, Some(id.clone()), cx));
         if let Some(at) = call_open {
             let (v, vid) = (id.clone(), id.clone());
             let entity = cx.entity().downgrade();
