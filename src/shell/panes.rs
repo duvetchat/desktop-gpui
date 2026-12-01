@@ -363,7 +363,8 @@ impl AppView {
     fn with_marks(&self, d: gpui::Stateful<Div>, id: &str, marks: TabMarks, th: &Theme) -> gpui::Stateful<Div> {
         let rects = self.strip_rects.clone();
         let id = id.to_string();
-        let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().size_full();
+        // At the tab's own corner: left to itself, an absolute child stands after the tab's left padding.
+        let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
         d.child(place)
             .when(marks.dragged, |d| d.opacity(0.4))
             .when(marks.bar_before, |d| d.child(div().absolute().top(px(6.)).bottom(px(6.)).left(px(-3.)).w(px(2.)).rounded_full().bg(th.c.accent)))
