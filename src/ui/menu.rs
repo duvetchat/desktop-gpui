@@ -1,13 +1,18 @@
 //! ui/Menu.svelte and recipes.ts's MENU_PANEL and menuItemClass: a glass panel, 224 to 320 wide, of 32 px items that
 //! take the accent's tint under the pointer. GPUI has no backdrop blur: the glass is its fill alone, with its 1 px edge.
 use gpui::{
-    AnyElement, App, ClickEvent, Corner, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Corner, DispatchPhase, ElementId, FontWeight, HitboxBehavior, InteractiveElement,
+    IntoElement, MouseDownEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window,
+    anchored, canvas, deferred, div, prelude::*, px, relative,
 };
 
 use crate::theme::{radius, theme};
 
-/// MENU_PANEL, at `position` (window coordinates), its `corner` there; a click outside it runs `on_dismiss`.
+/// MENU_PANEL, at `position` (window coordinates), its `corner` there. bits-ui's ContextMenu and DropdownMenu
+/// (ui/ContextMenu.svelte, ui/Menu.svelte) lock the page's pointer events while open, so a press outside one closes it
+/// and reaches nothing under it: not a dialog's scrim, a popover, a field, a button. Here a layer of the window's size
+/// under the panel takes that press, runs `on_dismiss` and stops it there. The panel and a submenu (sub_trigger's,
+/// inside the panel's tree) are drawn over the layer, so a press on them isn't one outside.
 pub fn menu_panel(
     position: Point<Pixels>,
     corner: Corner,
@@ -15,30 +20,65 @@ pub fn menu_panel(
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let th = theme(cx);
+    // A hitbox that blocks nothing: what's under the menu keeps its hover, as it did.
+    let outside = canvas(
+        |_, window, _| window.insert_hitbox(Bounds::new(Point::default(), window.viewport_size()), HitboxBehavior::Normal),
+        move |_, layer, window, _| {
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && layer.is_hovered(window) {
+                    on_dismiss(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+        },
+    )
+    .absolute()
+    .size_0();
+    deferred(div().absolute().child(outside).child(anchored().position(position).anchor(corner).snap_to_window_with_margin(px(10.)).child(panel(items, cx))))
+        // Above sheets (900): a menu opens from inside one (a thread's, Who reacted's).
+        .with_priority(1000)
+}
+
+/// MENU_PANEL's look for what isn't a bits-ui menu and locks nothing: a Popover (ComponentSelect's, the Audio output
+/// popover), a select's list (Chromium's own popup, which a press outside closes and goes on), Chromium's media menu.
+/// A press outside it runs `on_dismiss` and goes on to what's under it.
+pub fn popover_panel(
+    position: Point<Pixels>,
+    corner: Corner,
+    items: Vec<AnyElement>,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
     deferred(
-        anchored().position(position).anchor(corner).snap_to_window_with_margin(px(10.)).child(
-            div()
-                .id("menu")
-                .occlude()
-                .relative()
-                .min_w(px(224.))
-                .max_w(px(320.))
-                .p(px(6.))
-                .rounded(radius::PANEL)
-                // No backdrop blur in GPUI: the glass lies over the page's colour, as blurred content reads.
-                .bg(th.c.bg)
-                .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
-                .shadow(th.shadow.float.clone())
-                .child(super::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
-                .on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))
-                .flex()
-                .flex_col()
-                .children(items),
-        ),
+        anchored()
+            .position(position)
+            .anchor(corner)
+            .snap_to_window_with_margin(px(10.))
+            .child(panel(items, cx).on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))),
     )
     // Above sheets (900): a select's options open from inside one.
     .with_priority(1000)
+}
+
+/// The glass panel, 224 to 320 wide, of its items.
+fn panel(items: Vec<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let th = theme(cx);
+    div()
+        .id("menu")
+        .occlude()
+        .relative()
+        .min_w(px(224.))
+        .max_w(px(320.))
+        .p(px(6.))
+        .rounded(radius::PANEL)
+        // No backdrop blur in GPUI: the glass lies over the page's colour, as blurred content reads.
+        .bg(th.c.bg)
+        .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
+        .shadow(th.shadow.float.clone())
+        .child(super::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
+        .flex()
+        .flex_col()
+        .children(items)
 }
 
 /// menuItemClass: an icon (16 px), its label, the keys after it.
@@ -256,4 +296,68 @@ pub fn sub_trigger(
 /// MenuSeparator: a hairline with room above and below.
 pub fn menu_separator(cx: &App) -> AnyElement {
     div().my(px(6.)).mx(px(8.)).h(px(1.)).bg(theme(cx).c.line).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    /// Every .rs file under `dir`, its text with LF line endings (a Windows checkout has CRLF).
+    fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+                out.push((path, text));
+            }
+        }
+    }
+
+    /// The arguments of the call whose `(` is at `open`, to the `)` that closes it.
+    fn call_at(text: &str, open: usize) -> &str {
+        let mut depth = 0;
+        for (i, c) in text[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &text[open..=open + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        &text[open..]
+    }
+
+    /// A press outside an open menu closes the menu alone, as bits-ui's lock of the page has it. menu_panel's layer
+    /// takes the press after every other listener's capture phase and stops it, so no dialog's scrim, field or button
+    /// under the menu takes it; it isn't a listener for a press outside the panel, which would run first and close
+    /// the menu under a press on its submenu. And every popover's listener for a press outside it, which GPUI runs
+    /// first (the capture phase, back to front, under the menu's), leaves that press to an open menu.
+    #[test]
+    fn a_press_outside_a_menu_closes_it_alone() {
+        let menu = include_str!("menu.rs").replace("\r\n", "\n");
+        let panel = &menu[menu.find("pub fn menu_panel(").unwrap()..menu.find("pub fn popover_panel(").unwrap()];
+        assert!(panel.contains("cx.stop_propagation()"), "a press outside a menu goes on to what's under it");
+        assert!(!panel.contains("on_mouse_down_out"), "a press on a menu's submenu closes the menu");
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut listeners = 0;
+        for (path, text) in &files {
+            // popover_panel's own: what it draws isn't a bits-ui menu, and no menu opens over it.
+            if path.ends_with(Path::new("ui").join("menu.rs")) {
+                continue;
+            }
+            for (at, _) in text.match_indices(".on_mouse_down_out(") {
+                let call = call_at(text, at + ".on_mouse_down_out".len());
+                assert!(call.contains("a_menu_is_open()"), "{}: a press outside a menu over it closes it too: {call}", path.display());
+                listeners += 1;
+            }
+        }
+        assert!(listeners > 0, "no listener for a press outside a popover was found");
+    }
 }

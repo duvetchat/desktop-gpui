@@ -236,7 +236,12 @@ impl AppView {
             .shadow(th.shadow.float.clone())
             .child(ui::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
             .text_color(th.c.ink)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_component_select(cx)))
+            // As over any popover: a menu over it takes the press first.
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.a_menu_is_open() {
+                    this.close_component_select(cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();

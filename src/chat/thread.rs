@@ -87,6 +87,16 @@ impl AppView {
         self.send_from_box(&format!("thread:{root}"), cx);
     }
 
+    /// A message of the thread replied to from it (onThreadReply): the reply bar names it, with its @, and the thread's
+    /// box takes the keyboard.
+    fn reply_in_thread(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.thread.as_mut() {
+            t.reply_to = Some((id.to_string(), true));
+            gpui::Focusable::focus_handle(t.input.read(cx), cx).focus(window);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn thread_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tv_ = self.thread.as_ref()?;
         let th = theme(cx).clone();
@@ -100,7 +110,7 @@ impl AppView {
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
             hits: vec![],
             on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
-            on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+            on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: None, conversation: st.conversations.iter().find(|c| c.id == tv_.room).map(|c| c.id.clone()) })),
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);
@@ -114,11 +124,32 @@ impl AppView {
             body = body.child(div().text_size(px(14.)).text_color(th.c.ink2).child(t("chat_thread_empty")));
         } else {
             let mut col = div().flex().flex_col().gap(px(8.));
+            let space_id = space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
             for m in &shown {
                 let group = SharedString::from(format!("thr-{}", m.id));
-                let can_reply = !m.is_notice() && !m.is_ephemeral() && !m.is_pending();
+                let can_reply = crate::chat::context_menus::replied_in_thread(m);
                 let (author, _, _) = crate::chat::view::author_of(m, space.as_ref());
                 let id = m.id.clone();
+                // A message's menu (#445): Reply, as its button, Jump to message, Copy message link and Copy text; its
+                // text's parts have their own.
+                let menu = {
+                    use crate::chat::context_menus::{Item, message_in, message_link_url};
+                    let link = message_in(&space_id, &tv_.room, &m.id);
+                    let (id, text) = (m.id.clone(), m.text());
+                    crate::chat::context_menus::on_right_click(entity.clone(), move |_, _, _| {
+                        let (id, jump) = (id.clone(), link.clone());
+                        let mut items = vec![];
+                        if can_reply {
+                            items.push(Item::new("reply", t("chat_reply"), move |this, window, cx| this.reply_in_thread(&id, window, cx)));
+                        }
+                        items.push(Item::new("message-square-share", t("chat_jump_to_message"), move |this, _, cx| this.jump_to_link(&jump, cx)));
+                        items.push(Item::copy("link", t("chat_copy_link"), message_link_url(&link)));
+                        if !text.is_empty() {
+                            items.push(Item::copy("copy", t("chat_copy_text"), text.clone()));
+                        }
+                        vec![items]
+                    })
+                };
                 col = col.child(
                     div()
                         .id(group.clone())
@@ -129,6 +160,7 @@ impl AppView {
                         .rounded(radius::CARD)
                         .bg(th.c.card)
                         .shadow(th.shadow.raised.clone())
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .child(crate::chat::pins::preview(m, space.as_ref(), &tv_.room, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx))
                         .when(can_reply, |d| {
                             d.child(
@@ -143,13 +175,7 @@ impl AppView {
                                             let e = entity.clone();
                                             let id = id.clone();
                                             move |_, window, cx| {
-                                                let _ = e.update(cx, |this, cx| {
-                                                    if let Some(t) = this.thread.as_mut() {
-                                                        t.reply_to = Some((id.clone(), true));
-                                                        gpui::Focusable::focus_handle(t.input.read(cx), cx).focus(window);
-                                                    }
-                                                    cx.notify();
-                                                });
+                                                let _ = e.update(cx, |this, cx| this.reply_in_thread(&id, window, cx));
                                             }
                                         }, cx)
                                         .tooltip(ui::tooltip::tip(tv("chat_thread_reply_to", &[("name", author.clone().into())]), None)),
@@ -170,11 +196,20 @@ impl AppView {
             let (name, _, _) = crate::chat::view::author_of(&m, space.as_ref());
             let me = st.me().map(str::to_string);
             let own = m.author_id == me;
+            // Its menu (#445): the message it replies to, its @ while the reply may mention its author, Cancel reply.
+            let menu = crate::chat::context_menus::reply_menu(
+                entity.clone(),
+                crate::chat::context_menus::BoxOf::Thread,
+                crate::chat::context_menus::message_in(space.as_ref().map(|s| s.id.as_str()).unwrap_or(""), &tv_.room, &m.id),
+                name.clone(),
+                crate::chat::context_menus::can_mention(&m, st.me()),
+            );
             let line: String = crate::i18n::rich(&tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.clone().into())])).into_iter().map(|p| match p {
                 crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
             }).collect();
             foot = foot.child(
                 div()
+                    .on_mouse_down(gpui::MouseButton::Right, menu)
                     .flex()
                     .items_center()
                     .gap(px(8.))

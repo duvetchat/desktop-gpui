@@ -538,9 +538,27 @@ impl AppView {
         let open = notice.clone();
         let close = notice.id.clone();
         let hover = th.c.hover;
+        // Its menu (#445): Open and Dismiss, as its click and its ×; it goes with the last notice.
+        let menu = {
+            let notice = notice.clone();
+            crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, _| {
+                use crate::chat::context_menus::Item;
+                if this.notices.shown.is_empty() {
+                    return vec![];
+                }
+                let (open, id) = (notice.clone(), notice.id.clone());
+                vec![vec![
+                    Item::new("external-link", t("shell_menu_open"), move |this, _, cx| this.open_notice(open.clone(), cx)),
+                    Item::new("x", t("chat_mention_notice_dismiss"), move |this, _, _| {
+                        this.notices.dismiss(&id);
+                    }),
+                ]]
+            })
+        };
         div()
             .id(SharedString::from(format!("notice-card-{}", notice.id)))
             .group(group.clone())
+            .on_mouse_down(gpui::MouseButton::Right, menu)
             .occlude()
             .relative()
             .flex()

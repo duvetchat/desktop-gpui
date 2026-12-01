@@ -458,7 +458,7 @@ impl AppView {
                     })
                     .collect();
                 let r = room.to_string();
-                col = col.child(menu::menu_panel(at, gpui::Corner::BottomLeft, rows, move |_, cx| {
+                col = col.child(menu::popover_panel(at, gpui::Corner::BottomLeft, rows, move |_, cx| {
                     let _ = entity.update(cx, |this, cx| {
                         if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
                             m.choosing = None;

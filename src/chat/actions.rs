@@ -17,7 +17,6 @@ use crate::ui::{self, Size, Variant, menu};
 
 pub const QUICK_REACTIONS: [&str; 3] = ["😂", "❤️", "👍"];
 pub const MENU_REACTIONS: [&str; 5] = ["😀", "🙂", "🤭", "👍", "❤️"];
-const DUVET_DOMAIN: &str = "https://duvet.chat";
 
 /// A message's More menu, where it was asked for.
 pub struct MessageMenu {
@@ -108,37 +107,48 @@ pub enum BarPlace {
     Beside { mine: bool, time: Option<String> },
 }
 
-/// The hover bar.
-#[allow(clippy::too_many_arguments)]
+/// canDeleteNotices: a room's Manage Messages; in a conversation, a group's owner, or either member of a DM.
+pub fn can_delete_notices(room: &str, space: &str, st: &crate::store::state::State) -> bool {
+    match st.conversations.iter().find(|c| c.id == room) {
+        Some(c) => c.kind != 2 || st.me() == Some(c.owner_id.as_str()),
+        None => st.space(space).and_then(|sp| sp.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::MANAGE_MESSAGES))).unwrap_or(false),
+    }
+}
+
+/// noticeMenuOf: what a notice's row offers (lib/context-menus.ts): a pin's message and the pins, a call's call button
+/// as the call history's, and Delete for whoever may.
+pub fn notice_menu_of(room: &str, space: &str, m: &GatewayMessage, st: &crate::store::state::State) -> Option<crate::chat::context_menus::NoticeMenu> {
+    let call_back = st.conversations.iter().any(|c| c.id == room).then(|| crate::chat::calls::call_back_action(room, &st.conversations_with_calls, &st.own_calls_ringing, st.active_call.as_ref())).flatten();
+    crate::chat::context_menus::notice_menu(m, can_delete_notices(room, space, st), call_back)
+}
+
 /// pickMenu: a right-click on a message opens its menu at the pointer (a link's, a picture's or a video's takes the
-/// default menu first); a message being sent or a bot's ephemeral one has none, and a notice only for those who can
-/// delete it (Manage Messages).
-pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
-    if m.is_pending() || m.is_ephemeral() {
+/// default menu first). A message being sent has none; one that failed has Retry, Copy text and Dismiss, and a notice
+/// what its row offers (#445). The port shows no bot's ephemeral message.
+pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
+    if (m.is_pending() && !failed) || m.is_ephemeral() {
         return None;
     }
     let (view, room, space, msg) = (view.clone(), room.to_string(), space.to_string(), m.clone());
     Some(move |ev: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
-        if msg.is_notice() {
-            // canDeleteNotices: a room's Manage Messages; in a conversation, a group's owner, or either member of a DM.
-            let st = store(cx).read(cx).state.clone();
-            let can = match st.conversations.iter().find(|c| c.id == room) {
-                Some(c) => c.kind != 2 || st.me() == Some(c.owner_id.as_str()),
-                None => st.space(&space).and_then(|sp| sp.rooms.iter().find(|r| r.id == room).map(|r| crate::permissions::has_permission(sp, r, crate::permissions::flag::MANAGE_MESSAGES))).unwrap_or(false),
-            };
-            if !can {
-                return;
-            }
+        if msg.is_notice() && notice_menu_of(&room, &space, &msg, &store(cx).read(cx).state).is_none() {
+            return;
         }
         cx.stop_propagation();
         let (room, space, message, at) = (room.clone(), space.clone(), msg.clone(), ev.position);
         let _ = view.update(cx, |this, cx| {
+            this.context_menu = None;
+            this.member_menu = None;
+            this.default_menu = None;
+            this.sidebar_menu = None;
             this.message_menu = Some(MessageMenu { room, space, message, at, corner: Corner::TopLeft, author: None });
             cx.notify();
         });
     })
 }
 
+/// The hover bar.
+#[allow(clippy::too_many_arguments)]
 pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
     bar = match &place {
@@ -447,16 +457,21 @@ impl AppView {
         .detach();
     }
 
-    fn copy_text(&mut self, m: &GatewayMessage, cx: &mut Context<Self>) {
-        if let Some(text) = m.content.clone().filter(|c| !c.is_empty()) {
+    /// copyText: the message's whole text, as it is written: its content, or its text displays' when components are
+    /// all of it (messageText).
+    pub(crate) fn copy_text(&mut self, m: &GatewayMessage, cx: &mut Context<Self>) {
+        let text = m.text();
+        if !text.is_empty() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         self.message_menu = None;
         cx.notify();
     }
 
+    /// copyLink: the message's link, a room's in its Space or a conversation's (duvetLinkUrl of messageIn).
     fn copy_link(&mut self, space: &str, room: &str, m: &GatewayMessage, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("{DUVET_DOMAIN}/channels/{space}/{room}/{}", m.id)));
+        let link = crate::chat::context_menus::message_in(space, room, &m.id);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::chat::context_menus::message_link_url(&link)));
         self.message_menu = None;
         cx.notify();
     }
@@ -486,8 +501,62 @@ impl AppView {
         let mine = m.author() == me;
         let mut items: Vec<AnyElement> = vec![];
         if m.is_notice() {
+            // What its row offers: a pin's message and the pins, a call's Call or Join, and Delete for whoever may.
+            let Some(notice) = notice_menu_of(&room, &space, &m, &st) else {
+                self.message_menu = None;
+                return None;
+            };
+            if notice.jump {
+                let (r, target) = (room.clone(), m.referenced_message.as_ref().and_then(|x| x.message_id.clone()).unwrap_or_default());
+                items.push(menu::menu_item("msg-jump", Some("message-square-share"), t("chat_jump_to_message"), None, false, false, cx.listener(move |this, _, _, cx| {
+                    this.message_menu = None;
+                    let (r, target) = (r.clone(), target.clone());
+                    store(cx).update(cx, |s, cx| s.jump_to(&r, &target, cx));
+                    cx.notify();
+                }), cx));
+            }
+            if notice.pins {
+                let r = room.clone();
+                items.push(menu::menu_item("msg-pins", Some("pin"), t("chat_pins_title"), None, false, false, cx.listener(move |this, _, _, cx| {
+                    this.message_menu = None;
+                    this.open_pins(&r, gpui::point(at.x + px(180.), at.y), cx);
+                }), cx));
+            }
+            if let Some(call) = notice.call {
+                let r = room.clone();
+                items.push(menu::menu_item("msg-call", Some("phone"), t(if call == crate::chat::calls::CallBack::Join { "call_history_join_tip" } else { "call_history_call_tip" }), None, false, false, cx.listener(move |this, _, _, cx| {
+                    this.message_menu = None;
+                    this.call_back(&r, cx);
+                    cx.notify();
+                }), cx));
+            }
+            if notice.delete {
+                if !items.is_empty() {
+                    items.push(menu::menu_separator(cx));
+                }
+                let (r, id) = (room.clone(), m.id.clone());
+                items.push(menu::menu_item("msg-delete", Some("trash-2"), t("chat_delete_message"), None, true, false, cx.listener(move |this, _, _, cx| this.ask_delete(&r, &id, cx)), cx));
+            }
+        } else if m.is_pending() {
+            // One that didn't send: its bar's Retry and Dismiss, with Copy text. The port's rows carry no unsent note
+            // (whose Dismiss alone takes them on), so Retry is always there, as their bar has it.
+            let (r, id, view) = (room.clone(), m.id.clone(), cx.entity().downgrade());
+            items.push(menu::menu_item("msg-retry", Some("rotate-ccw"), t("chat_message_retry"), None, false, false, cx.listener(move |this, _, _, cx| {
+                this.message_menu = None;
+                crate::chat::view::retry_message(&r, &id, &view, cx);
+                cx.notify();
+            }), cx));
+            if !m.text().is_empty() {
+                let msg = m.clone();
+                items.push(menu::menu_item("msg-copy", Some("copy"), t("chat_copy_text"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_text(&msg, cx)), cx));
+            }
             let (r, id) = (room.clone(), m.id.clone());
-            items.push(menu::menu_item("msg-delete", Some("trash-2"), t("chat_delete_message"), None, true, false, cx.listener(move |this, _, _, cx| this.ask_delete(&r, &id, cx)), cx));
+            items.push(menu::menu_item("msg-dismiss", Some("x"), t("chat_message_dismiss"), None, false, false, cx.listener(move |this, _, _, cx| {
+                this.message_menu = None;
+                let (r, id) = (r.clone(), id.clone());
+                store(cx).update(cx, |s, cx| s.dismiss_failed(&r, &id, cx));
+                cx.notify();
+            }), cx));
         } else {
             let mut row = div().mb(px(6.)).pb(px(6.)).px(px(2.)).pt(px(2.)).flex().items_center().gap(px(2.)).border_b_1().border_color(th.c.line);
             for emoji in quick_reactions(&MENU_REACTIONS, &recent_emoji()) {
@@ -537,7 +606,7 @@ impl AppView {
             items.push(menu::menu_item("msg-reply", Some("reply"), t("chat_reply"), None, false, false, cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx)), cx));
             let (r, msg) = (room.clone(), m.clone());
             items.push(menu::menu_item("msg-thread", Some("messages-square"), t("chat_thread_view"), None, false, false, cx.listener(move |this, _, window, cx| this.open_thread(&r, msg.clone(), window, cx)), cx));
-            if m.content.as_deref().is_some_and(|c| !c.is_empty()) {
+            if !m.text().is_empty() {
                 let msg = m.clone();
                 items.push(menu::menu_item("msg-copy", Some("copy"), t("chat_copy_text"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_text(&msg, cx)), cx));
             }
@@ -545,7 +614,7 @@ impl AppView {
             items.push(menu::menu_item("msg-link", Some("link"), t("chat_copy_link"), None, false, false, cx.listener(move |this, _, _, cx| this.copy_link(&s, &r, &msg, cx)), cx));
             if m.reactions.as_ref().is_some_and(|r| !r.is_empty()) {
                 let (r, id) = (room.clone(), m.id.clone());
-                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, cx.listener(move |this, _, _, cx| this.show_reactors(&r, &id, None, cx)), cx));
+                items.push(menu::menu_item("msg-reactions", Some("users"), t("chat_reactions"), None, false, false, cx.listener(move |this, _, _, cx| this.show_reactors(&r, &id, None, true, cx)), cx));
             }
             if editable(&m, mine) {
                 let (r, msg) = (room.clone(), m.clone());

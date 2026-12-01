@@ -463,6 +463,10 @@ impl AppView {
                 .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
                 .shadow(th.shadow.float.clone())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    // A member's menu over it takes the press first.
+                    if this.a_menu_is_open() {
+                        return;
+                    }
                     this.members_popover = None;
                     cx.notify();
                 }))

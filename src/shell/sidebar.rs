@@ -988,7 +988,7 @@ impl AppView {
         let b = PROFILE_OUTPUT_PICK.get();
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, vec![body], move |_, cx| {
+            ui::menu::popover_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, vec![body], move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.output_menu = false;
                     cx.notify();
