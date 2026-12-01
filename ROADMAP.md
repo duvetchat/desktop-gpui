@@ -118,6 +118,7 @@ The source's pull requests ported while still open, each in [SYNC.md](SYNC.md)'s
 
 - ✅ The design review (desktop#746): the members button is its icon and word, a Space's emojis under Recently used, a tab dragged along the strip moves, one voice button with its panel, the Spaces tree's controls under the pointer and Collapse all, the profile row and the message box 48 px, no auto-hide ([#211](https://github.com/duvetchat/desktop-gpui/pull/211))
 - ✅ A formatting key writes Markdown in the message box and in a message's edit box (desktop#747) ([#212](https://github.com/duvetchat/desktop-gpui/pull/212))
+- ✅ All · Chats · Spaces in the sidebar's title line, New chat over the search field, Call history a row under Friends, the profile row level with the message box (desktop#748) ([#213](https://github.com/duvetchat/desktop-gpui/pull/213))
 
 ## Found by using it
 

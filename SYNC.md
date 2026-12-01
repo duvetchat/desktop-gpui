@@ -126,3 +126,6 @@ The source's pull requests that were ported while still open, at their heads, on
 | 54630260 | #746 | app | no online friends for now; the profile row and the message box 48 px | ✅ #211; `--composer-h` ➖ (the box is under the list, not over it) |
 | 06542813 | #746 | app, translations | no auto-hide; a hidden sidebar doesn't show over the chat on hover | ✅ #211 |
 | 1edf5610 | #747 | app | a formatting key writes Markdown in the message box and in a message's edit box | ✅ #212; formatInput ➖ (no web view, no app menu) |
+| 017ddfaf | #748 | app | New chat is a button over the search field | ✅ #213 |
+| d9791764 | #748 | app | Call history is a row under Friends | ✅ #213 |
+| abd18d29 | #748 | app | All · Chats · Spaces in the title line; the profile row ends the foot | ✅ #213 |
