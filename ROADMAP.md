@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `2194184` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `683ce03` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `2194184` (version 1.2.16), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `683ce03` (version 1.2.18), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -116,6 +116,7 @@ The source's commits from `4844d6f` to `2194184` (version 1.2.16), each checked 
 - ✅ A formatting key writes Markdown in the message box and in a message's edit box (Ctrl or ⌘ with B, I or U, and with Shift and X), and the edit box undoes and redoes from its own history (desktop#747) ([#212](https://github.com/duvetchat/desktop-gpui/pull/212))
 - ✅ The design review (desktop#746): the members button is its icon and the word, the last of a chat's actions; a Space's emojis under Recently used; a tab dragged along the strip moves, and joins another with Alt; one voice button with its panel; the Spaces tree's controls under the pointer, and Collapse all; the profile row and the message box 48 px, the online friends off for now; no auto-hide ([#211](https://github.com/duvetchat/desktop-gpui/pull/211))
 - ✅ The sidebar's All · Chats · Spaces in its title line, its dots by what the sidebar shows unread; New chat over the search field; Call history a row under Friends, or over the Spaces under the Spaces filter; the profile row level with the message box (desktop#748) ([#213](https://github.com/duvetchat/desktop-gpui/pull/213))
+- ✅ Versions 1.2.17 and 1.2.18 in `X-Duvet-Client` and the identify, and the port's own 0.2.4 ([#225](https://github.com/duvetchat/desktop-gpui/pull/225))
 
 ## Found by using it
 
