@@ -1,4 +1,4 @@
-//! FriendsView's New chat sheet (#206), opened by the sidebar's New chat button over whatever is on screen: the friends
+//! FriendsView's New chat sheet (#206), opened by the sidebar's New group button over whatever is on screen: the friends
 //! to pick, a name once two or more are picked (its place kept while hidden, so the rows don't move), then Start chat
 //! or Create group. One friend picked opens the DM with them (lib/groups.ts's newConversation); a group takes a name and
 //! 20 members at most, its owner among them. Conversations are made through the E2E engine's createConversation, which

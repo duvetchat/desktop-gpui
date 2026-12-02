@@ -1845,7 +1845,7 @@
 	"shell_more": "Mehr",
 	"shell_more_chats": "{count,plural,one{# weiterer Chat} other{# weitere Chats}}",
 	"shell_mute": "Stummschalten",
-	"shell_new_chat": "Neuer Chat",
+	"shell_new_chat": "Neue Gruppe",
 	"shell_new_tab": "Neuer Tab",
 	"shell_no_other_tabs": "Keine anderen Registerkarten",
 	"shell_nothing_unread": "Nichts Ungelesenes",

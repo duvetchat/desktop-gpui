@@ -1845,7 +1845,7 @@
 	"shell_more": "Lisää",
 	"shell_more_chats": "{count,plural,one{# keskustelu lisää} other{# keskustelua lisää}}",
 	"shell_mute": "Mykistä",
-	"shell_new_chat": "Uusi chat",
+	"shell_new_chat": "Uusi ryhmä",
 	"shell_new_tab": "Uusi välilehti",
 	"shell_no_other_tabs": "Ei muita välilehtiä",
 	"shell_nothing_unread": "Ei mitään lukematonta",

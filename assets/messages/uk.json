@@ -1845,7 +1845,7 @@
 	"shell_more": "Ще",
 	"shell_more_chats": "{count, plural, one {ще # чат} few {ще # чати} many {ще # чатів} other {ще # чату}}",
 	"shell_mute": "Вимкнути мікрофон",
-	"shell_new_chat": "Новий чат",
+	"shell_new_chat": "Нова група",
 	"shell_new_tab": "Нова вкладка",
 	"shell_no_other_tabs": "Інших вкладок немає",
 	"shell_nothing_unread": "Непрочитаних немає",

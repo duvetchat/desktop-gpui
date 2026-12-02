@@ -1845,7 +1845,7 @@
 	"shell_more": "更多",
 	"shell_more_chats": "{count, plural, other {还有#个聊天}}",
 	"shell_mute": "静音",
-	"shell_new_chat": "新建聊天",
+	"shell_new_chat": "新建群组",
 	"shell_new_tab": "新标签页",
 	"shell_no_other_tabs": "没有其他标签页",
 	"shell_nothing_unread": "没有未读内容",

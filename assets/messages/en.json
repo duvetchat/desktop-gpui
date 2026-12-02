@@ -1845,7 +1845,7 @@
 	"shell_more": "More",
 	"shell_more_chats": "{count, plural, one {# more chat} other {# more chats}}",
 	"shell_mute": "Mute",
-	"shell_new_chat": "New chat",
+	"shell_new_chat": "New group",
 	"shell_new_tab": "New tab",
 	"shell_no_other_tabs": "No other tabs",
 	"shell_nothing_unread": "Nothing unread",

@@ -1,8 +1,7 @@
 //! SpaceNav.svelte: the sidebar. Its share of the title line (the logo, the All · Chats · Spaces switch, Hide sidebar);
-//! New chat, and the search field that opens the quick switcher; Chats (Friends, Call history, then the chats), or Call
-//! history alone under the Spaces filter; Spaces, each a tree of its rooms under its row (pinned ones first, then those
-//! with news, then the quiet ones under their own row); and at its foot the playback bar, the call panel and the profile
-//! row.
+//! New group, and the search field that opens the quick switcher; Chats (Friends, Call history, then the chats);
+//! Spaces, each a tree of its rooms under its row (pinned ones first, then those with news, then the quiet ones under
+//! their own row); and at its foot the playback bar, the call panel and the profile row.
 use gpui::{
     AnyElement, ClickEvent, Context, MouseButton, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Transformation, div, prelude::*, px, relative, svg,
@@ -213,7 +212,7 @@ impl AppView {
                     cx,
                 )),
             );
-        // New chat, a button of its own above the search field: a direct message or a group (the new chat dialog). Then
+        // New group, a button of its own above the search field: a direct message or a group (the new chat dialog). Then
         // the search field, which opens the quick switcher.
         let (card_hover, line) = (th.c.hover, th.c.line);
         let new_chat = div()

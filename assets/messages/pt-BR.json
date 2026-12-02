@@ -1845,7 +1845,7 @@
 	"shell_more": "Mais",
 	"shell_more_chats": "{count,plural,one{mais # bate-papo} other{Mais # bate-papos}}",
 	"shell_mute": "Silenciar",
-	"shell_new_chat": "Novo bate-papo",
+	"shell_new_chat": "Novo grupo",
 	"shell_new_tab": "Nova guia",
 	"shell_no_other_tabs": "Nenhuma outra guia",
 	"shell_nothing_unread": "Nada não lido",

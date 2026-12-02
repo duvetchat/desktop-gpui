@@ -1845,7 +1845,7 @@
 	"shell_more": "더보기",
 	"shell_more_chats": "{count, plural, other {채팅 #개 더보기}}",
 	"shell_mute": "음소거",
-	"shell_new_chat": "새 채팅",
+	"shell_new_chat": "새 그룹",
 	"shell_new_tab": "새 탭",
 	"shell_no_other_tabs": "다른 탭이 없어요",
 	"shell_nothing_unread": "안 읽은 항목이 없어요",
