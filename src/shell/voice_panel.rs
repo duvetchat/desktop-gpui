@@ -365,7 +365,7 @@ impl AppView {
     }
 
     /// micList: "Microphone", then each one, the one in use ticked; "No microphones found" once the look found none.
-    /// Drawn at the window's root, as it opens from the panel, the profile row or the folded edge.
+    /// Drawn at the window's root, as it opens from the panel or the profile row.
     pub(crate) fn mic_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, corner) = self.mic_menu?;
         let th = theme(cx).clone();
