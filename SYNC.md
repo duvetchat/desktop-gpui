@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `780b6f1` (dev,
-2026-12-01, version 1.2.16): 86 in all, the 31 merges into `dev`, the 3 merges inside a pull request, and the 52
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `ee43bef` (dev,
+2026-12-01, version 1.2.16): 89 in all, the 32 merges into `dev`, the 3 merges inside a pull request, and the 54
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -27,6 +27,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 413f87a (#709) | 3c30a04: a start takes the core's marks of another group's welcome |
 | c8df875 (#714) | b923e0a (#698): the other half of clearing a Space's description, the event's |
 | b7f2f2d (merge in #697) | 55591bd against dev: the call stage's height beside `tilesWithMenu`, the `call_server_*` words |
+| ca96341 (#747) | 700bd03: in a message's edit box, Ctrl+Z after a formatting key takes it back, from the box's own history |
 
 ## The commits
 
@@ -118,3 +119,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 84 | 16e9ccf | merge #745 | merge | 7572daa | ✅ #210, with the version |
 | 85 | 4498081 | #445 | app | right-click menus for messages and their parts, voice and calls, popovers and the Friends view | ✅ #215 (➖ a bot's ephemeral message, and Duvet's link chips and cards, which the port doesn't draw) |
 | 86 | 780b6f1 | merge #754 | merge | 4498081 | ✅ #215 |
+| 87 | 700bd03 | #747 | app | a formatting key writes Markdown in the message box and in a message's edit box (#731) | ✅ #212 (➖ formatInput, a web view's own formatting command, which the GPUI box has none of) |
+| 88 | ca96341 | #747 | app | fixes #87: the edit box keeps its own undo history, so Ctrl+Z after a formatting key takes it back in the box | ✅ #212 (➖ historyInput, a web view's own Undo and Redo) |
+| 89 | ee43bef | merge #747 | merge | 700bd03, ca96341 | ✅ #212 |
