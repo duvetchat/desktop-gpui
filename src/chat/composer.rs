@@ -209,7 +209,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         let hover = th.c.hover;
         div()
             .id(id)
-            .my(px(4.))
+            .my(px(7.))
             .size(px(34.))
             .flex_none()
             .flex()
@@ -224,7 +224,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
     let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
     let empty = input.read(cx).text().trim().is_empty() && !has_files;
     let last: AnyElement = if empty && thread {
-        div().id("send").my(px(4.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded_full().child(ui::lucide("arrow-up", 18., th.c.ink2)).into_any_element()
+        div().id("send").my(px(7.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded_full().child(ui::lucide("arrow-up", 18., th.c.ink2)).into_any_element()
     } else if empty {
         let room = room.to_string();
         button("voice-note", "mic", t("chat_recording_start"), th).on_click(cx.listener(move |this, _, _, cx| this.start_recording(&room, cx))).into_any_element()
@@ -232,7 +232,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         let room = room.to_string();
         div()
             .id("send")
-            .my(px(4.))
+            .my(px(7.))
             .size(px(34.))
             .flex_none()
             .flex()
@@ -271,9 +271,11 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             this.plus_menu = Some((r2.clone(), gpui::point(at.x - px(17.), at.y - px(27.))));
             cx.notify();
         }));
+    // With one line it is 48 px tall, as the profile row it stands beside across the sidebar's edge: a line of its text
+    // (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7.
     div()
         .relative()
-        .min_h(px(42.))
+        .min_h(px(48.))
         .flex()
         .items_end()
         .px(px(4.))
@@ -283,7 +285,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
         .child(plus)
-        .child(div().min_w_0().flex_1().px(px(6.)).py(px(10.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
+        .child(div().min_w_0().flex_1().px(px(6.)).py(px(12.4)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
         .child(smile)
         .child(last)
         .into_any_element()

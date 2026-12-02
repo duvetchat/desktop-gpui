@@ -189,8 +189,6 @@ impl AppView {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let filter = self.sidebar_prefs.filter;
-        // Folded and slid out, the sidebar has no profile row (the edge has the user) and no Hide button.
-        let docked = self.nav_docked();
         let ink = th.c.ink;
         let header = div()
             .h(px(52.))
@@ -211,7 +209,7 @@ impl AppView {
                     .child(ui::icon_button("calls", "history", Size::Md, false, open, cx.listener(|this, _, _, cx| this.toggle_calls(cx)), cx).tooltip(ui::tooltip::tip(t("call_history_title"), None)))
             })
             .child(ui::icon_button("new-chat", "square-pen", Size::Md, false, false, cx.listener(|this, _, _, cx| this.open_new_chat(cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_chat"), None)))
-            .when(docked, |d| d.child(ui::icon_button(
+            .child(ui::icon_button(
                 "hide-sidebar",
                 "panel-left",
                 Size::Md,
@@ -219,7 +217,7 @@ impl AppView {
                 false,
                 cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
                 cx,
-            )));
+            ));
         let search = div().flex_none().px(px(10.)).pb(px(8.)).child(
             div()
                 .id("switcher")
@@ -261,7 +259,8 @@ impl AppView {
             .border_t_1()
             .border_color(th.c.sb_edge)
             .children(note_bar)
-            .when(docked, |d| d.children(self.voice_panel(&st, cx)).child(self.profile_row(&st, cx)))
+            .children(self.voice_panel(&st, cx))
+            .child(self.profile_row(&st, cx))
             .child(self.filter_switch(&st, cx));
         div()
             .size_full()
@@ -522,7 +521,28 @@ impl AppView {
         div()
             .flex()
             .flex_col()
-            .child(div().h(px(30.)).flex().items_end().justify_between().pr(px(4.)).pb(px(2.)).pl(px(10.)).child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces"))))
+            .child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .pr(px(4.))
+                    .pb(px(2.))
+                    .pl(px(10.))
+                    .child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces")))
+                    // Collapse all, at rest as the Spaces' arrows are, each of which stands under it: its middle 44 px
+                    // from the end. The place after it is Join or create's, which waits for AddSpaceModal.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(1.))
+                            .mb(px(-4.))
+                            .child(ui::icon_button("collapse-all", "chevrons-down-up", Size::Sm, false, false, cx.listener(|this, _, _, cx| this.collapse_everything(cx)), cx).tooltip(ui::tooltip::tip(t("shell_collapse_all"), None)))
+                            .child(div().size(px(26.)).flex_none()),
+                    ),
+            )
             .child(list)
     }
 
@@ -547,7 +567,8 @@ impl AppView {
             .items_center()
             .gap(px(7.))
             .pl(px(6.))
-            .pr(px(40.))
+            // The arrow's middle 44 px from the end, under Collapse all: 38 and its 12 px.
+            .pr(px(38.))
             .rounded(px(10.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
@@ -562,7 +583,8 @@ impl AppView {
             .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).line_height(relative(1.2)).font_weight(if news.unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(th.c.ink).child(sp.name.clone()))
             .when(pinned, |d| d.child(ui::lucide("pin", 11., th.c.ink2)))
             .when(news.in_voice > 0, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).text_size(px(11.5)).text_color(th.c.ink2).child(div().size(px(7.)).rounded_full().bg(th.c.alive)).child(news.in_voice.to_string())))
-            .when(news.mentions > 0, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
+            // Folded, the Space says what its rooms have: open, the rooms say it themselves.
+            .when(news.mentions > 0 && !open, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
             .when(news.mentions == 0 && news.unread && !open, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.ink)))
             .child(chevron(open, &th))
             // A Space's menu, the same from a right click on its row and from its … button.
@@ -571,14 +593,14 @@ impl AppView {
                 this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ev.position, cx);
             }))
             .child(
+                // Always shown, as the arrow is: at the row's end, 4 px in, under the Spaces' head's Join or create.
                 div()
                     .absolute()
-                    .right(px(26.))
+                    .right(px(4.))
                     .top_0()
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .when(!menu_open, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                     .child(
                         ui::icon_button(SharedString::from(format!("space-menu-{}", sp.id)), "ellipsis", Size::Sm, menu_open, false, cx.listener(move |this, ev: &ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -625,6 +647,8 @@ impl AppView {
             let unread = inside.iter().any(|r| r.kind == ROOM_TEXT && (st.unread_rooms.contains(&r.id) || st.mention_counts.get(&r.id).copied().unwrap_or(0) > 0));
             let cid = c.id.clone();
             let ink = th.c.ink;
+            let manage = can_move(c);
+            let hovered = manage && self.tree_hover.as_deref() == Some(c.id.as_str());
             let header = div()
                     .id(SharedString::from(format!("cat-{}", c.id)))
                     .h(px(36.))
@@ -634,6 +658,7 @@ impl AppView {
                     .gap(px(4.))
                     .pl(px(12.))
                     .pr(px(8.))
+                    .when(hovered, |d| d.pr(px(64.)))
                     .rounded(px(6.))
                     .text_color(th.c.ink2)
                     .text_size(px(10.5))
@@ -655,9 +680,38 @@ impl AppView {
                     }))
                     .child(chevron(open, &th))
                     .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
-                    .when(mentions > 0 && !open, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
-                    .when(mentions == 0 && unread && !open, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)))
-                    .into_any_element();
+                    .when(mentions > 0 && !open && !hovered, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
+                    .when(mentions == 0 && unread && !open && !hovered, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)));
+            // For who may manage the category, under the pointer: its edit, as a room's settings, and a new room in it,
+            // the create room dialog with the category already picked.
+            let header = div()
+                .id(SharedString::from(format!("cat-head-{}", c.id)))
+                .relative()
+                .when(manage, |d| d.on_hover(self.tree_hover_listener(&c.id, cx)))
+                .child(header)
+                .when(hovered, |d| {
+                    let (s1, r1, s2, r2) = (sp.id.clone(), c.id.clone(), sp.id.clone(), c.id.clone());
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .mr(px(4.))
+                            .flex()
+                            .items_center()
+                            .gap(px(1.))
+                            .child(row_action(SharedString::from(format!("cat-edit-{}", c.id)), "pencil", 13., t("shell_category_edit"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_room_settings(&s1, &r1, cx);
+                            })))
+                            .child(row_action(SharedString::from(format!("cat-new-room-{}", c.id)), "plus", 14., t("shell_room_create"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_create_room(&s2, Some(r2.clone()), cx);
+                            }))),
+                    )
+                })
+                .into_any_element();
             let header = self.drag_row(header, &sp.id, c, index_of(&c.id), can_move(c), drag_rows.clone(), cx);
             tree = tree.child(header);
             if open {
@@ -684,6 +738,9 @@ impl AppView {
         let hover = th.c.sb_hover;
         let hover_ink = th.c.ink;
         let mark = if r.kind == ROOM_VOICE { "volume-2" } else { "hash" };
+        // Who may manage the room has its settings under the pointer at the row's end, in place of its marks.
+        let manage = has_permission(sp, r, flag::MANAGE_CHANNELS);
+        let hovered = manage && self.tree_hover.as_deref() == Some(r.id.as_str());
         let lit_voice = r.kind == ROOM_VOICE && !voice.is_empty();
         let mark_ink = if lit_voice { th.c.alive_text } else { ink };
         let mut row = div()
@@ -695,6 +752,7 @@ impl AppView {
             .gap(px(7.))
             .pl(px(12.))
             .pr(px(8.))
+            .when(hovered, |d| d.pr(px(32.)))
             .rounded(radius::TILE)
             .text_size(px(13.5))
             .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
@@ -715,7 +773,9 @@ impl AppView {
                     .when(!can_join, |d| d.child(div().absolute().right(px(-8.)).bottom(px(-4.)).rounded_full().bg(th.c.sb_ring).child(ui::lucide("lock", 14., th.c.danger)))),
             )
             .child(div().min_w_0().flex_1().truncate().child(r.name.clone()));
-        if r.kind == ROOM_TEXT && mentions > 0 {
+        if hovered {
+            // The settings' button stands where the marks were.
+        } else if r.kind == ROOM_TEXT && mentions > 0 {
             row = row.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent).ml(px(4.)));
         } else if unread && !active && r.kind == ROOM_TEXT {
             row = row.child(div().ml(px(4.)).size(px(6.)).flex_none().rounded_full().bg(th.c.ink));
@@ -735,7 +795,23 @@ impl AppView {
                 this.open_room(&space_id, &room_id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx)
             }));
         }
-        let mut col = div().flex().flex_col().child(row);
+        let head = div().id(SharedString::from(format!("room-head-{}", r.id))).relative().when(manage, |d| d.on_hover(self.tree_hover_listener(&r.id, cx))).child(row).when(hovered, |d| {
+            let (s, rm) = (sp.id.clone(), r.id.clone());
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(4.))
+                    .flex()
+                    .items_center()
+                    .child(row_action(SharedString::from(format!("room-settings-{}", r.id)), "settings", 14., t("shell_room_settings"), cx).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_room_settings(&s, &rm, cx);
+                    }))),
+            )
+        });
+        let mut col = div().flex().flex_col().child(head);
         if !voice.is_empty() {
             let mut people = div().flex().flex_col().pb(px(2.)).pl(px(30.));
             for v in voice {
@@ -794,12 +870,37 @@ impl AppView {
         col.into_any_element()
     }
 
+    /// Keeps tree_hover: the row the pointer came to, until it leaves that row.
+    fn tree_hover_listener(&self, id: &str, cx: &mut Context<Self>) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
+        let id = id.to_string();
+        cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered {
+                this.tree_hover = Some(id.clone());
+            } else if this.tree_hover.as_deref() == Some(id.as_str()) {
+                this.tree_hover = None;
+            }
+            cx.notify();
+        })
+    }
+
+    /// collapseEverything: the active room's Space alone open, every category folded but the active room's.
+    fn collapse_everything(&mut self, cx: &mut Context<Self>) {
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let space = self.selected_space_id();
+        let channel = self.active_channel();
+        let active_category = space.as_deref().and_then(|s| st.space(s)).and_then(|sp| sp.rooms.iter().find(|r| Some(&r.id) == channel.as_ref())).and_then(|r| r.parent_id.clone());
+        let categories = st.spaces.iter().flat_map(|sp| sp.rooms.iter().filter(|r| r.kind == ROOM_CATEGORY).map(|r| r.id.clone())).collect();
+        self.space_tree.collapse_all(space.as_deref(), active_category.as_deref(), categories);
+        self.save_tree(cx);
+        cx.notify();
+    }
+
     fn profile_row(&mut self, st: &State, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let Some(me) = st.current_user.clone() else { return div().into_any_element() };
         let choice = if me.status == Some(2) { 2 } else { 1 };
         let label = if choice == 2 { t("status_dnd") } else { t("status_online") };
-        let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 30.);
+        let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 36.);
         let hover = th.c.sb_hover;
         div()
             .w_full()
@@ -811,13 +912,14 @@ impl AppView {
             .child(
                 div()
                     .id("status-menu")
+                    // 48 px, as the message box's field it stands beside.
+                    .h(px(48.))
                     .min_w_0()
                     .flex_1()
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .px(px(6.))
-                    .py(px(4.))
                     .rounded(px(12.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -831,19 +933,19 @@ impl AppView {
                         this.toggle_status_menu(&trigger, cx);
                     }))
                     // Speaking, the face gets the live ring.
-                    .child(div().relative().rounded_full().child(with_presence(face, 30., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(15.)))))
+                    .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
+                            .child(div().truncate().text_size(px(14.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
                             // Do not disturb, else the custom status they set, else Online (desktop#694).
                             .child(
-                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 11.5, th.c.ink2, &th, 0, true)).flatten() {
-                                    Some(status) => div().w_full().h(px(15.)).overflow_hidden().line_height(px(15.)).child(status),
-                                    None => div().truncate().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
+                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 12., th.c.ink2, &th, 0, true)).flatten() {
+                                    Some(status) => div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status),
+                                    None => div().truncate().text_size(px(12.)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
                                 },
                             ),
                     )
@@ -853,144 +955,125 @@ impl AppView {
             .into_any_element()
     }
 
-    /// ProfileControls: the microphone, split so a press mutes and the chevron (or a right-click) picks the device;
-    /// deafen, split so its chevron sets the output volume; and Settings.
+    /// ProfileControls: one button for the voice, and Settings. The voice's button is red while the user is muted or
+    /// deafened, its name saying which, and opens a panel over the row with mute and deafen, the microphone to use and
+    /// how loud the others play. They were four controls in the row (mute and deafen, each with a chevron), which left
+    /// the user's own name little room.
     fn profile_controls(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
-        let st = crate::store::store(cx).read(cx).state.clone();
         let snap = crate::voice::snapshot();
-        // A moderator's mute or deafen (desktop#672) shows the button held, can't be taken off, and is in its name.
-        let can_speak = crate::shell::voice_panel::voice_can_speak(&st) && !snap.server_muted;
+        // How the user stands: deafened hears no one and says nothing, so it comes first. The name says it, as the
+        // icon is the same either way; the tooltip says a moderator's hold, which the user can't take off, in its place.
         let (muted, deafened) = (snap.muted || snap.server_muted, snap.deafened || snap.server_deafened);
-        // MediaButton's quiet tone in the panel shape: no fill until hovered, the call red while pressed.
-        let half = |id: &'static str, glyph: &'static str, pressed: bool, disabled: bool, tip: String, th: &Theme| {
-            let hover = th.c.sb_hover;
-            let (bg, ink) = if pressed { (Some(th.c.call_red), gpui::white()) } else { (None, th.c.ink2) };
-            let hover_ink = th.c.ink;
-            div()
-                .id(id)
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when_some(bg, |d, bg| d.bg(bg))
-                .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
-                .when(!disabled, |d| d.cursor_pointer())
-                .when(!pressed && !disabled, |d| d.hover(move |s| s.bg(hover).text_color(hover_ink)))
-                .tooltip(ui::tooltip::tip(tip, None))
-                .text_color(ink)
-                .child(svg().path(icon(glyph)).size(px(15.)).text_color(ink))
-        };
-        let chevron = |id: &'static str, tip: String, th: &Theme| {
-            let hover = th.c.sb_hover;
-            div()
-                .id(id)
-                .relative()
-                .w(px(16.))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .tooltip(ui::tooltip::tip(tip, None))
-                .child(ui::lucide("chevron-down", 11., th.c.ink2))
-        };
-        let pair = || div().w(px(40.)).h(px(28.)).flex().gap(px(1.)).rounded(radius::TILE).overflow_hidden();
-        let mic_tip = if snap.server_muted { t("call_server_muted") } else if !can_speak { t("shell_cant_speak") } else if muted { t("shell_unmute") } else { t("shell_mute") };
-        let mic = pair()
-            .child(
-                half("mic", if muted { "mic-off" } else { "mic" }, muted, !can_speak, mic_tip, &th)
-                    .on_click(move |_, _, _| {
-                        if can_speak {
-                            crate::voice::toggle_mute();
-                        }
-                    })
-                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);
-                    })),
-            )
-            .child(
-                chevron("mic-pick", t("call_choose_microphone"), &th)
-                    .child(gpui::canvas(|b, _, _| PROFILE_MIC_PICK.set(b), |_, _, _, _| {}).absolute().size_full())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.mic_menu.is_some() {
-                            this.mic_menu = None;
-                            cx.notify();
-                            return;
-                        }
-                        // side top, align end: over the chevron, its right edge at the chevron's.
-                        let b = PROFILE_MIC_PICK.get();
-                        this.open_mic_menu(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, cx);
-                    })),
-            );
-        let deafen = pair()
-            .child(half("deafen", if deafened { "headphone-off" } else { "headphones" }, deafened, snap.server_deafened, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("shell_undeafen") } else { t("shell_deafen") }, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
-            .child(
-                chevron("deafen-pick", t("shell_audio_output"), &th)
-                    .child(gpui::canvas(|b, _, _| PROFILE_OUTPUT_PICK.set(b), |_, _, _, _| {}).absolute().size_full())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.output_menu = !this.output_menu;
-                        cx.notify();
-                    })),
-            );
-        div().flex_none().flex().items_center().gap(px(2.)).child(mic).child(deafen).child(
-            ui::icon_button(
-                "settings",
-                "settings",
-                Size::Md,
-                false,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    this.open_settings(cx);
-                }),
-                cx,
-            )
-            .tooltip(ui::tooltip::tip(t("shell_settings"), None)),
-        )
+        let label = tv("shell_voice_button", &[("state", voice_state(muted, deafened).into())]);
+        let tip = if snap.server_deafened { t("call_server_deafened") } else if snap.server_muted { t("call_server_muted") } else { label };
+        let open = self.voice_menu;
+        // Its icon is its own (a headset: what is heard and what is said), not the microphone's or the headphones',
+        // which are the panel's two buttons.
+        let voice = quiet_square("voice-button", "headset", deafened || muted, open, tip, &th)
+            .child(gpui::canvas(|b, _, _| PROFILE_VOICE.set(b), |_, _, _, _| {}).absolute().size_full())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.voice_menu = !this.voice_menu;
+                // loadMics: opening the panel only looks at the microphones.
+                if this.voice_menu {
+                    this.refresh_mics(cx);
+                }
+                cx.notify();
+            }));
+        let settings = quiet_square("settings", "settings", false, false, t("shell_settings"), &th).on_click(cx.listener(|this, _, _, cx| {
+            this.open_settings(cx);
+        }));
+        div().flex_none().flex().items_center().gap(px(2.)).child(voice).child(settings)
     }
 
-    /// The Audio output popover over deafen's chevron: Output volume, its percent, and its slider.
-    pub(crate) fn output_volume_view(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.output_menu {
+    /// The voice's panel over its button (side top, align end), 256 wide: mute and deafen, each a press on a line of its
+    /// own, its name saying what the press does (a language's words for it can be long); the microphones, the one in
+    /// use ticked; and the output volume, a bar over the voice and shared sound.
+    pub(crate) fn voice_menu_view(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.voice_menu {
             return None;
         }
         let th = theme(cx).clone();
+        let st = crate::store::store(cx).read(cx).state.clone();
+        let snap = crate::voice::snapshot();
+        // A moderator's mute or deafen shows the button held, can't be taken off, and is in its name.
+        let can_speak = crate::shell::voice_panel::voice_can_speak(&st) && !snap.server_muted;
+        let (muted, deafened) = (snap.muted || snap.server_muted, snap.deafened || snap.server_deafened);
+        let mic_label = if snap.server_muted { t("call_server_muted") } else if muted { t("shell_unmute") } else { t("shell_mute") };
+        let mic_tip = if snap.server_muted { t("call_server_muted") } else if can_speak { mic_label.clone() } else { t("shell_cant_speak") };
+        let deafen_label = if snap.server_deafened { t("call_server_deafened") } else if deafened { t("shell_undeafen") } else { t("shell_deafen") };
+        let presses = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                labelled_press("voice-mute", if muted { "mic-off" } else { "mic" }, mic_label, mic_tip, muted, !can_speak, &th).on_click(move |_, _, _| {
+                    if can_speak {
+                        crate::voice::toggle_mute();
+                    }
+                }),
+            )
+            .child({
+                let held = snap.server_deafened;
+                labelled_press("voice-deafen", if deafened { "headphone-off" } else { "headphones" }, deafen_label.clone(), deafen_label, deafened, held, &th).on_click(move |_, _, _| {
+                    if !held {
+                        crate::voice::toggle_deafen();
+                    }
+                })
+            });
+        // micList: "Microphone", then each one, the one in use ticked; picking one keeps the panel open.
+        let picked = crate::audio::input::chosen();
+        let mut mics = div().flex().flex_col().gap(px(4.)).child(ui::overline(t("call_microphone"), cx).px(px(6.)));
+        if self.mics.is_empty() {
+            if self.mics_loaded {
+                mics = mics.child(div().px(px(6.)).py(px(4.)).text_size(px(13.)).text_color(th.c.ink2).child(t("call_no_microphones")));
+            }
+        } else {
+            let mut list = div().flex().flex_col();
+            for (i, mic) in self.mics.iter().enumerate() {
+                let id = mic.id.clone();
+                list = list.child(ui::menu::check_item(
+                    SharedString::from(format!("voice-mic-{i}")),
+                    None,
+                    crate::shell::voice_panel::mic_name(mic, i),
+                    crate::audio::input::in_use(mic, &picked),
+                    cx.listener(move |_, _, _, cx| {
+                        crate::voice::select_mic(&id);
+                        cx.notify();
+                    }),
+                    cx,
+                ));
+            }
+            mics = mics.child(list);
+        }
         let value = crate::voice::output_volume();
         let view = cx.entity().downgrade();
         let on_change: std::rc::Rc<dyn Fn(f32, &mut gpui::Window, &mut gpui::App)> = std::rc::Rc::new(move |v, _, cx| {
             crate::voice::set_output_volume(v / 100.);
             let _ = view.update(cx, |_, cx| cx.notify());
         });
-        let body = div()
-            .w(px(212.))
-            .p(px(6.))
+        let volume = div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .text_size(px(11.))
-                    .line_height(relative(1.2))
-                    .text_color(th.c.ink2)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(t("shell_output_volume").to_uppercase()))
-                    .child(crate::i18n::format_percent(((value * 100.).round()) as f64)),
-            )
+            .px(px(6.))
+            .pb(px(4.))
+            .child(div().flex().items_center().justify_between().gap(px(8.)).child(ui::overline(t("shell_output_volume"), cx)).child(div().text_size(px(11.)).text_color(th.c.ink2).child(crate::i18n::format_percent(((value * 100.).round()) as f64))))
             // The range input is 4 px tall, its thumb past it.
-            .child(div().h(px(4.)).flex().items_center().child(ui::slider::slider_wide("output-volume", (value * 100.).round(), 0., 100., 200., on_change, window, cx)))
-            .into_any_element();
-        let b = PROFILE_OUTPUT_PICK.get();
+            .child(div().h(px(4.)).flex().items_center().child(ui::slider::slider_wide("output-volume", (value * 100.).round(), 0., 100., 224., on_change, window, cx)));
+        // w-64 and p-2.5, around the menu panel's own 6 px.
+        let body = div().w(px(244.)).p(px(4.)).flex().flex_col().gap(px(12.)).child(presses).child(mics).child(volume).into_any_element();
+        let b = PROFILE_VOICE.get();
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::popover_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(6.)), gpui::Corner::BottomRight, vec![body], move |_, cx| {
+            // A Popover's panel, as the Audio output popover's was: a press outside closes it and goes on to what's under it.
+            ui::menu::popover_panel(gpui::point(b.origin.x + b.size.width, b.origin.y - px(8.)), gpui::Corner::BottomRight, vec![body], move |window, cx| {
+                // A press on the voice button is the button's, which closes it.
+                if PROFILE_VOICE.get().contains(&window.mouse_position()) {
+                    return;
+                }
                 let _ = view.update(cx, |this, cx| {
-                    this.output_menu = false;
+                    this.voice_menu = false;
                     cx.notify();
                 });
             }, cx)
@@ -1046,8 +1129,104 @@ impl AppView {
     }
 }
 
+/// A room's or a category's control under the pointer (iconButtonClass("sm"), 26 px): the pointer's alone, as the
+/// row's menu holds the same for the keys.
+fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let th = theme(cx);
+    let (hover, hover_ink) = (th.c.sb_hover, th.c.ink);
+    div()
+        .id(id)
+        .size(px(26.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .text_color(th.c.ink2)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(svg().path(icon(glyph)).size(px(size)).text_color(th.c.ink2))
+}
+
+/// voiceLabel's state: deafened hears no one and says nothing, so it comes before muted.
+fn voice_state(muted: bool, deafened: bool) -> &'static str {
+    if deafened {
+        "deafened"
+    } else if muted {
+        "muted"
+    } else {
+        "none"
+    }
+}
+
+/// MediaButton, tone quiet, shape square, 32 px (`rounded-tile! size-8!`): no fill until hovered; pressed, the call
+/// red. `open` keeps the hover's fill while its panel is open.
+fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, open: bool, tip: String, th: &Theme) -> gpui::Stateful<Div> {
+    let (bg, ink) = if pressed { (Some(th.c.call_red), gpui::white()) } else if open { (Some(th.c.sb_hover), th.c.ink) } else { (None, th.c.ink2) };
+    let hover = th.c.sb_hover;
+    div()
+        .id(id)
+        .relative()
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::TILE)
+        .when_some(bg, |d, bg| d.bg(bg))
+        .cursor_pointer()
+        .when(!pressed, |d| d.hover(move |s| s.bg(hover)))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(svg().path(icon(glyph)).size(px(16.)).text_color(ink))
+}
+
+/// MediaButton, shape panel, with its words (`flex h-9 items-center justify-center gap-1.5 px-2`): the secondary fill,
+/// pressed the call red; the icon and the name, cut short rather than the line.
+fn labelled_press(id: &'static str, glyph: &'static str, label: String, tip: String, pressed: bool, disabled: bool, th: &Theme) -> gpui::Stateful<Div> {
+    let (bg, ink) = if pressed { (th.c.call_red, gpui::white()) } else { (th.c.secondary_fill, th.c.ink) };
+    let hover = th.c.hover;
+    let group = SharedString::from(format!("{id}-g"));
+    div()
+        .id(id)
+        .group(group.clone())
+        .relative()
+        .h(px(36.))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .px(px(8.))
+        .rounded(px(10.))
+        .bg(bg)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
+        .when(!disabled, |d| d.cursor_pointer())
+        .when(!disabled && !pressed, |d| d.child(div().absolute().inset_0().rounded(px(10.)).invisible().group_hover(group, move |s| s.visible().bg(hover))))
+        .tooltip(ui::tooltip::tip(tip, None))
+        .child(ui::lucide(glyph, 15., ink).flex_none())
+        .child(div().relative().min_w_0().truncate().child(label))
+}
+
 thread_local! {
-    /// The profile row's chevrons, which their menus open over.
-    static PROFILE_MIC_PICK: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
-    static PROFILE_OUTPUT_PICK: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+    /// The profile row's voice button, which its panel opens over.
+    static PROFILE_VOICE: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::voice_state;
+
+    #[test]
+    fn the_voice_button_says_deafened_before_muted() {
+        assert_eq!(voice_state(false, false), "none");
+        assert_eq!(voice_state(true, false), "muted");
+        assert_eq!(voice_state(false, true), "deafened");
+        assert_eq!(voice_state(true, true), "deafened");
+        assert_eq!(crate::i18n::tv("shell_voice_button", &[("state", voice_state(true, false).into())]), "Voice controls, muted");
+        assert_eq!(crate::i18n::tv("shell_voice_button", &[("state", voice_state(false, false).into())]), "Voice controls");
+    }
 }

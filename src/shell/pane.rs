@@ -410,10 +410,16 @@ pub fn tab_drop_side(offset_x: f32, width: f32) -> TabSide {
 
 /// tabDropTarget: where something over the strip at `x` lands, from its tabs' left and right edges as drawn: on a
 /// tab's middle it joins that tab, elsewhere it goes between two, before the first tab the pointer hasn't passed.
-pub fn tab_drop_target(rects: &[(String, f32, f32)], x: f32) -> (usize, Option<String>) {
+/// Without `join` a tab has no middle to join: what is dragged goes before it from its left half and after it from its
+/// right, as a browser's tabs take one another's place. That is a tab of the strip dragged along it, which only moves
+/// (half of every tab used to split the pane instead).
+pub fn tab_drop_target(rects: &[(String, f32, f32)], x: f32, join: bool) -> (usize, Option<String>) {
     for (i, (id, left, right)) in rects.iter().enumerate() {
         if x > *right {
             continue;
+        }
+        if !join {
+            return (if x < left + (right - left) / 2. { i } else { i + 1 }, None);
         }
         let side = if x < *left { TabSide::Before } else { tab_drop_side(x - left, right - left) };
         return match side {
@@ -425,10 +431,28 @@ pub fn tab_drop_target(rects: &[(String, f32, f32)], x: f32) -> (usize, Option<S
     (rects.len(), None)
 }
 
+/// TabBar's handleBarDragOver: where a drag over the strip at `x` lands, as the gap it would go to (`at`) or the tab it
+/// would join. The strip's own tab (`own`: its place and its chat) moves, as a browser's does, and joins the tab whose
+/// middle it's on only with Alt held (`alt`), never itself; the gaps on either side of it are where it is already, so
+/// no gap: no mark, and a drop there does nothing. A room or a conversation from the sidebar joins the tab whose
+/// middle it's on, else goes between two.
+pub fn strip_target(rects: &[(String, f32, f32)], x: f32, own: Option<(usize, &str)>, alt: bool) -> (Option<usize>, Option<String>) {
+    let Some((from, own_id)) = own else {
+        let (index, join) = tab_drop_target(rects, x, true);
+        return (join.is_none().then_some(index), join);
+    };
+    let (index, join) = tab_drop_target(rects, x, alt);
+    // A tab can't join itself.
+    let join = join.filter(|j| j != own_id);
+    let stays = index == from || index == from + 1;
+    ((join.is_none() && !stays).then_some(index), join)
+}
+
 /// What a drop on the strip does (StripDrop).
 #[derive(Clone, Debug, PartialEq)]
 pub enum StripDrop {
-    /// Two of the pane's tabs side by side: the first stays, shown, the second moves to a new pane on its right.
+    /// A tab of the strip dropped on another's middle, with Alt held: the two side by side. The first stays, shown,
+    /// the second moves to a new pane on its right.
     Split { keep: String, moved: String },
     Reorder(Vec<Tab>),
     /// Opens beside the pane.
@@ -437,8 +461,9 @@ pub enum StripDrop {
     Open { tab: Tab, at: Option<usize> },
 }
 
-/// stripDrop: a tab of this strip (`from`) dropped on another's middle splits with it, between two moves there; a room,
-/// a conversation or another pane's tab joins beside a tab whose middle it's on, else opens between two.
+/// stripDrop: a tab of this strip (`from`, where it is now) dropped on another's middle with Alt held splits with it,
+/// between two moves there; a room, a conversation or another pane's tab joins beside a tab whose middle it's on, else
+/// opens between two.
 pub fn strip_drop(tabs: &[Tab], dropped: &Tab, from: Option<usize>, at: Option<usize>, join: Option<&str>) -> Option<StripDrop> {
     if let Some(from) = from {
         if let Some(keep) = join {
@@ -700,11 +725,11 @@ mod tests {
     fn the_strip_takes_a_drop_as_the_sources() {
         // Tabs at 0-200, 204-404: the first quarter before, the middle joins, the last quarter after.
         let rects = vec![("a".to_string(), 0., 200.), ("b".to_string(), 204., 404.)];
-        assert_eq!(tab_drop_target(&rects, 20.), (0, None));
-        assert_eq!(tab_drop_target(&rects, 100.), (0, Some("a".into())));
-        assert_eq!(tab_drop_target(&rects, 190.), (1, None));
-        assert_eq!(tab_drop_target(&rects, 202.), (1, None));
-        assert_eq!(tab_drop_target(&rects, 500.), (2, None));
+        assert_eq!(tab_drop_target(&rects, 20., true), (0, None));
+        assert_eq!(tab_drop_target(&rects, 100., true), (0, Some("a".into())));
+        assert_eq!(tab_drop_target(&rects, 190., true), (1, None));
+        assert_eq!(tab_drop_target(&rects, 202., true), (1, None));
+        assert_eq!(tab_drop_target(&rects, 500., true), (2, None));
         let tabs = vec![tab_of("a"), tab_of("b"), tab_of("c")];
         // Its own tab: on another's middle it splits with it, between two it moves there.
         assert_eq!(strip_drop(&tabs, &tab_of("c"), Some(2), None, Some("a")), Some(StripDrop::Split { keep: "a".into(), moved: "c".into() }));
@@ -720,5 +745,55 @@ mod tests {
         let l = with_tab_at(&leaf, &tab_of("c"), Some(0));
         assert_eq!(l.tabs.len(), 3);
         assert_eq!(l.active_channel_id.as_deref(), Some("c"));
+    }
+
+    // Three tabs, each 100 wide, with a gap of 4 between them: a at 0-100, b at 104-204, c at 208-308.
+    fn three() -> Vec<(String, f32, f32)> {
+        ["a", "b", "c"].iter().enumerate().map(|(i, id)| (id.to_string(), i as f32 * 104., i as f32 * 104. + 100.)).collect()
+    }
+
+    // shell-layout.test.ts: a tab of the strip dragged along it only moves, as a browser's does: half of every tab was a
+    // join, so a tab dragged to another place split the pane more often than it moved.
+    #[test]
+    fn without_a_join_a_drop_lands_before_a_tab_from_its_left_half_and_after_it_from_its_right() {
+        let rects = three();
+        assert_eq!(tab_drop_target(&rects, 10., false), (0, None));
+        assert_eq!(tab_drop_target(&rects, 49., false), (0, None));
+        assert_eq!(tab_drop_target(&rects, 51., false), (1, None));
+        assert_eq!(tab_drop_target(&rects, 104. + 50. - 1., false), (1, None));
+        assert_eq!(tab_drop_target(&rects, 104. + 50. + 1., false), (2, None));
+        assert_eq!(tab_drop_target(&rects, 102., false), (1, None));
+        assert_eq!(tab_drop_target(&rects, 900., false), (3, None));
+    }
+
+    // TabBar's handleBarDragOver: the strip's own tab moves, and joins another only with Alt held.
+    #[test]
+    fn the_strips_own_tab_moves_and_joins_only_with_alt() {
+        let rects = three();
+        let own = Some((0, "a"));
+        // Without Alt, b's middle is no join: from its right half the tab goes after b, from its left half before b,
+        // which is where it is already.
+        assert_eq!(strip_target(&rects, 180., own, false), (Some(2), None));
+        assert_eq!(strip_target(&rects, 160., own, false), (Some(2), None));
+        assert_eq!(strip_target(&rects, 140., own, false), (None, None));
+        assert_eq!(strip_target(&rects, 900., own, false), (Some(3), None));
+        // With Alt held, b's middle joins the two; its own middle joins nothing.
+        assert_eq!(strip_target(&rects, 154., own, true), (None, Some("b".into())));
+        assert_eq!(strip_target(&rects, 50., own, true), (None, None));
+        assert_eq!(strip_target(&rects, 298., own, true), (Some(3), None));
+        // The gaps on either side of the middle tab are where it is already.
+        assert_eq!(strip_target(&rects, 70., Some((1, "b")), false), (None, None));
+        assert_eq!(strip_target(&rects, 230., Some((1, "b")), false), (None, None));
+        assert_eq!(strip_target(&rects, 30., Some((1, "b")), false), (Some(0), None));
+        assert_eq!(strip_target(&rects, 290., Some((1, "b")), false), (Some(3), None));
+    }
+
+    #[test]
+    fn a_chat_from_the_sidebar_joins_a_tab_on_its_middle_else_goes_between_two() {
+        let rects = three();
+        assert_eq!(strip_target(&rects, 154., None, false), (None, Some("b".into())));
+        assert_eq!(strip_target(&rects, 102., None, false), (Some(1), None));
+        assert_eq!(strip_target(&rects, 10., None, false), (Some(0), None));
+        assert_eq!(strip_target(&rects, 900., None, false), (Some(3), None));
     }
 }

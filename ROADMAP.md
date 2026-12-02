@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `ee43bef` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `5b60775` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `ee43bef` (version 1.2.16), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `5b60775` (version 1.2.16), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -114,6 +114,7 @@ The source's commits from `4844d6f` to `ee43bef` (version 1.2.16), each checked 
 - ✅ Version 1.2.16 in `X-Duvet-Client` and the identify, and the port's own 0.2.3 ([#210](https://github.com/duvetchat/desktop-gpui/pull/210))
 - ✅ Right-click menus for messages and their parts, voice and calls, popovers and the Friends view, and the quick switcher's menu key (desktop#445) ([#215](https://github.com/duvetchat/desktop-gpui/pull/215))
 - ✅ A formatting key writes Markdown in the message box and in a message's edit box (Ctrl or ⌘ with B, I or U, and with Shift and X), and the edit box undoes and redoes from its own history (desktop#747) ([#212](https://github.com/duvetchat/desktop-gpui/pull/212))
+- ✅ The design review (desktop#746): the members button is its icon and the word, the last of a chat's actions; a Space's emojis under Recently used; a tab dragged along the strip moves, and joins another with Alt; one voice button with its panel; the Spaces tree's controls under the pointer, and Collapse all; the profile row and the message box 48 px, the online friends off for now; no auto-hide ([#211](https://github.com/duvetchat/desktop-gpui/pull/211))
 
 ## Found by using it
 
