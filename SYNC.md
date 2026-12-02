@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `2194184` (dev,
-2026-12-01, version 1.2.16): 108 in all, the 34 merges into `dev`, the 6 merges inside a pull request, and the 68
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `683ce03` (dev,
+2026-12-01, version 1.2.18): 114 in all, the 37 merges into `dev`, the 6 merges inside a pull request, and the 71
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -145,3 +145,9 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 106 | 819296f | #748 | app | fixes #102: Call history has its row under every filter: over the Spaces under the Spaces filter | ✅ #213 |
 | 107 | 5820881 | merge in #748 | merge | dev into the branch, no conflict | ✅ #213 |
 | 108 | 2194184 | merge #748 | merge | 269d726, afd0e90, ea28808, 42ce5a2, 819296f | ✅ #213 |
+| 109 | 028bc56 | #755 | version | 1.2.17 | ✅ #225 (`APP_VERSION` 1.2.18, with #113) |
+| 110 | c9b33c8 | merge #756 | merge | 028bc56 | ✅ #225, with the version |
+| 111 | 5395638 | #758 | app | a right-click menu's target carries no bits-ui trigger mark, so a left press on it inside a popover or dialog doesn't close it | ➖ bits-ui's layers alone: the port's popovers and dialogs never take a press inside them for one outside |
+| 112 | 77a800c | merge #759 | merge | 5395638 | ➖ with #111 |
+| 113 | 020a72e | #760 | version | 1.2.18 | ✅ #225 (`APP_VERSION` 1.2.18) |
+| 114 | 683ce03 | merge #761 | merge | 020a72e | ✅ #225, with the version |
