@@ -265,7 +265,6 @@ impl AppView {
         for part in rows_of(filter) {
             rows = rows.child(match part {
                 Rows::Chats => self.chats_section(&st, filter, cx).into_any_element(),
-                Rows::CallHistory => self.call_history_row(cx).into_any_element(),
                 Rows::Spaces => self.spaces_section(&st, cx).into_any_element(),
             });
         }
@@ -337,7 +336,7 @@ impl AppView {
     }
 
     /// Call history: the user's calls, in a panel beside the column (side right, align start). A row under Friends, where
-    /// the title line had its icon; under the Spaces filter, which leaves the Chats out, over the Spaces (rows_of).
+    /// the title line had its icon; the Spaces filter leaves it out with the rest of the Chats (rows_of).
     fn call_history_row(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let th = theme(cx).clone();
         let hover = th.c.sb_hover;
@@ -1210,18 +1209,16 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
 enum Rows {
     /// Chats: Friends, then Call history, then the chats.
     Chats,
-    /// Call history alone, where the Chats aren't listed.
-    CallHistory,
     Spaces,
 }
 
-/// The sidebar's rows under each filter: Call history has its row under every one, under Friends while the Chats are
-/// listed, and over the Spaces under the Spaces filter, where nothing else would open the call history.
+/// The sidebar's rows under each filter. Call history is a row of the Chats, under Friends, so the Spaces filter leaves
+/// it out with them.
 fn rows_of(filter: Filter) -> &'static [Rows] {
     match filter {
         Filter::All => &[Rows::Chats, Rows::Spaces],
         Filter::Chats => &[Rows::Chats],
-        Filter::Spaces => &[Rows::CallHistory, Rows::Spaces],
+        Filter::Spaces => &[Rows::Spaces],
     }
 }
 
@@ -1352,13 +1349,12 @@ mod tests {
         assert_eq!(unread_sides(&st), (true, true));
     }
 
-    // SpaceNav.test.ts (819296f): Call history couldn't be opened under the Spaces filter, as its row was the Chats
-    // section's, which that filter leaves out; its button had been in the title line, there under every filter.
+    // SpaceNav.test.ts: Call history is a row of the Chats, under Friends, so the Spaces filter leaves it out with them.
     #[test]
-    fn call_history_has_its_row_under_every_filter() {
+    fn call_history_has_its_row_under_friends_which_the_spaces_filter_leaves_out() {
         assert_eq!(rows_of(Filter::All), [Rows::Chats, Rows::Spaces]);
         assert_eq!(rows_of(Filter::Chats), [Rows::Chats]);
-        assert_eq!(rows_of(Filter::Spaces), [Rows::CallHistory, Rows::Spaces]);
+        assert_eq!(rows_of(Filter::Spaces), [Rows::Spaces]);
     }
 
     // The dot marks the side that isn't listed while something there is unread; a listed side shows its own news.
