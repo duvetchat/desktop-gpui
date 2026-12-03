@@ -116,7 +116,7 @@
          lock.flush(gpu_encoder);
      }
  
-@@ -103,24 +133,30 @@
+@@ -103,24 +133,33 @@
  
      fn remove(&self, key: &AtlasKey) {
          let mut lock = self.0.lock();
@@ -141,8 +141,11 @@
                      .free_list
                      .push(texture.id.index as usize);
 -                texture.destroy(&lock.gpu);
-+                // duvet: destroyed a few frames on (`release`), its tiles' space with it.
++                // duvet: destroyed a few frames on (`release`), its tiles' space with it. What waited to be written to it
++                // goes too: a texture made in its slot before the frame begins would take it.
 +                state.freed.forget_texture(id);
++                state.uploads.retain(|upload| upload.id != id);
++                state.initializations.retain(|init| *init != id);
 +                state.retired.push((texture, state.freed.frame()));
              } else {
                  *texture_slot = Some(texture);
@@ -151,7 +154,7 @@
              }
          }
      }
-@@ -226,7 +262,10 @@
+@@ -226,7 +265,10 @@
  
      fn flush_initializations(&mut self, encoder: &mut gpu::CommandEncoder) {
          for id in self.initializations.drain(..) {
@@ -163,7 +166,7 @@
              encoder.init_texture(texture.raw);
          }
      }
-@@ -236,7 +275,9 @@
+@@ -236,7 +278,9 @@
  
          let mut transfers = encoder.transfer("atlas");
          for upload in self.uploads.drain(..) {
@@ -174,7 +177,7 @@
              transfers.copy_buffer_to_texture(
                  upload.data,
                  upload.bounds.size.width.to_bytes(texture.bytes_per_pixel()),
-@@ -297,6 +338,15 @@
+@@ -297,6 +341,15 @@
  }
  
  impl BladeAtlasStorage {
@@ -289,26 +292,103 @@
              let mut instance_buffer = self.instance_buffer_pool.lock().acquire(&self.device);
 --- a/src/platform/windows/directx_atlas.rs
 +++ b/src/platform/windows/directx_atlas.rs
-@@ -95,9 +95,10 @@
+@@ -11,7 +11,8 @@
+ 
+ use crate::{
+     AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, PlatformAtlas,
+-    Point, Size, platform::AtlasTextureList,
++    Point, Size,
++    platform::{AtlasTextureList, FreedTiles},
+ };
+ 
+ pub(crate) struct DirectXAtlas(Mutex<DirectXAtlasState>);
+@@ -22,6 +23,8 @@
+     monochrome_textures: AtlasTextureList<DirectXAtlasTexture>,
+     polychrome_textures: AtlasTextureList<DirectXAtlasTexture>,
+     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
++    /// duvet: tiles let go of, given back to their textures a few frames on (`next_frame`).
++    freed: FreedTiles,
+ }
+ 
+ struct DirectXAtlasTexture {
+@@ -41,9 +44,27 @@
+             monochrome_textures: Default::default(),
+             polychrome_textures: Default::default(),
+             tiles_by_key: Default::default(),
++            freed: FreedTiles::default(),
+         }))
+     }
+ 
++    /// duvet: a frame begins (`DirectXRenderer::draw`): the tiles let go of long enough ago give their space back.
++    /// GPUI 0.2.2 never gave it back. Not at once: a tile removed while the scene being painted already drew it would
++    /// show whatever was uploaded there next in the same frame.
++    pub(crate) fn next_frame(&self) {
++        let mut lock = self.0.lock();
++        let state = &mut *lock;
++        for (id, alloc) in state.freed.next_frame() {
++            let textures = match id.kind {
++                AtlasTextureKind::Monochrome => &mut state.monochrome_textures,
++                AtlasTextureKind::Polychrome => &mut state.polychrome_textures,
++            };
++            if let Some(Some(texture)) = textures.textures.get_mut(id.index as usize) {
++                texture.allocator.deallocate(alloc);
++            }
++        }
++    }
++
+     pub(crate) fn get_texture_view(
+         &self,
+         id: AtlasTextureId,
+@@ -64,6 +85,8 @@
+         lock.monochrome_textures = AtlasTextureList::default();
+         lock.polychrome_textures = AtlasTextureList::default();
+         lock.tiles_by_key.clear();
++        // duvet: the tiles waiting to be given back were in the textures that just went.
++        lock.freed = FreedTiles::default();
+     }
+ }
+ 
+@@ -94,14 +117,16 @@
+ 
      fn remove(&self, key: &AtlasKey) {
          let mut lock = self.0.lock();
++        let state = &mut *lock;
  
 -        let Some(id) = lock.tiles_by_key.remove(key).map(|tile| tile.texture_id) else {
-+        let Some(tile) = lock.tiles_by_key.remove(key) else {
++        let Some(tile) = state.tiles_by_key.remove(key) else {
              return;
          };
 +        let id = tile.texture_id;
  
          let textures = match id.kind {
-             AtlasTextureKind::Monochrome => &mut lock.monochrome_textures,
-@@ -114,6 +115,10 @@
+-            AtlasTextureKind::Monochrome => &mut lock.monochrome_textures,
+-            AtlasTextureKind::Polychrome => &mut lock.polychrome_textures,
++            AtlasTextureKind::Monochrome => &mut state.monochrome_textures,
++            AtlasTextureKind::Polychrome => &mut state.polychrome_textures,
+         };
+ 
+         let Some(texture_slot) = textures.textures.get_mut(id.index as usize) else {
+@@ -112,9 +137,11 @@
+             texture.decrement_ref_count();
+             if texture.is_unreferenced() {
                  textures.free_list.push(texture.id.index as usize);
-                 lock.tiles_by_key.remove(key);
+-                lock.tiles_by_key.remove(key);
++                state.freed.forget_texture(id);
              } else {
-+                // duvet: its space back to the texture. GPUI 0.2.2 never gave it back, so a texture filled with space no
-+                // tile used and a new one was made beside it. Direct3D 11 orders a later upload there after the frames
-+                // that drew this tile.
-+                texture.allocator.deallocate(tile.tile_id.into());
                  *texture_slot = Some(texture);
++                // duvet: its space back to the texture a few frames on (`next_frame`).
++                state.freed.push(&tile);
              }
          }
+     }
+--- a/src/platform/windows/directx_renderer.rs
++++ b/src/platform/windows/directx_renderer.rs
+@@ -284,6 +284,8 @@
+     }
+ 
+     pub(crate) fn draw(&mut self, scene: &Scene) -> Result<()> {
++        // duvet: a frame begins.
++        self.atlas.next_frame();
+         self.pre_draw()?;
+         for batch in scene.batches() {
+             match batch {

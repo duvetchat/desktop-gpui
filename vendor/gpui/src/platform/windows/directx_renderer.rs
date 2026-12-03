@@ -284,6 +284,8 @@ impl DirectXRenderer {
     }
 
     pub(crate) fn draw(&mut self, scene: &Scene) -> Result<()> {
+        // duvet: a frame begins.
+        self.atlas.next_frame();
         self.pre_draw()?;
         for batch in scene.batches() {
             match batch {

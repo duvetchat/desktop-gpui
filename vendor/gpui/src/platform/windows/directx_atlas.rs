@@ -11,7 +11,8 @@ use windows::Win32::Graphics::{
 
 use crate::{
     AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, PlatformAtlas,
-    Point, Size, platform::AtlasTextureList,
+    Point, Size,
+    platform::{AtlasTextureList, FreedTiles},
 };
 
 pub(crate) struct DirectXAtlas(Mutex<DirectXAtlasState>);
@@ -22,6 +23,8 @@ struct DirectXAtlasState {
     monochrome_textures: AtlasTextureList<DirectXAtlasTexture>,
     polychrome_textures: AtlasTextureList<DirectXAtlasTexture>,
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
+    /// duvet: tiles let go of, given back to their textures a few frames on (`next_frame`).
+    freed: FreedTiles,
 }
 
 struct DirectXAtlasTexture {
@@ -41,7 +44,25 @@ impl DirectXAtlas {
             monochrome_textures: Default::default(),
             polychrome_textures: Default::default(),
             tiles_by_key: Default::default(),
+            freed: FreedTiles::default(),
         }))
+    }
+
+    /// duvet: a frame begins (`DirectXRenderer::draw`): the tiles let go of long enough ago give their space back.
+    /// GPUI 0.2.2 never gave it back. Not at once: a tile removed while the scene being painted already drew it would
+    /// show whatever was uploaded there next in the same frame.
+    pub(crate) fn next_frame(&self) {
+        let mut lock = self.0.lock();
+        let state = &mut *lock;
+        for (id, alloc) in state.freed.next_frame() {
+            let textures = match id.kind {
+                AtlasTextureKind::Monochrome => &mut state.monochrome_textures,
+                AtlasTextureKind::Polychrome => &mut state.polychrome_textures,
+            };
+            if let Some(Some(texture)) = textures.textures.get_mut(id.index as usize) {
+                texture.allocator.deallocate(alloc);
+            }
+        }
     }
 
     pub(crate) fn get_texture_view(
@@ -64,6 +85,8 @@ impl DirectXAtlas {
         lock.monochrome_textures = AtlasTextureList::default();
         lock.polychrome_textures = AtlasTextureList::default();
         lock.tiles_by_key.clear();
+        // duvet: the tiles waiting to be given back were in the textures that just went.
+        lock.freed = FreedTiles::default();
     }
 }
 
@@ -94,15 +117,16 @@ impl PlatformAtlas for DirectXAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         let mut lock = self.0.lock();
+        let state = &mut *lock;
 
-        let Some(tile) = lock.tiles_by_key.remove(key) else {
+        let Some(tile) = state.tiles_by_key.remove(key) else {
             return;
         };
         let id = tile.texture_id;
 
         let textures = match id.kind {
-            AtlasTextureKind::Monochrome => &mut lock.monochrome_textures,
-            AtlasTextureKind::Polychrome => &mut lock.polychrome_textures,
+            AtlasTextureKind::Monochrome => &mut state.monochrome_textures,
+            AtlasTextureKind::Polychrome => &mut state.polychrome_textures,
         };
 
         let Some(texture_slot) = textures.textures.get_mut(id.index as usize) else {
@@ -113,13 +137,11 @@ impl PlatformAtlas for DirectXAtlas {
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
                 textures.free_list.push(texture.id.index as usize);
-                lock.tiles_by_key.remove(key);
+                state.freed.forget_texture(id);
             } else {
-                // duvet: its space back to the texture. GPUI 0.2.2 never gave it back, so a texture filled with space no
-                // tile used and a new one was made beside it. Direct3D 11 orders a later upload there after the frames
-                // that drew this tile.
-                texture.allocator.deallocate(tile.tile_id.into());
                 *texture_slot = Some(texture);
+                // duvet: its space back to the texture a few frames on (`next_frame`).
+                state.freed.push(&tile);
             }
         }
     }

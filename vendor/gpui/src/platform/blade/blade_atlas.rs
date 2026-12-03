@@ -150,8 +150,11 @@ impl PlatformAtlas for BladeAtlas {
                 state.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
-                // duvet: destroyed a few frames on (`release`), its tiles' space with it.
+                // duvet: destroyed a few frames on (`release`), its tiles' space with it. What waited to be written to it
+                // goes too: a texture made in its slot before the frame begins would take it.
                 state.freed.forget_texture(id);
+                state.uploads.retain(|upload| upload.id != id);
+                state.initializations.retain(|init| *init != id);
                 state.retired.push((texture, state.freed.frame()));
             } else {
                 *texture_slot = Some(texture);
