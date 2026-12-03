@@ -282,12 +282,21 @@ impl Frames {
         (0, self.delays[0])
     }
 
-    /// The frame to draw now; for a picture of several, the window draws again when the next is due.
+    /// The frame shown on the tick `ms` falls in, and the tick on which the next one shows (none for a still). Frames
+    /// change only on ticks (`TICK_MS`), every picture's: a picture's own delays would have its window draw again
+    /// whenever one of the pictures in it changed frames, which for a few GIFs and animated avatars was most of the
+    /// display's frames. A frame shorter than a tick shows only if a tick falls in it, as at 20 frames a second.
+    fn on_ticks(&self, ms: u64) -> (usize, Option<u64>) {
+        let tick = ms - ms % TICK_MS;
+        let (frame, wait) = self.due(tick);
+        (frame, (wait > 0).then(|| (tick + wait).div_ceil(TICK_MS) * TICK_MS))
+    }
+
+    /// The frame to draw now; for a picture of several, the window draws again on the tick its next one shows.
     pub fn now(&self, window: &mut Window, cx: &mut App) -> Arc<RenderImage> {
-        static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-        let (frame, wait) = self.due(START.elapsed().as_millis() as u64);
-        if self.images.len() > 1 {
-            wake_in(std::time::Duration::from_millis(wait.max(1)), window, cx);
+        let (frame, next) = self.on_ticks(START.elapsed().as_millis() as u64);
+        if let Some(next) = next {
+            wake_on(next, window, cx);
             let id = window.window_handle().window_id();
             let gone = shown(self.shown.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default(), frame);
             if let Some(gone) = gone.and_then(|f| self.images.get(f)) {
@@ -307,36 +316,39 @@ fn shown_for(delay: image::Delay) -> u64 {
     if ms <= 10 { 100 } else { ms }
 }
 
+/// The ticks animated pictures change frames on, in ms from the app's start (`Frames::on_ticks`).
+const TICK_MS: u64 = 50;
+
+/// When the app started, which ticks are counted from.
+static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+
 thread_local! {
-    /// When each view of each window is to draw again for its pictures' next frames.
-    static WAKES: std::cell::RefCell<HashMap<(gpui::WindowId, gpui::EntityId), std::time::Instant>> = std::cell::RefCell::new(HashMap::new());
+    /// The views of each window that draw again on a tick, for their pictures' next frames.
+    static WAKES: std::cell::RefCell<HashMap<(gpui::WindowId, u64), SmallVec<[gpui::EntityId; 4]>>> = std::cell::RefCell::new(HashMap::new());
 }
 
-/// Asks the view being drawn (the one whose frame shows a picture) to draw again in `wait`, unless it's asked already
-/// to draw sooner.
-fn wake_in(wait: std::time::Duration, window: &mut Window, cx: &mut App) {
-    let key = (window.window_handle().window_id(), window.current_view());
-    let now = std::time::Instant::now();
-    let at = now + wait;
-    let sooner = WAKES.with_borrow_mut(|w| match w.get(&key) {
-        Some(t) if *t > now && *t <= at => false,
-        _ => {
-            w.insert(key, at);
-            true
+/// Asks the view being drawn (the one whose frame shows a picture) to draw again on `tick`. Every view that asks for a
+/// tick in a window is notified at once, by one timer, so the window draws once for all of them.
+fn wake_on(tick: u64, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let view = window.current_view();
+    let first = WAKES.with_borrow_mut(|w| {
+        let views = w.entry((id, tick)).or_default();
+        let first = views.is_empty();
+        if !views.contains(&view) {
+            views.push(view);
         }
+        first
     });
-    if !sooner {
+    if !first {
         return;
     }
+    let wait = (*START + std::time::Duration::from_millis(tick)).saturating_duration_since(std::time::Instant::now());
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(wait).await;
-            WAKES.with_borrow_mut(|w| {
-                if w.get(&key) == Some(&at) {
-                    w.remove(&key);
-                }
-            });
-            if let Err(e) = cx.update(|_, cx| cx.notify(key.1)) {
+            let views = WAKES.with_borrow_mut(|w| w.remove(&(id, tick))).unwrap_or_default();
+            if let Err(e) = cx.update(|_, cx| views.into_iter().for_each(|v| cx.notify(v))) {
                 log::debug!("[picture] a frame's window is gone: {e}");
             }
         })
@@ -640,6 +652,35 @@ mod tests {
         assert_eq!(f.due(350 + 120), (1, 30));
         // A still draws no next frame.
         assert_eq!(frames_of(&[0]).due(12345), (0, 0));
+    }
+
+    #[test]
+    fn animated_pictures_change_frames_on_the_same_ticks() {
+        let f = frames_of(&[100, 50, 200]);
+        // Within a tick, the frame of the tick's start; the next one on the first tick it's due by.
+        assert_eq!(f.on_ticks(0), (0, Some(100)));
+        assert_eq!(f.on_ticks(99), (0, Some(100)));
+        assert_eq!(f.on_ticks(120), (1, Some(150)));
+        assert_eq!(f.on_ticks(160), (2, Some(350)));
+        // A frame due between ticks waits for the next one.
+        let g = frames_of(&[30, 70]);
+        assert_eq!(g.on_ticks(0), (0, Some(50)));
+        assert_eq!(g.on_ticks(55), (1, Some(100)));
+        assert_eq!(g.on_ticks(100), (0, Some(150)));
+        // A still asks for none.
+        assert_eq!(frames_of(&[0]).on_ticks(12345), (0, None));
+        // Pictures of any delays wake their window on the same ticks: in a second, 20 draws at most for all of them.
+        let pictures = [frames_of(&[100, 50, 200]), frames_of(&[30, 70]), frames_of(&[40; 10]), frames_of(&[70, 90, 110]), frames_of(&[20; 5])];
+        let mut wakes = std::collections::BTreeSet::new();
+        for ms in 0..1000 {
+            for p in &pictures {
+                let next = p.on_ticks(ms).1.unwrap();
+                assert_eq!(next % TICK_MS, 0);
+                assert!(next > ms);
+                wakes.insert(next);
+            }
+        }
+        assert_eq!(wakes.range(..=1000).count(), 20);
     }
 
     #[test]
