@@ -392,7 +392,7 @@ pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: Objec
                 out = window.use_asset::<PictureLoader>(&source, cx);
             }
         }
-        note_drawn::<PictureLoader>(window, &source, &out);
+        note_drawn::<PictureLoader>(window, &source, &out, cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
     img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
@@ -437,7 +437,7 @@ pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: Obje
         let scale = window.scale_factor();
         let source = SizedBytes { image: image.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
         let out = window.use_asset::<BytesLoader>(&source, cx);
-        note_drawn::<BytesLoader>(window, &source, &out);
+        note_drawn::<BytesLoader>(window, &source, &out, cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
     img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
@@ -463,6 +463,9 @@ struct Drawn {
     window: gpui::WindowId,
     frame: u64,
     at: std::time::Instant,
+    /// The views that drew it, each with the frame it did: a cached view (shell::region) shows it while it's on
+    /// screen, if that was the view's last drawing.
+    views: HashMap<gpui::EntityId, u64>,
     remove: Box<dyn Fn(&mut App)>,
     get: Box<dyn Fn(&mut Window, &mut App) -> Loaded>,
 }
@@ -472,10 +475,16 @@ struct Kept {
     drawn: HashMap<u64, Drawn>,
     /// Each window's frames so far, counted as its view renders (`forget_unseen`).
     frames: HashMap<gpui::WindowId, u64>,
+    /// The frame each cached view (shell::region) last drew in: GPUI reuses that drawing until the view draws again.
+    renders: HashMap<gpui::EntityId, u64>,
+    /// The cached views each window placed in its last frame.
+    placed: HashMap<gpui::WindowId, Vec<gpui::EntityId>>,
 }
 
 thread_local! {
     static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
+    /// The pictures still loading, each with every view that drew it meanwhile (`note_drawn`).
+    static LOADING: std::cell::RefCell<std::collections::HashSet<(u64, gpui::EntityId)>> = std::cell::RefCell::new(Default::default());
 }
 
 /// Which of the pictures not drawn lately go, by when each was drawn last and its bytes: those drawn longest ago, until
@@ -494,8 +503,8 @@ fn over_budget(mut idle: Vec<(u64, std::time::Instant, usize)>, budget: usize) -
     gone
 }
 
-/// Notes a picture drawn in this frame of its window.
-pub(crate) fn note_drawn<A>(window: &mut Window, source: &A::Source, out: &Loaded)
+/// Notes a picture drawn in this frame of its window, and while it loads, tells the view that drew it once it's in.
+pub(crate) fn note_drawn<A>(window: &mut Window, source: &A::Source, out: &Loaded, cx: &mut App)
 where
     A: Asset<Output = Result<Arc<Frames>, ImageCacheError>>,
     A::Source: 'static,
@@ -512,11 +521,13 @@ where
                 window: id,
                 frame,
                 at: std::time::Instant::now(),
+                views: HashMap::new(),
                 remove: Box::new(move |cx: &mut App| cx.remove_asset::<A>(&a)),
                 get: Box::new(move |window: &mut Window, cx: &mut App| window.get_asset::<A>(&b, cx)),
             }
         });
         (drawn.window, drawn.frame, drawn.at) = (id, frame, std::time::Instant::now());
+        drawn.views.insert(window.current_view(), frame);
         if drawn.image.is_none() {
             if let Some(Ok(frames)) = out {
                 drawn.bytes = frames.bytes();
@@ -524,6 +535,56 @@ where
             }
         }
     });
+    // GPUI tells only the view that asked for a picture first that it's in (`Window::use_asset`). That drew the whole
+    // window again while the app's view drew everything; a part of the window GPUI keeps (shell::region) that drew the
+    // picture as it loaded would show it loading until it drew again for something else.
+    if out.is_none() {
+        let view = window.current_view();
+        if LOADING.with_borrow_mut(|l| l.insert((key, view))) {
+            let (task, _) = cx.fetch_asset::<A>(source);
+            window
+                .spawn(cx, async move |cx| {
+                    // Loaded or failed alike: the view draws it as it is now.
+                    task.await.ok();
+                    LOADING.with_borrow_mut(|l| l.remove(&(key, view)));
+                    cx.on_next_frame(move |_, cx| cx.notify(view));
+                })
+                .detach();
+        }
+    }
+}
+
+/// Notes a cached view (shell::region) drawing again, in its window's frame: the pictures it drew before and doesn't
+/// now are no longer shown by it.
+pub(crate) fn note_render(window: &Window) {
+    let id = window.window_handle().window_id();
+    let view = window.current_view();
+    KEPT.with_borrow_mut(|kept| {
+        let frame = kept.frames.get(&id).copied().unwrap_or(0);
+        kept.renders.insert(view, frame);
+    });
+}
+
+/// The cached views a window placed in the frame it drew: GPUI shows what each drew last, its pictures among them.
+pub(crate) fn note_placed(window: &Window, views: &[gpui::EntityId]) {
+    let id = window.window_handle().window_id();
+    KEPT.with_borrow_mut(|kept| {
+        kept.placed.insert(id, views.to_vec());
+    });
+}
+
+/// A cached view that's gone.
+pub(crate) fn forget_view(view: gpui::EntityId) {
+    KEPT.with_borrow_mut(|kept| {
+        kept.renders.remove(&view);
+    });
+}
+
+/// Whether a picture is on screen in a cached view GPUI reuses: one whose last drawing (`renders`) drew it, placed in
+/// its window's last frame. What `views` holds of drawings older than a view's last goes.
+fn shown_by_views(views: &mut HashMap<gpui::EntityId, u64>, renders: &HashMap<gpui::EntityId, u64>, placed: &[gpui::EntityId]) -> bool {
+    views.retain(|v, f| renders.get(v) == Some(f));
+    views.keys().any(|v| placed.contains(v))
 }
 
 /// Lets go of the pictures not drawn lately once they pass `UNSEEN_KEPT`, those drawn longest ago first: out of GPUI's
@@ -534,6 +595,16 @@ pub fn forget_unseen(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let gone: Vec<Drawn> = KEPT.with_borrow_mut(|kept| {
         *kept.frames.entry(id).or_insert(0) += 1;
+        // A cached view still on screen shows what it drew last without drawing it again: the pictures of its last
+        // drawing are seen with this frame, as if drawn in it.
+        let now = kept.frames[&id];
+        let placed = kept.placed.get(&id).cloned().unwrap_or_default();
+        let renders = &kept.renders;
+        for d in kept.drawn.values_mut().filter(|d| d.window == id) {
+            if shown_by_views(&mut d.views, renders, &placed) {
+                (d.frame, d.at) = (now, std::time::Instant::now());
+            }
+        }
         // The pictures still loading when last drawn, once they're in; one that failed stays as GPUI keeps it.
         let mut failed = vec![];
         for (key, d) in kept.drawn.iter_mut().filter(|(_, d)| d.image.is_none() && d.window == id) {
@@ -571,6 +642,27 @@ pub fn forget_unseen(window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cached_view_shows_the_pictures_of_its_last_drawing() {
+        let (part, other, app) = (gpui::EntityId::from(1), gpui::EntityId::from(2), gpui::EntityId::from(3));
+        // Drawn by the part at frame 5, the part's last drawing, the part placed: still on screen.
+        let renders = HashMap::from([(part, 5), (other, 9)]);
+        let mut views = HashMap::from([(part, 5)]);
+        assert!(shown_by_views(&mut views, &renders, &[part, other]));
+        // The part not placed in the last frame (its pane closed): not shown, though its drawing is kept for when it is.
+        assert!(!shown_by_views(&mut views, &renders, &[other]));
+        assert_eq!(views.len(), 1);
+        // The part drew again since without it: that's no longer the part's drawing.
+        let mut views = HashMap::from([(part, 4), (other, 9)]);
+        assert!(shown_by_views(&mut views, &renders, &[part, other]));
+        assert_eq!(views, HashMap::from([(other, 9)]));
+        assert!(!shown_by_views(&mut views, &renders, &[part]));
+        // A view that isn't a cached one (the app's, which draws every frame) and a part that's gone hold nothing.
+        let mut views = HashMap::from([(app, 5), (gpui::EntityId::from(4), 5)]);
+        assert!(!shown_by_views(&mut views, &renders, &[part, other]));
+        assert!(views.is_empty());
+    }
 
     #[test]
     fn a_cover_keeps_the_larger_ratio() {

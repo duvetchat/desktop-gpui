@@ -24,6 +24,7 @@ pub(crate) mod voice_panel;
 mod share_menu;
 pub(crate) mod stream_window;
 pub(crate) mod e2e_gate;
+pub(crate) mod region;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -260,6 +261,10 @@ pub struct AppView {
     pub(crate) add_state: friends::AddState,
     pub(crate) id_copied: bool,
     pub(crate) id_copy_round: u64,
+    /// The parts of the window drawn as views of their own, which GPUI keeps between frames (region.rs).
+    pub(crate) regions: region::Regions,
+    /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
+    pub(crate) member_scrolls: HashMap<String, gpui::ScrollHandle>,
 }
 
 impl EventEmitter<Navigate> for AppView {}
@@ -341,6 +346,8 @@ impl AppView {
             main_bounds: None,
             stages: HashMap::new(),
             shown_frames: Default::default(),
+            regions: Default::default(),
+            member_scrolls: HashMap::new(),
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
@@ -646,7 +653,9 @@ impl Render for AppView {
         for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
             let _ = window.drop_image(frame);
         }
-        // The pictures not drawn lately let go of their frames past their budget.
+        // The parts the last frame placed, which GPUI shows as they drew last; then the pictures not drawn lately let
+        // go of their frames past their budget, those parts' pictures counting as drawn.
+        self.regions_drawn(window);
         crate::ui::picture::forget_unseen(window, cx);
         // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
         let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
@@ -696,7 +705,7 @@ impl Render for AppView {
             .border_color(th.c.line)
             .overflow_hidden()
             .child(if self.show_friends {
-                self.friends_view(window, cx).into_any_element()
+                self.region("friends", region::filling(), |this, window, cx| this.friends_view(window, cx).into_any_element(), cx)
             } else {
                 // The panes' width: the window's, less the docked sidebar or the folded edge.
                 let width = f32::from(window.viewport_size().width) - if docked { width } else { 60. };
@@ -704,8 +713,6 @@ impl Render for AppView {
             });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
-        // The playback bar, at the docked sidebar's foot (the folded one has no profile row, and no bar).
-        let note_bar = std::cell::Cell::new(if docked { self.voice_note_bar(cx) } else { None });
         div()
             .size_full()
             .flex()
@@ -756,7 +763,22 @@ impl Render for AppView {
                 let accent_tint = th.c.accent_tint;
                 let dragging = self.resizing.is_some();
                 d.child(
-                    div().relative().w(px(width)).h_full().flex_none().child(self.sidebar(note_bar.take(), cx)).child(
+                    div()
+                        .relative()
+                        .w(px(width))
+                        .h_full()
+                        .flex_none()
+                        .child(self.region(
+                            "sidebar",
+                            region::filling(),
+                            |this, _, cx| {
+                                // The playback bar, at the docked sidebar's foot (the folded one has no profile row, and no bar).
+                                let note_bar = this.voice_note_bar(cx);
+                                this.sidebar(note_bar, cx).into_any_element()
+                            },
+                            cx,
+                        ))
+                        .child(
                         // The sidebar's right edge resizes it.
                         div()
                             .id("sidebar-resize")

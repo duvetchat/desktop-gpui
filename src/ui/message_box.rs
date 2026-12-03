@@ -17,7 +17,7 @@ use gpui::{
     App, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, Hsla, KeyBinding, KeyDownEvent, Keystroke, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, SharedString, Style,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, size,
+    TextAlign, TextRun, TextStyle, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, size,
 };
 use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
@@ -1373,14 +1373,14 @@ impl IntoElement for BoxElement {
     }
 }
 
-fn shape(input: &MessageBox, width: Pixels, window: &mut Window, cx: &App) -> (Layout, String, Vec<Piece>) {
-    let style = window.text_style();
+/// The box's lines at `width`, in the text style of where it's placed (`style`).
+fn shape(input: &MessageBox, width: Pixels, style: &TextStyle, window: &mut Window, cx: &App) -> (Layout, String, Vec<Piece>) {
     let th = theme(cx);
     let (shown, pieces) = input.pieces();
     let marked = input.marked_range.as_ref().map(|r| shown_of(&pieces, r.start)..shown_of(&pieces, r.end));
-    let runs = runs_for(&shown, &pieces, marked, &style, th.c.accent_text, th.c.accent_tint);
+    let runs = runs_for(&shown, &pieces, marked, style, th.c.accent_text, th.c.accent_tint);
     let font_size = style.font_size.to_pixels(window.rem_size());
-    let line_height = window.line_height();
+    let line_height = style.line_height_in_pixels(window.rem_size());
     let lines: Vec<WrappedLine> = if shown.is_empty() {
         vec![]
     } else {
@@ -1418,14 +1418,17 @@ impl Element for BoxElement {
         let mut style = Style::default();
         style.size.width = gpui::relative(1.).into();
         let input = self.input.clone();
+        // The text style of where the box is, which the layout's measure doesn't run in: GPUI measures once the whole
+        // tree asked for its layout, with no element's text style pushed.
+        let text = window.text_style();
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.unwrap_or(match available.width {
                 gpui::AvailableSpace::Definite(w) => w,
                 _ => px(600.),
             });
             let b = input.read(cx);
-            let (layout, _, _) = shape(b, width, window, cx);
-            let h = layout.height().min(b.max_height).max(window.line_height());
+            let (layout, _, _) = shape(b, width, &text, window, cx);
+            let h = layout.height().min(b.max_height).max(text.line_height_in_pixels(window.rem_size()));
             size(width, h)
         });
         (id, ())
@@ -1434,7 +1437,7 @@ impl Element for BoxElement {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepaint {
         let th = theme(cx).clone();
         let input = self.input.read(cx);
-        let (layout, shown, pieces) = shape(input, bounds.size.width, window, cx);
+        let (layout, shown, pieces) = shape(input, bounds.size.width, &window.text_style(), window, cx);
         let mut emojis = vec![];
         for p in pieces.iter().filter(|p| !p.chip) {
             for (r, is_emoji) in crate::ui::twemoji::emoji_graphemes(&shown[p.shown.clone()]) {

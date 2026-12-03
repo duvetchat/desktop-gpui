@@ -93,7 +93,7 @@ pub fn paint_picture(url: &str, bounds: Bounds<Pixels>, window: &mut Window, cx:
     let side = f32::from(bounds.size.width.max(bounds.size.height));
     let source = crate::ui::picture::Sized { src: url.to_string().into(), width: (side * scale).ceil() as u32, height: (side * scale).ceil() as u32, fit: crate::ui::picture::Fit::Contain };
     let out = window.use_asset::<crate::ui::picture::PictureLoader>(&source, cx);
-    crate::ui::picture::note_drawn::<crate::ui::picture::PictureLoader>(window, &source, &out);
+    crate::ui::picture::note_drawn::<crate::ui::picture::PictureLoader>(window, &source, &out, cx);
     match out {
         Some(Ok(frames)) => {
             let image = frames.now(window, cx);

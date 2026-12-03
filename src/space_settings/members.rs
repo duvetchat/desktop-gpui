@@ -11,6 +11,7 @@ use gpui::{
     Pixels, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 
+use crate::chat::members::GROUP_HEADING;
 use crate::i18n::{t, tv};
 use crate::store::store;
 use crate::model::{GatewayRole, Space};
@@ -21,9 +22,8 @@ use crate::store::member_pages::LISTED_MEMBERS_MAX;
 use crate::theme::{faces, radius, theme};
 use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
 
-/// MANAGED_MEMBER_ROW: a row's height, and the heading's above them (GROUP_HEADING).
+/// MANAGED_MEMBER_ROW: a row's height; the heading's above them is the members list's (GROUP_HEADING).
 pub const MANAGED_MEMBER_ROW: f32 = 40.;
-pub const GROUP_HEADING: f32 = 36.;
 /// NO_ROLE: the filter's choice of those who hold no role but @everyone.
 pub const NO_ROLE: &str = "none";
 /// How much of a user ID a search must hold to find them by it.
@@ -110,14 +110,10 @@ pub fn find_members(members: &[ManagedMember], query: &str, role: &str, sort: So
     found
 }
 
-/// shownRows for one group: [start, end) of `n` rows of `row` px under a GROUP_HEADING heading, from `top` to `bottom`
-/// px of the list, with `overscan` more on each side.
+/// shownRows for the section's one group: [start, end) of its `n` rows of `row` px, from `top` to `bottom` px of the
+/// list, with `overscan` more on each side (the members list's, as the source's section uses lib/members.ts's).
 pub fn shown_rows(n: usize, top: f32, bottom: f32, overscan: usize, row: f32) -> (usize, usize) {
-    let rows = GROUP_HEADING;
-    let clamp = |v: f32| v.max(0.) as usize;
-    let start = n.min(clamp((top - rows) / row).saturating_sub(overscan));
-    let end = n.min(clamp(((bottom - rows) / row).ceil()) + overscan);
-    (start, end.max(start))
+    crate::chat::members::shown_rows(&[n], top, bottom, overscan, row)[0]
 }
 
 /// joinedOn: the day they joined, or none where it isn't known.

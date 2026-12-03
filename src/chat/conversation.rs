@@ -222,7 +222,7 @@ impl AppView {
             let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(div().min_w_0().flex_1().h_full().child(chat));
             if conv.kind == 2 && column_open {
                 let members = crate::chat::members::conversation_members(conv, &st);
-                body = body.child(self.members_column_of(members, None, Some(conv.id.clone()), cx));
+                body = body.child(self.members_column_of(members, None, Some(conv.id.clone()), &format!("conversation:{}", conv.id), cx));
             }
             return body.into_any_element();
         }
@@ -245,7 +245,7 @@ impl AppView {
         let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(unavailable);
         if conv.kind == 2 && column_open {
             let members = crate::chat::members::conversation_members(conv, &st);
-            body = body.child(self.members_column_of(members, None, None, cx));
+            body = body.child(self.members_column_of(members, None, None, &format!("conversation:{}", conv.id), cx));
         }
         body.into_any_element()
     }
