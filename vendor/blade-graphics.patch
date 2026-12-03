@@ -1,0 +1,17 @@
+--- a/src/vulkan/init.rs
++++ b/src/vulkan/init.rs
+@@ -653,7 +653,13 @@
+             let memory_types =
+                 &mem_properties.memory_types[..mem_properties.memory_type_count as usize];
+             let limits = &capabilities.properties.limits;
+-            let config = gpu_alloc::Config::i_am_prototyping(); //TODO?
++            // duvet: a texture of 4 MiB or more (an atlas page, 1024x1024 BGRA) gets memory of its own, given back to the
++            // system as it goes. In the shared blocks below 32 MiB that the prototyping config gives it, a block went
++            // back only once all of it was free, and a few live pages kept blocks of 8 to 64 MiB.
++            let config = gpu_alloc::Config {
++                dedicated_threshold: 4 << 20,
++                ..gpu_alloc::Config::i_am_prototyping()
++            };
+ 
+             let properties = gpu_alloc::DeviceProperties {
+                 max_memory_allocation_count: limits.max_memory_allocation_count,
