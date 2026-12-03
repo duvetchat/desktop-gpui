@@ -3,7 +3,8 @@
 //! conversation shows its start until then.
 use gpui::{
     AnyElement, ClickEvent, Context, Corner, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px, relative,
+    ParentElement, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, point, prelude::*, px,
+    relative,
 };
 
 use crate::common::avatar_url;
@@ -12,6 +13,7 @@ use crate::shell::pane::{self, OpenHow, PaneLeaf, PaneNode, Tab, make_leaf, make
 use crate::shell::prefs::chip_count;
 use crate::shell::sidebar::{group_mark, kbd, space_icon};
 use crate::shell::AppView;
+use crate::shell::region;
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Mode, Theme, faces, radius, theme};
@@ -543,43 +545,36 @@ impl AppView {
             actions = div().flex_none().flex().items_center().gap(px(2.)).child(actions);
         }
         let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).when(active.is_none(), |d| d.child(div().flex_1())).child(actions);
-        let content: AnyElement = match (&active, &room) {
-            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_TEXT => match st.space(&tab.space_id).cloned() {
-                Some(space) => {
-                    let on_screen = focused && !self.show_friends;
-                    // activeTextRoomId: the focused pane's text room, whose new messages aren't unread.
-                    if on_screen && st.active_text_room.as_deref() != Some(r.id.as_str()) {
-                        let id = r.id.clone();
-                        cx.defer(move |cx| store(cx).update(cx, |s, _| s.state_mut().active_text_room = Some(id)));
-                    }
-                    let chat = self.room_chat(Some(space.clone()), &r.id, &r.name, on_screen, window, cx);
-                    if column_open {
-                        div().size_full().flex().child(div().min_w_0().flex_1().h_full().child(chat)).child(self.members_column(&space, Some(r.id.clone()), cx)).into_any_element()
-                    } else {
-                        chat
-                    }
-                }
-                None => self.room_start(&r.name, None, &th),
-            },
-            (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
-                // The call going on there, above the messages: its banner's Join, or the call itself (callStage).
-                Some(c) => {
-                    // isInCall: the call this client is connected to, here.
-                    let in_call = st.active_call.as_ref().is_some_and(|a| a.conversation_id == c.id && a.state == crate::store::calls::CallState::Connected);
-                    let stage = in_call.then(|| self.call_stage(c, window, cx));
-                    let banner = self.call_banner(c, cx);
-                    let on_screen = focused && !self.show_friends;
-                    let body = self.conversation_body(c, conv_column, on_screen, window, cx);
-                    div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
-                }
-                None => div().flex_1().into_any_element(),
-            },
-            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_VOICE => match st.space(&tab.space_id).cloned() {
-                Some(space) => self.voice_room(&space, &r.id, &r.name, window, cx),
-                None => div().flex_1().into_any_element(),
-            },
-            (Some(_), Some(_)) => div().flex_1().into_any_element(),
-            _ => self.empty_pane(&st, &th, cx),
+        // The pane's chat, and a text room's members column beside it: each a part of the window of its own, which GPUI
+        // keeps between frames (region.rs).
+        let text_room = room.as_ref().filter(|r| r.kind == crate::model::ROOM_TEXT).filter(|_| active.as_ref().is_some_and(|t| st.space(&t.space_id).is_some()));
+        if let Some(r) = text_room {
+            // activeTextRoomId: the focused pane's text room, whose new messages aren't unread.
+            if focused && !self.show_friends && st.active_text_room.as_deref() != Some(r.id.as_str()) {
+                let id = r.id.clone();
+                cx.defer(move |cx| store(cx).update(cx, |s, _| s.state_mut().active_text_room = Some(id)));
+            }
+        }
+        let chat = {
+            let leaf_id = leaf.id.clone();
+            move |this: &mut AppView, window: &mut Window, cx: &mut Context<AppView>| region::filled(this.leaf_content(&leaf_id, pane_width, window, cx))
+        };
+        let content: AnyElement = match (text_room, active.as_ref()) {
+            (Some(r), Some(tab)) if column_open => {
+                let (space_id, room_id, place) = (tab.space_id.clone(), r.id.clone(), format!("column:{}", leaf.id));
+                let chat = self.region(format!("chat-{}", leaf.id), StyleRefinement::default().min_w_0().flex_1().h_full(), chat, cx);
+                let members = self.region(
+                    format!("members-{}", leaf.id),
+                    StyleRefinement::default().w(px(crate::chat::members::MEMBERS_COLUMN)).h_full().flex_none(),
+                    move |this, _, cx| match store(cx).read(cx).state.space(&space_id).cloned() {
+                        Some(space) => this.members_column(&space, Some(room_id.clone()), &place, cx),
+                        None => div().into_any_element(),
+                    },
+                    cx,
+                );
+                div().size_full().flex().child(chat).child(members).into_any_element()
+            }
+            _ => self.region(format!("chat-{}", leaf.id), StyleRefinement::default().flex_1().min_w_0().min_h_0(), chat, cx),
         };
         let drop_target = self.pane_drop_target(&leaf.id, content, cx);
         let group_items = match (menu_open, conv.as_ref()) {
@@ -636,6 +631,48 @@ impl AppView {
             .when(split && focused, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.4), px(0.)).top_0().left_0().right_0().bottom_0()))
             .children(menu_items)
             .into_any_element()
+    }
+
+    /// What a pane shows under its bar: its chat (a text room's members column is a part of its own, beside it), a
+    /// conversation with its call, a voice room, or the empty pane. Drawn as a part of the window of its own.
+    fn leaf_content(&mut self, leaf_id: &str, pane_width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let th = theme(cx).clone();
+        let st = store(cx).read(cx).state.clone();
+        let Some(leaf) = pane::find_leaf(&self.root, leaf_id).cloned() else { return div().into_any_element() };
+        let focused = leaf.id == self.focused;
+        let active = leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref()).cloned();
+        let room = active.as_ref().filter(|t| !t.is_conversation()).and_then(|t| st.space(&t.space_id).and_then(|s| s.rooms.iter().find(|r| r.id == t.channel_id).cloned()));
+        let roomy = pane_width >= crate::chat::members::MEMBERS_COLUMN_MIN_PANE;
+        let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
+        let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
+        match (&active, &room) {
+            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_TEXT => match st.space(&tab.space_id).cloned() {
+                Some(space) => {
+                    let on_screen = focused && !self.show_friends;
+                    self.room_chat(Some(space), &r.id, &r.name, on_screen, window, cx)
+                }
+                None => self.room_start(&r.name, None, &th),
+            },
+            (Some(tab), None) if tab.is_conversation() => match conv.as_ref() {
+                // The call going on there, above the messages: its banner's Join, or the call itself (callStage).
+                Some(c) => {
+                    // isInCall: the call this client is connected to, here.
+                    let in_call = st.active_call.as_ref().is_some_and(|a| a.conversation_id == c.id && a.state == crate::store::calls::CallState::Connected);
+                    let stage = in_call.then(|| self.call_stage(c, window, cx));
+                    let banner = self.call_banner(c, cx);
+                    let on_screen = focused && !self.show_friends;
+                    let body = self.conversation_body(c, conv_column, on_screen, window, cx);
+                    div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
+                }
+                None => div().flex_1().into_any_element(),
+            },
+            (Some(tab), Some(r)) if r.kind == crate::model::ROOM_VOICE => match st.space(&tab.space_id).cloned() {
+                Some(space) => self.voice_room(&space, &r.id, &r.name, window, cx),
+                None => div().flex_1().into_any_element(),
+            },
+            (Some(_), Some(_)) => div().flex_1().into_any_element(),
+            _ => self.empty_pane(&st, &th, cx),
+        }
     }
 
     /// ChatIntro of a room that has no messages yet (its list comes with the chats).

@@ -23,6 +23,8 @@ pub const MEMBERS_COLUMN_MIN_PANE: f32 = 700.;
 pub const MEMBERS_COLUMN: f32 = 260.;
 /// MEMBER_ROW: a members list's row (MEMBER_ROW_TRIGGER's h-12), within its 8 px margins.
 pub const MEMBER_ROW: f32 = 48.;
+/// GROUP_HEADING: a group's heading in a members list (its h-9).
+pub const GROUP_HEADING: f32 = 36.;
 const ROW_MARGIN: f32 = 8.;
 /// PersonButton's avatar in a members list (its `sm` size).
 pub const MEMBER_AVATAR: f32 = 35.;
@@ -133,8 +135,27 @@ pub fn name_color(m: &Member) -> Option<Hsla> {
     top.color_from.map(|c| gpui::rgb(c as u32).into())
 }
 
+/// shownRows: the rows of each group a view of the members list shows, from `top` to `bottom` px of the list, with
+/// `overscan` rows more on each side: [start, end) for each group, in the list's order, whose sizes are `sizes` (#327).
+/// Its rows are `row` px tall, each group's under a GROUP_HEADING heading.
+pub fn shown_rows(sizes: &[usize], top: f32, bottom: f32, overscan: usize, row: f32) -> Vec<(usize, usize)> {
+    let mut at = 0.;
+    sizes
+        .iter()
+        .map(|&n| {
+            let rows = at + GROUP_HEADING;
+            at = rows + n as f32 * row;
+            // Math.max(0, …) of a count that can be negative, then Math.min(n, …).
+            let place = |rows_in: f32, extra: f32| (rows_in + extra).max(0.).min(n as f32) as usize;
+            let start = place(((top - rows) / row).floor(), -(overscan as f32));
+            let end = place(((bottom - rows) / row).ceil(), overscan as f32);
+            (start, end.max(start))
+        })
+        .collect()
+}
+
 fn overline(text: String, th: &Theme) -> Div {
-    div().h(px(36.)).flex().items_end().px(px(16.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.to_uppercase())
+    div().h(px(GROUP_HEADING)).flex_none().flex().items_end().px(px(16.)).pb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.to_uppercase())
 }
 
 impl AppView {
@@ -209,15 +230,16 @@ impl AppView {
     }
 
     /// MembersColumn with its panel: the head (Members, how many online), then the list's groups.
-    pub(crate) fn members_column(&mut self, space: &Space, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn members_column(&mut self, space: &Space, room: Option<String>, place: &str, cx: &mut Context<Self>) -> AnyElement {
         let space_id = space.id.clone();
         crate::store::store(cx).update(cx, |s, cx| s.load_space_members_once(&space_id, cx));
         let st = crate::store::store(cx).read(cx).state.clone();
         let members = space_members(space, &st);
-        self.members_column_of(members, Some(space.id.clone()), room, cx)
+        self.members_column_of(members, Some(space.id.clone()), room, place, cx)
     }
 
-    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    /// `place` names the list, whose scroll is kept under it (`members_panel`).
+    pub(crate) fn members_column_of(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, place: &str, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let ground = th.c.bg;
         div()
@@ -229,13 +251,15 @@ impl AppView {
             .overflow_hidden()
             .border_l_1()
             .border_color(th.c.line)
-            .child(self.members_panel(members, space, room, t("people_members_title"), ground, cx))
+            .child(self.members_panel(members, space, room, place, t("people_members_title"), ground, cx))
             .into_any_element()
     }
 
     /// MembersPanel: the head (its title, how many online), then MemberList's groups, on `ground` (the pane's colour,
     /// or the popover's), whose colour offline names and status rings take. A member's profile opens at its left.
-    pub(crate) fn members_panel(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, title: String, ground: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
+    /// Only the rows in view are drawn, with some more on each side, between spacers that keep the list's height
+    /// (MemberList's shownRows, #327): `place` names the list, whose scroll says which rows those are.
+    pub(crate) fn members_panel(&mut self, members: Vec<Member>, space: Option<String>, room: Option<String>, place: &str, title: String, ground: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
         let th = theme(cx).clone();
         let in_space = space.is_some();
         // The row whose profile is open stays lit, as its trigger's open state.
@@ -248,10 +272,40 @@ impl AppView {
         let emoji_names = crate::chat::emoji_data::emoji_names(&st);
         // Who's typing in the list's chat (typingNow): their avatar says it in place of their presence.
         let typers: Vec<crate::store::state::Typer> = room.as_ref().and_then(|r| st.typing.get(r)).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
-        let mut list = div().id("members-list").min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
-        for (title, group) in member_groups_in(&members, in_space) {
-            list = list.child(overline(tv("people_members_group", &[("group", title.into()), ("count", group.len().into())]), &th));
-            for m in group {
+        let groups = member_groups_in(&members, in_space);
+        // The part of the list in view: from where it's scrolled to (within what it holds now, as GPUI keeps the scroll
+        // only once this is drawn), as far down as the window is tall. The list's own height is measured as it's laid
+        // out, a frame late: a window made taller in one step would show blank rows under the last ones drawn.
+        let scroll = self.member_scrolls.entry(place.to_string()).or_default().clone();
+        let content: f32 = groups.iter().map(|(_, g)| GROUP_HEADING + g.len() as f32 * MEMBER_ROW).sum();
+        let top = (-f32::from(scroll.offset().y)).clamp(0., (content - f32::from(scroll.bounds().size.height)).max(0.));
+        let bottom = top + self.main_bounds.map(|b| f32::from(b.size.height)).unwrap_or(1200.);
+        let windows = shown_rows(&groups.iter().map(|(_, g)| g.len()).collect::<Vec<_>>(), top, bottom, 10, MEMBER_ROW);
+        // A profile whose row left the view closes with it, as the source's does.
+        if let Some(open) = open_profile.as_ref().filter(|_| self.profile.as_ref().is_some_and(|p| !p.right && !p.below)) {
+            let in_list = groups.iter().any(|(_, g)| g.iter().any(|m| &m.user_id == open));
+            let shown = groups.iter().zip(&windows).any(|((_, g), &(start, end))| g[start..end].iter().any(|m| &m.user_id == open));
+            if in_list && !shown {
+                let (open, view) = (open.clone(), cx.entity().downgrade());
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if this.profile.as_ref().is_some_and(|p| p.user == open) {
+                            this.profile = None;
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+        }
+        // The rows sit one under another at their own height (flex_none): the list scrolls, it doesn't squeeze them.
+        let mut list = div().id("members-list").track_scroll(&scroll).min_h_0().flex_1().overflow_y_scroll().pb(px(8.)).flex().flex_col();
+        for ((title, group), (start, end)) in groups.into_iter().zip(windows) {
+            let count = group.len();
+            list = list.child(overline(tv("people_members_group", &[("group", title.into()), ("count", count.into())]), &th));
+            if start > 0 {
+                list = list.child(div().flex_none().h(px(start as f32 * MEMBER_ROW)));
+            }
+            for m in group.into_iter().skip(start).take(end - start) {
                 let offline = m.status == 0;
                 let hover = th.c.hover;
                 // getMemberColorStyle: an offline name is its colour mixed 60% into the list's ground, not an opacity.
@@ -261,6 +315,7 @@ impl AppView {
                     div()
                         .id(SharedString::from(format!("member-{}", m.user_id)))
                         .mx(px(ROW_MARGIN))
+                        .flex_none()
                         .h(px(MEMBER_ROW))
                         .flex()
                         .items_center()
@@ -372,6 +427,9 @@ impl AppView {
                         }),
                 );
             }
+            if end < count {
+                list = list.child(div().flex_none().h(px((count - end) as f32 * MEMBER_ROW)));
+            }
         }
         div()
             .size_full()
@@ -437,7 +495,7 @@ impl AppView {
         let w = (f32::from(vp.width) - 20.).min(340.);
         let h = (f32::from(vp.height) * 0.72).min(560.);
         let left = (f32::from(anchor.origin.x + anchor.size.width) - w).max(10.);
-        let panel = self.members_panel(members, space, room, title, th.c.bg, cx);
+        let panel = self.members_panel(members, space, room, "popover", title, th.c.bg, cx);
         Some(
             div()
                 .id("members-popover")
@@ -490,4 +548,41 @@ pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Ve
             status_emoji: m.user.status_emoji.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // lib/members.test.ts's shownRows cases.
+    #[test]
+    fn the_rows_in_view_and_the_overscan_on_each_side_for_one_group() {
+        assert_eq!(shown_rows(&[1000], 0., 600., 10, MEMBER_ROW), vec![(0, ((600. - GROUP_HEADING) / MEMBER_ROW).ceil() as usize + 10)]);
+        let top = GROUP_HEADING + 500. * MEMBER_ROW;
+        assert_eq!(shown_rows(&[1000], top, top + 400., 10, MEMBER_ROW), vec![(490, 500 + (400. / MEMBER_ROW).ceil() as usize + 10)]);
+        // The end of the list.
+        assert_eq!(shown_rows(&[1000], GROUP_HEADING + 995. * MEMBER_ROW, GROUP_HEADING + 1000. * MEMBER_ROW, 10, MEMBER_ROW), vec![(985, 1000)]);
+    }
+
+    #[test]
+    fn each_group_by_its_own_place_a_group_out_of_view_showing_none() {
+        let second = GROUP_HEADING + 100. * MEMBER_ROW;
+        let shown = shown_rows(&[100, 100], second + GROUP_HEADING + 50. * MEMBER_ROW, second + GROUP_HEADING + 60. * MEMBER_ROW, 5, MEMBER_ROW);
+        assert_eq!(shown, vec![(100, 100), (45, 65)]);
+        // A view above the second group shows none of it.
+        assert_eq!(shown_rows(&[100, 100], 0., 400., 5, MEMBER_ROW)[1], (0, 0));
+    }
+
+    #[test]
+    fn rows_of_another_height() {
+        assert_eq!(shown_rows(&[1000], 0., 600., 10, 40.), vec![(0, ((600. - GROUP_HEADING) / 40.).ceil() as usize + 10)]);
+        let top = GROUP_HEADING + 500. * 40.;
+        assert_eq!(shown_rows(&[1000], top, top + 400., 10, 40.), vec![(490, 500 + 10 + 10)]);
+    }
+
+    #[test]
+    fn an_empty_group_and_a_view_of_nothing() {
+        assert_eq!(shown_rows(&[0, 3], 0., 1000., 10, MEMBER_ROW), vec![(0, 0), (0, 3)]);
+        assert_eq!(shown_rows(&[], 0., 1000., 10, MEMBER_ROW), vec![]);
+    }
 }
