@@ -57,6 +57,7 @@ pub struct MediaWindow {
 
 impl Render for MediaWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::picture::forget_unseen(window, cx);
         let th = theme(cx).clone();
         // The frame, kept as it moves and resizes.
         let b = window.bounds();

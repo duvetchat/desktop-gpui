@@ -340,6 +340,8 @@ impl AppView {
         cx.background_spawn(async move { crate::api::auth::log_out_with(token, refresh) }).detach();
         crate::storage::Storage::shared().remove("duvet_session_token");
         crate::storage::Storage::shared().remove("duvet_refresh_token");
+        // The pictures' bytes kept for this account, in memory and on disk, go.
+        crate::ui::picture::forget_fetched();
         reset_store(cx);
         cx.emit(crate::app::Navigate(crate::app::Route::SignIn));
     }

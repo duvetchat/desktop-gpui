@@ -550,7 +550,7 @@ impl AppView {
                     // activeTextRoomId: the focused pane's text room, whose new messages aren't unread.
                     if on_screen && st.active_text_room.as_deref() != Some(r.id.as_str()) {
                         let id = r.id.clone();
-                        cx.defer(move |cx| store(cx).update(cx, |s, _| s.state.active_text_room = Some(id)));
+                        cx.defer(move |cx| store(cx).update(cx, |s, _| s.state_mut().active_text_room = Some(id)));
                     }
                     let chat = self.room_chat(Some(space.clone()), &r.id, &r.name, on_screen, window, cx);
                     if column_open {

@@ -251,7 +251,7 @@ impl AppView {
                         let id = conv.id.clone();
                         crate::store::store(cx).update(cx, |s, cx| {
                             if !s.state.conversations.iter().any(|c| c.id == conv.id) {
-                                s.state.conversations.insert(0, conv);
+                                s.state_mut().conversations.insert(0, conv);
                             }
                             cx.notify();
                         });
@@ -421,7 +421,7 @@ impl AppView {
     }
 }
 
-fn store_state(cx: &App) -> State {
+fn store_state(cx: &App) -> std::sync::Arc<State> {
     crate::store::store(cx).read(cx).state.clone()
 }
 

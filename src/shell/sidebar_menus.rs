@@ -92,7 +92,7 @@ impl AppView {
     /// spaceReadAll: every room of the Space with news read, up to the newest message known there.
     fn mark_all_read(&mut self, space_id: &str, cx: &mut Context<Self>) {
         let acks = store(cx).update(cx, |s, cx| {
-            let st = &mut s.state;
+            let st = s.state_mut();
             let Some(sp) = st.space(space_id).cloned() else { return vec![] };
             let mut acks = vec![];
             for r in sp.rooms.iter().filter(|r| r.kind == ROOM_TEXT) {

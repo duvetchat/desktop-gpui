@@ -4,6 +4,7 @@ pub mod avatar;
 pub mod clipboard_image;
 pub mod color_picker;
 pub mod picture;
+pub mod picture_disk;
 pub mod sheet;
 pub mod svg_image;
 pub mod text_input;

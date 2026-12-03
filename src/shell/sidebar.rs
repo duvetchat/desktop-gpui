@@ -18,7 +18,7 @@ use crate::shell::AppView;
 use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, Size, avatar::avatar, svg_image::svg_image};
+use crate::ui::{self, Size, avatar::avatar, svg_image::svg_icon};
 
 /// A count badge (countBadgeClass): 18 px round, bold figures.
 pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
@@ -198,7 +198,7 @@ impl AppView {
             .items_center()
             .gap(px(1.))
             .pr(px(8.))
-            .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
+            .child(div().ml(px(18.)).flex_none().child(svg_icon(&crate::shell::logo_svg(th.mode), 22.).size(px(22.))))
             .child(div().h_full().flex_1())
             // The All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow sidebar cuts the
             // picked option's words short rather than the line.

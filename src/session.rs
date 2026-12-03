@@ -81,6 +81,8 @@ pub fn sign_out_locally() {
     store.remove("duvet_session_token");
     // onSignOut(stopEngine): the core closes, and its database stays (decision 13).
     crate::e2e::app::stop();
+    // The pictures' bytes kept for this account, in memory and on disk, go.
+    crate::ui::picture::forget_fetched();
     if let Some(h) = signed_out_hook().get() {
         h();
     }

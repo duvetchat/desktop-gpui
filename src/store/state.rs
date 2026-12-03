@@ -62,9 +62,26 @@ pub struct RoomList {
     pub loading_below: bool,
     /// The message a jump went to, lit for 3 s (channelHighlightedMessage).
     pub highlighted: Option<String>,
+    /// Once no pane shows the list (released): how many messages came since. At LIST_RELEASED_MAX it goes.
+    pub released: Option<usize>,
+    /// When the list last took a message or was let go of (ms since the epoch): past LISTS_MAX lists, those used least
+    /// recently go first.
+    pub touched: u64,
 }
 
 impl State {
+    /// A message came to a chat's list: it's the list used last, and one no pane shows (released) goes once
+    /// LIST_RELEASED_MAX came since it was let go of; the next pane to show its chat loads it again.
+    pub(crate) fn came_to(&mut self, chat: &str) {
+        let Some(list) = self.room_messages.get_mut(chat) else { return };
+        list.touched = crate::common::now_ms() as u64;
+        let Some(came) = list.released.as_mut() else { return };
+        *came += 1;
+        if *came >= crate::store::messages::LIST_RELEASED_MAX && !list.loading && !list.loading_below {
+            self.room_messages.remove(chat);
+        }
+    }
+
     /// The person's message the API took, by the nonce they sent it with (sendFollowed, a conversation's onSent): its
     /// list has the API's copy in the place of the one being sent, or after the newest when none shows.
     pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value) {
@@ -695,7 +712,10 @@ impl State {
                         Some(at) => list.messages[at] = message,
                         // Past a jump's pages, a message waits for the pages that reach it (#137).
                         None if list.has_more_below => {}
-                        None => list.messages.push(message),
+                        None => {
+                            list.messages.push(message);
+                            self.came_to(&room);
+                        }
                     }
                 }
             }
@@ -1020,6 +1040,7 @@ impl State {
                                 // Before the person's own still being sent.
                                 let at = list.messages.iter().position(|m| m.is_pending()).unwrap_or(list.messages.len());
                                 list.messages.insert(at, message);
+                                self.came_to(&conv);
                             }
                         }
                     }

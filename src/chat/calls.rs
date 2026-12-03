@@ -285,7 +285,7 @@ impl AppView {
         p.loading = true;
         p.failed = false;
         let (before, epoch) = store(cx).update(cx, |s, _| {
-            let st = &mut s.state;
+            let st = s.state_mut();
             let list = st.call_history.get_or_insert_with(LoadedCalls::empty);
             st.calls_on_the_way = Some(Gone::default());
             (list.before.clone(), st.calls_epoch)
@@ -299,7 +299,7 @@ impl AppView {
             let res = cx.background_spawn(async move { crate::api::request("GET", &path, None, crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
                 let ok = store(cx).update(cx, |s, cx| {
-                    let st = &mut s.state;
+                    let st = s.state_mut();
                     let gone = st.calls_on_the_way.take().unwrap_or_default();
                     let page = match &res {
                         Ok(v) => serde_json::from_value::<Vec<Notice>>(v.clone()).ok(),

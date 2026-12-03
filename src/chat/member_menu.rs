@@ -359,7 +359,7 @@ impl AppView {
                 let _ = this.update(cx, |this, cx| match res {
                     // applyOwnProfile: the name saved shows at once, as the USER_UPDATE that follows would show it.
                     Ok(saved) => store(cx).update(cx, |s, cx| {
-                        s.state.apply("USER_UPDATE", &saved);
+                        s.state_mut().apply("USER_UPDATE", &saved);
                         cx.notify();
                     }),
                     Err(e) => this.toast(crate::api::api_error(&e, &t("people_display_name_failed")), Kind::Error, cx),

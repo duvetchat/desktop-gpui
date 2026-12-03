@@ -54,7 +54,7 @@ impl AppView {
                         let id = saved["id"].as_str().unwrap_or("").to_string();
                         let status = chosen_status(saved["status"].as_u64().map(|s| s as u8));
                         store(cx).update(cx, |s, cx| {
-                            if let Some(u) = s.state.current_user.as_mut().filter(|u| u.id == id) {
+                            if let Some(u) = s.state_mut().current_user.as_mut().filter(|u| u.id == id) {
                                 u.status = Some(status);
                             }
                             cx.notify();
