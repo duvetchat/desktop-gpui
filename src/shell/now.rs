@@ -428,7 +428,7 @@ impl AppView {
                 this.answering.remove(&iid);
                 if ok {
                     crate::store::store(cx).update(cx, |s, cx| {
-                        s.state.team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(iid.as_str()));
+                        s.state_mut().team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(iid.as_str()));
                         cx.notify();
                     });
                 }

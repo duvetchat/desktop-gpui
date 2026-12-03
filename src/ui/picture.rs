@@ -2,7 +2,8 @@
 //! with one bilinear sample per pixel and no mipmaps: a 1024 px avatar in a 32 px circle took one texel in 32 and drew
 //! grainy, jagged edges, where a browser filters the whole area. `picture` asks for the box the picture fills, in the
 //! window's pixels, and its loader shrinks every frame to it with a Catmull-Rom filter before GPUI sees it; a picture
-//! already smaller is left as it is. The bytes are fetched once for every size they're shown at (`Fetched`).
+//! already smaller is left as it is. The bytes are fetched once for every size they're shown at (`Fetched`), and those
+//! of files that never change are kept on disk (ui::picture_disk), which a picture let go of in memory reads again.
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -19,8 +20,9 @@ pub enum Fit {
     Contain,
 }
 
-/// A picture's source and the box it's drawn in, in device pixels.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// A picture's source and the box it's drawn in, in device pixels. Two sources that `kept_by` takes for one file are
+/// one picture: the one loaded first is drawn for both.
+#[derive(Clone, Debug)]
 pub struct Sized {
     pub src: SharedString,
     pub width: u32,
@@ -28,12 +30,49 @@ pub struct Sized {
     pub fit: Fit,
 }
 
+impl PartialEq for Sized {
+    fn eq(&self, other: &Self) -> bool {
+        kept_by(&self.src) == kept_by(&other.src) && (self.width, self.height, self.fit) == (other.width, other.height, other.fit)
+    }
+}
+
+impl Eq for Sized {}
+
+impl std::hash::Hash for Sized {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        kept_by(&self.src).hash(state);
+        (self.width, self.height, self.fit).hash(state);
+    }
+}
+
+/// The address a picture is kept by: the API's own addresses (an attachment's, a copy of another host's image) without
+/// their `exp` and `sig`, which the API signs anew each time it hands the same file out (each page, each event).
+/// Kept by the whole address, every fresh signature decoded and kept the same file again.
+pub fn kept_by(src: &str) -> std::borrow::Cow<'_, str> {
+    let Some((path, query)) = src.split_once('?') else { return src.into() };
+    if !src.starts_with(api_host().as_str()) || !query.split('&').any(signature_part) {
+        return src.into();
+    }
+    let rest: Vec<&str> = query.split('&').filter(|p| !signature_part(p)).collect();
+    if rest.is_empty() { path.into() } else { format!("{path}?{}", rest.join("&")).into() }
+}
+
+fn signature_part(part: &str) -> bool {
+    matches!(part.split('=').next(), Some("exp" | "sig"))
+}
+
+/// The API's address, read once: it doesn't change while the app runs.
+fn api_host() -> &'static String {
+    static HOST: LazyLock<String> = LazyLock::new(crate::common::host_url);
+    &HOST
+}
+
 /// The size a `width`×`height` picture is shrunk to for a `box_w`×`box_h` box: never larger than it is.
 pub fn shrunk_size(width: u32, height: u32, box_w: u32, box_h: u32, fit: Fit) -> (u32, u32) {
     picture_shrink::shrunk_size(width, height, box_w, box_h, fit == Fit::Cover)
 }
 
-/// The bytes of the pictures loaded lately, so one shown at two sizes is fetched once: 64 MiB at most, the oldest
+/// The bytes of the pictures loaded lately, so one shown at two sizes is fetched once: `FETCHED_MAX` at most, the oldest
 /// going first.
 struct Fetched {
     bytes: HashMap<SharedString, Arc<Vec<u8>>>,
@@ -41,21 +80,52 @@ struct Fetched {
     total: usize,
 }
 
-const FETCHED_MAX: usize = 64 * 1024 * 1024;
+/// 16 MiB: the bytes of files that never change are on disk too, where a picture shown again finds them.
+const FETCHED_MAX: usize = 16 * 1024 * 1024;
 
 static FETCHED: LazyLock<Mutex<Fetched>> = LazyLock::new(|| Mutex::new(Fetched { bytes: HashMap::new(), order: VecDeque::new(), total: 0 }));
 
+/// A picture's bytes as kept: in memory, else on disk (read there on the loaders' threads, never the window's).
 fn fetched(src: &SharedString) -> Option<Arc<Vec<u8>>> {
-    FETCHED.lock().ok()?.bytes.get(src).cloned()
+    let key = kept_by(src);
+    if let Some(bytes) = FETCHED.lock().ok().and_then(|f| f.bytes.get(key.as_ref()).cloned()) {
+        return Some(bytes);
+    }
+    if !crate::ui::picture_disk::keeps(&key, api_host()) {
+        return None;
+    }
+    let bytes = Arc::new(crate::ui::picture_disk::read(&key)?);
+    keep_in_memory(key.into_owned().into(), bytes.clone());
+    Some(bytes)
 }
 
 /// Whether a picture's bytes are kept, so drawing it fetches nothing (chat::default_stickers fetches its own).
 pub fn is_fetched(src: &SharedString) -> bool {
-    fetched(src).is_some()
+    let key = kept_by(src);
+    FETCHED.lock().is_ok_and(|f| f.bytes.contains_key(key.as_ref())) || (crate::ui::picture_disk::keeps(&key, api_host()) && crate::ui::picture_disk::has(&key))
 }
 
-/// Keeps a picture's bytes fetched elsewhere, which drawing it then takes (chat::default_stickers).
+/// Keeps a picture's bytes fetched elsewhere, which drawing it then takes (chat::default_stickers), on disk too when its
+/// file never changes.
 pub fn keep_fetched(src: SharedString, bytes: Arc<Vec<u8>>) {
+    let key: SharedString = kept_by(&src).into_owned().into();
+    if crate::ui::picture_disk::keeps(&key, api_host()) {
+        crate::ui::picture_disk::write(&key, &bytes);
+    }
+    keep_in_memory(key, bytes);
+}
+
+/// Signing out: the bytes kept, in memory and on disk, go.
+pub fn forget_fetched() {
+    if let Ok(mut f) = FETCHED.lock() {
+        f.bytes.clear();
+        f.order.clear();
+        f.total = 0;
+    }
+    crate::ui::picture_disk::clear();
+}
+
+fn keep_in_memory(src: SharedString, bytes: Arc<Vec<u8>>) {
     let Ok(mut f) = FETCHED.lock() else { return };
     if f.bytes.contains_key(&src) || bytes.len() > FETCHED_MAX {
         return;
@@ -80,7 +150,7 @@ pub enum PictureLoader {}
 
 impl Asset for PictureLoader {
     type Source = Sized;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+    type Output = Result<Arc<Frames>, ImageCacheError>;
 
     fn load(source: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let client = cx.http_client();
@@ -96,7 +166,7 @@ impl Asset for PictureLoader {
     }
 }
 
-async fn load_picture(source: &Sized, client: std::sync::Arc<dyn gpui::http_client::HttpClient>) -> Result<Arc<RenderImage>, ImageCacheError> {
+async fn load_picture(source: &Sized, client: std::sync::Arc<dyn gpui::http_client::HttpClient>) -> Result<Arc<Frames>, ImageCacheError> {
     {
         {
             let bytes = match fetched(&source.src) {
@@ -116,7 +186,7 @@ async fn load_picture(source: &Sized, client: std::sync::Arc<dyn gpui::http_clie
             // An SVG (a large emoji's Twemoji) is rastered at the box's size; anything else is decoded and shrunk, the
             // CPU's work: a picture of many frames takes a moment.
             let frames = if is_svg(&bytes) { svg_frames(&bytes, source.width, source.height)? } else { shrink_frames(&bytes, source.width, source.height, source.fit)? };
-            Ok(Arc::new(RenderImage::new(frames)))
+            Ok(Arc::new(Frames::new(frames)?))
         }
     }
 }
@@ -146,30 +216,142 @@ pub fn svg_frames(bytes: &[u8], box_w: u32, box_h: u32) -> anyhow::Result<SmallV
     Ok(smallvec::smallvec![Frame::new(buffer)])
 }
 
-/// Which of an animated picture's frames shows now, from the time since the app started and the frames' delays.
-pub fn animated_frame(image: &RenderImage, frames: usize) -> usize {
-    static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-    let delays: Vec<u128> = (0..frames).map(|i| std::time::Duration::from(image.delay(i)).as_millis().max(20)).collect();
-    let total: u128 = delays.iter().sum();
-    let mut t = START.elapsed().as_millis() % total.max(1);
-    for (i, d) in delays.iter().enumerate() {
-        if t < *d {
-            return i;
-        }
-        t -= d;
+/// A picture's frames, each a picture of its own with its delay. GPUI plays a picture of several frames by asking for
+/// the window's next frame each time it lays it out, at the display's rate whatever the picture's own: the whole window
+/// drew 60 times a second while a GIF showed. A picture here hands GPUI the one frame due now (`now`), which it draws as
+/// a still, and asks the window to draw again when the next one is due.
+pub struct Frames {
+    images: SmallVec<[Arc<RenderImage>; 1]>,
+    /// Each frame's delay in ms, as a browser takes it: 10 ms or less is 100 ms.
+    delays: SmallVec<[u64; 1]>,
+    /// The frames each window drew last, newest last (`shown`).
+    shown: std::sync::Mutex<HashMap<gpui::WindowId, SmallVec<[usize; 2]>>>,
+}
+
+/// Notes a frame of an animated picture drawn in a window, whose last frames drawn are `recent`, newest last; the one
+/// whose tile leaves the window's atlas, if any. GPUI keeps each frame drawn in the atlas until told to let go, so a GIF
+/// that played once held every frame twice, decoded and in the atlas: now the atlas holds the two last drawn, as a frame
+/// is uploaded again from its decoded copy when it comes round. Two, not one: blade's `draw` waits for the frame before
+/// the one it sends, so the frame before last may still be on the GPU as the next is built.
+fn shown(recent: &mut SmallVec<[usize; 2]>, frame: usize) -> Option<usize> {
+    if recent.last() == Some(&frame) {
+        return None;
     }
-    0
+    recent.retain(|f| *f != frame);
+    recent.push(frame);
+    (recent.len() > 2).then(|| recent.remove(0))
+}
+
+impl Frames {
+    pub fn new(frames: SmallVec<[Frame; 1]>) -> anyhow::Result<Self> {
+        if frames.is_empty() {
+            anyhow::bail!("a picture with no frames");
+        }
+        if frames.len() == 1 {
+            let images = smallvec::smallvec![Arc::new(RenderImage::new(frames))];
+            return Ok(Self { images, delays: smallvec::smallvec![0], shown: Default::default() });
+        }
+        let delays = frames.iter().map(|f| shown_for(f.delay())).collect();
+        let images = frames.into_iter().map(|f| Arc::new(RenderImage::new(smallvec::smallvec![f]))).collect();
+        Ok(Self { images, delays, shown: Default::default() })
+    }
+
+    /// Each frame's picture.
+    pub fn images(&self) -> &[Arc<RenderImage>] {
+        &self.images
+    }
+
+    /// What the frames take, decoded.
+    pub fn bytes(&self) -> usize {
+        self.images.iter().map(|i| i.size(0)).map(|s| s.width.0.max(0) as usize * s.height.0.max(0) as usize * 4).sum()
+    }
+
+    /// The frame shown `ms` after the app started, all pictures' frames counted from then, and how long until the next.
+    fn due(&self, ms: u64) -> (usize, u64) {
+        let total: u64 = self.delays.iter().sum();
+        if self.images.len() < 2 || total == 0 {
+            return (0, 0);
+        }
+        let mut t = ms % total;
+        for (i, d) in self.delays.iter().enumerate() {
+            if t < *d {
+                return (i, d - t);
+            }
+            t -= d;
+        }
+        (0, self.delays[0])
+    }
+
+    /// The frame to draw now; for a picture of several, the window draws again when the next is due.
+    pub fn now(&self, window: &mut Window, cx: &mut App) -> Arc<RenderImage> {
+        static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+        let (frame, wait) = self.due(START.elapsed().as_millis() as u64);
+        if self.images.len() > 1 {
+            wake_in(std::time::Duration::from_millis(wait.max(1)), window, cx);
+            let id = window.window_handle().window_id();
+            let gone = shown(self.shown.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default(), frame);
+            if let Some(gone) = gone.and_then(|f| self.images.get(f)) {
+                if let Err(e) = window.drop_image(gone.clone()) {
+                    log::debug!("[picture] {e:#}");
+                }
+            }
+        }
+        self.images[frame].clone()
+    }
+}
+
+/// A frame's delay as a browser shows it: one of 10 ms or less (many GIFs say 0) is 100 ms.
+fn shown_for(delay: image::Delay) -> u64 {
+    let (n, d) = delay.numer_denom_ms();
+    let ms = if d == 0 { 0 } else { u64::from(n) / u64::from(d) };
+    if ms <= 10 { 100 } else { ms }
+}
+
+thread_local! {
+    /// When each view of each window is to draw again for its pictures' next frames.
+    static WAKES: std::cell::RefCell<HashMap<(gpui::WindowId, gpui::EntityId), std::time::Instant>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Asks the view being drawn (the one whose frame shows a picture) to draw again in `wait`, unless it's asked already
+/// to draw sooner.
+fn wake_in(wait: std::time::Duration, window: &mut Window, cx: &mut App) {
+    let key = (window.window_handle().window_id(), window.current_view());
+    let now = std::time::Instant::now();
+    let at = now + wait;
+    let sooner = WAKES.with_borrow_mut(|w| match w.get(&key) {
+        Some(t) if *t > now && *t <= at => false,
+        _ => {
+            w.insert(key, at);
+            true
+        }
+    });
+    if !sooner {
+        return;
+    }
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(wait).await;
+            WAKES.with_borrow_mut(|w| {
+                if w.get(&key) == Some(&at) {
+                    w.remove(&key);
+                }
+            });
+            if let Err(e) = cx.update(|_, cx| cx.notify(key.1)) {
+                log::debug!("[picture] a frame's window is gone: {e}");
+            }
+        })
+        .detach();
 }
 
 /// An `img` of a URL drawn in a `width`×`height` box (logical pixels), shrunk to it as it loads. A source that isn't
 /// a URL (an embedded asset) is drawn as `img` draws it.
 ///
-/// It carries an id made of its source, as GPUI plays an animated picture's frames only for an `img` with one (an
-/// animated avatar, banner, emoji or sticker plays, as in the source). Two pictures of one source side by side share
-/// their frame, which is the same frame either way.
+/// An animated picture (an avatar, banner, emoji or sticker, as in the source) plays at its own frames' pace
+/// (`Frames::now`), every picture shown on the same frame. It carries an id made of its source, under which GPUI keeps
+/// its loading state from one frame to the next.
 pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
     let src: SharedString = src.into();
-    let id = gpui::ElementId::Name(format!("picture:{src}").into());
+    let id = gpui::ElementId::Name(format!("picture:{}", kept_by(&src)).into());
     if !(src.starts_with("http://") || src.starts_with("https://")) {
         return img(src).object_fit(fit).id(id);
     }
@@ -177,9 +359,36 @@ pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: Objec
     let load = move |window: &mut Window, cx: &mut App| {
         let scale = window.scale_factor();
         let source = Sized { src: src.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
-        window.use_asset::<PictureLoader>(&source, cx)
+        let mut out = window.use_asset::<PictureLoader>(&source, cx);
+        // A picture kept by its address without the API's signature, which failed at one address (a signature past its
+        // day), is asked for again once it comes with another: GPUI keeps a failed load as it keeps a picture.
+        if let Some(Err(_)) = &out {
+            let key = gpui::hash(&source);
+            let again = FAILED_AT.with_borrow_mut(|failed| match failed.get(&key) {
+                Some(at) if *at != source.src => {
+                    failed.insert(key, source.src.clone());
+                    true
+                }
+                Some(_) => false,
+                None => {
+                    failed.insert(key, source.src.clone());
+                    false
+                }
+            });
+            if again {
+                cx.remove_asset::<PictureLoader>(&source);
+                out = window.use_asset::<PictureLoader>(&source, cx);
+            }
+        }
+        note_drawn::<PictureLoader>(window, &source, &out);
+        out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
     img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
+}
+
+thread_local! {
+    /// The address each picture that failed to load was last asked for at.
+    static FAILED_AT: std::cell::RefCell<HashMap<u64, SharedString>> = std::cell::RefCell::new(HashMap::new());
 }
 
 use gpui::StyledImage;
@@ -197,34 +406,155 @@ pub enum BytesLoader {}
 
 impl Asset for BytesLoader {
     type Source = SizedBytes;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+    type Output = Result<Arc<Frames>, ImageCacheError>;
 
     fn load(source: Self::Source, _cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         async move {
             let frames = shrink_frames(&source.image.bytes, source.width, source.height, source.fit)?;
-            Ok(Arc::new(RenderImage::new(frames)))
+            Ok(Arc::new(Frames::new(frames)?))
         }
     }
 }
 
-/// `picture` for a picture's bytes. While it's shrunk, the picture shows as `img` draws it.
+/// `picture` for a picture's bytes. While it's shrunk, nothing shows: drawing the bytes as `img` draws them meanwhile
+/// decoded the whole picture at its full size, which GPUI then kept for good (a decrypted photo, 48 MB).
 pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
-    let whole = image.clone();
     let id = gpui::ElementId::Name(format!("picture-bytes:{}", image.id()).into());
     let load = move |window: &mut Window, cx: &mut App| {
         let scale = window.scale_factor();
         let source = SizedBytes { image: image.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
-        window.use_asset::<BytesLoader>(&source, cx)
+        let out = window.use_asset::<BytesLoader>(&source, cx);
+        note_drawn::<BytesLoader>(window, &source, &out);
+        out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
-    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).with_loading(move || {
-        let fit = if fit_mode == Fit::Cover { ObjectFit::Cover } else { ObjectFit::Contain };
-        img(ImageSource::Image(whole.clone())).size_full().object_fit(fit).into_any_element()
-    })
-    .id(id)
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
 }
 
-use gpui::{IntoElement, Styled};
+/// How many bytes of pictures not drawn lately are kept, decoded, for when they show again (a scroll back up, a room
+/// opened again); past it, those drawn longest ago go. GPUI 0.2.2 keeps every asset it loads, and every frame drawn in
+/// its window's atlas, until it's told to let go: kept so, every picture a session showed stayed in memory, each frame
+/// of a GIF twice (decoded, and in the atlas). A picture let go of comes back from the disk (ui::picture_disk) as it's
+/// shown again, decoded anew: only this much is kept to spare that.
+const UNSEEN_KEPT: usize = 16 * 1024 * 1024;
+
+/// A picture drawn less than this long ago isn't let go, whatever its window's frames say.
+const SEEN_LATELY: std::time::Duration = std::time::Duration::from_secs(5);
+
+type Loaded = Option<Result<Arc<Frames>, ImageCacheError>>;
+
+/// A picture `picture` or `picture_bytes` drew: its frames once loaded, where and when it was drawn last, and how to
+/// take it out of GPUI's asset cache, or ask for it there without loading it again.
+struct Drawn {
+    image: Option<Arc<Frames>>,
+    bytes: usize,
+    window: gpui::WindowId,
+    frame: u64,
+    at: std::time::Instant,
+    remove: Box<dyn Fn(&mut App)>,
+    get: Box<dyn Fn(&mut Window, &mut App) -> Loaded>,
+}
+
+#[derive(Default)]
+struct Kept {
+    drawn: HashMap<u64, Drawn>,
+    /// Each window's frames so far, counted as its view renders (`forget_unseen`).
+    frames: HashMap<gpui::WindowId, u64>,
+}
+
+thread_local! {
+    static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
+}
+
+/// Which of the pictures not drawn lately go, by when each was drawn last and its bytes: those drawn longest ago, until
+/// what stays fits in `budget`.
+fn over_budget(mut idle: Vec<(u64, std::time::Instant, usize)>, budget: usize) -> Vec<u64> {
+    let mut total: usize = idle.iter().map(|(_, _, b)| b).sum();
+    idle.sort_by_key(|(_, at, _)| *at);
+    let mut gone = vec![];
+    for (key, _, bytes) in idle {
+        if total <= budget {
+            break;
+        }
+        total -= bytes;
+        gone.push(key);
+    }
+    gone
+}
+
+/// Notes a picture drawn in this frame of its window.
+pub(crate) fn note_drawn<A>(window: &mut Window, source: &A::Source, out: &Loaded)
+where
+    A: Asset<Output = Result<Arc<Frames>, ImageCacheError>>,
+    A::Source: 'static,
+{
+    let key = gpui::hash(&(std::any::TypeId::of::<A>(), source));
+    let id = window.window_handle().window_id();
+    KEPT.with_borrow_mut(|kept| {
+        let frame = kept.frames.get(&id).copied().unwrap_or(0);
+        let drawn = kept.drawn.entry(key).or_insert_with(|| {
+            let (a, b) = (source.clone(), source.clone());
+            Drawn {
+                image: None,
+                bytes: 0,
+                window: id,
+                frame,
+                at: std::time::Instant::now(),
+                remove: Box::new(move |cx: &mut App| cx.remove_asset::<A>(&a)),
+                get: Box::new(move |window: &mut Window, cx: &mut App| window.get_asset::<A>(&b, cx)),
+            }
+        });
+        (drawn.window, drawn.frame, drawn.at) = (id, frame, std::time::Instant::now());
+        if drawn.image.is_none() {
+            if let Some(Ok(frames)) = out {
+                drawn.bytes = frames.bytes();
+                drawn.image = Some(frames.clone());
+            }
+        }
+    });
+}
+
+/// Lets go of the pictures not drawn lately once they pass `UNSEEN_KEPT`, those drawn longest ago first: out of GPUI's
+/// asset cache, and their frames out of every window's atlas. A picture its window drew in its last frame, or that was
+/// drawn less than `SEEN_LATELY` ago, stays. Called as each window's view renders, before anything is drawn.
+pub fn forget_unseen(window: &mut Window, cx: &mut App) {
+    crate::memory::note_activity();
+    let id = window.window_handle().window_id();
+    let gone: Vec<Drawn> = KEPT.with_borrow_mut(|kept| {
+        *kept.frames.entry(id).or_insert(0) += 1;
+        // The pictures still loading when last drawn, once they're in; one that failed stays as GPUI keeps it.
+        let mut failed = vec![];
+        for (key, d) in kept.drawn.iter_mut().filter(|(_, d)| d.image.is_none() && d.window == id) {
+            match (d.get)(window, cx) {
+                Some(Ok(frames)) => {
+                    d.bytes = frames.bytes();
+                    d.image = Some(frames);
+                }
+                Some(Err(_)) => failed.push(*key),
+                None => {}
+            }
+        }
+        for key in failed {
+            kept.drawn.remove(&key);
+        }
+        let frames = &kept.frames;
+        let unseen = |d: &Drawn| frames.get(&d.window).copied().unwrap_or(0) > d.frame + 1 && d.at.elapsed() >= SEEN_LATELY;
+        let idle: Vec<(u64, std::time::Instant, usize)> = kept.drawn.iter().filter(|(_, d)| d.image.is_some() && unseen(d)).map(|(k, d)| (*k, d.at, d.bytes)).collect();
+        over_budget(idle, UNSEEN_KEPT).into_iter().filter_map(|key| kept.drawn.remove(&key)).collect()
+    });
+    if gone.is_empty() {
+        return;
+    }
+    for d in gone {
+        (d.remove)(cx);
+        for image in d.image.iter().flat_map(|f| f.images().iter()) {
+            cx.drop_image(image.clone(), Some(window));
+        }
+    }
+    // The allocator keeps what's freed for the next allocation, so the frames let go of stayed in the process's memory
+    // as far as the system saw: give the free pages back.
+    crate::memory::trim();
+}
 
 #[cfg(test)]
 mod tests {
@@ -259,4 +589,96 @@ mod tests {
     }
 
     use image::ImageEncoder;
+
+    #[test]
+    fn the_apis_signature_isnt_part_of_a_pictures_address() {
+        let api = api_host();
+        let a = format!("{api}/attachments/0193?exp=1700000000&sig=abc");
+        let b = format!("{api}/attachments/0193?exp=1700000099&sig=def");
+        assert_eq!(kept_by(&a), kept_by(&b));
+        assert_eq!(kept_by(&a), format!("{api}/attachments/0193"));
+        // What else the query says stays: a video's address, a sticker's version.
+        assert_eq!(kept_by(&format!("{api}/api/proxy/video?exp=1&sig=x&url=https%3A%2F%2Fv.example%2Fa.mp4")), format!("{api}/api/proxy/video?url=https%3A%2F%2Fv.example%2Fa.mp4"));
+        assert_eq!(kept_by(&format!("{api}/stickers/ghost/wave/dark.webp?v=3")), format!("{api}/stickers/ghost/wave/dark.webp?v=3"));
+        // Another host's address is its own, whatever its query says.
+        assert_eq!(kept_by("https://img.example/a.png?sig=1&exp=2"), "https://img.example/a.png?sig=1&exp=2");
+        // A part that only starts like one of them isn't one.
+        assert_eq!(kept_by(&format!("{api}/a?expires=1&sigma=2")), format!("{api}/a?expires=1&sigma=2"));
+    }
+
+    #[test]
+    fn one_file_signed_twice_is_one_picture() {
+        use std::hash::{BuildHasher, RandomState};
+        let api = api_host();
+        let at = |src: String| Sized { src: src.into(), width: 32, height: 32, fit: Fit::Cover };
+        let (a, b) = (at(format!("{api}/attachments/1?exp=1&sig=a")), at(format!("{api}/attachments/1?exp=2&sig=b")));
+        assert_eq!(a, b);
+        let h = RandomState::new();
+        assert_eq!(h.hash_one(&a), h.hash_one(&b));
+        // Another size, or another file, is another picture.
+        assert_ne!(a, Sized { width: 64, ..b.clone() });
+        assert_ne!(a, at(format!("{api}/attachments/2?exp=1&sig=a")));
+    }
+
+    fn frames_of(delays_ms: &[u16]) -> Frames {
+        let frames: SmallVec<[Frame; 1]> = delays_ms
+            .iter()
+            .map(|d| Frame::from_parts(RgbaImage::new(2, 2), 0, 0, image::Delay::from_numer_denom_ms(u32::from(*d), 1)))
+            .collect();
+        Frames::new(frames).unwrap()
+    }
+
+    #[test]
+    fn an_animated_picture_shows_each_frame_for_its_delay() {
+        let f = frames_of(&[100, 50, 200]);
+        assert_eq!(f.images().len(), 3);
+        assert_eq!(f.due(0), (0, 100));
+        assert_eq!(f.due(99), (0, 1));
+        assert_eq!(f.due(100), (1, 50));
+        assert_eq!(f.due(160), (2, 190));
+        // Round and round: 350 ms a turn.
+        assert_eq!(f.due(350 + 120), (1, 30));
+        // A still draws no next frame.
+        assert_eq!(frames_of(&[0]).due(12345), (0, 0));
+    }
+
+    #[test]
+    fn the_atlas_keeps_an_animated_pictures_two_last_frames() {
+        let mut recent = SmallVec::new();
+        // The same frame drawn again lets nothing go.
+        assert_eq!(shown(&mut recent, 0), None);
+        assert_eq!(shown(&mut recent, 0), None);
+        assert_eq!(shown(&mut recent, 1), None);
+        // A third frame lets the first go: the frame before last may still be on the GPU, so it stays.
+        assert_eq!(shown(&mut recent, 2), Some(0));
+        assert_eq!(shown(&mut recent, 3), Some(1));
+        assert_eq!(recent.as_slice(), &[2, 3]);
+        // A frame still in the atlas, drawn again, lets nothing go.
+        assert_eq!(shown(&mut recent, 2), None);
+        assert_eq!(recent.as_slice(), &[3, 2]);
+        // Two frames taking turns stay in the atlas.
+        let mut two = SmallVec::new();
+        for f in [0, 1, 0, 1, 0] {
+            assert_eq!(shown(&mut two, f), None);
+        }
+    }
+
+    #[test]
+    fn delays_of_10_ms_or_less_play_as_a_browser_plays_them() {
+        let f = frames_of(&[0, 10, 20]);
+        assert_eq!(f.delays.as_slice(), &[100, 100, 20]);
+        assert!(Frames::new(SmallVec::new()).is_err());
+    }
+
+    #[test]
+    fn the_pictures_drawn_longest_ago_go_first_until_the_rest_fits() {
+        let now = std::time::Instant::now();
+        let ago = |s: u64| now - std::time::Duration::from_secs(s);
+        let idle = vec![(1, ago(10), 40), (2, ago(30), 40), (3, ago(20), 40)];
+        // 120 bytes in a budget of 50: the oldest two go, the one drawn last stays.
+        assert_eq!(over_budget(idle.clone(), 50), vec![2, 3]);
+        // Within the budget, nothing goes.
+        assert!(over_budget(idle.clone(), 120).is_empty());
+        assert_eq!(over_budget(idle, 0), vec![2, 3, 1]);
+    }
 }

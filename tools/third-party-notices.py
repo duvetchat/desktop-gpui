@@ -22,6 +22,9 @@ REGISTRY = glob.glob(os.path.expanduser("~/.cargo/registry/src/index.crates.io-*
 STANDARD = os.path.join(ROOT, "tools", "licenses")
 # What the build refuses, as the source's MANIFEST.accepted: never the GPL, the AGPL or the LGPL.
 REFUSED = re.compile(r"\b(A?GPL|LGPL)")
+# C a crate compiles into the app from sources it carries, under a licence of its own that the crate's files don't give:
+# its text follows the crate's (Oniguruma, which syntect's grammars run on; Cisco's OpenH264, the camera's codec).
+BUNDLED = {"onig_sys": ["oniguruma/COPYING"], "openh264-sys2": ["upstream/LICENSE"]}
 
 
 def crates():
@@ -140,6 +143,12 @@ def main():
             missing.append(f"{name} {version}: {expression}")
             continue
         notice = notice_text(d)
+        for f in BUNDLED.get(name, []):
+            path = os.path.join(d, f) if d else None
+            if not path or not os.path.isfile(path):
+                missing.append(f"{name} {version}: its bundled {f}")
+                continue
+            notice = "\n\n".join(t for t in [notice, open(path, errors="replace").read().strip()] if t)
         page.append({"name": name, "version": version, "license": expression, "text": text + ("\n\n" + notice if notice else "")})
     if missing or refused:
         for m in missing:

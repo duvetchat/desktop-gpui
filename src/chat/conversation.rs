@@ -832,7 +832,7 @@ impl AppView {
                     Ok(member) => {
                         if let Ok(member) = serde_json::from_value::<crate::model::ConversationMember>(member) {
                             store(cx).update(cx, |s, cx| {
-                                s.state.member_added(&conversation, member);
+                                s.state_mut().member_added(&conversation, member);
                                 cx.notify();
                             });
                         }

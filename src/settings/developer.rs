@@ -578,7 +578,7 @@ impl AppView {
         let iid = id.clone();
         self.run_dev(move || crate::api::friends::answer_team_invite(&iid, accept).map(|_| Value::Null), if accept { "settings_team_invite_accept_failed" } else { "settings_team_invite_decline_failed" }, move |this, _, cx| {
             crate::store::store(cx).update(cx, |s, cx| {
-                s.state.team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(id.as_str()));
+                s.state_mut().team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(id.as_str()));
                 cx.notify();
             });
             this.toast(t(if accept { "settings_team_invite_accepted" } else { "settings_team_invite_declined" }), Kind::Success, cx);

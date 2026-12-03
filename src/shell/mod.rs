@@ -111,6 +111,8 @@ pub struct AppView {
     pub(crate) switcher: Option<switcher::Switcher>,
     /// Each room's list and message box, kept while the app runs.
     pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
+    /// The chats the panes show, whose lists the store keeps whole (keep): handed to it as they change.
+    held_lists: std::collections::HashSet<String>,
     /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
     pub(crate) kept_dividers: HashMap<String, String>,
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
@@ -319,6 +321,7 @@ impl AppView {
             answering: Default::default(),
             switcher: None,
             room_views: HashMap::new(),
+            held_lists: Default::default(),
             kept_dividers: HashMap::new(),
             hovered_message: None,
             message_menu: None,
@@ -642,6 +645,14 @@ impl Render for AppView {
         self.shown_frames.sweep();
         for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
             let _ = window.drop_image(frame);
+        }
+        // The pictures not drawn lately let go of their frames past their budget.
+        crate::ui::picture::forget_unseen(window, cx);
+        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
+        let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
+        if held != self.held_lists {
+            self.held_lists = held.clone();
+            cx.defer(move |cx| store(cx).update(cx, |s, cx| s.hold_lists(&held, cx)));
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
