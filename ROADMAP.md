@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `71218bd` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `215e70b` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `71218bd` (version 1.2.19), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `215e70b` (version 1.2.19), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -120,6 +120,15 @@ The source's commits from `4844d6f` to `71218bd` (version 1.2.19), each checked 
 - ✅ Right-click menus for the sidebar's Friends and the user's own row, the folded edge (Friends, an open chat's tab menu, a Space's icon, the user's avatar, the media controls), a pane's title, an empty pane's recent chats, the Now section's call, friend request, team invite and voice room, and the emoji picker's emojis (desktop#753) ([#248](https://github.com/duvetchat/desktop-gpui/pull/248))
 - ✅ Version 1.2.19 in `X-Duvet-Client` and the identify, and the port's own 0.2.8 ([#253](https://github.com/duvetchat/desktop-gpui/pull/253))
 - ✅ The sidebar: no Call history row under the Spaces filter, New chat is New group, and Hide sidebar hides all of it: the folded edge goes, with #248's menus on it, and a user who loses Speak while it's hidden is muted all the same (desktop#767) ([#226](https://github.com/duvetchat/desktop-gpui/pull/226))
+- ✅ A members list's rows 44 px with a 1 px gap below each, outside the banner (desktop#784) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ The members button the members' icon alone, the size and look of the pins button (desktop#788) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ A mention's wash straight across its row, from the mention's violet to nothing, a lone mention's and a run's alike (desktop#789) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ A message that comes while its chat is on screen fades up into its place, and nothing else a list draws: not one's own sends, the messages a chat opens on, history's pages or a replay (desktop#790) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ Who's typing in a strip under the message box, the sidebar's foot level with it, and no focus ring on the box (desktop#783) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ Create in the sidebar's title line, a chooser of a chat or a group that ⌘N or Ctrl N opens too, in place of New group over the search field; the switch's picked option its icon alone under 272 px (desktop#785) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ Presence dots a third of their avatar, 8 px at least, the same wherever avatars of one size are, do not disturb's bar on each (desktop#786) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ The profile row keeps the custom status in Do not disturb, as when online (desktop#787) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ Mute, deafen and Settings three buttons again, the microphones on mute's right-click and the output volume on deafen's; the open chats' third mode, hidden, from a tab's menu, Settings or ⌃⌘T and Ctrl Shift T, and Show tabs (desktop#792) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
 
 ## Found by using it
 
@@ -137,3 +146,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ The window's place kept between starts (desktop#421, from before the pin) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
 - ✅ The on-device search of a conversation draws no sticker message: the source shows one whose row the device holds as an empty envelope with its sticker (search.ts' shownRow) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
 - ✅ The titles and the wordmark in Segoe UI on Windows: DirectWrite named the Fraunces files from their `STAT` table, now dropped ([#195](https://github.com/duvetchat/desktop-gpui/pull/195))
+- ✅ On macOS, the shell's keys with ⌘, as the source's desktop app takes them there: ⌘K, ⌘T, ⌘W and ⌃⌘S ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))

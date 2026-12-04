@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `71218bd` (dev,
-2026-12-03, version 1.2.19): 125 in all, the 41 merges into `dev`, the 7 merges inside a pull request, and the 77
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `215e70b` (dev,
+2026-12-04, version 1.2.19): 165 in all, the 50 merges into `dev`, the 24 merges inside a pull request, and the 91
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -32,6 +32,10 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | f5c1940 (#746) | acc1230: the sidebar store's comment no longer names the spaces column's removed mode |
 | 42ce5a2 (#748) | ea28808: the switch's unread dot is in its option's name |
 | 819296f (#748) | afd0e90: Call history has its row under every filter |
+| 16159e2 (#790) | 20c873a: one's own sends show at once, with no fade the API's copy cuts short |
+| 85484e1 (#785) | db709aa: `shell_new_chat`'s description names the one item it's left on, Friends' menu's |
+| 0d06f39 (#785) | db709aa: in a sidebar under 272 px, the switch's picked option is its icon alone |
+| 407b0d4 (#787) | bb4f0c4: its test finds the do-not-disturb dot by its colour alone, as a0cb37f draws it |
 
 ## The commits
 
@@ -162,3 +166,43 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 123 | 807d82b | #767 | app | Hide sidebar hides all of it, with no folded edge: the column 0 px wide, and no left border on the main column; the hidden column stays mounted, so its foot still answers Settings and its media controls mute a user who loses Speak | ✅ #226 (the edge's menus from #248 go with it; the port draws no hidden column, so its app mutes the user while the sidebar is hidden; ➖ Settings' shortcut and the menu bar's Settings…, which the port doesn't have) |
 | 124 | f9c871c | merge in #767 | merge | dev into the branch, no conflict | ✅ #226 (its merge of `main`) |
 | 125 | 71218bd | merge #767 | merge | 4c8fc22, 06783d0, 807d82b | ✅ #226 |
+| 126 | 9e61db7 | #784 | app | a members list's rows are 44 px with a 1 px gap below each, outside the banner, so one member's row and banner read apart from the next; the rows in view and the spacers go by the 45 px stride | ✅ #266 |
+| 127 | 4cfcdf7 | merge in #784 | merge | dev into the branch (#767), no conflict | ✅ #266 |
+| 128 | 2d14de1 | merge #784 | merge | 9e61db7 | ✅ #266 |
+| 129 | 68f3d12 | #788 | app, translations | the members button in a chat's bar is the members' icon alone, the size and look of the pins button beside it, picked while its column or popover is open; where it opens the popover, its name is its tooltip | ✅ #266 |
+| 130 | 9b87310 | merge in #788 | merge | dev into the branch (#767), no conflict | ✅ #266 |
+| 131 | 2c27a1f | merge in #788 | merge | dev into the branch (#784), no conflict | ✅ #266 |
+| 132 | 9bff047 | merge #788 | merge | 68f3d12 | ✅ #266 |
+| 133 | 23e17f2 | #789 | app | a flat row that mentions the user is washed straight across, from the mention's violet at its left to nothing at its right, a lone mention and a run alike | ✅ #266 |
+| 134 | 11bb40e | merge in #789 | merge | dev into the branch (#767), no conflict | ✅ #266 |
+| 135 | eec604e | merge in #789 | merge | dev into the branch (#784, #788), no conflict | ✅ #266 |
+| 136 | 309461b | merge #789 | merge | 23e17f2 | ✅ #266 |
+| 137 | 20c873a | #790 | app | a message that comes while its chat is on screen fades up into its place, 4 px in 180 ms, once; nothing else a list draws fades: the messages a chat opens on, a page of history, a jump's pages, a resumed session's replay | ✅ #266 (➖ a bot's message to the user alone, which the port doesn't show, and reduced motion, which the port doesn't read; the port's Prism bubble is lit as it's drawn, so its light fades up with it) |
+| 138 | 5ae1e2e | merge in #790 | merge | dev into the branch (#767), no conflict | ✅ #266 |
+| 139 | 16159e2 | #790 | app | fixes #137: one's own sends show at once, with no fade the API's copy cuts short | ✅ #266 |
+| 140 | b4ca608 | merge in #790 | merge | dev into the branch (#784, #788, #789), no conflict | ✅ #266 |
+| 141 | b39e504 | merge #790 | merge | 20c873a, 16159e2 | ✅ #266 |
+| 142 | 2539855 | #783 | app | who's typing is a strip under the message box, 20 px whether or not anyone types, never under the pane's title; the sidebar's foot keeps 20 px under the profile row, level with the field; the message box shows no focus ring | ✅ #266 (➖ the screen reader's live region: the port has no accessible names) |
+| 143 | 98aff4d | merge in #783 | merge | dev into the branch (#767): the sidebar foot's comment, its 20 px beside the hidden sidebar's | ✅ #266 |
+| 144 | 695ba90 | merge in #783 | merge | dev into the branch (#784, #788, #789, #790), no conflict | ✅ #266 |
+| 145 | 0db94a6 | merge #783 | merge | 2539855 | ✅ #266 |
+| 146 | db709aa | #785 | app, translations | the sidebar's title line has Create, a chooser of a chat, a group or a Space, which ⌘N or Ctrl N opens too, not over a dialog; the New group button over the search field goes | ✅ #266 (➖ its Space, which opens Add a Space, which the port doesn't have yet) |
+| 147 | ffe867f | merge in #785 | merge | dev into the branch (#767): New group beside Create, in Friends' menu, the new group dialog's opener and their tests | ✅ #266 |
+| 148 | 85484e1 | #785 | translations | `shell_new_chat`'s description names the one item it's left on, Friends' menu's (finishes #146) | ✅ #266 (the port's `descriptions.json`) |
+| 149 | 0d06f39 | #785 | app | fixes #146: in a sidebar under 272 px, the switch's picked option is its icon alone | ✅ #266 |
+| 150 | 349a129 | merge in #785 | merge | dev into the branch (#784, #788, #789, #790, #783), no conflict | ✅ #266 |
+| 151 | a3a88b3 | merge #785 | merge | db709aa, 85484e1, 0d06f39 | ✅ #266 |
+| 152 | a0cb37f | #786 | app, docs | a presence dot and its ring are a third of their avatar, the dot 8 px at least, so avatars of one size have one dot; beside a status's name it's the 8 px dot with no ring; do not disturb's bar on every dot | ✅ #266 (➖ the design map's row, which the port doesn't carry) |
+| 153 | 0e1fc62 | merge in #786 | merge | dev into the branch (#767): StatusDot's test counts its dots | ✅ #266 |
+| 154 | f5f21c3 | merge in #786 | merge | dev into the branch (#784, #788, #789, #790, #783, #785), no conflict | ✅ #266 |
+| 155 | 429bb86 | merge #786 | merge | a0cb37f | ✅ #266 |
+| 156 | bb4f0c4 | #787 | app, translations | the profile row keeps the custom status in Do not disturb, as when online, the avatar's dot saying which; the status menu's label says Do not disturb before it, in every language | ✅ #266 (the label is carried, not shown: the port has no accessible names) |
+| 157 | ec5abd9 | merge in #787 | merge | dev into the branch (#767): ProfileRow's comment beside #767's | ✅ #266 |
+| 158 | 407b0d4 | #787 | tests | fixes #156's test: it finds the do-not-disturb dot by its colour alone, as #152 draws it | ➖ the desktop's own test; no app code changes |
+| 159 | 6c36812 | merge in #787 | merge | dev into the branch (#784, #788, #789, #790, #783, #785, #786), no conflict | ✅ #266 |
+| 160 | 3a3cefd | merge #787 | merge | bb4f0c4, 407b0d4 | ✅ #266 |
+| 161 | a423e48 | #792 | app, translations | takes back #93: mute, deafen and Settings are three buttons of their own again; mute's right-click lists the microphones, the one in use checked, and deafen's holds the output volume's bar; `shell_voice_button` goes from every language | ✅ #266 (➖ Shift+F10 and the context-menu key, and the bar's focus as the menu opens: the port's sliders take the pointer alone) |
+| 162 | 2933ed7 | merge in #792 | merge | dev into the branch (#783, #785), no conflict | ✅ #266 |
+| 163 | f2135c0 | #792 | app, translations | the open chats' third mode, hidden: Hide tabs in a tab's menu, Hidden in Settings → Appearance, ⌃⌘T or Ctrl Shift T; Show tabs brings them back where they were hidden from | ✅ #266 (➖ `long-labels.json`, and the macOS menu bar's comment and test, which the port doesn't have) |
+| 164 | dfbdd50 | merge in #792 | merge | dev into the branch (#786, #787): ProfileRow's comment beside #787's | ✅ #266 |
+| 165 | 215e70b | merge #792 | merge | a423e48, f2135c0 | ✅ #266 |
