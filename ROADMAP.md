@@ -132,6 +132,7 @@ The source's commits from `4844d6f` to `30fcbfc` (version 1.2.21), each checked 
 - ✅ Version 1.2.20 in `X-Duvet-Client` and the identify, and the port's own 0.2.9 ([#272](https://github.com/duvetchat/desktop-gpui/pull/272))
 - ✅ The switch's picked option shows its words whole or its icon alone, by one rule at every width of the sidebar and in every language (desktop#796) ([#287](https://github.com/duvetchat/desktop-gpui/pull/287))
 - ✅ Version 1.2.21 in `X-Duvet-Client` and the identify, and the port's own 0.2.11 ([#290](https://github.com/duvetchat/desktop-gpui/pull/290))
+- ✅ Add a Space: create one, or join one with an invite's code or link, from Create's Space row, the Spaces heading's «+» and Join or create (desktop#785's Space, desktop#746's Join or create) ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
 
 ## Found by using it
 
@@ -150,3 +151,7 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ The on-device search of a conversation draws no sticker message: the source shows one whose row the device holds as an empty envelope with its sticker (search.ts' shownRow) ([#194](https://github.com/duvetchat/desktop-gpui/pull/194))
 - ✅ The titles and the wordmark in Segoe UI on Windows: DirectWrite named the Fraunces files from their `STAT` table, now dropped ([#195](https://github.com/duvetchat/desktop-gpui/pull/195))
 - ✅ On macOS, the shell's keys with ⌘, as the source's desktop app takes them there: ⌘K, ⌘T, ⌘W and ⌃⌘S ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
+- ✅ Ctrl W under the Friends view; the shell's keys acting behind a chat's search panel and behind a stream that fills the window ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
+- ✅ A hover's underline never shown; the rename checks grey, not green; a tab's × not lit under the pointer ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
+- ✅ A focused pane with no chat had no tab in the strip; the voice room the user is in drawn as any other ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
+- ✅ Central European, Cyrillic, Greek and Vietnamese letters, and ℃, in the system's fallback; the italics' accents and colons standing upright ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
