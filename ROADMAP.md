@@ -155,3 +155,8 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ A hover's underline never shown; the rename checks grey, not green; a tab's × not lit under the pointer ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
 - ✅ A focused pane with no chat had no tab in the strip; the voice room the user is in drawn as any other ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
 - ✅ Central European, Cyrillic, Greek and Vietnamese letters, and ℃, in the system's fallback; the italics' accents and colons standing upright ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
+- ✅ Ctrl ↑ and Ctrl ↓ pick the message the box replies to, and with Shift one of the user's own to edit; a character typed while no field has the focus goes into the focused pane's message box ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
+- ✅ Ctrl 1 to Ctrl 9 (⌘ on macOS, where each tab shows its digit) open the focused pane's tabs; Alt ↑ and Alt ↓ step through them, and Alt Shift ↓ opens the next chat with unread messages ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
+- ✅ The sheet of the keyboard shortcuts (Ctrl / or ⌘/), and keyboard navigation's single keys once Esc leaves the message box: j, k, r, e, J, K, 1 to 9, u, and f's jump marks ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
+- ✅ One message of a list is a Tab stop: the arrows, Home and End move between messages, the focused one shows its bar, and Enter, the menu key or Shift F10 opens its menu ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
+- ✅ ⌘, or Ctrl , opens Settings; Ctrl Enter (⌘Enter on macOS) saves a message's edit ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))

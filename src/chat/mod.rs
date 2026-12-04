@@ -22,6 +22,7 @@ pub mod picker;
 pub mod profile;
 pub mod pins;
 pub mod search;
+pub mod shortcuts;
 pub mod thread;
 pub mod model;
 pub mod reactors;

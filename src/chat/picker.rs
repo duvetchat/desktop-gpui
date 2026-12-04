@@ -17,8 +17,9 @@ use crate::ui::{self, LitHover, text_input::{InputEvent, TextInput}};
 pub enum Target {
     /// The room's message box: an emoji goes into its text, a GIF and a sticker send at once.
     Box(String),
-    /// A message's reaction.
-    Reaction { room: String, message: String },
+    /// A message's reaction; `from`, the list and the button of the message's bar it was opened from, Add reaction, which
+    /// gets the focus back as it closes, as bits-ui's popover gives it to its trigger (#316).
+    Reaction { room: String, message: String, from: Option<(gpui::EntityId, usize)> },
     /// The custom status dialog's emoji (desktop#694), drawn over the dialog.
     Status,
 }
@@ -340,10 +341,14 @@ impl AppView {
 
     pub(crate) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(p) = self.picker.take() {
-            if let Target::Box(room) = &p.target {
-                if let Some(v) = self.room_views.get(room) {
-                    gpui::Focusable::focus_handle(v.input.read(cx), cx).focus(window);
+            match &p.target {
+                Target::Box(room) => {
+                    if let Some(v) = self.room_views.get(room) {
+                        gpui::Focusable::focus_handle(v.input.read(cx), cx).focus(window);
+                    }
                 }
+                Target::Reaction { room, message, from: Some((region, button)) } => self.focus_list_at(*region, room, message, Some(*button), window),
+                _ => {}
             }
             cx.notify();
         }
@@ -394,7 +399,7 @@ impl AppView {
                     input.update(cx, |i, cx| i.insert(&code, cx));
                 }
             }
-            Target::Reaction { room, message } => {
+            Target::Reaction { room, message, .. } => {
                 let m = store(cx).read(cx).state.room_messages.get(&room).and_then(|l| l.messages.iter().find(|m| m.id == message).cloned());
                 if let Some(m) = m {
                     crate::chat::actions::react(&room, &m, &code, cx);
@@ -875,5 +880,19 @@ mod tests {
         let here = [group("b", true), group("a", false)];
         assert_eq!(shown(&here, false, 0), Shown::Space(&here[0]));
         assert_eq!(shown(&here, false, 2), Shown::Category(0));
+    }
+
+    // MessageList's reaction picker is bits-ui's popover, which gives the focus back to its trigger as it closes: the
+    // picker a message's bar opened (its Add reaction, by a click or the keys) closes back onto that button, keyed, in
+    // the list it was opened from (#316). The menu's own More reactions has no bar to go back to.
+    #[test]
+    fn the_bars_reaction_picker_gives_the_focus_back_to_its_add_button() {
+        let picker = include_str!("picker.rs").replace("\r\n", "\n");
+        let close = &picker[picker.find("pub(crate) fn close_picker(").unwrap()..picker.find("/// loadGifs").unwrap()];
+        assert!(close.contains("Target::Reaction { room, message, from: Some((region, button)) } => self.focus_list_at(*region, room, message, Some(*button), window),"));
+        let actions = include_str!("actions.rs").replace("\r\n", "\n");
+        let press = &actions[actions.find("pub(crate) fn press_bar(").unwrap()..actions.find("/// onReply").unwrap()];
+        assert!(press.contains("Target::Reaction { room: room.to_string(), message: m.id.clone(), from }"));
+        assert!(actions.contains("Target::Reaction { room: r.clone(), message: id.clone(), from: None }"));
     }
 }

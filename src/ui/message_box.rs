@@ -934,8 +934,10 @@ impl MessageBox {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    /// Ctrl or Cmd with Enter submits a textarea, and saves a message's edit as Enter does, its suggestions open or not
+    /// (InlineMessageEditor); the message box leaves it alone.
     fn submit_area(&mut self, _: &SubmitArea, _: &mut Window, cx: &mut Context<Self>) {
-        if self.area && self.marked_range.is_none() {
+        if (self.area || self.edits.is_some()) && self.marked_range.is_none() {
             cx.emit(MessageBoxEvent::Submitted);
         }
     }
@@ -1802,5 +1804,19 @@ mod tests {
         }
         assert!(does("secondary-y", "MessageBox", &Redo));
         assert_eq!(does("secondary-y", "MessageBox EditBox", &Redo), !cfg!(target_os = "macos"));
+    }
+
+    // InlineMessageEditor saves an edit with Ctrl or ⌘ and Enter, as with Enter alone (#317): the key a textarea submits
+    // with reaches a message's edit box, which it submits too, as the box that keeps its own history.
+    #[test]
+    fn ctrl_enter_saves_a_messages_edit() {
+        let keymap = gpui::Keymap::new(bindings());
+        let stack = [gpui::KeyContext::parse("MessageBox EditBox").expect("a context")];
+        let found = keymap.bindings_for_input(&[Keystroke::parse("secondary-enter").expect("a keystroke")], &stack).0;
+        assert!(found.iter().any(|b| b.action().partial_eq(&SubmitArea)));
+        let file = include_str!("message_box.rs").replace("\r\n", "\n");
+        let submit = &file[file.find("fn submit_area(").unwrap()..];
+        let submit = &submit[..submit.find("\n    }\n").unwrap()];
+        assert!(submit.contains("if (self.area || self.edits.is_some()) && self.marked_range.is_none() {"), "{submit}");
     }
 }

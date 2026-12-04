@@ -214,8 +214,7 @@ impl AppView {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         // A platform with encryption: its messages and box, read from and sent through the engine.
-        let unavailable_here = matches!(crate::e2e::app::state(), crate::e2e::engine::EngineState::Update { minimum: None } | crate::e2e::engine::EngineState::Unsupported);
-        if !unavailable_here {
+        if chats_here() {
             open_in_engine(&conv.id);
             let title = crate::shell::pane::conversation_title(conv, st.me());
             let chat = self.room_chat(None, &conv.id, &title, focused, window, cx);
@@ -280,6 +279,11 @@ mod sticker_tests {
         assert_eq!(crate::e2e::files::drawn_as(None, &[], true), "sticker");
         assert_eq!(crate::e2e::files::drawn_as(Some("hi"), &[], true), "message");
     }
+}
+
+/// Whether this platform shows a conversation's chat: not where the engine says it has no encryption (`no_e2e_here`).
+pub(crate) fn chats_here() -> bool {
+    !matches!(crate::e2e::app::state(), crate::e2e::engine::EngineState::Update { minimum: None } | crate::e2e::engine::EngineState::Unsupported)
 }
 
 /// directMessageToMessage over a conversation's list: each row drawn from what this device holds of it (heldText).

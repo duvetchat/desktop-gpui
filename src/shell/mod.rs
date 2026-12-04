@@ -27,6 +27,7 @@ mod share_menu;
 pub(crate) mod stream_window;
 pub(crate) mod e2e_gate;
 pub(crate) mod region;
+pub(crate) mod keyboard;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,7 +38,14 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings, NextChat, PreviousChat, NextUnread, ToggleShortcuts]);
+
+/// A digit's tab, with ⌘ on macOS or Ctrl elsewhere (tabOf): `index` 0 to 7 for 1 to 8, -1 for 9, the last.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = shell, no_json)]
+pub struct OpenTab {
+    pub index: i32,
+}
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -47,10 +55,17 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS; Ctrl K,
 /// Ctrl T and Ctrl Shift S elsewhere. Ctrl W closes a tab on every system (PaneView's own key, which no dialog or menu
 /// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
-/// and ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777).
+/// ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777), and ⌘, or Ctrl , opens Settings (isSettingsShortcut).
+/// KeyboardLayer's shortcutCommand: ⌘ or Ctrl with 1 to 9 opens the focused pane's tabs, 9 the last; Alt with ↓ or ↑ its
+/// next or previous one, and Alt Shift ↓ the next chat with unread messages, on every system; ⌘/ or Ctrl / shows or
+/// hides the shortcuts.
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, sidebar, tabs, create) = if mac { ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n") };
+    let (switcher, new_tab, sidebar, tabs, create, settings, shortcuts) = if mac {
+        ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n", "cmd-,", "cmd-/")
+    } else {
+        ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n", "ctrl-,", "ctrl-/")
+    };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
         KeyBinding::new(new_tab, NewTab, None),
@@ -60,9 +75,18 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(tabs, ToggleTabs, None),
         KeyBinding::new(create, OpenCreate, None),
+        KeyBinding::new(settings, OpenSettings, None),
+        KeyBinding::new("alt-down", NextChat, None),
+        KeyBinding::new("alt-up", PreviousChat, None),
+        KeyBinding::new("alt-shift-down", NextUnread, None),
+        KeyBinding::new(shortcuts, ToggleShortcuts, None),
     ];
     if mac {
         keys.push(KeyBinding::new("cmd-w", CloseTab, None));
+    }
+    let primary = if mac { "cmd" } else { "ctrl" };
+    for digit in 1..=9 {
+        keys.push(KeyBinding::new(&format!("{primary}-{digit}"), OpenTab { index: if digit == 9 { -1 } else { digit - 1 } }, None));
     }
     keys
 }
@@ -176,6 +200,8 @@ pub struct AppView {
     pub(crate) kept_dividers: HashMap<String, String>,
     /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
+    /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
+    pub(crate) list_focus: HashMap<gpui::EntityId, crate::chat::view::ListFocus>,
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
@@ -307,7 +333,8 @@ pub struct AppView {
     pub(crate) command_focus: gpui::FocusHandle,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
-    focus: gpui::FocusHandle,
+    /// The window's own focus, the page's body: where it falls when what had it goes.
+    pub(crate) focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// Where Show tabs brings the open chats back to (shownChats): the mode they were hidden from, tabs at first.
     pub(crate) shown_chats: String,
@@ -339,6 +366,8 @@ pub struct AppView {
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
     pub(crate) member_scrolls: HashMap<String, gpui::ScrollHandle>,
+    /// KeyboardLayer's state: the sheet of shortcuts, keyboard navigation's cursor and its jump marks.
+    pub(crate) keyboard: keyboard::Keyboard,
 }
 
 impl EventEmitter<Navigate> for AppView {}
@@ -379,12 +408,17 @@ impl AppView {
         cx.observe_in(&s, window, |this, _, window, cx| this.notify_waiting(window, cx)).detach();
         // Whether the window is focused (pageVisible), which a notice waited for goes by.
         cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
+        // The focus a box or a field took goes back to the window as it goes (an edit closed, a dialog's field), as the
+        // page's goes to its body, whose keys are the chats' (handleGlobalKeyDown): GPUI would leave it on nothing, where
+        // no key reaches the app's view.
+        cx.on_focus_lost(window, |this, window, _| this.focus.focus(window)).detach();
         s.update(cx, |s, cx| s.connect(cx));
         let friend_query = cx.new(|cx| TextInput::new(cx, t("people_friends_search")));
         let add_id = cx.new(|cx| TextInput::new(cx, t("people_friends_user_id")));
         friends::watch_inputs(&friend_query, &add_id, window, cx);
         let first = PaneNode::Leaf(pane::make_leaf(vec![], None));
         let focused = first.id().to_string();
+        let hearing = keyboard::hear_keys(window, cx);
         AppView {
             sidebar_prefs: prefs::parse_sidebar(crate::storage::Storage::shared().get(prefs::SIDEBAR_PREFS_KEY).as_deref()),
             space_tree: SpaceTree::default(),
@@ -403,6 +437,7 @@ impl AppView {
             held_lists: Default::default(),
             kept_dividers: HashMap::new(),
             row_fades: HashMap::new(),
+            list_focus: HashMap::new(),
             hovered_message: None,
             message_menu: None,
             editing: None,
@@ -423,6 +458,7 @@ impl AppView {
             shown_frames: Default::default(),
             regions: Default::default(),
             member_scrolls: HashMap::new(),
+            keyboard: keyboard::Keyboard::hearing(hearing),
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
@@ -831,6 +867,8 @@ impl Render for AppView {
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
+        // Keyboard navigation: a field with the keys ends it, and the jump marks asked for gather from this frame.
+        self.keyboard_frame(window, cx);
         // Each pane's room's Space loads its first page of members as the pane's bar shows its members button, under the
         // Friends view too: a direct conversation's start names the Spaces its two people share from them (#220).
         let shown: Vec<String> = {
@@ -963,6 +1001,49 @@ impl Render for AppView {
                 }
                 this.open_create(true, window, cx);
             }))
+            // Settings' own key, not while they're open or over another dialog (ProfileControls' openSettings). Over a
+            // menu it waits too, as the other shell keys do, rather than open Settings under it.
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.open_settings(cx);
+            }))
+            // A digit's tab, wherever the keyboard is, a message box too (KeyboardLayer hears the keys before the chats),
+            // but over a dialog or a menu: run(shortcut, false), a chat it opens leaving the user writing in it.
+            .on_action(cx.listener(|this, a: &OpenTab, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.run_command(keyboard::Command::Tab(a.index), false, window, cx);
+            }))
+            // Alt ↓ and Alt ↑, the focused pane's next and previous tab going round, and Alt Shift ↓, the next chat with
+            // unread messages (KeyboardLayer's "chat" and "unread"): as the digits, not over a dialog or a menu.
+            .on_action(cx.listener(|this, _: &NextChat, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.run_command(keyboard::Command::Chat(1), false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousChat, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.run_command(keyboard::Command::Chat(-1), false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextUnread, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.run_command(keyboard::Command::Unread, false, window, cx);
+            }))
+            // The shortcuts' sheet, shown or hidden; not over a dialog or a menu, as the other shortcuts.
+            .on_action(cx.listener(|this, _: &ToggleShortcuts, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.run_command(keyboard::Command::Help, false, window, cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -976,6 +1057,8 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }
             }))
+            // Chat's keys that no chat took, the focus in none (chat::shortcuts).
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.window_chat_key(ev, window, cx)))
             .when(self.resizing.is_some(), |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
                 if let Some((x, w)) = this.resizing {
@@ -1078,6 +1161,8 @@ impl Render for AppView {
             .children(self.video_full_screen_view(window, cx))
             .children(self.stream_full_screen_view(window, cx))
             .children(crate::media::element::menu_view(cx))
+            .children(self.help_sheet(window, cx))
+            .children(self.marks_view(cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }
@@ -1112,7 +1197,7 @@ mod tests {
     fn written(b: &gpui::KeyBinding) -> (String, &'static str) {
         let k = b.keystrokes()[0].inner();
         let m = k.modifiers;
-        let keys = format!("{}{}{}{}", if m.control { "ctrl-" } else { "" }, if m.platform { "cmd-" } else { "" }, if m.shift { "shift-" } else { "" }, k.key);
+        let keys = format!("{}{}{}{}{}", if m.control { "ctrl-" } else { "" }, if m.alt { "alt-" } else { "" }, if m.platform { "cmd-" } else { "" }, if m.shift { "shift-" } else { "" }, k.key);
         (keys, b.action().name())
     }
 
@@ -1128,13 +1213,91 @@ mod tests {
         assert_eq!(at("ctrl-cmd-t"), Some("shell::ToggleTabs"));
         assert_eq!(at("ctrl-tab"), Some("shell::NextTab"));
         assert_eq!(at("ctrl-shift-tab"), Some("shell::PreviousTab"));
+        assert_eq!(at("cmd-,"), Some("shell::OpenSettings"));
         // Ctrl K and Ctrl T are the text fields' on macOS, as Ctrl Shift S is nothing there.
         for keys in ["ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t"] {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate")];
-        assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings"), ("alt-down", "shell::NextChat"), ("alt-up", "shell::PreviousChat"), ("alt-shift-down", "shell::NextUnread"), ("ctrl-/", "shell::ToggleShortcuts")];
+        let digits = (1..=9).map(|d| (format!("ctrl-{d}"), "shell::OpenTab"));
+        assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).chain(digits).collect::<Vec<_>>());
+    }
+
+    // KeyboardLayer's shortcutCommand (#311): ⌘ on macOS, Ctrl elsewhere, with 1 to 8 opens the focused pane's tab in
+    // that place, and with 9 its last; the other system's modifier opens none. They work wherever the keys are, a
+    // message box too, but over a dialog or a menu, whose keys they stay.
+    #[test]
+    fn cmd_or_ctrl_with_a_digit_opens_the_focused_panes_tab_but_not_over_a_dialog() {
+        for (mac, primary, other) in [(true, "cmd", "ctrl"), (false, "ctrl", "cmd")] {
+            let keys = shell_bindings(mac);
+            for digit in 1..=9 {
+                let at = |m: &str| keys.iter().find(|b| written(b).0 == format!("{m}-{digit}"));
+                let b = at(primary).unwrap_or_else(|| panic!("{primary}-{digit}"));
+                let open = b.action().as_any().downcast_ref::<OpenTab>().unwrap();
+                assert_eq!(open.index, if digit == 9 { -1 } else { digit - 1 });
+                assert!(b.predicate().is_none() && at(other).is_none(), "{other}-{digit}");
+            }
+        }
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("|this, a: &OpenTab, window, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.run_command(keyboard::Command::Tab(a.index), false, window, cx);"));
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("if let Some(tab) = tab_at(&tabs, index).cloned() {\n                    self.opening(navigating);\n                    self.activate_tab(&tab, cx);"));
+        // Each tab of the strip has its key on macOS, the joined tab too, from its place among the focused pane's.
+        let panes = include_str!("panes.rs").replace("\r\n", "\n");
+        assert!(panes.contains("let keys = keyboard::tab_keys(i, shown, cfg!(target_os = \"macos\"));"));
+        assert!(panes.contains("self.paired_tab(tab, &halves, marks, keys, &st, &th, cx)") && panes.contains("self.strip_tab(tab, is_active, marks, keys, &st, &th, cx)"));
+    }
+
+    // KeyboardLayer's shortcutCommand (#312): Alt with ↓ or ↑ opens the focused pane's next or previous tab, going round
+    // as Ctrl Tab does, and Alt Shift ↓ the next chat with unread messages, on every system; Alt Shift ↑ is nothing.
+    // None of them over a dialog or a menu.
+    #[test]
+    fn alt_and_the_arrows_step_through_the_tabs_and_with_shift_open_the_next_unread_chat() {
+        for mac in [true, false] {
+            let on = |keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+            assert_eq!((on("alt-down"), on("alt-up"), on("alt-shift-down"), on("alt-shift-up")), (Some("shell::NextChat"), Some("shell::PreviousChat"), Some("shell::NextUnread"), None));
+        }
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        for (action, then) in [("NextChat", "Command::Chat(1)"), ("PreviousChat", "Command::Chat(-1)"), ("NextUnread", "Command::Unread")] {
+            let then = format!("this.run_command(keyboard::{then}, false, window, cx);");
+            let waits = format!("_: &{action}, window, cx| {{\n                if this.shell_key_waits(cx) {{\n                    return;\n                }}\n                {then}");
+            assert!(code.contains(&waits), "{action}");
+        }
+        // The next unread one opens as its row does, a room here with its Space, a conversation in the pane that has it;
+        // with none, a note says so for 2 s.
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("Some((id, None)) => self.open_conversation(&id, OpenHow::Here, cx),"));
+        assert!(keyboard.contains("Some((id, Some(space))) => self.open_room(&space, &id, OpenHow::Here, cx),"));
+        assert!(keyboard.contains("None => self.toast_with(t(\"shell_nothing_unread\"), Kind::Info, Duration::from_millis(2000), None, cx),"));
+        assert!(keyboard.contains("let next = next_unread(&order, &unread, self.active_channel().as_deref()).map(|at| chats[at].clone());"));
+        // The chat step goes round the focused pane's tabs as Ctrl Tab does.
+        assert!(keyboard.contains("if let Some(next) = pane::stepped_tab(&tabs, self.active_channel().as_deref(), step) {"));
+    }
+
+    // KeyboardLayer's sheet (#313): ⌘/ on macOS or Ctrl / elsewhere shows or hides it, not over a dialog or a menu, as
+    // the other shortcuts; with it shown, Esc closes it before the key goes anywhere else, the message box's own Esc
+    // too. It's no dialog: the shortcuts still work under it. It's drawn over the chats (z-[350]), under the dialogs.
+    #[test]
+    fn cmd_or_ctrl_slash_shows_the_shortcuts_and_esc_closes_them_first() {
+        let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+        assert_eq!((on(true, "cmd-/"), on(false, "ctrl-/"), on(true, "ctrl-/"), on(false, "cmd-/")), (Some("shell::ToggleShortcuts"), Some("shell::ToggleShortcuts"), None, None));
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("_: &ToggleShortcuts, window, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.run_command(keyboard::Command::Help, false, window, cx);"));
+        assert!(code.contains("let hearing = keyboard::hear_keys(window, cx);") && code.contains("keyboard: keyboard::Keyboard::hearing(hearing),"));
+        assert!(code.contains(".children(self.help_sheet(window, cx))\n            .children(self.marks_view(cx))\n            .children(self.toasts_view(window, cx))"));
+        let dialogs = &code[code.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
+        assert!(!dialogs[..dialogs.find("\n    }\n").unwrap()].contains("keyboard"));
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("if self.keyboard.help && ks.key == \"escape\" {\n            cx.stop_propagation();\n            self.toggle_help(cx);"));
+        assert!(keyboard.contains("if window.window_handle() == main {\n            let _ = view.update(cx, |this, cx| this.layer_key(&ev.keystroke, &ev.context_stack, window, cx));"));
+        assert!(keyboard.contains(".w(px(760.).min(vp.width - px(32.)))") && keyboard.contains("deferred(div().absolute().top(px(96.))"));
+        assert!(keyboard.contains(".with_priority(350)") && keyboard.contains("mascot(Mood::Awake, 0.4, th.mode, px(64.))"));
+        assert!(keyboard.contains("let wide = vp.width >= px(640.);"));
+        assert!(keyboard.contains("t(if nav_on { \"keys_sheet_note_on\" } else { \"keys_sheet_note_off\" })"));
     }
 
     #[test]
@@ -1165,7 +1328,7 @@ mod tests {
             let at = shell.find(&format!("_: &{action}, ")).unwrap_or_else(|| panic!("{action}"));
             shell[at..].split_once("}))").unwrap().0.to_string()
         };
-        for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate"] {
+        for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate", "OpenSettings"] {
             assert!(handler(action).contains("| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n"), "{action}");
         }
         assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open(cx);\n        if waits {\n            cx.propagate();"));

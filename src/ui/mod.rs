@@ -59,6 +59,13 @@ pub fn ring(width: f32, color: Hsla, radius: gpui::Pixels) -> Div {
         .border_color(color)
 }
 
+/// :focus-visible's ring (app.css): the accent's 2 px outline, 2 px out of an element of corner radius `radius`, which
+/// must be `relative`; square round a square element, as an outline is.
+pub fn focus_ring(radius: gpui::Pixels, color: Hsla) -> Div {
+    let round = if radius > px(0.) { radius + px(4.) } else { px(0.) };
+    div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(round).border(px(2.)).border_color(color)
+}
+
 /// fieldClass("line", size): the card's fill inside a hairline, the accent's line in a 4 px tint while focused, the
 /// danger's while wrong. `trailing` sits at its right (an eye), 44 px of padding kept for it.
 pub fn field(

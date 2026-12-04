@@ -4,7 +4,7 @@
 //! waits; `rclick:x,y` is a right click; `slow:x,y` a left click held 300 ms with a 1 px move while held, so the app
 //! draws a frame between press and release (GPUI's InteractiveText listens for the release only once the press has been
 //! drawn); `type:text` types US-layout characters (`_` for a space); `key:name` presses a key by its xkb name, with
-//! `shift+`, `ctrl+` before it (`key:Return`, `key:shift+Return`, `key:Up`); `clip:path` offers that PNG on the
+//! `shift+`, `ctrl+`, `alt+` before it (`key:Return`, `key:shift+Return`, `key:alt+Up`); `clip:path` offers that PNG on the
 //! clipboard (wlr-data-control), served until vpointer ends; `cliptext:path` offers that file's text as plain text (a
 //! file manager's copied files, as a list of `file://` URIs); `down:x,y` presses the left button there and `up` releases
 //! it where the pointer is, so `move:` steps between them drag (a shot taken before `up` shows the drag).
@@ -58,6 +58,7 @@ struct Keys {
     keymap: xkbcommon::xkb::Keymap,
     shift: u32,
     ctrl: u32,
+    alt: u32,
 }
 
 impl Keys {
@@ -67,7 +68,8 @@ impl Keys {
         let keymap = xkb::Keymap::new_from_names(&ctx, "evdev", "pc105", "us", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS).expect("no US keymap");
         let shift = 1 << keymap.mod_get_index(xkb::MOD_NAME_SHIFT);
         let ctrl = 1 << keymap.mod_get_index(xkb::MOD_NAME_CTRL);
-        Keys { keymap, shift, ctrl }
+        let alt = 1 << keymap.mod_get_index(xkb::MOD_NAME_ALT);
+        Keys { keymap, shift, ctrl, alt }
     }
 
     /// The evdev keycode and whether it takes Shift, for a keysym.
@@ -162,6 +164,7 @@ fn main() {
             loop {
                 if let Some(r) = rest.strip_prefix("shift+") { mods |= keys.shift; rest = r; }
                 else if let Some(r) = rest.strip_prefix("ctrl+") { mods |= keys.ctrl; rest = r; }
+                else if let Some(r) = rest.strip_prefix("alt+") { mods |= keys.alt; rest = r; }
                 else { break; }
             }
             let sym = xkbcommon::xkb::keysym_from_name(rest, xkbcommon::xkb::KEYSYM_NO_FLAGS);

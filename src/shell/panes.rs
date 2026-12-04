@@ -13,6 +13,7 @@ use crate::shell::pane::{self, OpenHow, PaneLeaf, PaneNode, Tab, make_leaf, make
 use crate::shell::prefs::chip_count;
 use crate::shell::sidebar::{group_mark, kbd, space_icon};
 use crate::shell::AppView;
+use crate::shell::keyboard;
 use crate::shell::{ShellKey, shell_keys};
 use crate::shell::region;
 use crate::store::state::State;
@@ -221,7 +222,9 @@ impl AppView {
                     // dropMark: the gap a drag would drop into, at the left of the tab after it.
                     bar_before: over.as_ref().and_then(|o| o.at) == Some(i) && (from.is_some() || sidebar_over),
                 };
-                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, &st, &th, cx) });
+                // On macOS each tab shows the digit that opens it with ⌘ (#420).
+                let keys = keyboard::tab_keys(i, shown, cfg!(target_os = "macos"));
+                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, keys, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, keys, &st, &th, cx) });
             }
         }
         // A pane with no chat open: its tab says so, alone or as its half of a split. It has no Close, nor a menu, and
@@ -284,8 +287,9 @@ impl AppView {
     }
 
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
-    /// on the active tab, or on another while it's pointed at.
-    fn strip_tab(&mut self, tab: &Tab, is_active: bool, marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// on the active tab, or on another while it's pointed at; on macOS the tab's ⌘ digit stands in Close's place
+    /// until then, the active tab's too (closeSlot).
+    fn strip_tab(&mut self, tab: &Tab, is_active: bool, marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (news, mentions) = news_of(tab, st);
         let unread = !is_active && news;
         let title = pane::tab_title(tab, &st.conversations, st.me());
@@ -323,7 +327,7 @@ impl AppView {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .when(!is_active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
+            .when(!is_active || keys.is_some(), |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
             .lit_hover(move |s| s.bg(close_hover))
             .tooltip(ui::tooltip::tip(t("shell_close_tab"), None))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -366,16 +370,18 @@ impl AppView {
             )
             .when(mentions > 0 && !is_active, |d| d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().flex_none().items_center().justify_center().rounded_full().bg(th.c.accent).text_color(th.c.on_accent).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(chip_count(mentions))))
             .when(!(mentions > 0 && !is_active) && unread, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(th.c.accent)))
-            .child(close)
+            .child(close_slot(Some(close.into_any_element()), keys, group, th))
             .into_any_element()
     }
 
-    /// The joined tab: each pane of the split, side by side, the focused one lit.
-    fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th);
+    /// The joined tab: each pane of the split, side by side, the focused one lit; on macOS its ⌘ digit after them, until
+    /// it's pointed at.
+    fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("tab-{}", tab.channel_id));
+        let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone());
         let d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
         let d = self.with_marks(d, &tab.channel_id, marks, th);
-        self.pair_halves(d, halves, st, th, cx).into_any_element()
+        self.pair_halves(d, halves, st, th, cx).when_some(keys, |d, keys| d.child(close_slot(None, Some(keys), group, th).ml(px(2.)))).into_any_element()
     }
 
     /// pairHalves: a split's panes, side by side in one tab, the focused one lit; a press on one focuses its pane.
@@ -865,6 +871,27 @@ impl AppView {
     }
 }
 
+/// closeSlot (#420): a tab's trailing place, its Close button and over it, on macOS, the tab's ⌘ digit, which gives the
+/// place back to Close while the tab is pointed at. The digit comes first, so Close, drawn over it, takes the clicks.
+fn close_slot(close: Option<AnyElement>, keys: Option<String>, group: SharedString, th: &Theme) -> Div {
+    let digit = keys.map(|keys| {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .whitespace_nowrap()
+            .text_size(px(11.))
+            .line_height(px(11.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(th.c.ink2)
+            .group_hover(group, |s| s.invisible())
+            .child(keys)
+    });
+    div().relative().size(px(20.)).flex_none().children(digit).children(close)
+}
+
 /// A strip tab's right-click, the joined tab of a split's too: the tab's menu, at the pointer (sidebar_menus.rs:
 /// MenuOf::StripTab).
 fn strip_tab_menu(view: gpui::WeakEntity<AppView>, channel: String) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
@@ -970,5 +997,23 @@ mod tests {
             assert!(!drawn.contains(handler), "{handler}");
         }
         assert!(code.contains("ui::lit_lucide(\"search\", 14., if half.focused { th.c.ink } else { th.c.ink2 }, hover_ink)"));
+    }
+
+    // TabBar's closeSlot (#420): on macOS a tab's ⌘ digit stands where its Close button is, the open tab's too, and gives
+    // the place back to Close while the tab is pointed at; the joined tab shows its digit after its halves. Elsewhere the
+    // slot is Close alone, shown on the open tab.
+    #[test]
+    fn macos_tabs_show_their_digit_where_close_is_until_pointed_at() {
+        let src = include_str!("panes.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        let tab = &code[code.find("fn strip_tab(").unwrap()..code.find("fn paired_tab(").unwrap()];
+        assert!(tab.contains(".when(!is_active || keys.is_some(), |d| d.invisible().group_hover(group.clone(), |s| s.visible()))"));
+        assert!(tab.contains(".child(close_slot(Some(close.into_any_element()), keys, group, th))"));
+        let slot = &code[code.find("fn close_slot(").unwrap()..code.find("fn strip_tab_menu(").unwrap()];
+        assert!(slot.contains(".text_size(px(11.))") && slot.contains(".text_color(th.c.ink2)") && slot.contains(".group_hover(group, |s| s.invisible())"));
+        assert!(slot.contains("div().relative().size(px(20.)).flex_none().children(digit).children(close)"));
+        let paired = &code[code.find("fn paired_tab(").unwrap()..code.find("fn pair_halves(").unwrap()];
+        assert!(paired.contains(".group(group.clone())"));
+        assert!(paired.contains(".when_some(keys, |d, keys| d.child(close_slot(None, Some(keys), group, th).ml(px(2.))))"));
     }
 }
