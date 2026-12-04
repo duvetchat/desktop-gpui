@@ -657,8 +657,9 @@ impl AppView {
         menus || self.dialog_open(cx)
     }
 
-    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's among them, or a
-    /// popover, a chat's search panel too, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
+    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's and a stream's
+    /// full screen among them, or a popover, a chat's search panel too, not a menu. The switcher's key waits for them
+    /// alone (handleWindowKeydown).
     pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {
         let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some() || self.search_panel_open(cx);
         let dialogs = self.switcher.is_some()
@@ -680,7 +681,8 @@ impl AppView {
             || self.settings.is_some()
             || self.crop.is_some()
             || self.space_settings.is_some()
-            || self.room_settings.is_some();
+            || self.room_settings.is_some()
+            || self.streams.full_screen.is_some();
         popovers || dialogs || self.gate_sheet_open()
     }
 
