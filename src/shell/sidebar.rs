@@ -268,7 +268,8 @@ impl AppView {
             });
         }
         // The foot: the playback bar, the call panel while in voice, and the profile row, the last, level with the message
-        // box across the column's edge: the same room under each (14 px), and the same 48 px.
+        // box across the column's edge: the same room under each (under the field, the strip that says who's typing,
+        // #769), and the same 48 px.
         let foot = div()
             .flex_none()
             .flex()
@@ -276,7 +277,7 @@ impl AppView {
             .gap(px(4.))
             .px(px(10.))
             .pt(px(8.))
-            .pb(px(14.))
+            .pb(px(crate::chat::view::TYPING_STRIP))
             .border_t_1()
             .border_color(th.c.sb_edge)
             .children(note_bar)

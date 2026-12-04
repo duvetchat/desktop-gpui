@@ -204,7 +204,7 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
 /// The field: +, the text, the pickers' button, then the microphone while the box is empty, or send.
 /// The chat's box: +, the text, the emoji picker, then send (or, empty, a voice note). A thread's box (`thread`) has no
 /// voice note: its send shows dim while there's nothing to send.
-pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_open: bool, focused: bool, thread: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_open: bool, thread: bool, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let button = |id: &'static str, glyph: &'static str, label: String, th: &Theme| {
         let hover = th.c.hover;
         div()
@@ -272,7 +272,8 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             cx.notify();
         }));
     // With one line it is 48 px tall, as the profile row it stands beside across the sidebar's edge: a line of its text
-    // (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7.
+    // (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7. It shows no mark of the focus (#769):
+    // its edges look the same whether or not it has it, and the caret alone says where the focus is.
     div()
         .relative()
         .min_h(px(48.))
@@ -281,8 +282,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .px(px(4.))
         .rounded(px(16.))
         .bg(th.c.card)
-        .child(ui::ring(1., if focused { th.c.accent } else { th.c.line }, px(16.)))
-        .when(focused, |d| d.child(ui::ring(4., th.c.accent_tint, px(16.)).top(px(-5.)).left(px(-5.)).right(px(-5.)).bottom(px(-5.))))
+        .child(ui::ring(1., th.c.line, px(16.)))
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
         .child(plus)
         .child(div().min_w_0().flex_1().px(px(6.)).py(px(12.4)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))

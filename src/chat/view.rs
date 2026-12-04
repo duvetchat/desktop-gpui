@@ -314,8 +314,8 @@ impl AppView {
         let failed = room_list.failed;
         // The chat's start shows above its oldest message once there's nothing older.
         let with_intro = !has_more && !failed;
-        // The list's last row is the 20 px it leaves under its newest message (its pb-4 and the message's mb-1), where the
-        // typing line sits without covering a message.
+        // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
+        // field (#769), so it needs no room here.
         let count = rows.len() + usize::from(with_intro) + 1;
         let view = self.room_view(room_id, window, cx);
         let first = rows.first().map(|r| r.message.id.clone());
@@ -447,7 +447,7 @@ impl AppView {
             let i = ix - usize::from(with_intro);
             match all_rows.get(i) {
                 Some(row) => message_row(row, &room, &space_id, &md_names, &seen, &entity, &th, cx),
-                None => div().h(px(20.)).into_any_element(),
+                None => div().h(px(14.)).into_any_element(),
             }
         })
         .flex_1()
@@ -489,7 +489,6 @@ impl AppView {
             let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
             window.focus(&handle);
         }
-        let focused_ring = input.read(cx).is_focused(window);
         // Who's typing here now, the user aside, each for 5 s after their notice; the next to end redraws.
         let now = crate::common::now_ms();
         let typers: Vec<crate::store::state::Typer> = st.typing.get(room_id).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
@@ -501,7 +500,6 @@ impl AppView {
             })
             .detach();
         }
-        let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let key_notices = conversation.as_ref().map(|c| self.key_change_notices(c, cx)).unwrap_or_default();
         let state_bar = conversation.as_ref().and_then(|c| self.conversation_state_bar(c, cx));
         let offers = conversation.as_ref().map(|c| self.shared_offers(c, cx)).unwrap_or_default();
@@ -519,8 +517,6 @@ impl AppView {
                     .relative()
                     .flex_none()
                     .px(px(28.))
-                    .pb(px(14.))
-                    .children(typing_line)
                     .children(key_notices)
                     .children(state_bar)
                     .children(offers)
@@ -529,8 +525,10 @@ impl AppView {
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
                     .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
                         Some(row) => d.child(row),
-                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, false, &th, cx)),
-                    })),
+                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, false, &th, cx)),
+                    }))
+                    // Its last row: who's typing, the room under the field, which has no padding of its own (#769).
+                    .child(typing_line(&typers, &th)),
             )
             .into_any_element()
     }
@@ -574,8 +572,19 @@ fn ghost_mark(size: f32, th: &Theme) -> AnyElement {
     crate::ui::svg_image::svg_image(&svg).w(px(size * 64. / 72.)).h(px(size)).into_any_element()
 }
 
-/// TypingIndicator: a small glass pill over the list's bottom: the ghost, its violet dots, then who's typing.
+/// TYPING_STRIP: the height of the strip that says who's typing under the message box, whether or not anyone does: the
+/// room under the box's field, as much as the sidebar's foot keeps under the profile row, so the two stay level.
+pub(crate) const TYPING_STRIP: f32 = 20.;
+
+/// TypingIndicator: the strip under the message box (#769), the composer bar's last row and as wide as the box. It has
+/// no surface of its own: the bar's ground, with the ghost, its violet dots and who's typing on it while someone types,
+/// and nothing while nobody does. Its TYPING_STRIP px are kept either way, so neither the box nor the list moves as it
+/// fills and empties.
 fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement {
+    let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);
+    if typers.is_empty() {
+        return strip.into_any_element();
+    }
     let sentence = crate::shell::typing::typing_sentence(typers).unwrap_or_default();
     // The dots while someone types; recording alone, the sentence says it.
     let typing = typers.iter().any(|t| !t.recording);
@@ -592,22 +601,8 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
             },
         )
     };
-    div()
-        .absolute()
-        .top(px(-22.))
-        .left(px(28.))
-        .h(px(20.))
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .pl(px(6.))
-        .pr(px(8.))
-        .rounded_full()
-        .bg(th.c.glass)
-        .text_size(px(12.))
-        .text_color(th.c.ink2)
-        .child(ghost_mark(20., th))
+    strip
+        .child(ghost_mark(16., th))
         .when(typing, |d| d.child(div().mr(px(2.)).flex().items_center().gap(px(4.)).child(dot(0)).child(dot(1)).child(dot(2))))
         .child(div().min_w_0().truncate().child(sentence))
         .into_any_element()
@@ -1650,4 +1645,39 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
     let _ = view.update(cx, |this, cx| {
         this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), cx);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    // The file as committed: a Windows checkout has CRLF.
+    fn source(s: &str) -> String {
+        s.replace("\r\n", "\n")
+    }
+
+    // desktop#769: who's typing is the composer bar's last row, a strip of TYPING_STRIP px whether or not anyone types,
+    // in place of a pill over the list; the bar has no padding under the field, as the sidebar's foot keeps the strip's
+    // height under the profile row, so the two stay level; and the message box shows no ring as it takes the focus.
+    #[test]
+    fn who_is_typing_is_the_strip_under_the_box_and_the_box_has_no_focus_ring() {
+        assert_eq!(super::TYPING_STRIP, 20.);
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        let bar = &chat[chat.find(".child(body)").unwrap()..];
+        assert!(bar.contains(".flex_none()\n                    .px(px(28.))\n                    .children(key_notices)"), "the composer bar keeps no padding under the field");
+        let field = bar.find("crate::chat::composer::field(").unwrap();
+        assert!(bar[field..].contains(".child(typing_line(&typers, &th)),\n            )"), "the strip is the bar's last row");
+        assert!(!chat.contains("(!typers.is_empty()).then(|| typing_line"), "the strip is there while nobody types too");
+        let line = &view[view.find("fn typing_line(").unwrap()..view.find("/// ChatIntro").unwrap()];
+        assert!(line.contains("let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);"));
+        assert!(!line.contains(".absolute()") && !line.contains("th.c.glass"), "no pill over the list");
+        // The list leaves 14 px over the bar, as it holds no typing line any more.
+        assert!(chat.contains("None => div().h(px(14.)).into_any_element(),"));
+        // The sidebar's foot keeps the strip's height under the profile row.
+        assert!(source(include_str!("../shell/sidebar.rs")).contains(".pt(px(8.))\n            .pb(px(crate::chat::view::TYPING_STRIP))"));
+        // One line round the field, focused or not.
+        let composer = source(include_str!("composer.rs"));
+        let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
+        assert!(field.contains(".child(ui::ring(1., th.c.line, px(16.)))"));
+        assert!(!field.contains("focused") && !field.contains("th.c.accent_tint, px(16.)"));
+    }
 }
