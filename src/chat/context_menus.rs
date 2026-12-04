@@ -15,6 +15,7 @@ use crate::chat::emoji_data::CustomEmoji;
 use crate::chat::model::{GatewayMessage, MessageReaction, ReferencedMessage, kind};
 use crate::model::{GatewayRoom, Space};
 use crate::shell::AppView;
+use crate::shell::pane::Tab;
 use crate::ui::menu;
 
 // ── Links ────────────────────────────────────────────────────────────────────
@@ -229,6 +230,33 @@ pub fn tile_menu(tile: TileOf, now: TileNow) -> (TileFocus, Option<TileStream>) 
 }
 
 // ── The sidebar, the panes and the emoji picker (#753) ───────────────────────
+
+/// A strip tab's menu: Separate split view in a split, else Split with's tabs; and what each Close closes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabMenu {
+    pub separate: bool,
+    pub split_with: Vec<Tab>,
+    pub others: Vec<String>,
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+/// The menu of one of the focused pane's tabs in the title line's strip (TabBar.svelte's). In a split, Separate split
+/// view stands in Split with's place; else Split with lists the pane's other tabs, No other tabs alone without any.
+/// Close other tabs, and those to the left or to the right, close the tabs there are (their IDs), disabled where there
+/// are none.
+pub fn tab_menu(tabs: &[Tab], channel: &str, split: bool) -> TabMenu {
+    let at = tabs.iter().position(|t| t.channel_id == channel);
+    let ids = |list: &[Tab]| list.iter().map(|t| t.channel_id.clone()).collect::<Vec<_>>();
+    let others: Vec<Tab> = tabs.iter().filter(|t| t.channel_id != channel).cloned().collect();
+    TabMenu {
+        separate: split,
+        split_with: if split { vec![] } else { others.clone() },
+        others: ids(&others),
+        left: at.map(|i| ids(&tabs[..i])).unwrap_or_default(),
+        right: at.map(|i| ids(&tabs[i + 1..])).unwrap_or_default(),
+    }
+}
 
 /// What a Space's menu has beside what it always has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -886,6 +914,26 @@ mod tests {
         assert_eq!(tile_menu(TileOf { screen: true, own: true }, now).1, None);
         assert_eq!(tile_menu(screen, TileNow { connected: false, ..now }).1, None);
         assert_eq!(tile_menu(screen, TileNow { incoming_video: false, ..now }).1, None);
+    }
+
+    fn tab(id: &str) -> Tab {
+        Tab { channel_id: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_strip_tabs_menu_splits_with_the_panes_other_tabs_and_closes_those_around_it() {
+        let tabs = [tab("a"), tab("b"), tab("c")];
+        let menu = TabMenu { separate: false, split_with: vec![tab("a"), tab("c")], others: vec!["a".into(), "c".into()], left: vec!["a".into()], right: vec!["c".into()] };
+        assert_eq!(tab_menu(&tabs, "b", false), menu);
+        // In a split, Separate split view stands in Split with's place.
+        let split = tab_menu(&tabs, "a", true);
+        assert!(split.separate && split.split_with.is_empty());
+        assert_eq!(split.right, ["b", "c"]);
+        // What would close nothing is there, disabled: the first tab's left, the last's right, a lone tab's others; a
+        // lone tab splits with no other tab.
+        assert!(tab_menu(&tabs, "a", false).left.is_empty());
+        assert!(tab_menu(&tabs, "c", false).right.is_empty());
+        assert_eq!(tab_menu(&[tab("a")], "a", false), TabMenu::default());
     }
 
     const OTHER: &str = "0190a3b2-0000-7000-8000-000000000007";
