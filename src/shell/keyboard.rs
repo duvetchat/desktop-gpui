@@ -422,6 +422,13 @@ impl AppView {
             self.toggle_help(cx);
             return;
         }
+        // A message's menu takes no keys of its own: Esc closes it here, before anything that waits for menus hears the
+        // key, and the focus goes back to what opened it (#316).
+        if ks.key == "escape" && self.message_menu.is_some() {
+            cx.stop_propagation();
+            self.close_message_menu(window, cx);
+            return;
+        }
         if !self.layout.keyboard_navigation || typing(context) || self.dialog_or_menu_open(cx) {
             return;
         }

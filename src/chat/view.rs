@@ -196,7 +196,7 @@ pub struct Drawn {
 /// bar, :focus-visible) and on which button of its bar.
 #[derive(Clone)]
 pub struct RowFocus {
-    region: gpui::EntityId,
+    pub region: gpui::EntityId,
     pub drawn: Rc<RefCell<Drawn>>,
     pub stop: bool,
     pub keyed: bool,
@@ -317,14 +317,15 @@ fn reveal(list: &ListState, ix: usize, at: Option<gpui::Bounds<gpui::Pixels>>, n
 
 /// The menu the keys open on a row (rowKeys' menu), where it was drawn last: the More menu under its bar's More button;
 /// on a button of the bar (`on`), or on a row with no bar, the message's own menu at that button's or that row's bottom
-/// left, where the system's menu key puts it. None while what it needs isn't drawn.
-fn key_menu(row: &Row, room: &str, space: &str, on: Option<usize>, drawn: &Drawn, view: gpui::Size<gpui::Pixels>) -> Option<crate::chat::actions::MessageMenu> {
+/// left, where the system's menu key puts it. None while what it needs isn't drawn. Esc gives the focus back to the More
+/// button, or to the row (`region`, its list).
+fn key_menu(row: &Row, room: &str, space: &str, on: Option<usize>, drawn: &Drawn, view: gpui::Size<gpui::Pixels>, region: gpui::EntityId) -> Option<crate::chat::actions::MessageMenu> {
     let m = &row.message;
-    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, corner: gpui::Corner::TopLeft, author: None };
+    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, corner: gpui::Corner::TopLeft, author: None, from: Some((region, None)) };
     let bar: &[gpui::Bounds<gpui::Pixels>] = if drawn.bar_of == m.id { &drawn.bar } else { &[] };
     match on {
         Some(i) => bar.get(i).map(|b| menu(crate::chat::default_menu::key_menu_point(*b, view))),
-        None if crate::chat::actions::has_bar(m) => bar.last().map(|b| crate::chat::actions::more_menu(room, space, m, row.mine, *b)),
+        None if crate::chat::actions::has_bar(m) => bar.last().map(|b| crate::chat::actions::more_menu(room, space, m, row.mine, *b, Some((region, bar.len() - 1)))),
         None => drawn.rows.iter().find(|(id, _)| *id == m.id).map(|(_, b)| menu(crate::chat::default_menu::key_menu_point(*b, view))),
     }
 }
@@ -641,7 +642,7 @@ impl AppView {
         };
         let mut key_menu_now = None;
         if let Some((id, on, frames)) = lf.menu_soon.take() {
-            match rows.iter().find(|r| r.message.id == id).and_then(|r| key_menu(r, room_id, &space_key, on, &drawn, viewport)) {
+            match rows.iter().find(|r| r.message.id == id).and_then(|r| key_menu(r, room_id, &space_key, on, &drawn, viewport, region)) {
                 Some(menu) => key_menu_now = Some(menu),
                 None if frames > 0 => {
                     lf.menu_soon = Some((id, on, frames - 1));
@@ -1165,7 +1166,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
             });
         });
     }
-    let inner = wrap.when_some(crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity), |d, on_menu| d.on_mouse_down(gpui::MouseButton::Right, on_menu)).child(inner).into_any_element();
+    let inner = wrap.when_some(crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, row.focus.as_ref().map(|f| f.region), entity), |d, on_menu| d.on_mouse_down(gpui::MouseButton::Right, on_menu)).child(inner).into_any_element();
     // A message that comes fades up into its place (#781), its day's label with it; the unread line over it doesn't.
     let inner = match row.fade {
         Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),
@@ -1473,7 +1474,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
     let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
     if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
-        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, row.focus.as_ref().filter(|f| f.stop), entity, th, cx));
+        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, row.focus.as_ref(), entity, th, cx));
     }
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
@@ -1541,7 +1542,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
     if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
         let time = (!row.shape.last).then(|| crate::chat::groups::clock_time(&m.created_at));
-        column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, crate::chat::actions::BarPlace::Beside { mine, time }, row.focus.as_ref().filter(|f| f.stop), entity, th, cx));
+        column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, crate::chat::actions::BarPlace::Beside { mine, time }, row.focus.as_ref(), entity, th, cx));
     }
     let mut line = div().w_full().flex().items_end().gap(px(8.)).when(mine, |d| d.flex_row_reverse());
     if !mine {
@@ -2226,7 +2227,7 @@ impl AppView {
                     (None, BarButton::Add | BarButton::More) => return true,
                     (None, _) => gpui::Bounds::default(),
                 };
-                self.press_bar(&button, place, &l.room, &l.space, m, row.mine, window, cx);
+                self.press_bar(&button, place, &l.room, &l.space, m, row.mine, Some((region, i)), window, cx);
                 // A quick reaction counts as a use, which can move it along the bar: the focus stays on it.
                 if let BarButton::React(_) = &button {
                     if let (Some(lf), Some(j)) = (self.list_focus.get_mut(&region), bar_buttons(m, row.mine).iter().position(|b| *b == button)) {
@@ -2291,7 +2292,7 @@ impl AppView {
         let Some(lf) = self.list_focus.get_mut(&region) else { return };
         let (menu, drawn) = {
             let d = lf.drawn.borrow();
-            (key_menu(row, &l.room, &l.space, on, &d, window.viewport_size()), d.rows.iter().any(|(id, _)| *id == row.message.id))
+            (key_menu(row, &l.room, &l.space, on, &d, window.viewport_size(), region), d.rows.iter().any(|(id, _)| *id == row.message.id))
         };
         match menu {
             Some(menu) => self.message_menu = Some(menu),
@@ -2310,6 +2311,28 @@ impl AppView {
         if let Some(v) = self.room_views.get(room) {
             window.focus(&gpui::Focusable::focus_handle(v.input.read(cx), cx));
         }
+    }
+
+    /// The focus back on a list's message `id`, on its bar's button `on` when there's one, as the keyboard puts it: where
+    /// bits-ui's menus and popovers give it back to their trigger as they close. Nothing while the list shows another
+    /// chat.
+    pub(crate) fn focus_list_at(&mut self, region: gpui::EntityId, room: &str, id: &str, on: Option<usize>, window: &mut Window) {
+        if let Some(lf) = self.list_focus.get_mut(&region).filter(|lf| lf.chat.as_deref() == Some(room)) {
+            lf.last = Some(id.to_string());
+            lf.bar_at = on;
+            lf.keyboard = true;
+            window.focus(&lf.handle);
+        }
+    }
+
+    /// Esc on a message's menu, which takes no keys of its own: it closes, and the focus goes back to what opened it, its
+    /// row's More button or the row.
+    pub(crate) fn close_message_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.message_menu.take() else { return };
+        if let Some((region, on)) = menu.from {
+            self.focus_list_at(region, &menu.room, &menu.message.id, on, window);
+        }
+        cx.notify();
     }
 }
 
@@ -2630,27 +2653,32 @@ mod tests {
     fn a_menu_the_keys_open_goes_under_the_more_button_or_at_the_rows_bottom_left() {
         use gpui::{Corner, bounds, point, px, size};
         let view = size(px(1440.), px(900.));
+        let list = gpui::EntityId::from(7u64);
         let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
         let button = |x: f32| bounds(point(px(x), px(100.)), size(px(26.), px(26.)));
         let mut drawn = super::Drawn { bar_of: "m1".into(), bar: (0..6).map(|i| button(800. + 27. * i as f32)).collect(), ..Default::default() };
-        let more = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view).unwrap();
+        let more = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(more.at, point(px(800. + 27. * 5. + 26.), px(132.)));
         assert!(matches!(more.corner, Corner::TopRight));
-        let mine = super::key_menu(&row_of(message.clone(), true), "r", "s", None, &drawn, view).unwrap();
+        // Esc gives the focus back to what opened the menu: the More button, the bar's sixth; else the row.
+        assert_eq!(more.from, Some((list, Some(5))));
+        let mine = super::key_menu(&row_of(message.clone(), true), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(mine.at, point(px(800. + 27. * 5.), px(132.)));
         assert!(matches!(mine.corner, Corner::TopLeft));
-        let on = super::key_menu(&row_of(message.clone(), false), "r", "s", Some(1), &drawn, view).unwrap();
+        let on = super::key_menu(&row_of(message.clone(), false), "r", "s", Some(1), &drawn, view, list).unwrap();
         assert_eq!(on.at, point(px(827.), px(126.)));
         assert!(matches!(on.corner, Corner::TopLeft) && on.message.id == "m1" && on.room == "r" && on.space == "s");
+        assert_eq!(on.from, Some((list, None)));
         // Another message's bar is no place for this one's menu.
         drawn.bar_of = "m0".into();
-        assert!(super::key_menu(&row_of(message, false), "r", "s", None, &drawn, view).is_none());
+        assert!(super::key_menu(&row_of(message, false), "r", "s", None, &drawn, view, list).is_none());
         let notice = crate::chat::model::GatewayMessage { id: "n1".into(), kind: crate::chat::model::kind::PIN_NOTICE, ..Default::default() };
-        assert!(super::key_menu(&row_of(notice.clone(), false), "r", "s", None, &drawn, view).is_none());
+        assert!(super::key_menu(&row_of(notice.clone(), false), "r", "s", None, &drawn, view, list).is_none());
         drawn.rows.push(("n1".into(), bounds(point(px(0.), px(300.)), size(px(900.), px(40.)))));
-        let menu = super::key_menu(&row_of(notice, false), "r", "s", None, &drawn, view).unwrap();
+        let menu = super::key_menu(&row_of(notice, false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(menu.at, point(px(0.), px(340.)));
         assert!(matches!(menu.corner, Corner::TopLeft));
+        assert_eq!(menu.from, Some((list, None)));
     }
 
     // #316's wiring: the list is the tab stop, but under a dialog or while it's empty; it takes the keys while it has the
@@ -2664,13 +2692,41 @@ mod tests {
         assert!(code.contains("div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el)"));
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
         assert_eq!(code.matches("if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
-        assert_eq!(code.matches("row.focus.as_ref().filter(|f| f.stop), entity, th, cx)").count(), 2);
+        assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 2);
         let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().rows.push((id, at))") && row.contains("lf.last = Some(pressed.clone());"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
         assert!(bar.contains("for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {"));
-        assert!(bar.contains("this.press_bar(&button, at, &room, &space, &msg, mine, window, cx)"));
+        assert!(bar.contains("this.press_bar(&button, at, &room, &space, &msg, mine, from, window, cx)"));
         assert!(!bar.contains("this.start_reply(") && !bar.contains("quick_react(") && !bar.contains("this.open_picker("));
+    }
+
+    // MessageList's menus are bits-ui's, which Esc closes and which give the focus back to their trigger: the port's menus
+    // take no keys, so the window's keys close a message's menu before anything that waits for menus hears Esc, and the
+    // focus goes back to the More button, keyed, or to the row with its ring, whether a click or the keys opened it.
+    #[test]
+    fn esc_closes_a_messages_menu_and_gives_the_focus_back_to_what_opened_it() {
+        use gpui::{bounds, point, px, size};
+        let list = gpui::EntityId::from(3u64);
+        let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
+        let button = bounds(point(px(900.), px(100.)), size(px(26.), px(26.)));
+        assert_eq!(crate::chat::actions::more_menu("r", "s", &message, false, button, Some((list, 6))).from, Some((list, Some(6))));
+        assert_eq!(crate::chat::actions::more_menu("r", "s", &message, false, button, None).from, None);
+        let keyboard = source(include_str!("../shell/keyboard.rs"));
+        let layer = &keyboard[keyboard.find("fn layer_key(").unwrap()..];
+        let esc = layer.find("if ks.key == \"escape\" && self.message_menu.is_some() {\n            cx.stop_propagation();\n            self.close_message_menu(window, cx);").unwrap();
+        assert!(layer.find("if self.keyboard.help && ks.key == \"escape\" {").unwrap() < esc);
+        assert!(esc < layer.find("self.dialog_or_menu_open(cx)").unwrap());
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let close = &code[code.find("pub(crate) fn close_message_menu(").unwrap()..];
+        assert!(close.contains("let Some(menu) = self.message_menu.take() else { return };"));
+        assert!(close.contains("self.focus_list_at(region, &menu.room, &menu.message.id, on, window);"));
+        let back = &code[code.find("pub(crate) fn focus_list_at(").unwrap()..code.find("pub(crate) fn close_message_menu(").unwrap()];
+        assert!(back.contains("lf.last = Some(id.to_string());\n            lf.bar_at = on;\n            lf.keyboard = true;\n            window.focus(&lf.handle);"));
+        // A right-click's menu and the bar's More know their list too: every row's place reaches its bar.
+        assert!(code.contains("row_menu(room, space_id, &row.message, row.failed, row.focus.as_ref().map(|f| f.region), entity)"));
+        assert!(code.contains("self.press_bar(&button, place, &l.room, &l.space, m, row.mine, Some((region, i)), window, cx);"));
     }
 }

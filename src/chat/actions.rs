@@ -29,6 +29,9 @@ pub struct MessageMenu {
     pub corner: Corner,
     /// The author's submenu (a MemberMenu under their name), while it's open.
     pub author: Option<crate::chat::member_menu::MemberMenuState>,
+    /// The list it was opened from, and the button of the row's bar when that was More (#316): what Esc gives the focus
+    /// back to, as bits-ui's menu gives it to its trigger.
+    pub from: Option<(gpui::EntityId, Option<usize>)>,
 }
 
 /// The message being edited, in its box.
@@ -125,7 +128,7 @@ pub fn notice_menu_of(room: &str, space: &str, m: &GatewayMessage, st: &crate::s
 /// pickMenu: a right-click on a message opens its menu at the pointer (a link's, a picture's or a video's takes the
 /// default menu first). A message being sent has none; one that failed has Retry, Copy text and Dismiss, and a notice
 /// what its row offers (#445). The port shows no bot's ephemeral message.
-pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
+pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, from: Option<gpui::EntityId>, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
     if (m.is_pending() && !failed) || m.is_ephemeral() {
         return None;
     }
@@ -141,7 +144,7 @@ pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, view:
             this.member_menu = None;
             this.default_menu = None;
             this.sidebar_menu = None;
-            this.message_menu = Some(MessageMenu { room, space, message, at, corner: Corner::TopLeft, author: None });
+            this.message_menu = Some(MessageMenu { room, space, message, at, corner: Corner::TopLeft, author: None, from: from.map(|r| (r, None)) });
             cx.notify();
         });
     })
@@ -176,16 +179,16 @@ pub fn bar_buttons(m: &GatewayMessage, mine: bool) -> Vec<BarButton> {
 }
 
 /// The More menu under its button: its start under the button's for one's own message, its end under the button's for
-/// anyone else's, 6 px below.
-pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button: Bounds<Pixels>) -> MessageMenu {
+/// anyone else's, 6 px below. `from` is the list and the button's place in the bar, which Esc gives the focus back to.
+pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button: Bounds<Pixels>, from: Option<(gpui::EntityId, usize)>) -> MessageMenu {
     let (at, corner) = if mine { (button.bottom_left(), Corner::TopLeft) } else { (button.bottom_right(), Corner::TopRight) };
-    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), corner, author: None }
+    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), corner, author: None, from: from.map(|(r, i)| (r, Some(i))) }
 }
 
-/// The hover bar. On its list's tab stop (`keys`, #316) it says where its buttons were drawn, for the keys, and rings the
-/// one the keyboard is on.
+/// The hover bar. Its row's place in its list (`focus`, #316) is where what a button opens gives the focus back; on the
+/// list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the keyboard is on.
 #[allow(clippy::too_many_arguments)]
-pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, keys: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, focus: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
     bar = match &place {
         BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
@@ -207,13 +210,15 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place:
         .shadow(th.shadow.float.clone())
         .child(ui::ring(1., th.c.glass_edge, px(12.)).top_0().left_0().right_0().bottom_0());
     // Where each button was drawn: the stop's into its list's record, any other bar's its own, for More's menu.
+    let keys = focus.filter(|f| f.stop);
     let drawn = keys.map(|k| k.drawn.clone()).unwrap_or_default();
     let ring_on = keys.filter(|k| k.keyed).and_then(|k| k.on);
+    let region = focus.map(|f| f.region);
     for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {
         let press = {
-            let (view, room, space, msg, button) = (view.clone(), room.to_string(), space.to_string(), m.clone(), button.clone());
+            let (view, room, space, msg, button, from) = (view.clone(), room.to_string(), space.to_string(), m.clone(), button.clone(), region.map(|r| (r, i)));
             move |at: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| this.press_bar(&button, at, &room, &space, &msg, mine, window, cx));
+                let _ = view.update(cx, |this, cx| this.press_bar(&button, at, &room, &space, &msg, mine, from, window, cx));
             }
         };
         let at = |ev: &gpui::ClickEvent| Bounds::new(ev.position(), gpui::Size::default());
@@ -370,9 +375,10 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
 
 impl AppView {
     /// A press on a button of the bar, by the pointer or the keys (#316): `at` is the pointer's place, or the button's
-    /// bounds for the keys.
+    /// bounds for the keys; `from` is the list and the button's place in the bar, which what it opens gives the focus back
+    /// to as it closes.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn press_bar(&mut self, button: &BarButton, at: Bounds<Pixels>, room: &str, space: &str, m: &GatewayMessage, mine: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn press_bar(&mut self, button: &BarButton, at: Bounds<Pixels>, room: &str, space: &str, m: &GatewayMessage, mine: bool, from: Option<(gpui::EntityId, usize)>, window: &mut Window, cx: &mut Context<Self>) {
         match button {
             BarButton::React(emoji) => quick_react(room, m, emoji, cx),
             BarButton::Add => {
@@ -382,7 +388,7 @@ impl AppView {
             BarButton::Reply => self.start_reply(room, &m.id, window, cx),
             BarButton::Edit => self.start_edit(room, m, window, cx),
             BarButton::More => {
-                self.message_menu = Some(more_menu(room, space, m, mine, at));
+                self.message_menu = Some(more_menu(room, space, m, mine, at, from));
                 cx.notify();
             }
         }
