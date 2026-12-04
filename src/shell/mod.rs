@@ -694,9 +694,10 @@ impl AppView {
         waits
     }
 
-    /// The focused pane's tab closes (closeTab).
+    /// The focused pane's active tab closes (PaneView's handleCtrlW), under the Friends view too: it only hides the panes,
+    /// and the focused one still hears the key.
     fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_channel() {
+        if let Some(id) = pane::find_leaf(&self.root, &self.focused).and_then(|l| l.active_channel_id.clone()) {
             self.close_tabs(&[id], cx);
         }
     }
@@ -910,13 +911,16 @@ impl Render for AppView {
                 }
                 this.open_switcher(OpenHow::Tab, window, cx);
             }))
+            // ⌘W closes none under the Friends view (runShellShortcut's close-tab).
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.close_active_tab(cx);
+                if !this.show_friends {
+                    this.close_active_tab(cx);
+                }
             }))
-            // PaneView's Ctrl W, over anything.
+            // PaneView's Ctrl W, over anything, and under the Friends view.
             .on_action(cx.listener(|this, _: &ClosePaneTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| {
                 if this.shell_key_waits(cx) {
@@ -1160,6 +1164,20 @@ mod tests {
         let dialogs = &dialogs[..dialogs.find("\n    }\n").unwrap()];
         assert!(!dialogs.contains("_menu") && dialogs.contains("self.picker.is_some()") && dialogs.contains("self.switcher.is_some()"));
         assert!(shell.contains("        menus || self.dialog_open()\n    }"));
+    }
+
+    // PaneView's Ctrl W closes the focused pane's active tab under the Friends view too, which only hides the panes, so
+    // its handleCtrlW still hears the key; the shell's ⌘W closes none there (runShellShortcut's close-tab).
+    #[test]
+    fn ctrl_w_closes_the_focused_panes_tab_under_the_friends_view_too() {
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        let close = &code[code.find("fn close_active_tab(&mut self, cx: &mut Context<Self>) {").unwrap()..];
+        let close = &close[..close.find("\n    }\n").unwrap()];
+        assert!(close.contains("if let Some(id) = pane::find_leaf(&self.root, &self.focused).and_then(|l| l.active_channel_id.clone()) {"));
+        assert!(!close.contains("active_channel()") && !close.contains("show_friends"));
+        assert!(code.contains("_: &ClosePaneTab, _, cx| this.close_active_tab(cx)))"));
+        assert!(code.contains("_: &CloseTab, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                if !this.show_friends {\n                    this.close_active_tab(cx);\n                }\n            }))"));
     }
 
     // desktop#771: ⌘N on macOS and Ctrl N elsewhere open the Create chooser, whose button in the sidebar's title line
