@@ -122,8 +122,8 @@ fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Them
         .child(label)
 }
 
-/// FriendsMenuItems: Friends' menu, on its row in the spaces column and its button on the folded edge (#753): Open, as
-/// their click does, the Friends page's own Add friend, and New chat, the button over the sidebar's search.
+/// FriendsMenuItems: Friends' menu, on its row in the spaces column (#753): Open, as its click does, the Friends page's
+/// own Add friend, and New group, the button over the sidebar's search.
 pub(crate) fn friends_menu(view: gpui::WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
     crate::chat::context_menus::on_right_click(view, |_, _, _| {
         use crate::chat::context_menus::Item;

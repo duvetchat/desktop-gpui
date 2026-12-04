@@ -213,7 +213,7 @@ impl AppView {
             .bg(th.c.bg)
             .text_color(th.c.ink)
             .when(self.nav_docked(), |d| d.border_l_1().border_color(th.c.line))
-            // Folded, the strip is the whole title line, and leads with the button that shows the sidebar again.
+            // The sidebar hidden, the strip is the whole title line, and leads with the button that shows it again.
             .when(!self.nav_docked(), |d| {
                 d.child(
                     ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
@@ -756,8 +756,8 @@ impl AppView {
             .into_any_element()
     }
 
-    /// splitTabs: two of the focused pane's tabs side by side, as its tab menus' Split with and a tab dropped with Alt on
-    /// another's middle have them: the first stays, the second moves to a pane on its right.
+    /// splitTabs: two of the focused pane's tabs side by side, as a tab dropped with Alt on another's middle has them
+    /// (and the source's tab menus' Split with): the first stays, the second moves to a pane on its right.
     pub(crate) fn split_tabs(&mut self, keep: &str, moved: &str, cx: &mut Context<Self>) {
         let focused = self.focused.clone();
         let Some(moved_tab) = pane::find_leaf(&self.root, &focused).and_then(|l| l.tabs.iter().find(|t| t.channel_id == moved)).cloned() else { return };
@@ -767,13 +767,6 @@ impl AppView {
         let Some((root, focus)) = pane::drop_in_pane(&self.root, &focused, &moved_tab, Some(&focused), Some(pane::Zone::Right)) else { return };
         let root = update_leaf(&root, &focused, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(keep.to_string()), ..l.clone() }));
         self.set_panes(root, focus.unwrap_or(focused), cx);
-    }
-
-    /// separateSplit (Separate split view): the split's panes become tabs of the focused one (mergedLeaf).
-    pub(crate) fn separate_split(&mut self, cx: &mut Context<Self>) {
-        let merged = pane::merged_leaf(&self.root, &self.focused);
-        let id = merged.id.clone();
-        self.set_panes(PaneNode::Leaf(merged), id, cx);
     }
 
     /// splitH / splitV: the pane beside or below gets a new, empty pane, which takes the focus.
