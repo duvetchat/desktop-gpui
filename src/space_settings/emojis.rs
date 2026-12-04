@@ -292,7 +292,7 @@ impl AppView {
                                 }
                             }))
                             .child(div().min_w_0().flex_1().child(ui::field(input, false, false, None, window, cx).h(px(32.))))
-                            .child(ui::icon_button(SharedString::from(format!("{}-save", kind.path())), "check", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.rename_item(&sid, kind, cx)), cx).text_color(th.c.alive_text).tooltip(ui::tooltip::tip(t("space_save"), None)))
+                            .child(ui::icon_button_in(SharedString::from(format!("{}-save", kind.path())), "check", Size::Md, false, false, Some(th.c.alive_text), cx.listener(move |this, _, _, cx| this.rename_item(&sid, kind, cx)), cx).tooltip(ui::tooltip::tip(t("space_save"), None)))
                             .child(ui::icon_button(SharedString::from(format!("{}-cancel", kind.path())), "x", Size::Md, false, false, cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = this.items_form(kind) {
                                     f.editing = None;
