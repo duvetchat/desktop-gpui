@@ -163,6 +163,10 @@ pub fn first_text_room(space: &Space) -> Option<String> {
     order.into_iter().find(|r| r.kind == ROOM_TEXT).map(|r| r.id.clone())
 }
 
+/// The sidebar's width under which the All · Chats · Spaces switch shows its picked option as its icon alone (its title
+/// line's 264 px inside its padding, SidebarFilterSwitch's `@max-[264px]/title`).
+pub const NARROW_SWITCH: f32 = 272.;
+
 /// Kbd: a key, small, on the key fill.
 pub fn kbd(text: &str, th: &Theme) -> Div {
     div().h(px(18.)).flex_none().flex().items_center().px(px(5.)).rounded(px(5.)).bg(th.c.kbd).text_color(th.c.ink2).text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child(text.to_string())
@@ -199,45 +203,27 @@ impl AppView {
             .pr(px(8.))
             .child(div().ml(px(18.)).flex_none().child(svg_icon(&crate::shell::logo_svg(th.mode), 22.).size(px(22.))))
             .child(div().h_full().flex_1())
-            // The All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow sidebar cuts the
-            // picked option's words short rather than the line.
+            // Create (#771), the All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow
+            // sidebar cuts the picked option's words short rather than the line, and under 272 px shows it as its icon.
             .child(
-                div().min_w_0().flex_shrink().flex().items_center().gap(px(4.)).child(self.filter_switch(&st, cx)).child(ui::icon_button(
-                    "hide-sidebar",
-                    "panel-left",
-                    Size::Md,
-                    false,
-                    false,
-                    cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)),
-                    cx,
-                )),
+                div()
+                    .min_w_0()
+                    .flex_shrink()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    // A chooser of what to make (create_chooser.rs), in place of the New group button that took a row of
+                    // its own over the search field.
+                    .child(
+                        ui::icon_button("create", "square-pen", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_create(false, window, cx)), cx)
+                            .tooltip(ui::tooltip::tip(t("shell_create"), Some(&crate::shell::shell_keys(crate::shell::ShellKey::Create)))),
+                    )
+                    .child(self.filter_switch(&st, self.sidebar_prefs.width < NARROW_SWITCH, cx))
+                    .child(ui::icon_button("hide-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)),
             );
-        // New group, a button of its own above the search field: a direct message or a group (the new chat dialog). Then
-        // the search field, which opens the quick switcher.
-        let (card_hover, line) = (th.c.hover, th.c.line);
-        let new_chat = div()
-            .id("new-chat")
-            .h(px(32.))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(10.))
-            .pr(px(6.))
-            .rounded(px(10.))
-            .bg(th.c.card)
-            .shadow(th.shadow.raised.clone())
-            .relative()
-            .child(ui::ring(0.5, line, px(10.)))
-            .text_color(th.c.ink)
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .hover(move |s| s.bg(card_hover))
-            .on_click(cx.listener(|this, _, _, cx| this.open_new_chat(cx)))
-            .child(ui::lucide("square-pen", 15., th.c.ink))
-            .child(div().min_w_0().flex_1().truncate().child(t("shell_new_chat")));
-        let search = div().flex_none().flex().flex_col().gap(px(8.)).px(px(10.)).pb(px(8.)).child(new_chat).child(
+        // The search field, which opens the quick switcher, right under the title line: Create took the New group button
+        // that stood over it to the title line (#771).
+        let search = div().flex_none().flex().flex_col().gap(px(8.)).px(px(10.)).pb(px(8.)).child(
             div()
                 .id("switcher")
                 .h(px(32.))
@@ -1144,8 +1130,9 @@ impl AppView {
 
     /// SidebarFilterSwitch: the All · Chats · Spaces switch in the sidebar's half of the title line. The line has little
     /// room, so only the picked option shows its words beside its icon; the others are their icon (30 px), named by
-    /// their tooltip, and carry a dot while something on their side, which isn't listed, is unread.
-    fn filter_switch(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
+    /// their tooltip, and carry a dot while something on their side, which isn't listed, is unread. In a sidebar under
+    /// NARROW_SWITCH (`narrow`), the picked option is its icon too: beside Create, its words had room for a letter.
+    fn filter_switch(&mut self, st: &State, narrow: bool, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let options = [
             (Filter::All, "shell_filter_all", "shell_filter_all_title", "layers"),
@@ -1175,7 +1162,9 @@ impl AppView {
                     .text_color(ink)
                     .cursor_pointer()
                     .tooltip(ui::tooltip::tip(t(title), None))
-                    .when(chosen, |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)).bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
+                    .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
+                    .when(chosen && !narrow, |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)))
+                    .when(chosen && narrow, |d| d.w(px(30.)).flex_none().justify_center())
                     .when(!chosen, |d| d.w(px(30.)).flex_none().justify_center().hover(move |s| s.text_color(hover_ink)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar_prefs.filter = value;
@@ -1183,7 +1172,7 @@ impl AppView {
                         cx.notify();
                     }))
                     .child(svg().path(icon(glyph)).size(px(15.)).flex_none().text_color(ink))
-                    .when(chosen, |d| d.child(div().min_w_0().truncate().child(t(label))))
+                    .when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))
                     .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent))),
             );
         }

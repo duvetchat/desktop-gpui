@@ -123,14 +123,14 @@ fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Them
 }
 
 /// FriendsMenuItems: Friends' menu, on its row in the spaces column (#753): Open, as its click does, the Friends page's
-/// own Add friend, and New group, the button over the sidebar's search.
+/// own Add friend, and New group, the new chat dialog, which the sidebar's Create chooser opens as its Group (#771).
 pub(crate) fn friends_menu(view: gpui::WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
     crate::chat::context_menus::on_right_click(view, |_, _, _| {
         use crate::chat::context_menus::Item;
         vec![vec![
             Item::new("users", t("shell_menu_open"), |this, _, cx| this.show_friends_view(cx)),
             Item::new("user-plus", t("people_friends_add"), |this, _, cx| this.open_add_friend(cx)),
-            Item::new("square-pen", t("shell_new_chat"), |this, _, cx| this.open_new_chat(cx)),
+            Item::new("square-pen", t("shell_new_chat"), |this, _, cx| this.open_new_chat(crate::shell::new_chat::NewChatKind::Group, cx)),
         ]]
     })
 }

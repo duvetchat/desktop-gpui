@@ -9,6 +9,7 @@ mod now;
 pub mod pane;
 mod panes;
 pub mod new_chat;
+mod create_chooser;
 pub mod invite;
 pub mod prompt;
 pub mod sidebar_menus;
@@ -35,7 +36,7 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar, OpenCreate]);
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -44,10 +45,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
 
 /// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS, where
 /// Ctrl W closes a tab too (PaneView's, on every system); Ctrl K, Ctrl T, Ctrl W and Ctrl Shift S elsewhere. ⌃Tab and
-/// ⌃⇧Tab step through the tabs on both.
+/// ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771).
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, close_tab, sidebar) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s") };
+    let (switcher, new_tab, close_tab, sidebar, create) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s", "ctrl-n") };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
         KeyBinding::new(new_tab, NewTab, None),
@@ -55,6 +56,7 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(sidebar, ToggleSidebar, None),
+        KeyBinding::new(create, OpenCreate, None),
     ];
     if mac {
         keys.push(KeyBinding::new("ctrl-w", CloseTab, None));
@@ -69,6 +71,7 @@ pub(crate) enum ShellKey {
     NewTab,
     CloseTab,
     ToggleSidebar,
+    Create,
 }
 
 /// keysFor(isMac, SHELL_KEYS.x): a shell shortcut as this system writes it.
@@ -85,6 +88,7 @@ fn shell_keys_on(mac: bool, key: ShellKey) -> String {
             NewTab => "⌘T",
             CloseTab => "⌘W",
             ToggleSidebar => "⌃⌘S",
+            Create => "⌘N",
         }
         .to_string();
     }
@@ -93,6 +97,7 @@ fn shell_keys_on(mac: bool, key: ShellKey) -> String {
         Switcher => ctrl("K"),
         NewTab => ctrl("T"),
         CloseTab => ctrl("W"),
+        Create => ctrl("N"),
         ToggleSidebar => crate::i18n::tv("keys_ctrl_shift_with", &[("key", "S".into())]),
     }
 }
@@ -261,6 +266,8 @@ pub struct AppView {
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
+    /// The Create chooser, open (#771).
+    pub(crate) create_chooser: Option<create_chooser::CreateChooser>,
     /// The Add people sheet of a group, open.
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     /// A contact's security number, open (SafetyNumberDialog).
@@ -444,6 +451,7 @@ impl AppView {
             calls_popover: None,
             members_popover: None,
             new_chat: None,
+            create_chooser: None,
             add_member: None,
             safety: None,
             share_ask: None,
@@ -617,6 +625,48 @@ impl AppView {
     /// focus it as they open: the openers have no window, so the app focuses it as it next draws.
     pub(crate) fn focus_when_drawn(&mut self, input: &Entity<TextInput>, cx: &gpui::App) {
         self.focus_soon = Some(gpui::Focusable::focus_handle(input.read(cx), cx));
+    }
+
+    /// Whether a dialog or a menu is open, as the source's page finds them (`[role="dialog"], [role="alertdialog"],
+    /// [role="menu"]`): its sheets, popovers and menus. A shortcut that opens a dialog of its own waits for them.
+    /// shortcut: the E2E engine's own sheets (a recovery key to save, a new device's setup) aren't counted; count them
+    /// if a shortcut over one turns out to matter.
+    pub(crate) fn dialog_or_menu_open(&self) -> bool {
+        let menus = self.pane_menu.is_some()
+            || self.message_menu.is_some()
+            || self.mic_menu.is_some()
+            || self.voice_menu
+            || self.camera_menu
+            || self.share_menu.is_some()
+            || self.default_menu.is_some()
+            || self.context_menu.is_some()
+            || self.plus_menu.is_some()
+            || self.call_menu.is_some()
+            || self.member_menu.is_some()
+            || self.status_menu.is_some()
+            || self.sidebar_menu.is_some();
+        let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some();
+        let dialogs = self.switcher.is_some()
+            || self.confirm.is_some()
+            || self.interaction_modal.is_some()
+            || self.thread.is_some()
+            || self.preview.is_some()
+            || self.ban_ask.is_some()
+            || self.flags_edit.is_some()
+            || self.prompt.is_some()
+            || self.custom_status.is_some()
+            || self.new_chat.is_some()
+            || self.create_chooser.is_some()
+            || self.add_member.is_some()
+            || self.safety.is_some()
+            || self.share_ask.is_some()
+            || self.create_room.is_some()
+            || self.invite.is_some()
+            || self.settings.is_some()
+            || self.crop.is_some()
+            || self.space_settings.is_some()
+            || self.room_settings.is_some();
+        menus || popovers || dialogs
     }
 
     /// activateTab: one of the focused pane's tabs, shown.
@@ -813,6 +863,15 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            // The Create chooser, not over a dialog or a menu: there the key stays theirs (the switcher's Ctrl N, its
+            // next result).
+            .on_action(cx.listener(|this, _: &OpenCreate, window, cx| {
+                if this.dialog_or_menu_open() {
+                    cx.propagate();
+                    return;
+                }
+                this.open_create(true, window, cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -902,6 +961,7 @@ impl Render for AppView {
             .children(self.context_menu_view(window, cx))
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
+            .children(self.create_chooser_view(window, cx))
             .children(self.add_member_view(window, cx))
             .children(self.safety_view(window, cx))
             .children(self.share_history_view(window, cx))
@@ -979,7 +1039,7 @@ mod tests {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-n", "shell::OpenCreate")];
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
     }
 
@@ -995,5 +1055,32 @@ mod tests {
         assert!(src(include_str!("sidebar_menus.rs")).contains("crate::shell::shell_keys(crate::shell::ShellKey::CloseTab)"));
         assert!(src(include_str!("sidebar.rs")).contains("kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)"));
         assert!(!panes.contains("\"keys_ctrl_with\"") && !panes.contains("\"keys_ctrl_shift_with\""));
+    }
+
+    // desktop#771: ⌘N on macOS and Ctrl N elsewhere open the Create chooser, whose button in the sidebar's title line
+    // says them; macOS's Ctrl N stays the text fields' and the switcher's (its next result), and over a dialog or a menu
+    // the key goes on to it.
+    #[test]
+    fn cmd_n_or_ctrl_n_opens_the_create_chooser_but_not_over_a_dialog() {
+        let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+        assert_eq!(on(true, "cmd-n"), Some("shell::OpenCreate"));
+        assert_eq!(on(true, "ctrl-n"), None);
+        assert_eq!(on(false, "ctrl-n"), Some("shell::OpenCreate"));
+        assert_eq!(shell_keys_on(true, ShellKey::Create), "⌘N");
+        assert_eq!(shell_keys_on(false, ShellKey::Create), "Ctrl N");
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let shell = src(include_str!("mod.rs"));
+        assert!(shell.contains(
+            "_: &OpenCreate, window, cx| {\n                if this.dialog_or_menu_open() {\n                    cx.propagate();\n                    return;\n                }\n                this.open_create(true, window, cx);"
+        ));
+        assert!(shell.contains("let dialogs = self.switcher.is_some()\n            || self.confirm.is_some()"));
+        let sidebar = src(include_str!("sidebar.rs"));
+        assert!(sidebar.contains("ui::icon_button(\"create\", \"square-pen\"") && sidebar.contains("Some(&crate::shell::shell_keys(crate::shell::ShellKey::Create))"));
+        // The New group button over the search field went, and the switch shows its picked option as its icon alone in
+        // a sidebar under 272 px.
+        assert!(!sidebar.contains("\"new-chat\"") && !sidebar.contains("shell_new_chat"));
+        assert_eq!(sidebar::NARROW_SWITCH, 272.);
+        assert!(sidebar.contains("self.filter_switch(&st, self.sidebar_prefs.width < NARROW_SWITCH, cx)"));
+        assert!(sidebar.contains(".when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))"));
     }
 }
