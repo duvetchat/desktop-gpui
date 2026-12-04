@@ -2242,7 +2242,7 @@
 	"status_dnd": "請勿打擾",
 	"status_dnd_note": "不會有音效，來電也不會響鈴",
 	"status_menu_label": "{status, select, dnd {{name}，請勿打擾} other {{name}，線上}}",
-	"status_menu_label_custom": "{name}，{custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}，請勿打擾，{custom}} other {{name}，{custom}}}",
 	"status_online": "線上",
 	"status_online_note": "照常播放音效與通話",
 	"storage_bucket_delete_failed": "無法刪除儲存桶",

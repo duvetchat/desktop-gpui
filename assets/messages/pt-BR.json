@@ -2242,7 +2242,7 @@
 	"status_dnd": "Não perturbe",
 	"status_dnd_note": "Não há sons e as chamadas não tocam",
 	"status_menu_label": "{status, select, dnd {{name}, Não perturbe} other {{name}, Online}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, Não perturbe, {custom}} other {{name}, {custom}}}",
 	"status_online": "Online",
 	"status_online_note": "Sons e chamadas normalmente",
 	"storage_bucket_delete_failed": "Falha ao excluir o bucket",

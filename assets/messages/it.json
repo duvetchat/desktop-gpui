@@ -2242,7 +2242,7 @@
 	"status_dnd": "Non disturbare",
 	"status_dnd_note": "Nessun suono e le chiamate non squillano",
 	"status_menu_label": "{status, select, dnd {{name}, Non disturbare} other {{name}, Online}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, Non disturbare, {custom}} other {{name}, {custom}}}",
 	"status_online": "Online",
 	"status_online_note": "Suona e chiama come al solito",
 	"storage_bucket_delete_failed": "Impossibile eliminare il bucket",

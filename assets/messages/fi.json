@@ -2242,7 +2242,7 @@
 	"status_dnd": "Älä häiritse",
 	"status_dnd_note": "Ei ääniä, eivätkä puhelut soi",
 	"status_menu_label": "{status, select, dnd {{name}, Älä häiritse} other {{name}, Paikalla}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, Älä häiritse, {custom}} other {{name}, {custom}}}",
 	"status_online": "Paikalla",
 	"status_online_note": "Soi ja soi normaalisti",
 	"storage_bucket_delete_failed": "Ryhmän poistaminen epäonnistui",

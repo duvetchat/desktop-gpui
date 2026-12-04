@@ -2242,7 +2242,7 @@
 	"status_dnd": "Ne pas déranger",
 	"status_dnd_note": "Aucun son et les appels ne sonnent pas",
 	"status_menu_label": "{status, select, dnd {{name}, Ne pas déranger} other {{name}, En ligne}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, Ne pas déranger, {custom}} other {{name}, {custom}}}",
 	"status_online": "En ligne",
 	"status_online_note": "Sons et appels comme d’habitude",
 	"storage_bucket_delete_failed": "Échec de la suppression du compartiment",

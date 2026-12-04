@@ -2242,7 +2242,7 @@
 	"status_dnd": "방해 금지",
 	"status_dnd_note": "소리가 나지 않고, 통화가 울리지 않아요",
 	"status_menu_label": "{status, select, dnd {{name}, 방해 금지} other {{name}, 온라인}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, 방해 금지, {custom}} other {{name}, {custom}}}",
 	"status_online": "온라인",
 	"status_online_note": "평소처럼 소리와 통화를 받아요",
 	"storage_bucket_delete_failed": "버킷을 삭제하지 못했어요",

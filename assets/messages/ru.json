@@ -2242,7 +2242,7 @@
 	"status_dnd": "Не беспокоить",
 	"status_dnd_note": "Без звуков и без сигнала звонков",
 	"status_menu_label": "{status, select, dnd {{name}, не беспокоить} other {{name}, в сети}}",
-	"status_menu_label_custom": "{name}, {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}, не беспокоить, {custom}} other {{name}, {custom}}}",
 	"status_online": "В сети",
 	"status_online_note": "Звуки и звонки как обычно",
 	"storage_bucket_delete_failed": "Не удалось удалить бакет",

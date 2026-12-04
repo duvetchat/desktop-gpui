@@ -2242,7 +2242,7 @@
 	"status_dnd": "ห้ามรบกวน",
 	"status_dnd_note": "ไม่มีเสียง และการโทรจะไม่ดัง",
 	"status_menu_label": "{status, select, dnd {{name} ห้ามรบกวน} other {{name} ออนไลน์}}",
-	"status_menu_label_custom": "{name} {custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name} ห้ามรบกวน {custom}} other {{name} {custom}}}",
 	"status_online": "ออนไลน์",
 	"status_online_note": "มีเสียงและการโทรตามปกติ",
 	"storage_bucket_delete_failed": "ลบบักเก็ตไม่สำเร็จ",

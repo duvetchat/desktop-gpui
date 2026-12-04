@@ -997,9 +997,10 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .child(div().truncate().text_size(px(14.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
-                            // Do not disturb, else the custom status they set, else Online (desktop#694).
+                            // The custom status they set, else the status they chose (desktop#694). Do not disturb doesn't take
+                            // the custom status's place: the avatar's dot says it, as it says Online (#774).
                             .child(
-                                match (choice != 2).then(|| crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 12., th.c.ink2, &th, 0, true)).flatten() {
+                                match crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 12., th.c.ink2, &th, 0, true) {
                                     Some(status) => div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status),
                                     None => div().truncate().text_size(px(12.)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
                                 },
@@ -1406,5 +1407,17 @@ mod tests {
         assert!(src(include_str!("status_menu.rs")).contains("status_dot(status, false, None, th.c.pop_ring, th)"));
         assert!(src(include_str!("../chat/conversation.rs")).contains("status_dot(1, *mobile_only, None, th.c.bg, th)"));
         assert!(src(include_str!("now.rs")).contains("26.), 26., Some(*status), *mobile, th.c.sb_ring, &th)"));
+    }
+
+    // desktop#774: the profile row's line is the custom status the user set, in Do not disturb as when online, the
+    // avatar's dot saying which; without one, it's the status they chose. Its label says Do not disturb before it.
+    #[test]
+    fn the_profile_row_shows_the_custom_status_in_do_not_disturb_too() {
+        let row = include_str!("sidebar.rs").replace("\r\n", "\n");
+        assert!(row.contains("Online (#774).\n                            .child(\n                                match crate::chat::markdown::custom_status(me.status_text.as_deref()"));
+        assert!(!row.contains(&["(choice != 2)", ".then(|| crate::chat::markdown::custom_status"].concat()));
+        let label = |status: &str| crate::i18n::tv("status_menu_label_custom", &[("name", "Ana".into()), ("custom", "🌴 Away".into()), ("status", status.into())]);
+        assert_eq!(label("dnd"), "Ana, Do not disturb, 🌴 Away");
+        assert_eq!(label("online"), "Ana, 🌴 Away");
     }
 }

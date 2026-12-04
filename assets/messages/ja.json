@@ -2242,7 +2242,7 @@
 	"status_dnd": "取り込み中",
 	"status_dnd_note": "通知音を鳴らさず、通話も着信しません",
 	"status_menu_label": "{status, select, dnd {{name}、取り込み中} other {{name}、オンライン}}",
-	"status_menu_label_custom": "{name}、{custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}、取り込み中、{custom}} other {{name}、{custom}}}",
 	"status_online": "オンライン",
 	"status_online_note": "通常どおり通知音と通話が届きます",
 	"storage_bucket_delete_failed": "バケットを削除できませんでした",

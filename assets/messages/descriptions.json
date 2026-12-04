@@ -1903,7 +1903,7 @@
 	"status_dnd": "[short] A status the user can choose: no sounds, calls don't ring.",
 	"status_dnd_note": "Under Do not disturb in the status menu.",
 	"status_menu_label": "The profile row's button, which opens the status menu, for a screen reader. {name} is the user's name; status is the status they chose (dnd: Do not disturb, other: Online); each case is the whole label.",
-	"status_menu_label_custom": "The profile row's button, which opens the status menu, for a screen reader, while the row shows the user's custom status in place of Online. {name} is the user's name; {custom} is their custom status: its emoji (a character, or a custom emoji's :name:), then its text.",
+	"status_menu_label_custom": "The profile row's button, which opens the status menu, for a screen reader, while the row shows the user's custom status in place of the status they chose. {name} is the user's name; {custom} is their custom status: its emoji (a character, or a custom emoji's :name:), then its text; status is the status they chose (dnd: Do not disturb, said before the custom status, as the row shows it only by the avatar's dot; other: Online, left unsaid); each case is the whole label.",
 	"status_online": "[short] A status the user can choose.",
 	"status_online_note": "Under Online in the status menu.",
 	"storage_bucket_delete_failed": "Shown in the dialog when deleting a bucket and its files failed and the API gave no reason. A bucket is S3-compatible storage the files are kept in.",

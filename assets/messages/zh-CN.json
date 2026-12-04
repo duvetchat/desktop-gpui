@@ -2242,7 +2242,7 @@
 	"status_dnd": "请勿打扰",
 	"status_dnd_note": "没有声音，来电不会响铃",
 	"status_menu_label": "{status, select, dnd {{name}，请勿打扰} other {{name}，在线}}",
-	"status_menu_label_custom": "{name}，{custom}",
+	"status_menu_label_custom": "{status, select, dnd {{name}，请勿打扰，{custom}} other {{name}，{custom}}}",
 	"status_online": "在线",
 	"status_online_note": "声音和通话照常",
 	"storage_bucket_delete_failed": "无法删除存储桶",
