@@ -1,8 +1,8 @@
 //! MembersColumn, MembersPanel, MemberList and MembersButton, with lib/members.ts's memberGroups and
 //! lib/name-colors.ts's nameColor: a Space's members at the pane's right (260 px), under their highest hoisted role
-//! while online, the other online ones under Online, everyone offline under Offline, each by name, a row 48 px with a
-//! 35 px avatar; and the bar's button, the members' icon and the word, that opens and closes the column, which each
-//! kind of chat keeps in the layout prefs.
+//! while online, the other online ones under Online, everyone offline under Offline, each by name, a row 44 px with a
+//! 35 px avatar and a 1 px gap below it; and the bar's button, the members' icon and the word, that opens and closes the
+//! column, which each kind of chat keeps in the layout prefs.
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
@@ -21,8 +21,13 @@ use crate::ui::{self, avatar::avatar};
 pub const MEMBERS_COLUMN_MIN_PANE: f32 = 700.;
 /// MembersColumn's width (its w-65).
 pub const MEMBERS_COLUMN: f32 = 260.;
-/// MEMBER_ROW: a members list's row (MEMBER_ROW_TRIGGER's h-12), within its 8 px margins.
-pub const MEMBER_ROW: f32 = 48.;
+/// MEMBER_ROW_GAP: the gap below each row of a members list (MemberList's pb-px), so that one row, and the banner behind
+/// it, reads apart from the next (#770): a whole px, as half of one draws unevenly from one display's scale to another's.
+pub const MEMBER_ROW_GAP: f32 = 1.;
+/// A members list's row (MEMBER_ROW_TRIGGER's h-11), within its 8 px margins.
+const MEMBER_ROW_HEIGHT: f32 = 44.;
+/// MEMBER_ROW: a members list's row with the gap below it, the stride its rows in view and its spacers are counted by.
+pub const MEMBER_ROW: f32 = MEMBER_ROW_HEIGHT + MEMBER_ROW_GAP;
 /// GROUP_HEADING: a group's heading in a members list (its h-9).
 pub const GROUP_HEADING: f32 = 36.;
 const ROW_MARGIN: f32 = 8.;
@@ -316,7 +321,8 @@ impl AppView {
                         .id(SharedString::from(format!("member-{}", m.user_id)))
                         .mx(px(ROW_MARGIN))
                         .flex_none()
-                        .h(px(MEMBER_ROW))
+                        .h(px(MEMBER_ROW_HEIGHT))
+                        .mb(px(MEMBER_ROW_GAP))
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -350,7 +356,7 @@ impl AppView {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW)).opacity(if offline { 0.15 } else { 0.25 }))
+                                .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW_HEIGHT, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW_HEIGHT)).opacity(if offline { 0.15 } else { 0.25 }))
                                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
                         }))
                         .child({
@@ -553,6 +559,22 @@ pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // desktop#770: members' rows touched, and two banners one after the other read as one block. A row is 44 px, with a
+    // 1 px gap below it, outside the banner; the rows in view and the spacers go by the stride, row and gap, or the rows
+    // below the top spacer would move a px each time one left the view.
+    #[test]
+    fn a_row_is_44_px_with_a_1_px_gap_below_it_and_the_list_counts_both() {
+        assert_eq!((MEMBER_ROW_HEIGHT, MEMBER_ROW_GAP, MEMBER_ROW), (44., 1., 45.));
+        let src = include_str!("members.rs").replace("\r\n", "\n");
+        // The code, without these tests, which name what they look for.
+        let code = &src[..src.find("mod tests {").unwrap()];
+        assert!(code.contains(".h(px(MEMBER_ROW_HEIGHT))\n                        .mb(px(MEMBER_ROW_GAP))"));
+        // The banner is the row's height, the gap outside it.
+        assert!(code.contains("picture(src, BANNER_W, MEMBER_ROW_HEIGHT, gpui::ObjectFit::Cover)"));
+        // A group of 10 rows under its heading is 10 strides tall.
+        assert_eq!(shown_rows(&[10], 0., GROUP_HEADING + 10. * MEMBER_ROW, 0, MEMBER_ROW), vec![(0, 10)]);
+    }
 
     // lib/members.test.ts's shownRows cases.
     #[test]
