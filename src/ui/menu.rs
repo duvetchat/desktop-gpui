@@ -299,11 +299,11 @@ pub fn menu_separator(cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     /// Every .rs file under `dir`, its text with LF line endings (a Windows checkout has CRLF).
-    fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    pub(crate) fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
@@ -316,7 +316,7 @@ mod tests {
     }
 
     /// The arguments of the call whose `(` is at `open`, to the `)` that closes it.
-    fn call_at(text: &str, open: usize) -> &str {
+    pub(crate) fn call_at(text: &str, open: usize) -> &str {
         let mut depth = 0;
         for (i, c) in text[open..].char_indices() {
             match c {

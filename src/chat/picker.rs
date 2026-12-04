@@ -11,7 +11,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, LitHover, text_input::{InputEvent, TextInput}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -483,7 +483,7 @@ impl AppView {
                         .text_color(if chosen { th.c.ink } else { th.c.ink2 })
                         .cursor_pointer()
                         .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
-                        .when(!chosen, |d| d.hover(move |s| s.text_color(hover_ink)))
+                        .lit_hover(move |s| if chosen { s } else { s.text_color(hover_ink) })
                         .on_click(cx.listener(move |this, _, window, cx| this.switch_picker_tab(tab, window, cx)))
                         .child(label),
                 );

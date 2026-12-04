@@ -15,11 +15,11 @@ use crate::i18n::{t, tv};
 use crate::model::ROOM_VOICE;
 use crate::permissions::{flag, has_permission, shown_rooms};
 use crate::shell::pane::OpenHow;
-use crate::shell::sidebar::{chevron, space_icon, with_presence};
+use crate::shell::sidebar::{chevron, chevron_in, space_icon, with_presence};
 use crate::shell::AppView;
 use crate::store::state::State;
 use crate::theme::{Theme, theme};
-use crate::ui::{self, Size, avatar::avatar};
+use crate::ui::{self, LitHover, Size, avatar::avatar};
 
 pub const NOW_PREFS_KEY: &str = "duvet.nav.now.v1";
 /// The busiest voice rooms shown before "N more rooms".
@@ -409,13 +409,13 @@ impl AppView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(th.c.ink2)
                             .cursor_pointer()
-                            .hover(move |s| s.text_color(ink))
+                            .lit_hover(move |s| s.text_color(ink))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.now_prefs.all_rooms = !this.now_prefs.all_rooms;
                                 save_now_prefs(&this.now_prefs);
                                 cx.notify();
                             }))
-                            .child(ui::lucide(if prefs.all_rooms { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2))
+                            .child(ui::lit_lucide(if prefs.all_rooms { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2, ink))
                             .child(if prefs.all_rooms { t("shell_now_busiest_only") } else { tv("shell_now_more_rooms", &[("count", more_rooms.into())]) }),
                     );
                 }
@@ -479,7 +479,7 @@ impl AppView {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.c.ink2)
             .cursor_pointer()
-            .hover(move |s| s.text_color(ink))
+            .lit_hover(move |s| s.text_color(ink))
             .on_click(cx.listener(move |this, _, _, cx| {
                 toggle(&mut this.now_prefs);
                 save_now_prefs(&this.now_prefs);
@@ -488,7 +488,7 @@ impl AppView {
             .child(div().min_w_0().truncate().child(title))
             .when(folded, |d| d.child(count.to_string()))
             .child(div().flex_1())
-            .child(div().mb(px(1.)).child(chevron(!folded, th)))
+            .child(div().mb(px(1.)).child(ui::lit_part(chevron(!folded, th), chevron_in(!folded, ink))))
             .into_any_element()
     }
 

@@ -18,7 +18,7 @@ use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, theme};
-use crate::ui::{self, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
+use crate::ui::{self, LitHover, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
 
 /// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
 pub struct RoomView {
@@ -727,11 +727,11 @@ fn chat_intro(room: &str, space: &str, invite: Option<(WeakEntity<AppView>, Stri
             .font_weight(FontWeight::BOLD)
             .text_color(ink2)
             .cursor_pointer()
-            .hover(move |s| s.text_color(ink))
+            .lit_hover(move |s| s.text_color(ink))
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_invite(&space_id, &room_id, &name, cx));
             })
-            .child(ui::lucide("user-plus", 16., ink2))
+            .child(ui::lit_lucide("user-plus", 16., ink2, ink))
             .child(t("shell_invite_people"))
     });
     div()
@@ -1332,14 +1332,14 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
 }
 
 /// A reply's quote, or a command's line, with its menu (#445) where it names a message. A quote's click jumps to the
-/// message it quotes (quote_click); a command's line has its own.
+/// message it quotes (quote_click), and lights the quote under the pointer; a command's line has its own.
 pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &str, room: &str, entity: &WeakEntity<AppView>) -> AnyElement {
     let Some(menu) = crate::chat::context_menus::reference_menu(m, space, room, entity) else { return line };
     let wrap = div().max_w_full().min_w_0().on_mouse_down(gpui::MouseButton::Right, menu);
     match crate::chat::context_menus::quote_click(m, space, room) {
         Some(link) => {
             let view = entity.clone();
-            wrap.id(SharedString::from(format!("quote-{}", m.id)))
+            ui::lit(wrap.id(SharedString::from(format!("quote-{}", m.id))))
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| this.jump_to_link(&link, cx));
@@ -1353,13 +1353,19 @@ pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
 /// Its text through renderMarkdownLine, in the content face; one without text says so (chat_quote_without_text).
+/// It lights, but its author's name, under the pointer on its click (hover:text-duvet-ink).
 pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme) -> AnyElement {
+    ui::lit_part(quote(r, names, th, th.c.ink2), quote(r, names, th, th.c.ink)).into_any_element()
+}
+
+/// The quote in `ink`.
+fn quote(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme, ink: gpui::Hsla) -> AnyElement {
     let deleted = r.created_at.is_none();
     let content = r.content.clone().filter(|c| !c.trim().is_empty());
     let text: AnyElement = if deleted {
         div().min_w_0().truncate().italic().child(t("chat_quote_deleted")).into_any_element()
     } else if let Some(c) = content {
-        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, th.c.ink2, th, 0)).into_any_element()
+        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, ink, th, 0)).into_any_element()
     } else {
         div().min_w_0().truncate().italic().child(t("chat_quote_without_text")).into_any_element()
     };
@@ -1371,8 +1377,8 @@ pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &
         .gap(px(6.))
         .text_size(px(12.5))
         .line_height(relative(1.3))
-        .text_color(th.c.ink2)
-        .child(ui::lucide("reply", 13., th.c.ink2))
+        .text_color(ink)
+        .child(ui::lucide("reply", 13., ink))
         .children(name.filter(|_| !deleted).map(|n| div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(n)))
         .child(text)
         .into_any_element()
@@ -1397,7 +1403,7 @@ pub(crate) fn interaction_line(used: &serde_json::Value, bot: &str, room: &str, 
         .text_size(px(12.5))
         .line_height(relative(1.3))
         .text_color(th.c.ink2)
-        .child(ui::lucide("square-slash", 12., th.c.ink2).flex_none());
+        .child(ui::lit_lucide("square-slash", 12., th.c.ink2, th.c.ink));
     for piece in crate::i18n::rich(&tv("chat_interaction_used", &[("user", by.into()), ("command", what.into())])) {
         strip = strip.child(match piece {
             crate::i18n::Piece::Tag(tag, text) if tag == "who" => div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(text),
@@ -1408,7 +1414,7 @@ pub(crate) fn interaction_line(used: &serde_json::Value, bot: &str, room: &str, 
     match target {
         Some(id) => {
             let (r, hover) = (room.to_string(), th.c.ink);
-            strip.cursor_pointer().hover(move |s| s.text_color(hover)).on_click(move |_, _, cx| store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx))).into_any_element()
+            strip.cursor_pointer().lit_hover(move |s| s.text_color(hover)).on_click(move |_, _, cx| store(cx).update(cx, |s, cx| s.jump_to(&r, &id, cx))).into_any_element()
         }
         None => strip.into_any_element(),
     }

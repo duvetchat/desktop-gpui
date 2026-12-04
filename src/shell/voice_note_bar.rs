@@ -11,7 +11,7 @@ use crate::chat::voice_notes as vn;
 use crate::i18n::{Arg, t, tv};
 use crate::shell::AppView;
 use crate::theme::{radius, theme};
-use crate::ui;
+use crate::ui::{self, LitHover};
 
 impl AppView {
     pub(super) fn voice_note_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -79,7 +79,7 @@ impl AppView {
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.c.ink2)
-            .hover(move |s| s.bg(hover).text_color(hover_ink))
+            .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
             .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", Arg::Num(rate as f64))]), None))
             .on_click(move |_, _, _| vn::cycle_rate(&rid))
             .child(tv("media_playback_rate", &[("rate", Arg::Num(rate as f64))]));

@@ -17,7 +17,7 @@ use crate::shell::{AppView, FriendsTab};
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, Size, Variant, avatar::avatar, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, LitHover, Size, Variant, avatar::avatar, text_input::{InputEvent, TextInput}};
 
 #[derive(Default)]
 pub struct AddState {
@@ -43,7 +43,7 @@ fn sunk_well(th: &Theme) -> Div {
 }
 
 /// cardIconButtonClass: 36 px on a raised card, its glyph the danger's on hover for a removal.
-fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger: bool, th: &Theme) -> gpui::Stateful<Div> {
+fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger: bool, th: &Theme) -> ui::Lit {
     let hover_ink = if danger { th.c.danger } else { th.c.ink };
     div()
         .id(id)
@@ -57,8 +57,8 @@ fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger:
         .shadow(th.shadow.raised.clone())
         .text_color(th.c.ink2)
         .cursor_pointer()
-        .hover(move |s| s.text_color(hover_ink))
-        .child(gpui::svg().path(crate::assets::icon(glyph)).size(px(16.)).text_color(th.c.ink2))
+        .lit_hover(move |s| s.text_color(hover_ink))
+        .child(ui::lit_lucide(glyph, 16., th.c.ink2, hover_ink))
 }
 
 /// The `person` snippet: the 40 px avatar with its status dot, the name, then @username (or what they're doing).
@@ -170,7 +170,8 @@ impl AppView {
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .when(chosen, |d| d.bg(th.c.seg_thumb).text_color(th.c.ink).shadow(th.shadow.control.clone()))
-                    .when(!chosen, |d| d.text_color(th.c.ink2).hover(move |s| s.text_color(hover_ink)))
+                    .when(!chosen, |d| d.text_color(th.c.ink2))
+                    .lit_hover(move |s| if chosen { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.friends_tab = tab;
                         cx.notify();
@@ -471,10 +472,10 @@ impl AppView {
                             .rounded(px(12.))
                             .text_color(th.c.ink2)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg).text_color(decline_hover))
+                            .lit_hover(move |s| s.bg(hover_bg).text_color(decline_hover))
                             .tooltip(ui_tooltip(t("people_requests_decline")))
                             .on_click(move |_, _, cx| delete_request(&reject_id, "decline", cx))
-                            .child(gpui::svg().path(crate::assets::icon("x")).size(px(16.)).text_color(th.c.ink2)),
+                            .child(ui::lit_lucide("x", 16., th.c.ink2, decline_hover)),
                     ),
             );
         }
@@ -533,7 +534,7 @@ impl AppView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(th.c.ink2)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg).text_color(danger))
+                            .lit_hover(move |s| s.bg(hover_bg).text_color(danger))
                             .on_click(move |_, _, cx| delete_request(&id, "cancel", cx))
                             .child(t("dialog_cancel")),
                     ),

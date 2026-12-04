@@ -36,24 +36,24 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate]);
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys(shell_bindings(cfg!(target_os = "macos")));
 }
 
-/// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS, where
-/// Ctrl W closes a tab too (PaneView's, on every system); Ctrl K, Ctrl T, Ctrl W and Ctrl Shift S elsewhere. ⌃Tab and
-/// ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771), and ⌃⌘T or Ctrl Shift T shows or
-/// hides the tabs (#777).
+/// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS; Ctrl K,
+/// Ctrl T and Ctrl Shift S elsewhere. Ctrl W closes a tab on every system (PaneView's own key, which no dialog or menu
+/// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
+/// and ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777).
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, close_tab, sidebar, tabs, create) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n") };
+    let (switcher, new_tab, sidebar, tabs, create) = if mac { ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n") };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
         KeyBinding::new(new_tab, NewTab, None),
-        KeyBinding::new(close_tab, CloseTab, None),
+        KeyBinding::new("ctrl-w", ClosePaneTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(sidebar, ToggleSidebar, None),
@@ -61,7 +61,7 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new(create, OpenCreate, None),
     ];
     if mac {
-        keys.push(KeyBinding::new("ctrl-w", CloseTab, None));
+        keys.push(KeyBinding::new("cmd-w", CloseTab, None));
     }
     keys
 }
@@ -640,8 +640,6 @@ impl AppView {
 
     /// Whether a dialog or a menu is open, as the source's page finds them (`[role="dialog"], [role="alertdialog"],
     /// [role="menu"]`): its sheets, popovers and menus. A shortcut that opens a dialog of its own waits for them.
-    /// shortcut: the E2E engine's own sheets (a recovery key to save, a new device's setup) aren't counted; count them
-    /// if a shortcut over one turns out to matter.
     pub(crate) fn dialog_or_menu_open(&self) -> bool {
         let menus = self.pane_menu.is_some()
             || self.message_menu.is_some()
@@ -656,6 +654,12 @@ impl AppView {
             || self.member_menu.is_some()
             || self.status_menu.is_some()
             || self.sidebar_menu.is_some();
+        menus || self.dialog_open()
+    }
+
+    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's among them, or a
+    /// popover, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
+    pub(crate) fn dialog_open(&self) -> bool {
         let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some();
         let dialogs = self.switcher.is_some()
             || self.confirm.is_some()
@@ -677,7 +681,24 @@ impl AppView {
             || self.crop.is_some()
             || self.space_settings.is_some()
             || self.room_settings.is_some();
-        menus || popovers || dialogs
+        popovers || dialogs || self.gate_sheet_open()
+    }
+
+    /// The shell's keys wait for a dialog or a menu, as runShellShortcut leaves the key to them: true, and the key goes
+    /// on, while one is open.
+    fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {
+        let waits = self.dialog_or_menu_open();
+        if waits {
+            cx.propagate();
+        }
+        waits
+    }
+
+    /// The focused pane's tab closes (closeTab).
+    fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_channel() {
+            self.close_tabs(&[id], cx);
+        }
     }
 
     /// activateTab: one of the focused pane's tabs, shown.
@@ -870,29 +891,60 @@ impl Render for AppView {
             .line_height(gpui::relative(1.5))
             .overflow_hidden()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.open_switcher(OpenHow::Tab, window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-                if let Some(id) = this.active_channel() {
-                    this.close_tabs(&[id], cx);
+            // The switcher's key opens it, and closes it while it's open; over another dialog it goes on, as that one
+            // closes first, but not over a menu (handleWindowKeydown).
+            .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
+                if this.switcher.is_some() {
+                    this.close_switcher(cx);
+                } else if this.dialog_open() {
+                    cx.propagate();
+                } else {
+                    this.open_switcher(OpenHow::Here, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            // The tabs shown or hidden (#777), not over a dialog or a menu, as the source's shell keys aren't.
+            // The other shell keys, not over a dialog or a menu: there the key stays theirs (the switcher's Ctrl N, its
+            // next result).
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.open_switcher(OpenHow::Tab, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.close_active_tab(cx);
+            }))
+            // PaneView's Ctrl W, over anything.
+            .on_action(cx.listener(|this, _: &ClosePaneTab, _, cx| this.close_active_tab(cx)))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.step_tab(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.step_tab(-1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.toggle_sidebar(cx);
+            }))
+            // The tabs shown or hidden (#777).
             .on_action(cx.listener(|this, _: &ToggleTabs, _, cx| {
-                if this.dialog_or_menu_open() {
-                    cx.propagate();
+                if this.shell_key_waits(cx) {
                     return;
                 }
                 this.toggle_tabs(cx);
             }))
-            // The Create chooser, not over a dialog or a menu: there the key stays theirs (the switcher's Ctrl N, its
-            // next result).
             .on_action(cx.listener(|this, _: &OpenCreate, window, cx| {
-                if this.dialog_or_menu_open() {
-                    cx.propagate();
+                if this.shell_key_waits(cx) {
                     return;
                 }
                 this.open_create(true, window, cx);
@@ -1055,7 +1107,7 @@ mod tests {
         assert_eq!(at("cmd-k"), Some("shell::OpenSwitcher"));
         assert_eq!(at("cmd-t"), Some("shell::NewTab"));
         assert_eq!(at("cmd-w"), Some("shell::CloseTab"));
-        assert_eq!(at("ctrl-w"), Some("shell::CloseTab"));
+        assert_eq!(at("ctrl-w"), Some("shell::ClosePaneTab"));
         assert_eq!(at("ctrl-cmd-s"), Some("shell::ToggleSidebar"));
         assert_eq!(at("ctrl-cmd-t"), Some("shell::ToggleTabs"));
         assert_eq!(at("ctrl-tab"), Some("shell::NextTab"));
@@ -1065,7 +1117,7 @@ mod tests {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate")];
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
     }
 
@@ -1083,6 +1135,33 @@ mod tests {
         assert!(!panes.contains("\"keys_ctrl_with\"") && !panes.contains("\"keys_ctrl_shift_with\""));
     }
 
+    // runShellShortcut: the shell's keys (New tab, ⌘W, the tabs' steps, the sidebar's, the tabs', Create) wait for a
+    // dialog or a menu, whose key it stays. The switcher's key waits for a dialog alone and closes its own
+    // (handleWindowKeydown), and PaneView's Ctrl W closes the focused pane's tab over anything, so on macOS it's an
+    // action of its own beside ⌘W.
+    #[test]
+    fn the_shell_keys_wait_for_a_dialog_or_a_menu_but_ctrl_w() {
+        let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+        assert_eq!((on(true, "cmd-w"), on(true, "ctrl-w"), on(false, "ctrl-w")), (Some("shell::CloseTab"), Some("shell::ClosePaneTab"), Some("shell::ClosePaneTab")));
+        assert!(shell_bindings(false).iter().all(|b| b.action().name() != "shell::CloseTab"));
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let handler = |action: &str| {
+            let at = shell.find(&format!("_: &{action}, ")).unwrap_or_else(|| panic!("{action}"));
+            shell[at..].split_once("}))").unwrap().0.to_string()
+        };
+        for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate"] {
+            assert!(handler(action).contains("| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n"), "{action}");
+        }
+        assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open();\n        if waits {\n            cx.propagate();"));
+        assert!(shell.contains("_: &ClosePaneTab, _, cx| this.close_active_tab(cx)))"));
+        assert!(handler("OpenSwitcher").contains("if this.switcher.is_some() {\n                    this.close_switcher(cx);\n                } else if this.dialog_open() {\n                    cx.propagate();\n                } else {\n                    this.open_switcher(OpenHow::Here, window, cx);"));
+        // A menu isn't a dialog: the switcher's key opens it over one, as the source's does.
+        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self) -> bool {").unwrap()..];
+        let dialogs = &dialogs[..dialogs.find("\n    }\n").unwrap()];
+        assert!(!dialogs.contains("_menu") && dialogs.contains("self.picker.is_some()") && dialogs.contains("self.switcher.is_some()"));
+        assert!(shell.contains("        menus || self.dialog_open()\n    }"));
+    }
+
     // desktop#771: ⌘N on macOS and Ctrl N elsewhere open the Create chooser, whose button in the sidebar's title line
     // says them; macOS's Ctrl N stays the text fields' and the switcher's (its next result), and over a dialog or a menu
     // the key goes on to it.
@@ -1097,7 +1176,7 @@ mod tests {
         let src = |s: &str| s.replace("\r\n", "\n");
         let shell = src(include_str!("mod.rs"));
         assert!(shell.contains(
-            "_: &OpenCreate, window, cx| {\n                if this.dialog_or_menu_open() {\n                    cx.propagate();\n                    return;\n                }\n                this.open_create(true, window, cx);"
+            "_: &OpenCreate, window, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.open_create(true, window, cx);"
         ));
         assert!(shell.contains("let dialogs = self.switcher.is_some()\n            || self.confirm.is_some()"));
         let sidebar = src(include_str!("sidebar.rs"));
@@ -1123,7 +1202,7 @@ mod tests {
         assert_eq!([true, false].map(|mac| shell_keys_on(mac, ShellKey::ToggleTabs)), ["⌃⌘T", "Ctrl Shift T"]);
         let src = |s: &str| s.replace("\r\n", "\n");
         let shell = src(include_str!("mod.rs"));
-        assert!(shell.contains("_: &ToggleTabs, _, cx| {\n                if this.dialog_or_menu_open() {\n                    cx.propagate();\n                    return;\n                }\n                this.toggle_tabs(cx);"));
+        assert!(shell.contains("_: &ToggleTabs, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.toggle_tabs(cx);"));
         let panes = src(include_str!("panes.rs"));
         let strip = &panes[panes.find("pub(super) fn title_strip(").unwrap()..panes.find("fn strip_tab(").unwrap()];
         let hidden = strip.find("if self.layout.open_chats == \"hidden\" {").unwrap();

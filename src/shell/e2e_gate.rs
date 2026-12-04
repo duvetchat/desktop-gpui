@@ -97,6 +97,52 @@ fn lockable_keyring() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
+/// A sheet the gate draws over the app, a dialog where the rest is its bar: a recovery key to save (a first device's, a
+/// change of keys', starting over's), a new device's request to be approved, or this new device's setup.
+#[derive(Debug, PartialEq)]
+enum GateSheet {
+    RecoveryKey(String),
+    Approval(serde_json::Value),
+    Setup,
+}
+
+/// Whether the device may begin a way of its setup: a new one, with none begun or with its QR or its code.
+fn may_begin(state: &EngineState) -> bool {
+    match state {
+        EngineState::NewDevice { setup: None } => true,
+        EngineState::NewDevice { setup: Some(s) } => matches!(s.get("way").and_then(|w| w.as_str()), Some("qr") | Some("code")),
+        _ => false,
+    }
+}
+
+/// The sheet the gate draws for the engine's state, if any, with the setup's open or not: what the gate shows and what
+/// the shell's keys wait for are this one choice.
+fn gate_sheet(state: &EngineState, setup_open: bool) -> Option<GateSheet> {
+    if let EngineState::FirstDevice { recovery_key: Some(key), .. } = state {
+        return Some(GateSheet::RecoveryKey(key.clone()));
+    }
+    // A change of keys' new recovery key, which the person saves before anything goes up.
+    if let EngineState::Ready { rotation: Some(rotation), .. } = state {
+        if let Some(key) = rotation.get("recoveryKey").and_then(|k| k.as_str()) {
+            return Some(GateSheet::RecoveryKey(key.to_string()));
+        }
+    }
+    // Starting over's recovery key, as a first device's.
+    if let EngineState::NewDevice { setup: Some(setup) } = state {
+        if let (Some("reset"), Some(key)) = (setup.get("way").and_then(|w| w.as_str()), setup.get("recoveryKey").and_then(|k| k.as_str())) {
+            return Some(GateSheet::RecoveryKey(key.to_string()));
+        }
+    }
+    // A new device's request to be approved, until its transfer went.
+    if let EngineState::Ready { approval: Some(approval), .. } = state {
+        if approval.get("step").and_then(|s| s.as_str()) != Some("confirmed") {
+            return Some(GateSheet::Approval(approval.clone()));
+        }
+    }
+    // The setup's sheet, while the device is a new one that may begin a way.
+    (setup_open && may_begin(state)).then_some(GateSheet::Setup)
+}
+
 #[derive(Clone, Copy)]
 enum Run {
     /// New keys, asked first naming what the new list drops (askForNewKeys).
@@ -214,42 +260,25 @@ impl AppView {
         })
     }
 
-    /// The gate: the recovery key's dialog, or the bar.
+    /// Whether the gate draws a sheet over the app, which the shell's keys wait for as for any dialog.
+    pub(crate) fn gate_sheet_open(&self) -> bool {
+        gate_sheet(&crate::e2e::app::state(), self.gate.setup_open).is_some()
+    }
+
+    /// The gate: a sheet (a recovery key's, an approval's, the setup's), or the bar.
     pub(crate) fn e2e_gate_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = crate::e2e::app::shown();
         let state = shown.state.clone();
-        if let EngineState::FirstDevice { recovery_key: Some(key), .. } = &state {
-            return Some(self.recovery_key_view(key.clone(), window, cx));
-        }
-        // A change of keys' new recovery key, which the person saves before anything goes up.
-        if let EngineState::Ready { rotation: Some(rotation), .. } = &state {
-            if let Some(key) = rotation.get("recoveryKey").and_then(|k| k.as_str()) {
-                return Some(self.recovery_key_view(key.to_string(), window, cx));
-            }
-        }
-        // Starting over's recovery key, as a first device's.
-        if let EngineState::NewDevice { setup: Some(setup) } = &state {
-            if let (Some("reset"), Some(key)) = (setup.get("way").and_then(|w| w.as_str()), setup.get("recoveryKey").and_then(|k| k.as_str())) {
-                return Some(self.recovery_key_view(key.to_string(), window, cx));
-            }
-        }
-        // The setup's sheet, while the device is a new one that may begin a way.
-        let may_begin = match &state {
-            EngineState::NewDevice { setup: None } => true,
-            EngineState::NewDevice { setup: Some(s) } => matches!(s.get("way").and_then(|w| w.as_str()), Some("qr") | Some("code")),
-            _ => false,
-        };
-        if !may_begin {
+        let sheet = gate_sheet(&state, self.gate.setup_open);
+        // Past a recovery key's sheet, the setup's closes once the device can't begin a way.
+        if !matches!(sheet, Some(GateSheet::RecoveryKey(_))) && !may_begin(&state) {
             self.gate.setup_open = false;
         }
-        // A new device's request to be approved, until its transfer went.
-        if let EngineState::Ready { approval: Some(approval), .. } = &state {
-            if approval.get("step").and_then(|s| s.as_str()) != Some("confirmed") {
-                return Some(self.approval_view(approval.clone(), window, cx));
-            }
-        }
-        if self.gate.setup_open {
-            return Some(self.setup_view(window, cx));
+        match sheet {
+            Some(GateSheet::RecoveryKey(key)) => return Some(self.recovery_key_view(key, window, cx)),
+            Some(GateSheet::Approval(approval)) => return Some(self.approval_view(approval, window, cx)),
+            Some(GateSheet::Setup) => return Some(self.setup_view(window, cx)),
+            None => {}
         }
         // A new state shows its bar again; a restore's is a bar of its own, whose dismissal leaves a later one shown.
         let restoring = matches!(state, EngineState::Ready { rotation: None, keys_again: false, .. }) && matches!(shown.backup, crate::e2e::engine::backup::BackupShown::Restoring { .. });
@@ -742,5 +771,49 @@ impl AppView {
         let title = if step == "asked" { t("e2e_approval_ask") } else { t("e2e_approval_title") };
         // Esc and a press outside answer nothing: only its buttons do.
         ui::sheet::alert(ui::sheet::SheetParts { title: SharedString::from(title), description: None, body, foot, width: 400., lead: None, close_outside: false }, window, cx).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // EncryptionGate's dialogs and sheet are dialogs as any other: what the gate shows over the app (a recovery key to
+    // save, an approval, the setup) is one choice, which the shell's keys ask as they ask of any dialog, so ⌘N and ⌃⌘T
+    // don't act over them.
+    #[test]
+    fn the_gates_sheets_are_one_choice_that_the_shell_keys_wait_for() {
+        let key = |k: &str| Some(GateSheet::RecoveryKey(k.into()));
+        let ready = |rotation: Option<serde_json::Value>, approval: Option<serde_json::Value>| EngineState::Ready { rotation, approval, keys_again: false };
+        let new_device = |setup: Option<serde_json::Value>| EngineState::NewDevice { setup };
+        assert_eq!(gate_sheet(&EngineState::FirstDevice { recovery_key: Some("K1".into()), finishing: false }, false), key("K1"));
+        assert_eq!(gate_sheet(&EngineState::FirstDevice { recovery_key: None, finishing: true }, true), None);
+        assert_eq!(gate_sheet(&ready(Some(json!({"recoveryKey": "K2"})), None), false), key("K2"));
+        assert_eq!(gate_sheet(&ready(Some(json!({"recoveryKey": null})), None), false), None);
+        assert_eq!(gate_sheet(&new_device(Some(json!({"way": "reset", "recoveryKey": "K3"}))), false), key("K3"));
+        assert_eq!(gate_sheet(&new_device(Some(json!({"way": "reset"}))), true), None);
+        let asked = json!({"step": "asked", "device": "d"});
+        assert_eq!(gate_sheet(&ready(None, Some(asked.clone())), false), Some(GateSheet::Approval(asked)));
+        assert_eq!(gate_sheet(&ready(None, Some(json!({"step": "confirmed"}))), false), None);
+        // A change of keys' recovery key comes before an approval.
+        assert_eq!(gate_sheet(&ready(Some(json!({"recoveryKey": "K4"})), Some(json!({"step": "asked"}))), false), key("K4"));
+        // The setup's sheet, only while it's open and the device may begin a way.
+        for setup in [None, Some(json!({"way": "qr"})), Some(json!({"way": "code"}))] {
+            assert_eq!(gate_sheet(&new_device(setup.clone()), true), Some(GateSheet::Setup));
+            assert_eq!(gate_sheet(&new_device(setup), false), None);
+        }
+        assert_eq!(gate_sheet(&new_device(Some(json!({"way": "finishing"}))), true), None);
+        assert_eq!(gate_sheet(&EngineState::ready(), true), None);
+        // The gate draws what it chooses, and the shell counts it among its dialogs.
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let gate = src(include_str!("e2e_gate.rs"));
+        let view = &gate[gate.find("pub(crate) fn e2e_gate_view(").unwrap()..];
+        let view = &view[..view.find("\n    }\n").unwrap()];
+        assert!(view.contains("let sheet = gate_sheet(&state, self.gate.setup_open);"));
+        assert!(!view.contains("recoveryKey") && !view.contains("approval: Some(") && !view.contains("if self.gate.setup_open {"));
+        let shell = src(include_str!("mod.rs"));
+        assert!(shell.contains("        popovers || dialogs || self.gate_sheet_open()\n    }"));
+        assert!(!shell.contains("E2E engine's own sheets"));
     }
 }

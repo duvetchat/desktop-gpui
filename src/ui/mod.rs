@@ -17,6 +17,9 @@ pub mod tooltip;
 pub mod slider;
 pub mod twemoji;
 pub mod volume;
+mod lit;
+
+pub use lit::{Lit, LitHover, LitPart, lit, lit_part};
 
 use gpui::{Focusable,
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -106,7 +109,7 @@ pub fn button(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> gpui::Stateful<Div> {
+) -> Lit {
     button_with(id, None, label, variant, size, disabled, cx)
 }
 
@@ -119,7 +122,7 @@ pub fn icon_label_button(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> gpui::Stateful<Div> {
+) -> Lit {
     button_with(id, Some(icon), label, variant, size, disabled, cx)
 }
 
@@ -131,7 +134,7 @@ fn button_with(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> gpui::Stateful<Div> {
+) -> Lit {
     let t = theme(cx);
     let (bg, ink, shadow) = match variant {
         Variant::Primary => (Some(t.c.accent), t.c.on_accent, t.shadow.control.clone()),
@@ -142,8 +145,9 @@ fn button_with(
     };
     let hover = t.c.hover;
     let ink_hover = t.c.ink;
-    let mut b = div()
-        .id(id)
+    // A quiet button's icon lights with its words.
+    let icon_lit = if variant == Variant::Quiet && !disabled { ink_hover } else { ink };
+    let mut b = lit(div().id(id))
         .flex()
         .flex_none()
         .items_center()
@@ -153,7 +157,7 @@ fn button_with(
         .font_family(faces::SANS)
         .text_color(ink)
         .when(!disabled, |d| d.shadow(shadow))
-        .when_some(icon, |d, name| d.child(lucide(name, 16., ink)))
+        .when_some(icon, |d, name| d.child(lit_lucide(name, 16., ink, icon_lit)))
         .child(label.into());
     b = match size {
         Size::Md => b.h(px(34.)).rounded(radius::CONTROL).px(px(14.)).text_size(px(13.)),
@@ -165,7 +169,7 @@ fn button_with(
     if disabled {
         b = b.opacity(0.45);
     } else {
-        b = b.cursor_pointer().hover(move |s| match variant {
+        b = b.cursor_pointer().lit_hover(move |s| match variant {
             Variant::Quiet => s.bg(hover).text_color(ink_hover),
             // brightness(1.06), as a light veil over the fill.
             _ => s.opacity(0.94),
@@ -183,7 +187,7 @@ pub fn icon_button(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> gpui::Stateful<Div> {
+) -> Lit {
     let t = theme(cx);
     let (bx, r, glyph) = match size {
         Size::Md => (30., radius::TILE, 16.),
@@ -192,8 +196,7 @@ pub fn icon_button(
     let ink = if active { t.c.accent_text } else { t.c.ink2 };
     let hover = t.c.hover;
     let hover_ink = t.c.ink;
-    div()
-        .id(id)
+    lit(div().id(id))
         .size(px(bx))
         .flex()
         .flex_none()
@@ -204,14 +207,19 @@ pub fn icon_button(
         .text_color(ink)
         .when(disabled, |d| d.opacity(0.45))
         .when(!disabled, |d| {
-            d.cursor_pointer().hover(move |s| s.bg(hover).text_color(hover_ink)).on_click(on_click)
+            d.cursor_pointer().lit_hover(move |s| s.bg(hover).text_color(hover_ink)).on_click(on_click)
         })
-        .child(svg().path(icon(name)).size(px(glyph)).text_color(ink))
+        .child(lit_lucide(name, glyph, ink, if disabled { ink } else { hover_ink }))
 }
 
 /// A Lucide icon at `size`, in `color`.
 pub fn lucide(name: &str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(icon(name)).size(px(size)).flex_none().text_color(color)
+}
+
+/// A Lucide icon in `rest`, and in `lit` while the pointer is on the Lit around it: the colour its hover gives the text.
+pub fn lit_lucide(name: &str, size: f32, rest: Hsla, lit: Hsla) -> LitPart {
+    lit_part(lucide(name, size, rest), lucide(name, size, lit))
 }
 
 /// `.auth-link`: the accent's text, bold and underlined (an `<a>`'s own line, which the class leaves).

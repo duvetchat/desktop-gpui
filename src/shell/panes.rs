@@ -18,7 +18,7 @@ use crate::shell::region;
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Mode, Theme, faces, radius, theme};
-use crate::ui::{self, Size, avatar::avatar, menu, svg_image::svg_image};
+use crate::ui::{self, LitHover, Size, avatar::avatar, menu, svg_image::svg_image};
 
 const HELLO_ON_LIGHT: &str = include_str!("../../assets/brand/mascot/light/hello.svg");
 const HELLO_ON_DARK: &str = include_str!("../../assets/brand/mascot/dark/hello.svg");
@@ -101,8 +101,7 @@ fn tab_active(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
 }
 
 fn tab_idle(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
-    let (hover, hover_ink) = (th.c.hover, th.c.ink);
-    d.bg(th.c.hover_soft).child(inset_ring(0.5, th.c.line)).hover(move |s| s.bg(hover).text_color(hover_ink))
+    d.bg(th.c.hover_soft).child(inset_ring(0.5, th.c.line))
 }
 
 /// The tab something would join, dropped on it: the accent's tint and line, in place of its own look.
@@ -257,6 +256,9 @@ impl AppView {
             tab_idle(d, th)
         };
         d = self.with_marks(d, &tab.channel_id, marks, th);
+        // An idle tab lights its fill and its words under the pointer.
+        let idle = !marks.join && !is_active;
+        let (hover, hover_ink) = (th.c.hover, th.c.ink);
         let mark = if tab.is_conversation() {
             None
         } else if tab.channel_type == "voice" {
@@ -292,7 +294,8 @@ impl AppView {
             tab: Some(tab.clone()),
             source_leaf: Some(self.focused.clone()),
         };
-        d.tooltip(ui::tooltip::tip(tip, None))
+        d.lit_hover(move |s| if idle { s.bg(hover).text_color(hover_ink) } else { s })
+            .tooltip(ui::tooltip::tip(tip, None))
             .on_drag(drag, |d, _, _, cx| {
                 crate::shell::room_drag::started(d);
                 cx.new(|_| crate::shell::room_drag::RoomDragView { name: d.name.clone().into(), category: false })
@@ -343,7 +346,8 @@ impl AppView {
                     .rounded(radius::CHIP)
                     .cursor_pointer()
                     .when(half.focused, |d| d.bg(th.c.hover).text_color(th.c.ink))
-                    .when(!half.focused, |d| d.text_color(th.c.ink2).hover(move |s| s.text_color(hover_ink)))
+                    .when(!half.focused, |d| d.text_color(th.c.ink2))
+                    .lit_hover(move |s| if half.focused { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.focused = leaf_id.clone();
                         this.show_friends = false;
@@ -352,7 +356,7 @@ impl AppView {
                     .child(
                         div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
                             Some(t) => icon_of(t, 12., true, st, th),
-                            None => ui::lucide("search", 14., th.c.ink2).into_any_element(),
+                            None => ui::lit_lucide("search", 14., th.c.ink2, if half.focused { th.c.ink2 } else { hover_ink }).into_any_element(),
                         }),
                     )
                     .child(div().min_w_0().truncate().child(title)),
