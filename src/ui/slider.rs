@@ -20,6 +20,22 @@ pub fn value_at(x: f32, left: f32, width: f32, min: f32, max: f32) -> f32 {
     (min + share * (max - min)).round()
 }
 
+/// A key's new value for the range input that has the focus (Chromium's RangeInputType): the arrows a step, Page Up and
+/// Page Down a tenth of the range, Home and End its ends, within them. None for any other key.
+pub fn key_value(key: &str, value: f32, min: f32, max: f32) -> Option<f32> {
+    let big = ((max - min) / 10.).max(1.);
+    let to = match key {
+        "up" | "right" => value + 1.,
+        "down" | "left" => value - 1.,
+        "pageup" => value + big,
+        "pagedown" => value - big,
+        "home" => min,
+        "end" => max,
+        _ => return None,
+    };
+    Some(to.clamp(min, max))
+}
+
 /// The slider, keyed by `id` (its drag lasts across frames); `on_change` gets each new value.
 pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
     slider_wide(id, value, min, max, 150., on_change, window, cx)
@@ -101,5 +117,23 @@ mod tests {
         // Past either end, the end.
         assert_eq!(value_at(0., 100., 150., 0., 200.), 0.);
         assert_eq!(value_at(999., 100., 150., 0., 200.), 200.);
+    }
+
+    // A focused range input's own keys: a step, a tenth, the ends, never past them; anything else isn't its.
+    #[test]
+    fn the_arrows_page_keys_home_and_end_move_it_within_its_range() {
+        assert_eq!(key_value("right", 50., 0., 100.), Some(51.));
+        assert_eq!(key_value("up", 50., 0., 100.), Some(51.));
+        assert_eq!(key_value("left", 50., 0., 100.), Some(49.));
+        assert_eq!(key_value("down", 50., 0., 100.), Some(49.));
+        assert_eq!(key_value("pageup", 50., 0., 100.), Some(60.));
+        assert_eq!(key_value("pagedown", 50., 0., 100.), Some(40.));
+        assert_eq!(key_value("home", 50., 0., 100.), Some(0.));
+        assert_eq!(key_value("end", 50., 0., 100.), Some(100.));
+        assert_eq!(key_value("right", 100., 0., 100.), Some(100.));
+        assert_eq!(key_value("pagedown", 4., 0., 100.), Some(0.));
+        assert_eq!(key_value("pageup", 3., 0., 5.), Some(4.));
+        assert_eq!(key_value("escape", 50., 0., 100.), None);
+        assert_eq!(key_value("a", 50., 0., 100.), None);
     }
 }

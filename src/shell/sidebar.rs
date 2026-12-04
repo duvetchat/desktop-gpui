@@ -1045,9 +1045,12 @@ impl AppView {
                     crate::voice::toggle_deafen();
                 }
             })
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                this.output_menu = Some((e.position, gpui::Corner::TopLeft));
+                // The bar takes the focus as the menu opens (focusVolume), so the keyboard reaches it.
+                let focus = cx.focus_handle();
+                this.focus_soon = Some(focus.clone());
+                this.output_menu = Some(OutputMenu { at: e.position, focus, back: window.focused(cx), keyboard: false });
                 cx.notify();
             }));
         let settings = quiet_square("settings", "settings", false, false, t("shell_settings"), &th).on_click(cx.listener(|this, _, _, cx| {
@@ -1056,10 +1059,20 @@ impl AppView {
         div().flex_none().flex().items_center().gap(px(2.)).child(mute).child(deafen).child(settings)
     }
 
+    /// Closes deafen's menu, the focus going back where it was as it opened.
+    fn close_output_menu(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if let Some(back) = self.output_menu.take().and_then(|m| m.back) {
+            back.focus(window);
+        }
+        cx.notify();
+    }
+
     /// Deafen's right-click menu, at the pointer: how loud the others play, a bar over the voice and shared sound under
-    /// its name and its percent (`px-2 pt-1 pb-1.5`, the bar the menu's width).
+    /// its name and its percent (`px-2 pt-1 pb-1.5`, the bar the menu's width). The bar has the focus: the range
+    /// input's keys move it, and Esc closes the menu.
     pub(crate) fn output_menu_view(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, corner) = self.output_menu?;
+        let menu = self.output_menu.as_ref()?;
+        let (at, focus, keyboard) = (menu.at, menu.focus.clone(), menu.keyboard);
         let th = theme(cx).clone();
         let value = crate::voice::output_volume();
         let view = cx.entity().downgrade();
@@ -1068,6 +1081,22 @@ impl AppView {
             let _ = view.update(cx, |_, cx| cx.notify());
         });
         let volume = div()
+            .track_focus(&focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                if key == "escape" {
+                    this.close_output_menu(window, cx);
+                } else if let Some(v) = ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100.) {
+                    crate::voice::set_output_volume(v / 100.);
+                    if let Some(m) = this.output_menu.as_mut() {
+                        m.keyboard = true;
+                    }
+                    cx.notify();
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+            }))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -1076,14 +1105,20 @@ impl AppView {
             .pb(px(6.))
             .child(div().flex().items_center().justify_between().gap(px(8.)).child(ui::overline(t("shell_output_volume"), cx)).child(div().text_size(px(11.)).text_color(th.c.ink2).child(crate::i18n::format_percent(((value * 100.).round()) as f64))))
             // The range input is 4 px tall, its thumb past it; the menu's 224 px less its padding and the bar's.
-            .child(div().h(px(4.)).flex().items_center().child(ui::slider::slider_wide("output-volume", (value * 100.).round(), 0., 100., 196., on_change, window, cx)));
+            .child(
+                div()
+                    .relative()
+                    .h(px(4.))
+                    .flex()
+                    .items_center()
+                    .child(ui::slider::slider_wide("output-volume", (value * 100.).round(), 0., 100., 196., on_change, window, cx))
+                    // Once a key moved it, the focus's outline, as the input's focus-visible: the accent's 2 px, 2 px out.
+                    .when(keyboard, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(px(6.)).border(px(2.)).border_color(th.c.accent))),
+            );
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(at, corner, vec![volume.into_any_element()], move |_, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.output_menu = None;
-                    cx.notify();
-                });
+            ui::menu::menu_panel(at, gpui::Corner::TopLeft, vec![volume.into_any_element()], move |window, cx| {
+                let _ = view.update(cx, |this, cx| this.close_output_menu(window, cx));
             }, cx)
             .into_any_element(),
         )
@@ -1201,6 +1236,15 @@ fn filter_dot(option: Filter, picked: Filter, unread_chats: bool, unread_rooms: 
     }
 }
 
+/// Deafen's menu, open: where the right-click was; the focus its bar takes as it opens and what had the focus before,
+/// which has it back as it closes; and whether a key moved the bar, which then shows the focus's outline.
+pub(crate) struct OutputMenu {
+    at: gpui::Point<gpui::Pixels>,
+    focus: gpui::FocusHandle,
+    back: Option<gpui::FocusHandle>,
+    keyboard: bool,
+}
+
 /// MediaButton, tone quiet, shape square, 32 px (`rounded-tile! size-8!`): no fill until hovered; pressed, the call
 /// red; disabled, faded, as a moderator's hold or a room without Speak leaves it.
 fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, disabled: bool, tip: String, th: &Theme) -> gpui::Stateful<Div> {
@@ -1295,7 +1339,7 @@ mod tests {
         assert!(controls.contains("quiet_square(\"mute\", if muted { \"mic-off\" } else { \"mic\" }, muted, !can_speak, mic_tip, &th)"));
         assert!(controls.contains("quiet_square(\"deafen\", if deafened { \"headphone-off\" } else { \"headphones\" }, deafened, held, deafen_label, &th)"));
         assert!(controls.contains("this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);"));
-        assert!(controls.contains("this.output_menu = Some((e.position, gpui::Corner::TopLeft));"));
+        assert!(controls.contains("this.output_menu = Some(OutputMenu { at: e.position, focus, back: window.focused(cx), keyboard: false });"));
         let menu = &code[code.find("pub(crate) fn output_menu_view(").unwrap()..];
         assert!(menu.contains("ui::slider::slider_wide(\"output-volume\""));
         assert!(!code.contains(&["voice", "_menu"].concat()) && !code.contains(&["\"head", "set\""].concat()));
@@ -1311,6 +1355,27 @@ mod tests {
         }
         assert!(files >= 18);
         assert_eq!(crate::i18n::t("shell_voice_button"), "shell_voice_button");
+    }
+
+    // desktop#772: deafen's bar takes the focus as its menu opens (focusVolume), so the keyboard reaches it: a range
+    // input's keys move it, after which it shows the focus's outline, and Esc closes the menu as a press outside does,
+    // the focus going back where it was.
+    #[test]
+    fn deafens_bar_takes_the_focus_as_its_menu_opens_and_its_keys_move_it() {
+        let sidebar = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let code = &sidebar[..sidebar.find("mod tests {").unwrap()];
+        let controls = &code[code.find("fn profile_controls(").unwrap()..code.find("fn close_output_menu(").unwrap()];
+        assert!(controls.contains("this.focus_soon = Some(focus.clone());\n                this.output_menu = Some(OutputMenu { at: e.position, focus, back: window.focused(cx), keyboard: false });"));
+        let close = &code[code.find("fn close_output_menu(").unwrap()..code.find("pub(crate) fn output_menu_view(").unwrap()];
+        assert!(close.contains("if let Some(back) = self.output_menu.take().and_then(|m| m.back) {\n            back.focus(window);\n        }"));
+        let menu = &code[code.find("pub(crate) fn output_menu_view(").unwrap()..code.find("fn filter_switch(").unwrap()];
+        assert!(menu.contains(".track_focus(&focus)\n            .on_key_down("));
+        assert!(menu.contains("if key == \"escape\" {\n                    this.close_output_menu(window, cx);"));
+        assert!(menu.contains("ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100.)"));
+        assert!(menu.contains("crate::voice::set_output_volume(v / 100.);\n                    if let Some(m) = this.output_menu.as_mut() {\n                        m.keyboard = true;"));
+        assert!(menu.contains(".when(keyboard, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(px(6.)).border(px(2.)).border_color(th.c.accent)))"));
+        assert!(menu.contains("view.update(cx, |this, cx| this.close_output_menu(window, cx))"));
+        assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100.), Some(90.));
     }
 
     // desktop#773: a presence dot and its ring are a third of their avatar, the dot 8 px at least, so the sidebar's, the
