@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `215e70b` (dev,
-2026-12-04, version 1.2.19): 165 in all, the 50 merges into `dev`, the 24 merges inside a pull request, and the 91
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `3bc8f88` (dev,
+2026-12-04, version 1.2.20): 167 in all, the 51 merges into `dev`, the 24 merges inside a pull request, and the 92
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -206,3 +206,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 163 | f2135c0 | #792 | app, translations | the open chats' third mode, hidden: Hide tabs in a tab's menu, Hidden in Settings → Appearance, ⌃⌘T or Ctrl Shift T; Show tabs brings them back where they were hidden from | ✅ #266 (➖ `long-labels.json`, and the macOS menu bar's comment and test, which the port doesn't have) |
 | 164 | dfbdd50 | merge in #792 | merge | dev into the branch (#786, #787): ProfileRow's comment beside #787's | ✅ #266 |
 | 165 | 215e70b | merge #792 | merge | a423e48, f2135c0 | ✅ #266 |
+| 166 | 93a3b37 | #793 | version | 1.2.20 | ✅ #272 (`APP_VERSION` 1.2.20) |
+| 167 | 3bc8f88 | merge #794 | merge | 93a3b37 | ✅ #272, with the version |
