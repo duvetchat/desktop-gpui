@@ -82,11 +82,13 @@ impl AppMediaForm {
     }
 }
 
-/// Segmented: a track of equal options, the chosen one on the raised thumb.
-pub fn segmented(id: &str, options: &[(String, bool)], width: f32, on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static, cx: &gpui::App) -> AnyElement {
+/// Segmented: a track of equal options, the chosen one on the raised thumb, `width` wide: its labels' room in a
+/// settings row, a share of a sheet's body.
+pub fn segmented(id: &str, options: &[(String, bool)], width: impl Into<gpui::Length>, on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static, cx: &gpui::App) -> AnyElement {
     let th = theme(cx);
     let on_pick = Rc::new(on_pick);
-    let mut track = div().flex_none().w(px(width)).flex().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+    let width: gpui::Length = width.into();
+    let mut track = div().flex_none().w(width).flex().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
     for (i, (label, chosen)) in options.iter().enumerate() {
         let pick = on_pick.clone();
         let ink = th.c.ink;
@@ -115,9 +117,9 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: f32, on_pick: impl
 }
 
 /// The width a Segmented takes for its labels: each option as wide as the widest, as its grid of equal columns.
-fn segmented_width(labels: &[String]) -> f32 {
+fn segmented_width(labels: &[String]) -> Pixels {
     let widest = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
-    labels.len() as f32 * (widest * 7.2 + 20.) + 6.
+    px(labels.len() as f32 * (widest * 7.2 + 20.) + 6.)
 }
 
 /// miniWindow: a window in miniature, its column and three messages, light or dark.

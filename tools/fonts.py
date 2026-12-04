@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Makes assets/fonts' Inter, Roboto and Fira Mono from the source's own files (desktop-electrobun's
+src/mainview/src/lib/fonts), with fontTools and Google's woff2_decompress (fontTools 4.29 can't read some of Roboto's):
+
+    python3 -I tools/fonts.py <desktop-electrobun checkout> <the pinned commit>
+
+- Each weight's subsets become one TTF, the latin first: latin, latin-ext, cyrillic, cyrillic-ext, greek, greek-ext,
+  vietnamese and symbols, as many as the source ships. A browser picks a family's file by each face's unicode-range;
+  GPUI's text systems take a face whole, so a face holds every script the source draws in it (#288).
+- Roboto's slanted cuts are the browser's synthetic oblique, which the source draws its italic Roboto with: each glyph
+  sheared by a quarter of its height around its own origin, a composite's parts with it (#296). Its layout tables,
+  advances and side bearings stay the upright's.
+
+It checks what it makes: each subset's glyphs drawn as the subset draws them in the merged face, and each slanted glyph
+the upright's sheared.
+"""
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+
+from fontTools.merge import Merger, Options
+from fontTools.misc.roundTools import otRound
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.ttLib import TTFont
+
+FONTS = "src/mainview/src/lib/fonts"
+# Each face's weights, as the source ships them.
+FACES = {"inter": (400, 500, 600, 700), "roboto": (400, 500, 700), "fira-mono": (400, 500, 700)}
+# The browser's synthetic oblique: x moves by a quarter of y.
+SLANT = 0.25
+HINTING = ("fpgm", "prep", "cvt ", "gasp")
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+
+
+def saved(font):
+    """The font's bytes, its dates as they are (fontTools would date the save)."""
+    font.recalcTimestamp = False
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
+def ttf(data):
+    """A woff2 file as a TrueType font."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "font.woff2"), "wb") as f:
+            f.write(data)
+        subprocess.run(["woff2_decompress", os.path.join(tmp, "font.woff2")], check=True, capture_output=True)
+        with open(os.path.join(tmp, "font.ttf"), "rb") as f:
+            return TTFont(io.BytesIO(f.read()))
+
+
+def outline(font, glyph):
+    """The glyph as drawn, its components' contours in their places (a merge renames the glyphs two subsets share)."""
+    glyphs = font.getGlyphSet()
+    pen = DecomposingRecordingPen(glyphs)
+    glyphs[glyph].draw(pen)
+    return pen.value
+
+
+def points(font, name):
+    """A glyph's points as its `glyf` entry holds them, a composite's components in their places."""
+    glyph = font["glyf"][name]
+    return list(glyph.getCoordinates(font["glyf"])[0]) if glyph.numberOfContours != 0 else []
+
+
+def merged(repo, commit, face, weight):
+    """The weight's subsets in one font, checked: each subset's characters drawn and advanced as the subset has them."""
+    prefix = f"{FONTS}/{face}-{weight}-"
+    listed = git(repo, "ls-tree", "--name-only", commit, f"{FONTS}/").decode().split("\n")
+    files = sorted((f for f in listed if f.startswith(prefix) and f.endswith(".woff2")), key=lambda f: (f != f"{prefix}latin.woff2", f))
+    assert files and files[0] == f"{prefix}latin.woff2", f"{face} {weight}: no latin subset"
+    fonts = [ttf(git(repo, "show", f"{commit}:{f}")) for f in files]
+    # One hinting program for all of them, so a glyph's instructions mean the same in the merged face.
+    for tag in HINTING:
+        assert len({f[tag].compile(f) if tag in f else None for f in fonts}) == 1, f"{face} {weight}: {tag} differs"
+    font = Merger(options=Options(drop_tables=[])).merge([io.BytesIO(saved(f)) for f in fonts])
+    # The merge dates the face now: it keeps the latin's dates instead, so a run makes the same files as the last.
+    font["head"].created, font["head"].modified = fonts[0]["head"].created, fonts[0]["head"].modified
+    font = TTFont(io.BytesIO(saved(font)))
+    cmap = font.getBestCmap()
+    for sub in fonts:
+        for code, glyph in sub.getBestCmap().items():
+            assert outline(font, cmap[code]) == outline(sub, glyph), f"{face} {weight}: U+{code:04X} drawn differently"
+            assert font["hmtx"][cmap[code]][0] == sub["hmtx"][glyph][0], f"{face} {weight}: U+{code:04X} advances differently"
+    return font
+
+
+def slanted(upright):
+    """Roboto's slanted cut of an upright face: every outline sheared, its names, flags and angle an italic's."""
+    font = TTFont(io.BytesIO(saved(upright)))
+    glyf = font["glyf"]
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        if glyph.isComposite():
+            # The browser skews a glyph as it's drawn, its components put together: each one's place moves too (#296).
+            for component in glyph.components:
+                # Placed by its points or transformed, a component would take more than its offset's shear.
+                assert hasattr(component, "x") and not hasattr(component, "transform"), f"{name}: {component.glyphName}"
+                component.x = otRound(component.x + component.y * SLANT)
+        elif glyph.numberOfContours > 0:
+            coordinates = glyph.coordinates
+            for i, (x, y) in enumerate(coordinates):
+                coordinates[i] = (otRound(x + y * SLANT), y)
+    for name in font.getGlyphOrder():
+        glyf[name].recalcBounds(glyf)
+    names = font["name"]
+    family, style = str(names.getName(6, 3, 1, 0x409)).split("-")
+    italic = "Italic" if style == "Regular" else f"{style} Italic"
+    full = f"{names.getName(4, 3, 1, 0x409)} Italic"
+    postscript = f"{family}-{'' if style == 'Regular' else style}Italic"
+    for record in names.names:
+        record.string = {2: italic, 4: full, 6: postscript}.get(record.nameID, record.toUnicode())
+    font["OS/2"].fsSelection = (font["OS/2"].fsSelection & ~0x40) | 0x01
+    font["head"].macStyle |= 0x02
+    # The side bearings stay the upright's, which no longer start every glyph at x = 0.
+    font["head"].flags &= ~0x02
+    font["post"].italicAngle = -14.04
+    font["hhea"].caretSlopeRise, font["hhea"].caretSlopeRun = 4, 1
+    font = TTFont(io.BytesIO(saved(font)))
+    for name in upright.getGlyphOrder():
+        assert font["hmtx"][name] == upright["hmtx"][name], f"{name}'s metrics changed"
+        before, after = points(upright, name), points(font, name)
+        # Within the rounding: a point's own and its component's place, half a unit each.
+        sheared = len(before) == len(after) and all(y1 == y0 and abs(x1 - (x0 + y0 * SLANT)) <= 1 for (x0, y0), (x1, y1) in zip(before, after))
+        assert sheared, f"{name} isn't the upright's sheared"
+    return font
+
+
+def write(font, name):
+    with open(f"assets/fonts/{name}", "wb") as f:
+        f.write(saved(font))
+    print(name)
+
+
+def main(repo, commit):
+    for face, weights in FACES.items():
+        for weight in weights:
+            font = merged(repo, commit, face, weight)
+            write(font, f"{face}-{weight}.ttf")
+            if face == "roboto":
+                write(slanted(font), f"{face}-{weight}-italic.ttf")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])

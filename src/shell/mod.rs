@@ -10,6 +10,7 @@ pub mod pane;
 mod panes;
 pub mod new_chat;
 mod create_chooser;
+mod add_space;
 pub mod invite;
 pub mod prompt;
 pub mod sidebar_menus;
@@ -275,6 +276,9 @@ pub struct AppView {
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
     /// The Create chooser, open (#771).
     pub(crate) create_chooser: Option<create_chooser::CreateChooser>,
+    /// Add a Space, open (AddSpaceModal), and Join a Space, which its Join half opens (JoinInviteModal).
+    pub(crate) add_space: Option<add_space::AddSpace>,
+    pub(crate) join_invite: Option<add_space::JoinInvite>,
     /// The Add people sheet of a group, open.
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     /// A contact's security number, open (SafetyNumberDialog).
@@ -462,6 +466,8 @@ impl AppView {
             members_popover: None,
             new_chat: None,
             create_chooser: None,
+            add_space: None,
+            join_invite: None,
             add_member: None,
             safety: None,
             share_ask: None,
@@ -640,7 +646,7 @@ impl AppView {
 
     /// Whether a dialog or a menu is open, as the source's page finds them (`[role="dialog"], [role="alertdialog"],
     /// [role="menu"]`): its sheets, popovers and menus. A shortcut that opens a dialog of its own waits for them.
-    pub(crate) fn dialog_or_menu_open(&self) -> bool {
+    pub(crate) fn dialog_or_menu_open(&self, cx: &gpui::App) -> bool {
         let menus = self.pane_menu.is_some()
             || self.message_menu.is_some()
             || self.mic_menu.is_some()
@@ -654,13 +660,14 @@ impl AppView {
             || self.member_menu.is_some()
             || self.status_menu.is_some()
             || self.sidebar_menu.is_some();
-        menus || self.dialog_open()
+        menus || self.dialog_open(cx)
     }
 
-    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's among them, or a
-    /// popover, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
-    pub(crate) fn dialog_open(&self) -> bool {
-        let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some();
+    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's and a stream's
+    /// full screen among them, or a popover, a chat's search panel too, not a menu. The switcher's key waits for them
+    /// alone (handleWindowKeydown).
+    pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {
+        let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some() || self.search_panel_open(cx);
         let dialogs = self.switcher.is_some()
             || self.confirm.is_some()
             || self.interaction_modal.is_some()
@@ -672,6 +679,8 @@ impl AppView {
             || self.custom_status.is_some()
             || self.new_chat.is_some()
             || self.create_chooser.is_some()
+            || self.add_space.is_some()
+            || self.join_invite.is_some()
             || self.add_member.is_some()
             || self.safety.is_some()
             || self.share_ask.is_some()
@@ -680,23 +689,25 @@ impl AppView {
             || self.settings.is_some()
             || self.crop.is_some()
             || self.space_settings.is_some()
-            || self.room_settings.is_some();
+            || self.room_settings.is_some()
+            || self.streams.full_screen.is_some();
         popovers || dialogs || self.gate_sheet_open()
     }
 
     /// The shell's keys wait for a dialog or a menu, as runShellShortcut leaves the key to them: true, and the key goes
     /// on, while one is open.
     fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {
-        let waits = self.dialog_or_menu_open();
+        let waits = self.dialog_or_menu_open(cx);
         if waits {
             cx.propagate();
         }
         waits
     }
 
-    /// The focused pane's tab closes (closeTab).
+    /// The focused pane's active tab closes (PaneView's handleCtrlW), under the Friends view too: it only hides the panes,
+    /// and the focused one still hears the key.
     fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_channel() {
+        if let Some(id) = pane::find_leaf(&self.root, &self.focused).and_then(|l| l.active_channel_id.clone()) {
             self.close_tabs(&[id], cx);
         }
     }
@@ -896,7 +907,7 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 if this.switcher.is_some() {
                     this.close_switcher(cx);
-                } else if this.dialog_open() {
+                } else if this.dialog_open(cx) {
                     cx.propagate();
                 } else {
                     this.open_switcher(OpenHow::Here, window, cx);
@@ -910,13 +921,16 @@ impl Render for AppView {
                 }
                 this.open_switcher(OpenHow::Tab, window, cx);
             }))
+            // ⌘W closes none under the Friends view (runShellShortcut's close-tab).
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.close_active_tab(cx);
+                if !this.show_friends {
+                    this.close_active_tab(cx);
+                }
             }))
-            // PaneView's Ctrl W, over anything.
+            // PaneView's Ctrl W, over anything, and under the Friends view.
             .on_action(cx.listener(|this, _: &ClosePaneTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| {
                 if this.shell_key_waits(cx) {
@@ -1039,6 +1053,8 @@ impl Render for AppView {
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.create_chooser_view(window, cx))
+            .children(self.add_space_view(window, cx))
+            .children(self.join_invite_view(window, cx))
             .children(self.add_member_view(window, cx))
             .children(self.safety_view(window, cx))
             .children(self.share_history_view(window, cx))
@@ -1152,14 +1168,28 @@ mod tests {
         for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate"] {
             assert!(handler(action).contains("| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n"), "{action}");
         }
-        assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open();\n        if waits {\n            cx.propagate();"));
+        assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open(cx);\n        if waits {\n            cx.propagate();"));
         assert!(shell.contains("_: &ClosePaneTab, _, cx| this.close_active_tab(cx)))"));
-        assert!(handler("OpenSwitcher").contains("if this.switcher.is_some() {\n                    this.close_switcher(cx);\n                } else if this.dialog_open() {\n                    cx.propagate();\n                } else {\n                    this.open_switcher(OpenHow::Here, window, cx);"));
+        assert!(handler("OpenSwitcher").contains("if this.switcher.is_some() {\n                    this.close_switcher(cx);\n                } else if this.dialog_open(cx) {\n                    cx.propagate();\n                } else {\n                    this.open_switcher(OpenHow::Here, window, cx);"));
         // A menu isn't a dialog: the switcher's key opens it over one, as the source's does.
-        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self) -> bool {").unwrap()..];
+        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
         let dialogs = &dialogs[..dialogs.find("\n    }\n").unwrap()];
         assert!(!dialogs.contains("_menu") && dialogs.contains("self.picker.is_some()") && dialogs.contains("self.switcher.is_some()"));
-        assert!(shell.contains("        menus || self.dialog_open()\n    }"));
+        assert!(shell.contains("        menus || self.dialog_open(cx)\n    }"));
+    }
+
+    // PaneView's Ctrl W closes the focused pane's active tab under the Friends view too, which only hides the panes, so
+    // its handleCtrlW still hears the key; the shell's ⌘W closes none there (runShellShortcut's close-tab).
+    #[test]
+    fn ctrl_w_closes_the_focused_panes_tab_under_the_friends_view_too() {
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        let close = &code[code.find("fn close_active_tab(&mut self, cx: &mut Context<Self>) {").unwrap()..];
+        let close = &close[..close.find("\n    }\n").unwrap()];
+        assert!(close.contains("if let Some(id) = pane::find_leaf(&self.root, &self.focused).and_then(|l| l.active_channel_id.clone()) {"));
+        assert!(!close.contains("active_channel()") && !close.contains("show_friends"));
+        assert!(code.contains("_: &ClosePaneTab, _, cx| this.close_active_tab(cx)))"));
+        assert!(code.contains("_: &CloseTab, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                if !this.show_friends {\n                    this.close_active_tab(cx);\n                }\n            }))"));
     }
 
     // desktop#771: ⌘N on macOS and Ctrl N elsewhere open the Create chooser, whose button in the sidebar's title line
@@ -1225,5 +1255,17 @@ mod tests {
             files += 1;
         }
         assert!(files >= 18);
+    }
+
+    // TabBar's closeButton (#282): its ×, in the second ink, lights to the first under the pointer with the strong fill
+    // (hover:bg-duvet-hover-strong hover:text-duvet-ink), by the button's own Lit inside the tab's.
+    #[test]
+    fn a_tabs_close_button_lights_its_x_under_the_pointer() {
+        let panes = include_str!("panes.rs").replace("\r\n", "\n");
+        let tab = &panes[panes.find("fn strip_tab(").unwrap()..panes.find("fn paired_tab(").unwrap()];
+        let close = &tab[tab.find("let close = div()").unwrap()..tab.find("let drag = ").unwrap()];
+        assert!(close.contains(".lit_hover(move |s| s.bg(close_hover))"));
+        assert!(close.contains(".child(ui::lit_lucide(\"x\", 12., th.c.ink2, th.c.ink));"));
+        assert!(!close.contains("ui::lucide("), "the × keeps the second ink under the pointer");
     }
 }

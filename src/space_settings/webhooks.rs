@@ -480,7 +480,7 @@ impl AppView {
                         }))
                         .child(slot)
                         .child(div().min_w_0().flex_1().child(ui::field(input, false, false, None, window, cx).h(px(32.))))
-                        .child(ui::icon_button("hook-save", "check", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.update_webhook(holder, &sp, &h, cx)), cx).text_color(th.c.alive_text).tooltip(ui::tooltip::tip(t("room_webhook_save"), None)))
+                        .child(ui::icon_button_in("hook-save", "check", Size::Md, false, false, Some(th.c.alive_text), cx.listener(move |this, _, _, cx| this.update_webhook(holder, &sp, &h, cx)), cx).tooltip(ui::tooltip::tip(t("room_webhook_save"), None)))
                         .child(ui::icon_button("hook-cancel", "x", Size::Md, false, false, cx.listener(move |this, _, _, cx| {
                             if let Some(f) = this.hooks_form(holder) {
                                 f.editing = None;

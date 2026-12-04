@@ -929,6 +929,23 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    // StreamFullScreen is a dialog (bits-ui's): while a stream fills the window the shell's keys wait, as runShellShortcut
+    // and the switcher's key find its role="dialog". It draws only while one is asked for, and one that can't show is put
+    // away as it would draw, so the shell asks whether one is asked for.
+    #[test]
+    fn the_shell_keys_wait_while_a_stream_fills_the_window() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let own = src(include_str!("stream_window.rs"));
+        let view = &own[own.find("pub(crate) fn stream_full_screen_view(").unwrap()..];
+        let view = &view[..view.find("\n    }\n").unwrap()];
+        assert!(view.contains("let asked = self.streams.full_screen.clone()?;"));
+        let gone = &view[view.find("full_screen_to_show(Some(&asked)").unwrap()..];
+        assert!(gone[..gone.find("return None;").unwrap()].contains("self.leave_stream_full_screen(window, cx);"));
+        let shell = src(include_str!("mod.rs"));
+        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
+        assert!(dialogs[..dialogs.find("\n    }\n").unwrap()].contains("|| self.streams.full_screen.is_some();"));
+    }
+
     #[test]
     fn a_sharer_away_stays_for_the_grace_then_goes() {
         let t0 = Instant::now();

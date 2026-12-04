@@ -296,6 +296,12 @@ pub struct SearchBox {
     pub found_in: std::collections::HashMap<String, String>,
 }
 
+/// popoverOpen: whether the popover under a box shows, with its suggestions for the word being typed or its results not
+/// put away. It's a dialog (`role="dialog"`), which the shell's keys wait for.
+fn popover_open(suggestions: usize, open: bool, hidden: bool) -> bool {
+    suggestions > 0 || (open && !hidden)
+}
+
 /// EVERYWHERE_RESULTS: how many messages the search everywhere shows, the newest.
 pub const EVERYWHERE_RESULTS: usize = 20;
 
@@ -803,11 +809,16 @@ impl AppView {
         leaves.into_iter().filter_map(|leaf| self.search_view(&leaf, window, cx)).collect()
     }
 
+    /// Whether a box's popover shows, in a pane's bar or the Friends view's: a dialog, which the shell's keys wait for.
+    pub(crate) fn search_panel_open(&self, cx: &gpui::App) -> bool {
+        self.searches.iter().any(|(leaf, b)| popover_open(self.current_suggestions(leaf, cx).len(), b.open, b.hidden))
+    }
+
     fn search_view(&mut self, leaf: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let suggestions = self.current_suggestions(leaf, cx);
         let b = self.searches.get(leaf)?;
         let showing = b.open && !b.hidden;
-        if suggestions.is_empty() && !showing {
+        if !popover_open(suggestions.len(), b.open, b.hidden) {
             return None;
         }
         let bounds = b.bounds.get()?;
@@ -1088,6 +1099,27 @@ mod tests {
         assert_eq!(s[0].insert, "from:bob ");
         assert_eq!(suggestions("during:20", &[], &[], true, "2026-11-29")[0].insert, "during:2026-11-29 ");
         assert_eq!(crate::i18n::iso_utc(0), "1970-01-01T00:00:00.000Z");
+    }
+
+    // MessageSearch's popover shows with its suggestions or its results not put away, and it's a dialog: the panel draws
+    // by that one rule, which the shell's keys ask of every box, a pane's or the Friends view's, as runShellShortcut and
+    // the switcher's key find its role="dialog".
+    #[test]
+    fn the_popover_shows_with_suggestions_or_results_and_the_shell_keys_wait_for_it() {
+        assert!(popover_open(3, false, false));
+        assert!(popover_open(1, true, true));
+        assert!(popover_open(0, true, false));
+        assert!(!popover_open(0, true, true));
+        assert!(!popover_open(0, false, false));
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let search = src(include_str!("search.rs"));
+        let code = &search[..search.find("#[cfg(test)]").unwrap()];
+        let view = &code[code.find("fn search_view(").unwrap()..];
+        assert!(view[..view.find("let bounds = b.bounds.get()?;").unwrap()].contains("if !popover_open(suggestions.len(), b.open, b.hidden) {\n            return None;\n        }"));
+        assert!(code.contains("pub(crate) fn search_panel_open(&self, cx: &gpui::App) -> bool {\n        self.searches.iter().any(|(leaf, b)| popover_open(self.current_suggestions(leaf, cx).len(), b.open, b.hidden))\n    }"));
+        let shell = src(include_str!("../shell/mod.rs"));
+        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
+        assert!(dialogs[..dialogs.find("\n    }\n").unwrap()].contains(" || self.search_panel_open(cx);"));
     }
 }
 

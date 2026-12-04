@@ -1,8 +1,7 @@
 //! CreateChooser.svelte (#771): what the user wants to make, one row each, from the sidebar's Create button or ⌘N /
-//! Ctrl N. It only routes: Chat and Group open the new chat dialog, for one friend or for several. The source's third
-//! row, Space, opens Add a Space, which isn't ported: it waits for that dialog, as the Spaces heading's Join or create
-//! does. It opens on its first row; the arrows, Home and End move between the rows, Enter or Space picks one, Esc
-//! closes it, and the focus goes back where it was.
+//! Ctrl N. It only routes: Chat and Group open the new chat dialog, for one friend or for several, and Space opens Add
+//! a Space (add_space.rs). It opens on its first row; the arrows, Home and End move between the rows, Enter or Space
+//! picks one, Esc closes it, and the focus goes back where it was.
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
@@ -14,11 +13,20 @@ use crate::shell::new_chat::NewChatKind;
 use crate::theme::{radius, theme};
 use crate::ui;
 
-/// The chooser's rows: what each makes, its name, its line, and its icon, the sidebar's own: the Chats filter's and a
-/// group's mark.
-pub const CHOICES: [(NewChatKind, &str, &str, &str); 2] = [
-    (NewChatKind::Chat, "shell_create_chat", "shell_create_chat_line", "message-circle"),
-    (NewChatKind::Group, "shell_create_group", "shell_create_group_line", "users-round"),
+/// CreateChoice: what the chooser offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateChoice {
+    Chat,
+    Group,
+    Space,
+}
+
+/// The chooser's rows: what each makes, its name, its line, and its icon, the sidebar's own: the Chats filter's, a
+/// group's mark and the Spaces filter's.
+pub const CHOICES: [(CreateChoice, &str, &str, &str); 3] = [
+    (CreateChoice::Chat, "shell_create_chat", "shell_create_chat_line", "message-circle"),
+    (CreateChoice::Group, "shell_create_group", "shell_create_group_line", "users-round"),
+    (CreateChoice::Space, "shell_create_space", "shell_create_space_line", "layout-grid"),
 ];
 
 pub struct CreateChooser {
@@ -65,9 +73,13 @@ impl AppView {
     }
 
     /// A row picked: the chooser closes, then its dialog opens.
-    fn create_what(&mut self, kind: NewChatKind, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_what(&mut self, choice: CreateChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.close_create(window, cx);
-        self.open_new_chat(kind, cx);
+        match choice {
+            CreateChoice::Chat => self.open_new_chat(NewChatKind::Chat, cx),
+            CreateChoice::Group => self.open_new_chat(NewChatKind::Group, cx),
+            CreateChoice::Space => self.open_add_space(window, cx),
+        }
     }
 
     pub(crate) fn create_chooser_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -83,8 +95,8 @@ impl AppView {
                 let key = ev.keystroke.key.as_str();
                 let Some(c) = this.create_chooser.as_mut() else { return };
                 if key == "enter" || key == "space" {
-                    let kind = CHOICES[c.active].0;
-                    this.create_what(kind, window, cx);
+                    let choice = CHOICES[c.active].0;
+                    this.create_what(choice, window, cx);
                 } else if let Some(to) = list_step(CHOICES.len(), c.active, key) {
                     c.active = to;
                     c.keyboard = true;
@@ -95,7 +107,7 @@ impl AppView {
                 }
                 cx.stop_propagation();
             }));
-        for (i, (kind, label, line, glyph)) in CHOICES.into_iter().enumerate() {
+        for (i, (choice, label, line, glyph)) in CHOICES.into_iter().enumerate() {
             let (hover, accent) = (th.c.hover, th.c.accent);
             rows = rows.child(
                 div()
@@ -111,7 +123,7 @@ impl AppView {
                     .hover(move |s| s.bg(hover))
                     // FOCUS_RING: the accent's 2 px outline, 2 px out.
                     .when(keyboard && i == active, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(radius::ROW + px(4.)).border(px(2.)).border_color(accent)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.create_what(kind, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.create_what(choice, window, cx)))
                     // iconTileClass("lg"): 34 px, the secondary fill under the accent's glyph.
                     .child(div().size(px(34.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide(glyph, 18., th.c.accent_text)))
                     .child(
@@ -145,30 +157,41 @@ impl AppView {
 mod tests {
     use super::*;
 
+    // The arrows, Home and End reach each of the three rows, Space the last, and stop at both ends.
     #[test]
     fn the_arrows_home_and_end_move_between_the_rows_and_stop_at_both_ends() {
-        assert_eq!(list_step(2, 0, "down"), Some(1));
-        assert_eq!(list_step(2, 1, "down"), Some(1));
-        assert_eq!(list_step(2, 1, "up"), Some(0));
-        assert_eq!(list_step(2, 0, "up"), Some(0));
-        assert_eq!(list_step(3, 1, "home"), Some(0));
-        assert_eq!(list_step(3, 0, "end"), Some(2));
-        assert_eq!(list_step(3, 0, "a"), None);
+        let n = CHOICES.len();
+        assert_eq!(n, 3);
+        assert_eq!(list_step(n, 0, "down"), Some(1));
+        assert_eq!(list_step(n, 1, "down"), Some(2));
+        assert_eq!(list_step(n, 2, "down"), Some(2));
+        assert_eq!(list_step(n, 2, "up"), Some(1));
+        assert_eq!(list_step(n, 0, "up"), Some(0));
+        assert_eq!(list_step(n, 2, "home"), Some(0));
+        assert_eq!(list_step(n, 0, "end"), Some(2));
+        assert_eq!(list_step(n, 0, "a"), None);
         assert_eq!(list_step(0, 0, "down"), None);
     }
 
     // desktop#771: the chooser asks what to make, one row each, and only routes: Chat to the new chat dialog for one
-    // friend, Group to it for several.
+    // friend, Group to it for several, Space to Add a Space.
     #[test]
     fn it_asks_what_to_make_and_routes_each_row_to_its_dialog() {
         assert_eq!(t("shell_create_title"), "What do you want to create?");
-        let rows: Vec<_> = CHOICES.iter().map(|(kind, label, line, _)| (*kind, t(label), t(line))).collect();
+        let rows: Vec<_> = CHOICES.iter().map(|(choice, label, line, glyph)| (*choice, t(label), t(line), *glyph)).collect();
         assert_eq!(
             rows,
             vec![
-                (NewChatKind::Chat, "Chat".to_string(), "A direct message with a friend".to_string()),
-                (NewChatKind::Group, "Group".to_string(), "A chat with several friends".to_string()),
+                (CreateChoice::Chat, "Chat".to_string(), "A direct message with a friend".to_string(), "message-circle"),
+                (CreateChoice::Group, "Group".to_string(), "A chat with several friends".to_string(), "users-round"),
+                (CreateChoice::Space, "Space".to_string(), "Create your own, or join one with an invite".to_string(), "layout-grid"),
             ]
         );
+        let src = include_str!("create_chooser.rs").replace("\r\n", "\n");
+        let what = &src[src.find("fn create_what(").unwrap()..];
+        let what = &what[..what.find("\n    }\n").unwrap()];
+        assert!(what.contains("CreateChoice::Chat => self.open_new_chat(NewChatKind::Chat, cx),"));
+        assert!(what.contains("CreateChoice::Group => self.open_new_chat(NewChatKind::Group, cx),"));
+        assert!(what.contains("CreateChoice::Space => self.open_add_space(window, cx),"));
     }
 }

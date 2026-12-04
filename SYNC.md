@@ -134,7 +134,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 91 | 19bf81f | #746 | app | in a Space, its emojis show under Recently used as the picker opens; up and down go by where the cells are | ✅ #211 (➖ up and down: the port's pickers take no arrow keys yet, grid-keys.ts) |
 | 92 | 721543e | #746 | app | a tab dragged along the strip moves, as a browser's does; Alt on a tab's middle joins the two; a room from the tree drops on the strip | ✅ #211 (➖ the drop effects and the stale tab elements, which GPUI's drags don't have) |
 | 93 | 517296d | #746 | app, translations | the profile row's mute and deafen are one voice button, with a panel | ✅ #211 |
-| 94 | 41fd187 | #746 | app | the Spaces tree: rooms' and categories' controls under the pointer; a Space's arrow and … always shown, aligned | ✅ #211, with Collapse all (➖ Join or create, until AddSpaceModal is ported) |
+| 94 | 41fd187 | #746 | app | the Spaces tree: rooms' and categories' controls under the pointer; a Space's arrow and … always shown, aligned | ✅ #211, with Collapse all; Join or create with #298 |
 | 95 | c866f8c | #746 | app | no online friends for now; the profile row and the message box's field 48 px | ✅ #211 (➖ `--composer-h`: the port lays the box out under the list, not over it) |
 | 96 | acc1230 | #746 | app, translations | no auto-hide, and a hidden sidebar no longer shows over the chat on hover | ✅ #211 |
 | 97 | 7a99d0f | #746 | app | fixes #96: a hidden column leaves the user's profile row to the folded edge | ➖ the port draws the column only while it's there: hidden, it has no second profile row, and the port has no menu bar's Settings… or Settings shortcut it could take |
@@ -186,7 +186,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 143 | 98aff4d | merge in #783 | merge | dev into the branch (#767): the sidebar foot's comment, its 20 px beside the hidden sidebar's | ✅ #266 |
 | 144 | 695ba90 | merge in #783 | merge | dev into the branch (#784, #788, #789, #790), no conflict | ✅ #266 |
 | 145 | 0db94a6 | merge #783 | merge | 2539855 | ✅ #266 |
-| 146 | db709aa | #785 | app, translations | the sidebar's title line has Create, a chooser of a chat, a group or a Space, which ⌘N or Ctrl N opens too, not over a dialog; the New group button over the search field goes | ✅ #266 (➖ its Space, which opens Add a Space, which the port doesn't have yet) |
+| 146 | db709aa | #785 | app, translations | the sidebar's title line has Create, a chooser of a chat, a group or a Space, which ⌘N or Ctrl N opens too, not over a dialog; the New group button over the search field goes | ✅ #266, its Space with #298 |
 | 147 | ffe867f | merge in #785 | merge | dev into the branch (#767): New group beside Create, in Friends' menu, the new group dialog's opener and their tests | ✅ #266 |
 | 148 | 85484e1 | #785 | translations | `shell_new_chat`'s description names the one item it's left on, Friends' menu's (finishes #146) | ✅ #266 (the port's `descriptions.json`) |
 | 149 | 0d06f39 | #785 | app | fixes #146: in a sidebar under 272 px, the switch's picked option is its icon alone | ✅ #266 |

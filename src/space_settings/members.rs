@@ -20,7 +20,7 @@ use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::store::member_pages::LISTED_MEMBERS_MAX;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// MANAGED_MEMBER_ROW: a row's height; the heading's above them is the members list's (GROUP_HEADING).
 pub const MANAGED_MEMBER_ROW: f32 = 40.;
@@ -399,7 +399,7 @@ impl AppView {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(th.c.accent_text)
                 .cursor_pointer()
-                .hover(|s| s.underline())
+                .lit_hover(|s| s.underline())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(f) = this.members_form() {
                         f.picked = None;
