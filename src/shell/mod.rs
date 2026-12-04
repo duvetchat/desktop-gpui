@@ -207,6 +207,8 @@ pub struct AppView {
     pub(crate) flags_edit: Option<crate::chat::member_menu::FlagsEdit>,
     pub(crate) prompt: Option<crate::shell::prompt::Prompt>,
     pub(crate) status_menu: Option<crate::shell::status_menu::StatusMenuOpen>,
+    /// A status chosen is on its way, from the status menu or the user's own right-click menu (StatusMenu's saving).
+    pub(crate) status_saving: bool,
     /// CustomStatusDialog, while it's open (desktop#694).
     pub(crate) custom_status: Option<crate::shell::status_menu::CustomStatusAsk>,
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
@@ -385,6 +387,7 @@ impl AppView {
             flags_edit: None,
             prompt: None,
             status_menu: None,
+            status_saving: false,
             custom_status: None,
             calls_popover: None,
             members_popover: None,

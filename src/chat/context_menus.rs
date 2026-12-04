@@ -15,6 +15,7 @@ use crate::chat::emoji_data::CustomEmoji;
 use crate::chat::model::{GatewayMessage, MessageReaction, ReferencedMessage, kind};
 use crate::model::{GatewayRoom, Space};
 use crate::shell::AppView;
+use crate::shell::pane::Tab;
 use crate::ui::menu;
 
 // ── Links ────────────────────────────────────────────────────────────────────
@@ -201,6 +202,90 @@ pub struct TileNow {
 pub fn tile_menu(tile: TileOf, now: TileNow) -> (TileFocus, Option<TileStream>) {
     let stream = tile.screen && !tile.own && now.connected && now.incoming_video;
     (if now.staged { TileFocus::Grid } else { TileFocus::Focus }, stream.then_some(if now.watched { TileStream::Stop } else { TileStream::Watch }))
+}
+
+// ── The sidebar, the panes and the emoji picker (#753) ───────────────────────
+
+/// An open chat's menu: Separate split view in a split, else Split with's tabs; and what each Close closes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenChatMenu {
+    pub separate: bool,
+    pub split_with: Vec<Tab>,
+    pub others: Vec<String>,
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+/// openChatMenu: an open chat's menu on the folded edge: its tab's, as the source's title bar strip has it (TabBar.svelte,
+/// whose menu the port's strip doesn't have), without what would do nothing. In a split, Separate split view stands in
+/// Split with's place, as there; else Split with lists the pane's other tabs. Close other tabs, and those to the left or
+/// to the right, close the tabs there are (their IDs), and are there only while there are some.
+pub fn open_chat_menu(tabs: &[Tab], channel: &str, split: bool) -> OpenChatMenu {
+    let at = tabs.iter().position(|t| t.channel_id == channel);
+    let ids = |list: &[Tab]| list.iter().map(|t| t.channel_id.clone()).collect::<Vec<_>>();
+    let others: Vec<Tab> = tabs.iter().filter(|t| t.channel_id != channel).cloned().collect();
+    OpenChatMenu {
+        separate: split,
+        split_with: if split { vec![] } else { others.clone() },
+        others: ids(&others),
+        left: at.map(|i| ids(&tabs[..i])).unwrap_or_default(),
+        right: at.map(|i| ids(&tabs[i + 1..])).unwrap_or_default(),
+    }
+}
+
+/// What a Space's menu has beside what it always has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpaceMenu {
+    pub create_room: bool,
+    pub leave: bool,
+}
+
+/// spaceMenu: a Space's menu, from its row in the spaces column and its icon on the folded edge, beside what it always
+/// has (Pin to top or Unpin, Space settings, Mark all as read, Notifications): Create room for ManageChannels in it, as
+/// the API creates a room for it, and Leave Space for anyone but its owner, who can only delete it.
+pub fn space_menu(space: Option<&Space>, me: Option<&str>) -> SpaceMenu {
+    SpaceMenu {
+        create_room: space.is_some_and(|s| crate::permissions::has_space_permission(s, crate::permissions::flag::MANAGE_CHANNELS)),
+        leave: space.is_none_or(|s| Some(s.owner_id.as_str()) != me),
+    }
+}
+
+/// A room's own items in a pane's title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomMenu {
+    pub invite: bool,
+    pub notifications: bool,
+    pub settings: bool,
+}
+
+/// roomMenu: a room's own items after what opens it, as its row in the spaces column has them: Copy room ID always;
+/// Invite people for CreateInvites in it, as the API creates an invite for it; Notifications for a text room, the only
+/// kind that holds messages to notify of; Room settings for ManageChannels in it.
+pub fn room_menu(space: &Space, room: &GatewayRoom) -> RoomMenu {
+    use crate::permissions::{flag, has_permission};
+    RoomMenu {
+        invite: has_permission(space, room, flag::CREATE_INVITES),
+        notifications: room.kind == crate::model::ROOM_TEXT,
+        settings: has_permission(space, room, flag::MANAGE_CHANNELS),
+    }
+}
+
+/// An emoji of the emoji picker's menu: what Copy puts on the clipboard, and the Space a custom one comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerEmojiMenu {
+    pub custom: bool,
+    pub text: String,
+    pub space: Option<String>,
+}
+
+/// pickerEmojiMenu: an emoji of the emoji picker, by what a pick of it gives (a Unicode emoji, or `<:id:>` for a custom
+/// one) and the custom emoji that is, when it's one: what Copy puts on the clipboard, a Unicode emoji itself or a custom
+/// one's `:name:`, as a reaction's Copy does, and the Space a custom one comes from.
+pub fn picker_emoji_menu(code: &str, custom: Option<&CustomEmoji>) -> PickerEmojiMenu {
+    match custom {
+        Some(e) => PickerEmojiMenu { custom: true, text: format!(":{}:", e.name), space: Some(e.space_id.clone()) },
+        None => PickerEmojiMenu { custom: false, text: code.to_string(), space: None },
+    }
 }
 
 // ── The menu ─────────────────────────────────────────────────────────────────
@@ -764,5 +849,102 @@ mod tests {
         assert_eq!(tile_menu(TileOf { screen: true, own: true }, now).1, None);
         assert_eq!(tile_menu(screen, TileNow { connected: false, ..now }).1, None);
         assert_eq!(tile_menu(screen, TileNow { incoming_video: false, ..now }).1, None);
+    }
+
+    fn tab(id: &str) -> Tab {
+        Tab { channel_id: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn an_open_chats_menu_is_its_tabs_split_with_the_panes_other_tabs_and_closes_those_around_it() {
+        let tabs = [tab("a"), tab("b"), tab("c")];
+        let menu = OpenChatMenu { separate: false, split_with: vec![tab("a"), tab("c")], others: vec!["a".into(), "c".into()], left: vec!["a".into()], right: vec!["c".into()] };
+        assert_eq!(open_chat_menu(&tabs, "b", false), menu);
+    }
+
+    #[test]
+    fn an_open_chat_has_separate_split_view_in_split_withs_place_in_a_split_as_the_strips_tab_has() {
+        let menu = open_chat_menu(&[tab("a"), tab("b"), tab("c")], "a", true);
+        assert!(menu.separate);
+        assert!(menu.split_with.is_empty());
+        assert_eq!(menu.right, ["b", "c"]);
+    }
+
+    #[test]
+    fn an_open_chats_menu_leaves_out_what_would_close_nothing() {
+        let tabs = [tab("a"), tab("b"), tab("c")];
+        assert!(open_chat_menu(&tabs, "a", false).left.is_empty());
+        assert!(open_chat_menu(&tabs, "c", false).right.is_empty());
+        assert_eq!(open_chat_menu(&[tab("a")], "a", false), OpenChatMenu::default());
+    }
+
+    const OTHER: &str = "0190a3b2-0000-7000-8000-000000000007";
+
+    /// The user (USER) as a member of SPACE, whose @everyone (its ID is the Space's) gives `permissions`; `owner` owns it.
+    fn space_of(owner: &str, permissions: u32, rooms: Vec<GatewayRoom>) -> Space {
+        use crate::model::{GatewayMember, GatewayRole};
+        Space {
+            id: SPACE.into(),
+            name: "Menus Club".into(),
+            owner_id: owner.into(),
+            member: Some(GatewayMember { id: "member".into(), space_id: SPACE.into(), user_id: USER.into(), ..Default::default() }),
+            member_roles: [(USER.to_string(), vec![SPACE.to_string()])].into_iter().collect(),
+            roles: vec![GatewayRole { id: SPACE.into(), space_id: SPACE.into(), name: "@everyone".into(), permissions: permissions as i64, ..Default::default() }],
+            rooms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_spaces_menu_has_create_room_for_manage_channels_an_administrators_and_its_owners_included() {
+        use crate::permissions::flag;
+        assert!(!space_menu(Some(&space_of(OTHER, flag::VIEW_CHANNELS, vec![])), Some(USER)).create_room);
+        assert!(space_menu(Some(&space_of(OTHER, flag::MANAGE_CHANNELS, vec![])), Some(USER)).create_room);
+        assert!(space_menu(Some(&space_of(OTHER, flag::ADMINISTRATOR, vec![])), Some(USER)).create_room);
+        assert!(space_menu(Some(&space_of(USER, 0, vec![])), Some(USER)).create_room);
+        assert!(!space_menu(None, Some(USER)).create_room);
+    }
+
+    #[test]
+    fn a_spaces_menu_has_leave_space_for_anyone_but_its_owner_who_can_only_delete_it() {
+        assert!(space_menu(Some(&space_of(OTHER, 0, vec![])), Some(USER)).leave);
+        assert!(!space_menu(Some(&space_of(USER, 0, vec![])), Some(USER)).leave);
+    }
+
+    fn room(kind: u8) -> GatewayRoom {
+        GatewayRoom { id: ROOM.into(), space_id: Some(SPACE.into()), kind, name: "general".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_pane_titles_room_invites_people_for_create_invites_and_has_its_settings_for_manage_channels() {
+        use crate::permissions::flag;
+        let text = room(1);
+        let viewer = flag::VIEW_CHANNELS;
+        assert_eq!(room_menu(&space_of(OTHER, viewer, vec![text.clone()]), &text), RoomMenu { invite: false, notifications: true, settings: false });
+        assert!(room_menu(&space_of(OTHER, viewer | flag::CREATE_INVITES, vec![text.clone()]), &text).invite);
+        assert!(room_menu(&space_of(OTHER, viewer | flag::MANAGE_CHANNELS, vec![text.clone()]), &text).settings);
+        assert_eq!(room_menu(&space_of(USER, 0, vec![text.clone()]), &text), RoomMenu { invite: true, notifications: true, settings: true });
+    }
+
+    #[test]
+    fn a_pane_titles_room_follows_the_rooms_overwrites_one_that_takes_create_invites_away_leaves_no_invite_people() {
+        use crate::permissions::flag;
+        let text = room(1);
+        let mut space = space_of(OTHER, flag::VIEW_CHANNELS | flag::CREATE_INVITES, vec![text.clone()]);
+        space.room_overwrites = vec![crate::model::GatewayRoomOverwrite { id: "overwrite".into(), room_id: ROOM.into(), target_id: SPACE.into(), target_type: 0, deny_flags: flag::CREATE_INVITES as i64, ..Default::default() }];
+        assert!(!room_menu(&space, &text).invite);
+    }
+
+    #[test]
+    fn a_pane_titles_room_chooses_notifications_only_in_a_text_room_a_voice_room_holds_no_messages_to_notify_of() {
+        let voice = room(2);
+        assert!(!room_menu(&space_of(USER, 0, vec![voice.clone()]), &voice).notifications);
+    }
+
+    #[test]
+    fn a_picker_emoji_copies_a_unicode_emoji_itself_and_a_custom_ones_name_with_the_space_it_comes_from() {
+        assert_eq!(picker_emoji_menu("👍", None), PickerEmojiMenu { custom: false, text: "👍".into(), space: None });
+        let party = CustomEmoji { id: EMOJI.into(), name: "party".into(), attachment_id: ATTACHMENT.into(), space_id: SPACE.into() };
+        assert_eq!(picker_emoji_menu(&format!("<:{EMOJI}:>"), Some(&party)), PickerEmojiMenu { custom: true, text: ":party:".into(), space: Some(SPACE.into()) });
     }
 }

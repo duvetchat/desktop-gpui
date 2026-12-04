@@ -1,6 +1,8 @@
-//! The spaces column's menus (SpaceNav's spaceActions, ChannelsSidebar's room and category menus, DMSidebar's chat
-//! menu) with NotificationSubmenu, and the dialogs they open: ChannelsSidebar's Create room and Delete room, and Leave
-//! Space. A Space's menu is the same from its … button and from a right click on its row.
+//! The spaces column's menus (SpaceMenuItems, ChannelsSidebar's room and category menus, ChatMenuItems) with
+//! NotificationSubmenu, and the dialogs they open: ChannelsSidebar's Create room and Delete room, and Leave Space. A
+//! Space's menu is the same from its … button, a right click on its row and its icon on the folded edge. The folded
+//! edge's open chats (OpenChatMenuItems), a pane's title and an empty pane's recent chats, and the user's own row
+//! (StatusMenu's right-click) have theirs here too (#753), as they share the column's items and its submenu.
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,7 +14,7 @@ use gpui::{
 
 use crate::i18n::{t, tv};
 use crate::model::{ROOM_CATEGORY, ROOM_TEXT, ROOM_VOICE};
-use crate::permissions::{flag, has_permission, has_space_permission};
+use crate::permissions::{flag, has_permission};
 use crate::shell::AppView;
 use crate::shell::pane::OpenHow;
 use crate::store::store;
@@ -27,12 +29,22 @@ pub enum MenuOf {
     Room { space: String, room: String },
     Conversation(String),
     Mention { space: String, room: String },
+    /// One of the focused pane's tabs on the folded edge: its tab's menu.
+    OpenChat(String),
+    /// A recent chat of an empty pane (`leaf`): the chats' row menu, without its keys, opening from that pane.
+    RecentChat { conversation: String, leaf: String },
+    /// A pane's title (its leaf): the pane's More, then the room's own items, or a group's.
+    PaneTitle(String),
+    /// The user's own row, docked and folded: the statuses as a choice, the custom status, Change display name, Copy
+    /// user ID and Settings.
+    Me,
 }
 
 pub struct SidebarMenu {
     pub of: MenuOf,
     pub at: Point<Pixels>,
-    pub notify_open: bool,
+    /// Its submenu is open: Notifications, or an open chat's Split with.
+    pub sub_open: bool,
 }
 
 
@@ -55,8 +67,17 @@ impl AppView {
         self.member_menu = None;
         self.default_menu = None;
         self.context_menu = None;
-        self.sidebar_menu = Some(SidebarMenu { of, at, notify_open: false });
+        self.sidebar_menu = Some(SidebarMenu { of, at, sub_open: false });
         cx.notify();
+    }
+
+    /// A chat of an empty pane's recent ones, from its menu: in a new tab or beside, from that pane, as the sidebar's
+    /// chats open from the focused one (openConversationTab, in the pane that has it open already).
+    fn open_conversation_from(&mut self, conversation: &str, leaf: Option<&str>, how: OpenHow, cx: &mut Context<Self>) {
+        if let Some(leaf) = leaf.filter(|l| crate::shell::pane::find_leaf(&self.root, l).is_some()) {
+            self.focused = leaf.to_string();
+        }
+        self.open_conversation(conversation, how, cx);
     }
 
     /// ChannelsSidebar's openServerSettings: the Space's settings (ServerSettings, phase 6's sheet).
@@ -335,7 +356,7 @@ impl AppView {
     /// The column's open menu, at the pointer (a context menu flips to its left where the right has no room).
     pub(crate) fn sidebar_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.sidebar_menu.as_ref()?;
-        let (of, at, notify_open) = (m.of.clone(), m.at, m.notify_open);
+        let (of, at, sub_open) = (m.of.clone(), m.at, m.sub_open);
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string);
@@ -346,6 +367,7 @@ impl AppView {
         let keys_tab = if mac { tv("keys_mac_click", &[("key", "⌘".into())]) } else { t("keys_ctrl_click") };
         let keys_beside = if mac { tv("keys_mac_click", &[("key", "⌥".into())]) } else { t("keys_alt_click") };
         let e = cx.entity().downgrade();
+        // An item, its icon left out when it's "" (MenuItem without one); hovering it closes the submenu.
         let item = |id: &str, icon: &str, label: String, keys: Option<&str>, danger: bool, disabled: bool, run: Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)>, cx: &mut Context<AppView>| -> AnyElement {
             let (e2, e3) = (e.clone(), e.clone());
             div()
@@ -354,14 +376,14 @@ impl AppView {
                 .on_hover(move |on, _, cx| {
                     if *on {
                         let _ = e3.update(cx, |this, cx| {
-                            if let Some(m) = this.sidebar_menu.as_mut().filter(|m| m.notify_open) {
-                                m.notify_open = false;
+                            if let Some(m) = this.sidebar_menu.as_mut().filter(|m| m.sub_open) {
+                                m.sub_open = false;
                                 cx.notify();
                             }
                         });
                     }
                 })
-                .child(menu::menu_item(SharedString::from(format!("sbm-{id}")), Some(icon), label, keys, danger, disabled, move |_, window, cx| {
+                .child(menu::menu_item(SharedString::from(format!("sbm-{id}")), Some(icon).filter(|i| !i.is_empty()), label, keys, danger, disabled, move |_, window, cx| {
                     let run = run.clone();
                     let _ = e2.update(cx, |this, cx| {
                         this.sidebar_menu = None;
@@ -370,6 +392,18 @@ impl AppView {
                     });
                 }, cx))
                 .into_any_element()
+        };
+        // What opens the menu's submenu, as hovering or pressing its trigger does.
+        let open_sub = || {
+            let e = e.clone();
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = e.update(cx, |this, cx| {
+                    if let Some(m) = this.sidebar_menu.as_mut().filter(|m| !m.sub_open) {
+                        m.sub_open = true;
+                        cx.notify();
+                    }
+                });
+            }
         };
         // NotificationSubmenu: Default (a Space's or a room's, falling back to `inherited`), then each level.
         let notifications = |target: String, kind: u8, inherited: Option<u8>, cx: &mut Context<AppView>| -> AnyElement {
@@ -398,34 +432,26 @@ impl AppView {
                     cx.notify();
                 }), cx));
             }
-            let e2 = e.clone();
-            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), notify_open, left, panel, move |_, cx| {
-                let _ = e2.update(cx, |this, cx| {
-                    if let Some(m) = this.sidebar_menu.as_mut().filter(|m| !m.notify_open) {
-                        m.notify_open = true;
-                        cx.notify();
-                    }
-                });
-            }, cx)
+            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, left, panel, open_sub(), cx)
         };
         let mut items: Vec<AnyElement> = vec![];
         match &of {
             MenuOf::Space(id) => {
                 let sp = st.space(id).cloned()?;
+                let space_menu = crate::chat::context_menus::space_menu(Some(&sp), me.as_deref());
                 let pinned = self.pins.spaces.contains(id);
                 let i1 = id.clone();
                 items.push(item("pin", if pinned { "pin-off" } else { "pin" }, if pinned { t("shell_unpin") } else { t("shell_pin_to_top") }, None, false, false, Rc::new(move |this, _, cx| this.toggle_space_pin(&i1, cx)), cx));
                 let i2 = id.clone();
                 items.push(item("settings", "settings", t("shell_space_settings"), None, false, false, Rc::new(move |this, _, cx| this.open_space_settings(&i2, cx)), cx));
-                // The API creates a room for ManageChannels in the space.
-                if has_space_permission(&sp, flag::MANAGE_CHANNELS) {
+                if space_menu.create_room {
                     let i3 = id.clone();
                     items.push(item("create-room", "plus", t("shell_room_create"), None, false, false, Rc::new(move |this, _, cx| this.open_create_room(&i3, None, cx)), cx));
                 }
                 let i4 = id.clone();
                 items.push(item("read-all", "check-check", t("shell_mark_all_read"), None, false, false, Rc::new(move |this, _, cx| this.mark_all_read(&i4, cx)), cx));
                 items.push(notifications(id.clone(), 0, Some(sp.default_notifications.unwrap_or(1)), cx));
-                if me.as_deref() != Some(sp.owner_id.as_str()) {
+                if space_menu.leave {
                     items.push(menu::menu_separator(cx));
                     let (i5, name) = (id.clone(), sp.name.clone());
                     items.push(item("leave", "log-out", t("shell_space_leave_item"), None, true, false, Rc::new(move |this, _, cx| this.ask_leave_space(i5.clone(), name.clone(), cx)), cx));
@@ -491,16 +517,132 @@ impl AppView {
                     items.push(notifications(room.clone(), 1, Some(inherited), cx));
                 }
             }
-            MenuOf::Conversation(id) => {
-                let i1 = id.clone();
-                items.push(item("tab", "app-window", t("shell_open_in_new_tab"), Some(&keys_tab), false, false, Rc::new(move |this, _, cx| this.open_conversation(&i1, OpenHow::Tab, cx)), cx));
-                let i2 = id.clone();
-                items.push(item("beside", "columns-2", t("shell_open_beside"), Some(&keys_beside), false, false, Rc::new(move |this, _, cx| this.open_conversation(&i2, OpenHow::Beside, cx)), cx));
+            // ChatMenuItems: a chat's row in the sidebar, or a recent chat of an empty pane, which names no keys (a click
+            // there opens it in that pane) and opens from that pane.
+            MenuOf::Conversation(id) | MenuOf::RecentChat { conversation: id, .. } => {
+                let leaf = match &of {
+                    MenuOf::RecentChat { leaf, .. } => Some(leaf.clone()),
+                    _ => None,
+                };
+                let (tab_keys, beside_keys) = if leaf.is_some() { (None, None) } else { (Some(keys_tab.as_str()), Some(keys_beside.as_str())) };
+                let (i1, l1) = (id.clone(), leaf.clone());
+                items.push(item("tab", "app-window", t("shell_open_in_new_tab"), tab_keys, false, false, Rc::new(move |this, _, cx| this.open_conversation_from(&i1, l1.as_deref(), OpenHow::Tab, cx)), cx));
+                let (i2, l2) = (id.clone(), leaf);
+                items.push(item("beside", "columns-2", t("shell_open_beside"), beside_keys, false, false, Rc::new(move |this, _, cx| this.open_conversation_from(&i2, l2.as_deref(), OpenHow::Beside, cx)), cx));
                 items.push(menu::menu_separator(cx));
                 let pinned = self.pins.chats.contains(id);
                 let i3 = id.clone();
                 items.push(item("pin", if pinned { "pin-off" } else { "pin" }, if pinned { t("shell_unpin") } else { t("shell_pin_to_top") }, None, false, false, Rc::new(move |this, _, cx| this.toggle_chat_pin(&i3, cx)), cx));
                 items.push(notifications(id.clone(), 2, None, cx));
+            }
+            // OpenChatMenuItems: its tab's menu (TabBar.svelte's), but what would do nothing. It closes once the focused
+            // pane no longer has the tab.
+            MenuOf::OpenChat(channel) => {
+                let Some(leaf) = crate::shell::pane::find_leaf(&self.root, &self.focused).filter(|l| l.tabs.iter().any(|t| &t.channel_id == channel)).cloned() else {
+                    self.sidebar_menu = None;
+                    return None;
+                };
+                let open = crate::chat::context_menus::open_chat_menu(&leaf.tabs, channel, matches!(self.root, crate::shell::pane::PaneNode::Split { .. }));
+                if open.separate {
+                    items.push(item("separate", "", t("shell_separate_split"), None, false, false, Rc::new(|this, _, cx| this.separate_split(cx)), cx));
+                } else if !open.split_with.is_empty() {
+                    let panel = open
+                        .split_with
+                        .iter()
+                        .map(|other| {
+                            let (keep, moved) = (channel.clone(), other.channel_id.clone());
+                            let title = crate::shell::pane::tab_title(other, &st.conversations, st.me());
+                            menu::menu_item(SharedString::from(format!("sbm-split-{}", other.channel_id)), None, title, None, false, false, cx.listener(move |this, _, _, cx| {
+                                this.sidebar_menu = None;
+                                this.split_tabs(&keep, &moved, cx);
+                                cx.notify();
+                            }), cx)
+                        })
+                        .collect();
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, left, panel, open_sub(), cx));
+                }
+                let c1 = channel.clone();
+                items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
+                    this.activate_tab(&c1, cx);
+                    this.open_switcher(OpenHow::Beside, window, cx);
+                }), cx));
+                items.push(menu::menu_separator(cx));
+                let close = |ids: Vec<String>| -> Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)> { Rc::new(move |this, _, cx| this.close_tabs(&ids, cx)) };
+                items.push(item("close", "", t("shell_close_tab"), None, false, false, close(vec![channel.clone()]), cx));
+                for (id, key, ids) in [("close-others", "shell_close_other_tabs", open.others), ("close-left", "shell_close_tabs_left", open.left), ("close-right", "shell_close_tabs_right", open.right)] {
+                    if !ids.is_empty() {
+                        items.push(item(id, "", t(key), None, false, false, close(ids), cx));
+                    }
+                }
+                items.push(menu::menu_separator(cx));
+                items.push(item("close-all", "", t("shell_close_all_tabs"), None, false, false, close(leaf.tabs.iter().map(|t| t.channel_id.clone()).collect()), cx));
+            }
+            // A pane's title: the pane's own actions, as its More has them (paneItems), then the room it shows, as its
+            // Space has it, with its own items (roomMenu), or a group's Rename and Leave, as its More has them.
+            MenuOf::PaneTitle(leaf_id) => {
+                let Some(leaf) = crate::shell::pane::find_leaf(&self.root, leaf_id).cloned() else {
+                    self.sidebar_menu = None;
+                    return None;
+                };
+                let (h, v, c) = (leaf_id.clone(), leaf_id.clone(), leaf_id.clone());
+                items.push(item("split-h", "columns-2", t("shell_split_horizontally"), None, false, false, Rc::new(move |this, _, cx| this.split_pane(&h, "h", cx)), cx));
+                items.push(item("split-v", "rows-2", t("shell_split_vertically"), None, false, false, Rc::new(move |this, _, cx| this.split_pane(&v, "v", cx)), cx));
+                if matches!(self.root, crate::shell::pane::PaneNode::Split { .. }) {
+                    items.push(menu::menu_separator(cx));
+                    items.push(item("close-pane", "x", t("shell_pane_close"), None, false, false, Rc::new(move |this, _, cx| this.close_pane(&c, cx)), cx));
+                }
+                let active = leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref());
+                let room = active.filter(|t| !t.is_conversation()).and_then(|t| st.space(&t.space_id).and_then(|s| s.rooms.iter().find(|r| r.id == t.channel_id).map(|r| (s.clone(), r.clone()))));
+                if let Some((sp, r)) = room {
+                    let own = crate::chat::context_menus::room_menu(&sp, &r);
+                    items.push(menu::menu_separator(cx));
+                    let rid = r.id.clone();
+                    items.push(item("copy-id", "copy", t("shell_room_copy_id"), None, false, false, Rc::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(rid.clone()))), cx));
+                    if own.invite {
+                        let (s1, r1, n1) = (sp.id.clone(), r.id.clone(), r.name.clone());
+                        items.push(item("invite", "link", t("shell_invite_people"), None, false, false, Rc::new(move |this, _, cx| this.open_invite(&s1, &r1, &n1, cx)), cx));
+                    }
+                    // Its default is its Space's level.
+                    if own.notifications {
+                        let inherited = st.notification_levels.get(&sp.id).copied().unwrap_or(sp.default_notifications.unwrap_or(1));
+                        items.push(notifications(r.id.clone(), 1, Some(inherited), cx));
+                    }
+                    if own.settings {
+                        let (s2, r2) = (sp.id.clone(), r.id.clone());
+                        items.push(item("settings", "settings", t("shell_room_settings"), None, false, false, Rc::new(move |this, _, cx| this.open_room_settings(&s2, &r2, cx)), cx));
+                    }
+                }
+                let conv = active.filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
+                let group = conv.map(|c| self.group_menu_items(&c, cx)).unwrap_or_default();
+                if !group.is_empty() {
+                    items.push(menu::menu_separator(cx));
+                    items.extend(group);
+                }
+            }
+            // StatusMenu's right-click: the statuses as a choice, the custom status, then Change display name, Copy user
+            // ID and Settings, as the menu bar's Settings… opens them.
+            MenuOf::Me => {
+                let Some(user) = st.current_user.clone() else {
+                    self.sidebar_menu = None;
+                    return None;
+                };
+                let current = crate::shell::status_menu::chosen_status(user.status);
+                for (status, label, note) in crate::shell::status_menu::STATUS_CHOICES {
+                    let pick = cx.listener(move |this, _, _, cx| {
+                        this.sidebar_menu = None;
+                        this.choose_status(status, cx);
+                        cx.notify();
+                    });
+                    items.push(crate::shell::status_menu::status_choice(SharedString::from(format!("sbm-status-{status}")), status, label, note, status == current, self.status_saving, pick, &th).w_full().into_any_element());
+                }
+                let set = user.status_text.is_some() || user.status_emoji.is_some();
+                items.push(item("custom-status", "smile-plus", tv("status_custom_menu", &[("state", if set { "set" } else { "unset" }.into())]), None, false, false, Rc::new(|this, window, cx| this.open_custom_status(window, cx)), cx));
+                items.push(menu::menu_separator(cx));
+                items.push(item("display-name", "pencil", t("people_menu_display_name"), None, false, false, Rc::new(|this, window, cx| this.change_display_name(window, cx)), cx));
+                let uid = user.id.clone();
+                items.push(item("copy-user-id", "copy", t("people_menu_copy_id"), None, false, false, Rc::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(uid.clone()))), cx));
+                items.push(menu::menu_separator(cx));
+                items.push(item("me-settings", "settings", t("shell_settings"), None, false, false, Rc::new(|this, _, cx| this.open_settings(cx)), cx));
             }
         }
         let view = cx.entity().downgrade();

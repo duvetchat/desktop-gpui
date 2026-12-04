@@ -122,7 +122,27 @@ fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Them
         .child(label)
 }
 
+/// FriendsMenuItems: Friends' menu, on its row in the spaces column and its button on the folded edge (#753): Open, as
+/// their click does, the Friends page's own Add friend, and New chat, the button over the sidebar's search.
+pub(crate) fn friends_menu(view: gpui::WeakEntity<AppView>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+    crate::chat::context_menus::on_right_click(view, |_, _, _| {
+        use crate::chat::context_menus::Item;
+        vec![vec![
+            Item::new("users", t("shell_menu_open"), |this, _, cx| this.show_friends_view(cx)),
+            Item::new("user-plus", t("people_friends_add"), |this, _, cx| this.open_add_friend(cx)),
+            Item::new("square-pen", t("shell_new_chat"), |this, _, cx| this.open_new_chat(cx)),
+        ]]
+    })
+}
+
 impl AppView {
+    /// handleAddFriend: the Friends page, at the bar's own Add friend.
+    pub(crate) fn open_add_friend(&mut self, cx: &mut Context<Self>) {
+        self.show_friends_view(cx);
+        self.friends_tab = FriendsTab::Add;
+        cx.notify();
+    }
+
     pub(super) fn friends_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();

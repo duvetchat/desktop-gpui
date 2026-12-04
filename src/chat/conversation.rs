@@ -926,8 +926,8 @@ impl AppView {
 }
 
 impl AppView {
-    /// A group's items in its pane's More, after the pane's splits (groupActions): Rename for its owner, Leave for any
-    /// member. None for a DM.
+    /// A group's items in its pane's More, after the pane's splits (groupActions), and in its pane's title's menu (#753):
+    /// Rename for its owner, Leave for any member. None for a DM.
     pub(crate) fn group_menu_items(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = store(cx).read(cx).state.me().map(str::to_string);
         if conv.kind != 2 {
@@ -938,12 +938,14 @@ impl AppView {
             let (id, current) = (conv.id.clone(), conv.name.clone().unwrap_or_default());
             items.push(menu::menu_item("group-rename", Some("pencil"), t("people_group_rename_menu"), None, false, false, cx.listener(move |this, _, window, cx| {
                 this.pane_menu = None;
+                this.sidebar_menu = None;
                 this.rename_group(&id, &current, window, cx);
             }), cx));
         }
         let id = conv.id.clone();
         items.push(menu::menu_item("group-leave", Some("log-out"), t("people_group_leave_menu"), None, true, false, cx.listener(move |this, _, _, cx| {
             this.pane_menu = None;
+            this.sidebar_menu = None;
             this.leave_group(&id, cx);
         }), cx));
         items

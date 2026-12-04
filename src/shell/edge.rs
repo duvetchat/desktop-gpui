@@ -1,7 +1,8 @@
 //! lib/layout-prefs.ts (the layout's modes, `duvet.layout.panels.v1`) and SpaceEdge.svelte: the sidebar folded to a
 //! 60 px edge at the window's side, under the title line. Friends, the focused pane's tabs, the pinned Spaces and those
 //! with news (and the selected one), then the user's avatar and Settings, while the sidebar is hidden. The title line's
-//! Show sidebar brings the whole sidebar back; pointing at the edge doesn't.
+//! Show sidebar brings the whole sidebar back; pointing at the edge doesn't. Each has its menu on a right-click, as its
+//! row in the column has (#753), and an open chat its tab's (OpenChatMenuItems).
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,6 +16,7 @@ use crate::i18n::t;
 use crate::shell::pane::{self, Tab};
 use crate::shell::prefs::group_spaces;
 use crate::shell::sidebar::{space_icon, space_news, status_dot};
+use crate::shell::sidebar_menus::MenuOf;
 use crate::shell::AppView;
 use crate::store::state::State;
 use crate::theme::{Theme, theme};
@@ -153,9 +155,13 @@ impl AppView {
                 _ => t("call_status_connecting"),
             };
             let (space_id, open_room) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone());
+            // Where the user is and Leave, with the call panel's place row's menu on a right-click (#753).
+            let menu = || crate::shell::voice_panel::place_menu(cx.entity().downgrade(), space_id.clone(), room_id.clone(), place.clone(), is_call);
+            let (place_menu, leave_menu) = (menu(), menu());
             col = col
                 .child(
-                    media_square_ink("edge-place", if is_call { "phone-call" } else { "signal-high" }, [title, place].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
+                    media_square_ink("edge-place", if is_call { "phone-call" } else { "signal-high" }, [title, place.clone()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "), false, false, false, false, Some(if live { th.c.alive_text } else { th.c.ink2 }), &th)
+                        .on_mouse_down(gpui::MouseButton::Right, place_menu)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if is_call {
                                 this.open_conversation(&open_room, crate::shell::pane::OpenHow::Here, cx)
@@ -164,7 +170,7 @@ impl AppView {
                             }
                         })),
                 )
-                .child(media_square("edge-leave", "phone-off", if is_call { format!("{} · {}", t("call_leave_call"), t("call_status_in_call")) } else { format!("{} · {}", t("call_disconnect"), crate::voice::ping_label()) }, false, false, true, false, &th).on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
+                .child(media_square("edge-leave", "phone-off", if is_call { format!("{} · {}", t("call_leave_call"), t("call_status_in_call")) } else { format!("{} · {}", t("call_disconnect"), crate::voice::ping_label()) }, false, false, true, false, &th).on_mouse_down(gpui::MouseButton::Right, leave_menu).on_click(|_, _, cx| crate::store::store(cx).update(cx, |s, cx| {
                         s.disconnect_voice();
                         cx.notify();
                     })));
@@ -233,6 +239,14 @@ impl AppView {
                         .when(!is_active, |d| d.hover(move |s| s.bg(hover)))
                         .tooltip(ui::tooltip::tip(title, None))
                         .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
+                        // Its tab's menu (OpenChatMenuItems, #753).
+                        .on_mouse_down(gpui::MouseButton::Right, {
+                            let id = tab.channel_id.clone();
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_sidebar_menu(MenuOf::OpenChat(id.clone()), ev.position, cx);
+                            })
+                        })
                         .child(crate::shell::panes::icon_of(tab, 16., false, st, &th))
                         .when(unread, |d| d.child(pip(&th))),
                 );
@@ -270,6 +284,14 @@ impl AppView {
                         .cursor_pointer()
                         .tooltip(ui::tooltip::tip(sp.name.clone(), None))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_space_here(&sid, cx)))
+                        // Its row's menu (SpaceMenuItems, #753).
+                        .on_mouse_down(gpui::MouseButton::Right, {
+                            let id = id.clone();
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_sidebar_menu(MenuOf::Space(id.clone()), ev.position, cx);
+                            })
+                        })
                         .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 30., &th))
                         .when(is_selected, |d| d.child(ui::ring(2., th.c.accent, px(8.)).top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.))))
                         .when(has_news, |d| d.child(pip(&th))),
@@ -305,6 +327,11 @@ impl AppView {
                             let trigger = this.status_trigger.clone();
                             this.toggle_status_menu(&trigger, cx);
                         }))
+                        // The user's own menu (StatusMenu's right-click, #753).
+                        .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(MenuOf::Me, ev.position, cx);
+                        }))
                         .child(avatar("edge-me", avatar_url(me.avatar.as_deref()), me.name(), 28.))
                         .when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(14.))))
                         .child(status_dot(choice, st.mobile_only(&me.id), 12., 2., th.c.sb_ring, &th).absolute().right(px(-2.)).bottom(px(-2.))),
@@ -337,6 +364,8 @@ impl AppView {
                     .bg(if friends_active { th.c.accent_tint } else { th.c.secondary_fill })
                     .tooltip(ui::tooltip::tip(t("shell_friends"), None))
                     .on_click(cx.listener(|this, _, _, cx| this.show_friends_view(cx)))
+                    // Friends' menu (FriendsMenuItems, #753).
+                    .on_mouse_down(gpui::MouseButton::Right, crate::shell::friends::friends_menu(cx.entity().downgrade()))
                     .child(ui::lucide("users", 16., th.c.accent_text))
                     .when(dm_news, |d| d.child(pip(&th))),
             )

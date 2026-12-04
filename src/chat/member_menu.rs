@@ -347,7 +347,7 @@ impl AppView {
     }
 
     /// changeDisplayName: asked for, starting from the user's alias; an empty or unchanged name changes nothing.
-    fn change_display_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn change_display_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let st = store(cx).read(cx).state.clone();
         let Some(me) = st.current_user.clone() else { return };
         let alias = me.alias.clone().unwrap_or_default();

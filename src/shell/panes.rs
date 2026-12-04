@@ -392,15 +392,7 @@ impl AppView {
         };
         let focused = self.focused.clone();
         match drop {
-            pane::StripDrop::Split { keep, moved } => {
-                let Some(moved_tab) = leaf.tabs.iter().find(|t| t.channel_id == moved).cloned() else { return };
-                if keep == moved {
-                    return;
-                }
-                let Some((root, focus)) = pane::drop_in_pane(&self.root, &focused, &moved_tab, Some(&focused), Some(pane::Zone::Right)) else { return };
-                let root = update_leaf(&root, &leaf.id, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(keep.clone()), ..l.clone() }));
-                self.set_panes(root, focus.unwrap_or(focused), cx);
-            }
+            pane::StripDrop::Split { keep, moved } => self.split_tabs(&keep, &moved, cx),
             pane::StripDrop::Reorder(tabs) => {
                 let root = update_leaf(&self.root, &focused, &|l| PaneNode::Leaf(PaneLeaf { tabs: tabs.clone(), ..l.clone() }));
                 self.set_panes(root, focused, cx);
@@ -544,7 +536,11 @@ impl AppView {
         if room.as_ref().is_some_and(|r| r.kind == crate::model::ROOM_VOICE) {
             actions = div().flex_none().flex().items_center().gap(px(2.)).child(actions);
         }
-        let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).when(active.is_none(), |d| d.child(div().flex_1())).child(actions);
+        // The title's right-click has the pane's More, then the room's own items, or a group's (#753); an empty pane's
+        // title too, with the pane's alone.
+        let title_block = title_block.map(|b| b.on_mouse_down(MouseButton::Right, title_menu(cx.entity().downgrade(), leaf.id.clone())));
+        let spacer = active.is_none().then(|| div().h_full().flex_1().on_mouse_down(MouseButton::Right, title_menu(cx.entity().downgrade(), leaf.id.clone())));
+        let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).children(spacer).child(actions);
         // The pane's chat, and a text room's members column beside it: each a part of the window of its own, which GPUI
         // keeps between frames (region.rs).
         let text_room = room.as_ref().filter(|r| r.kind == crate::model::ROOM_TEXT).filter(|_| active.as_ref().is_some_and(|t| st.space(&t.space_id).is_some()));
@@ -671,7 +667,7 @@ impl AppView {
                 None => div().flex_1().into_any_element(),
             },
             (Some(_), Some(_)) => div().flex_1().into_any_element(),
-            _ => self.empty_pane(&st, &th, cx),
+            _ => self.empty_pane(leaf_id, &st, &th, cx),
         }
     }
 
@@ -693,8 +689,9 @@ impl AppView {
             .into_any_element()
     }
 
-    /// EmptyPane: "Where to?", the switcher's keys, and the four latest chats.
-    fn empty_pane(&mut self, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// EmptyPane: "Where to?", the switcher's keys, and the four latest chats, each opened here by a click, or as its row
+    /// in the sidebar's chats opens it from its right-click (#753), from this pane.
+    fn empty_pane(&mut self, leaf_id: &str, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let keys = tv("keys_ctrl_with", &[("key", "K".into())]);
         let hint = tv("shell_empty_pane_hint", &[("keys", keys.clone().into())]);
         let mut line = div().flex().flex_wrap().items_center().justify_center().gap(px(6.)).text_size(px(13.)).text_color(th.c.ink2);
@@ -731,6 +728,13 @@ impl AppView {
                     .text_color(th.c.ink)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&id, OpenHow::Here, cx)))
+                    .on_mouse_down(MouseButton::Right, {
+                        let (conversation, leaf) = (conv.id.clone(), leaf_id.to_string());
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::RecentChat { conversation: conversation.clone(), leaf: leaf.clone() }, ev.position, cx);
+                        })
+                    })
                     .child(face)
                     .child(div().truncate().child(title)),
             );
@@ -752,6 +756,26 @@ impl AppView {
             .into_any_element()
     }
 
+    /// splitTabs: two of the focused pane's tabs side by side, as its tab menus' Split with and a tab dropped with Alt on
+    /// another's middle have them: the first stays, the second moves to a pane on its right.
+    pub(crate) fn split_tabs(&mut self, keep: &str, moved: &str, cx: &mut Context<Self>) {
+        let focused = self.focused.clone();
+        let Some(moved_tab) = pane::find_leaf(&self.root, &focused).and_then(|l| l.tabs.iter().find(|t| t.channel_id == moved)).cloned() else { return };
+        if keep == moved {
+            return;
+        }
+        let Some((root, focus)) = pane::drop_in_pane(&self.root, &focused, &moved_tab, Some(&focused), Some(pane::Zone::Right)) else { return };
+        let root = update_leaf(&root, &focused, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(keep.to_string()), ..l.clone() }));
+        self.set_panes(root, focus.unwrap_or(focused), cx);
+    }
+
+    /// separateSplit (Separate split view): the split's panes become tabs of the focused one (mergedLeaf).
+    pub(crate) fn separate_split(&mut self, cx: &mut Context<Self>) {
+        let merged = pane::merged_leaf(&self.root, &self.focused);
+        let id = merged.id.clone();
+        self.set_panes(PaneNode::Leaf(merged), id, cx);
+    }
+
     /// splitH / splitV: the pane beside or below gets a new, empty pane, which takes the focus.
     pub(crate) fn split_pane(&mut self, leaf_id: &str, direction: &str, cx: &mut Context<Self>) {
         let fresh = make_leaf(vec![], None);
@@ -768,6 +792,15 @@ impl AppView {
         let focused = if self.focused == leaf_id { pane::first_leaf(&root).id.clone() } else { self.focused.clone() };
         self.pane_menu = None;
         self.set_panes(root, focused, cx);
+    }
+}
+
+/// A pane's title's right-click (#753): its menu, at the pointer (sidebar_menus.rs: MenuOf::PaneTitle).
+fn title_menu(view: gpui::WeakEntity<AppView>, leaf: String) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+    move |ev, _, cx| {
+        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::PaneTitle(leaf.clone()), ev.position, cx)).is_ok() {
+            cx.stop_propagation();
+        }
     }
 }
 
