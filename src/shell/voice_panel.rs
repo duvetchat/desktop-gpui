@@ -335,7 +335,7 @@ impl AppView {
     }
 
     /// micList: "Microphone", then each one, the one in use ticked; "No microphones found" once the look found none.
-    /// Drawn at the window's root, as it opens from the panel, the profile row or the folded edge.
+    /// Drawn at the window's root, as it opens from the panel or the profile row.
     pub(crate) fn mic_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, corner) = self.mic_menu?;
         let th = theme(cx).clone();
@@ -369,8 +369,8 @@ impl AppView {
 }
 
 /// PlaceMenuItems: the voice the user is in, on a right-click (#445): its room or call (`where_` names it) opens, as the
-/// place's own button does, and Disconnect or Leave call takes them out of it. The call panel's place row and the folded
-/// edge's media controls (#753) have it. It goes once the user's voice is elsewhere.
+/// place's own button does, and Disconnect or Leave call takes them out of it. The call panel's place row has it. It
+/// goes once the user's voice is elsewhere.
 pub(crate) fn place_menu(view: gpui::WeakEntity<AppView>, space_id: String, room: String, where_: String, is_call: bool) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     crate::chat::context_menus::on_right_click(view, move |_, _, _| {
         use crate::chat::context_menus::Item;

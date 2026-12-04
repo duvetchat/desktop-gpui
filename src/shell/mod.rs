@@ -696,6 +696,11 @@ impl Render for AppView {
         }
         let th = theme(cx).clone();
         let docked = self.nav_docked();
+        // Losing Speak mutes the user as the call panel is drawn (voice_panel_of). The hidden sidebar draws none, and
+        // the source's hidden column, still mounted, mutes them all the same (desktop#767): so does this.
+        if !docked && !crate::shell::voice_panel::voice_can_speak(&store(cx).read(cx).state) {
+            crate::voice::mute_without_speak();
+        }
         let width = self.sidebar_prefs.width;
         let main = div()
             .min_w_0()
@@ -704,14 +709,13 @@ impl Render for AppView {
             .flex()
             .flex_col()
             .bg(th.c.bg)
-            .border_l_1()
-            .border_color(th.c.line)
+            .when(docked, |d| d.border_l_1().border_color(th.c.line))
             .overflow_hidden()
             .child(if self.show_friends {
                 self.region("friends", region::filling(), |this, window, cx| this.friends_view(window, cx).into_any_element(), cx)
             } else {
-                // The panes' width: the window's, less the docked sidebar or the folded edge.
-                let width = f32::from(window.viewport_size().width) - if docked { width } else { 60. };
+                // The panes' width: the window's, less the sidebar while it's docked.
+                let width = f32::from(window.viewport_size().width) - if docked { width } else { 0. };
                 self.pane_view(&self.root.clone(), width, window, cx)
             });
         // One main column, placed by whichever layout is on.
@@ -775,7 +779,7 @@ impl Render for AppView {
                             "sidebar",
                             region::filling(),
                             |this, _, cx| {
-                                // The playback bar, at the docked sidebar's foot (the folded one has no profile row, and no bar).
+                                // The playback bar, at the docked sidebar's foot (hidden, the sidebar has no profile row, and no bar).
                                 let note_bar = this.voice_note_bar(cx);
                                 this.sidebar(note_bar, cx).into_any_element()
                             },
@@ -801,12 +805,8 @@ impl Render for AppView {
                 )
                 .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).children(main.take()))
             })
-            // Hidden, the sidebar is its folded edge under the strip; pointing at the edge doesn't bring it out.
-            .when(!docked, |d| {
-                let st = store(cx).read(cx).state.clone();
-                let edge = div().id("edge-wrap").relative().h_full().flex_none().child(self.space_edge(&st, cx));
-                d.flex_col().child(self.title_strip(cx)).child(div().relative().min_h_0().flex_1().flex().child(edge).children(main.take()))
-            })
+            // Hidden, nothing of the sidebar is drawn: the strip, over the main column.
+            .when(!docked, |d| d.flex_col().child(self.title_strip(cx)).children(main.take()))
             .children(self.switcher_view(window, cx))
             .children(self.message_menu_view(window, cx))
             .children(self.picker_view(window, cx))

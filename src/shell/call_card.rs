@@ -48,7 +48,7 @@ impl AppView {
         let ringing = call.state == CallState::Ringing;
         let (face, name, place) = card_face(&call, &st);
         // noticePlace: 10 px under the title line, centred on the main column, 420 wide or as it leaves room for.
-        let column_left = if self.nav_docked() { self.sidebar_prefs.width } else { 60. };
+        let column_left = if self.nav_docked() { self.sidebar_prefs.width } else { 0. };
         let column = f32::from(window.viewport_size().width) - column_left;
         let width = 420f32.min(column - 32.).max(0.);
         let left = column_left + (column - width) / 2.;

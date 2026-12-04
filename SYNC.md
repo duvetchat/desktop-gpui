@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `972f35d` (dev,
-2026-12-03, version 1.2.19): 120 in all, the 40 merges into `dev`, the 6 merges inside a pull request, and the 74
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `71218bd` (dev,
+2026-12-03, version 1.2.19): 125 in all, the 41 merges into `dev`, the 7 merges inside a pull request, and the 77
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -157,3 +157,8 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 118 | f948686 | merge #765 | merge | f434a68 | ✅ #253, with the version |
 | 119 | 5da7a53 | #638 | tests | the boundary's tests close the databases a real core opened before they remove their folders, and other tests compare paths, dates and notices as Windows writes them | ➖ the desktop's own tests (Bun's and the page's); no app code changes |
 | 120 | 972f35d | merge #768 | merge | 5da7a53 | ➖ with #119 |
+| 121 | 4c8fc22 | #767 | app | takes back #106: no Call history row under the Spaces filter, which leaves it out with the rest of the Chats; it stays a row under Friends, under All and Chats | ✅ #226 |
+| 122 | 06783d0 | #767 | app, translations | New chat is New group, in every language: the button over the search field and Friends' menu item; the key keeps its name | ✅ #226 (➖ `long-labels.json`, which the port doesn't keep) |
+| 123 | 807d82b | #767 | app | Hide sidebar hides all of it, with no folded edge: the column 0 px wide, and no left border on the main column; the hidden column stays mounted, so its foot still answers Settings and its media controls mute a user who loses Speak | ✅ #226 (the edge's menus from #248 go with it; the port draws no hidden column, so its app mutes the user while the sidebar is hidden; ➖ Settings' shortcut and the menu bar's Settings…, which the port doesn't have) |
+| 124 | f9c871c | merge in #767 | merge | dev into the branch, no conflict | ✅ #226 (its merge of `main`) |
+| 125 | 71218bd | merge #767 | merge | 4c8fc22, 06783d0, 807d82b | ✅ #226 |

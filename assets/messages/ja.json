@@ -1845,7 +1845,7 @@
 	"shell_more": "その他",
 	"shell_more_chats": "{count, plural, other {ほか#件のチャット}}",
 	"shell_mute": "ミュート",
-	"shell_new_chat": "新しいチャット",
+	"shell_new_chat": "新しいグループ",
 	"shell_new_tab": "新しいタブ",
 	"shell_no_other_tabs": "ほかのタブはありません",
 	"shell_nothing_unread": "未読はありません",

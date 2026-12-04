@@ -8,7 +8,6 @@ use crate::storage::Storage;
 pub const SIDEBAR_MIN: f32 = 232.;
 pub const SIDEBAR_MAX: f32 = 380.;
 pub const SIDEBAR_DEFAULT: f32 = 288.;
-pub const SIDEBAR_EDGE: f32 = 60.;
 pub const SIDEBAR_PREFS_KEY: &str = "duvet.sidebar.v1";
 pub const SPACE_TREE_KEY: &str = "duvet.nav.spaces.v1";
 pub const PINS_KEY: &str = "duvet.nav.pinned.v2";

@@ -15,7 +15,6 @@ use crate::chat::emoji_data::CustomEmoji;
 use crate::chat::model::{GatewayMessage, MessageReaction, ReferencedMessage, kind};
 use crate::model::{GatewayRoom, Space};
 use crate::shell::AppView;
-use crate::shell::pane::Tab;
 use crate::ui::menu;
 
 // ── Links ────────────────────────────────────────────────────────────────────
@@ -206,33 +205,6 @@ pub fn tile_menu(tile: TileOf, now: TileNow) -> (TileFocus, Option<TileStream>) 
 
 // ── The sidebar, the panes and the emoji picker (#753) ───────────────────────
 
-/// An open chat's menu: Separate split view in a split, else Split with's tabs; and what each Close closes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct OpenChatMenu {
-    pub separate: bool,
-    pub split_with: Vec<Tab>,
-    pub others: Vec<String>,
-    pub left: Vec<String>,
-    pub right: Vec<String>,
-}
-
-/// openChatMenu: an open chat's menu on the folded edge: its tab's, as the source's title bar strip has it (TabBar.svelte,
-/// whose menu the port's strip doesn't have), without what would do nothing. In a split, Separate split view stands in
-/// Split with's place, as there; else Split with lists the pane's other tabs. Close other tabs, and those to the left or
-/// to the right, close the tabs there are (their IDs), and are there only while there are some.
-pub fn open_chat_menu(tabs: &[Tab], channel: &str, split: bool) -> OpenChatMenu {
-    let at = tabs.iter().position(|t| t.channel_id == channel);
-    let ids = |list: &[Tab]| list.iter().map(|t| t.channel_id.clone()).collect::<Vec<_>>();
-    let others: Vec<Tab> = tabs.iter().filter(|t| t.channel_id != channel).cloned().collect();
-    OpenChatMenu {
-        separate: split,
-        split_with: if split { vec![] } else { others.clone() },
-        others: ids(&others),
-        left: at.map(|i| ids(&tabs[..i])).unwrap_or_default(),
-        right: at.map(|i| ids(&tabs[i + 1..])).unwrap_or_default(),
-    }
-}
-
 /// What a Space's menu has beside what it always has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpaceMenu {
@@ -240,9 +212,9 @@ pub struct SpaceMenu {
     pub leave: bool,
 }
 
-/// spaceMenu: a Space's menu, from its row in the spaces column and its icon on the folded edge, beside what it always
-/// has (Pin to top or Unpin, Space settings, Mark all as read, Notifications): Create room for ManageChannels in it, as
-/// the API creates a room for it, and Leave Space for anyone but its owner, who can only delete it.
+/// spaceMenu: a Space's menu, from its row in the spaces column, beside what it always has (Pin to top or Unpin, Space
+/// settings, Mark all as read, Notifications): Create room for ManageChannels in it, as the API creates a room for it,
+/// and Leave Space for anyone but its owner, who can only delete it.
 pub fn space_menu(space: Option<&Space>, me: Option<&str>) -> SpaceMenu {
     SpaceMenu {
         create_room: space.is_some_and(|s| crate::permissions::has_space_permission(s, crate::permissions::flag::MANAGE_CHANNELS)),
@@ -849,33 +821,6 @@ mod tests {
         assert_eq!(tile_menu(TileOf { screen: true, own: true }, now).1, None);
         assert_eq!(tile_menu(screen, TileNow { connected: false, ..now }).1, None);
         assert_eq!(tile_menu(screen, TileNow { incoming_video: false, ..now }).1, None);
-    }
-
-    fn tab(id: &str) -> Tab {
-        Tab { channel_id: id.into(), ..Default::default() }
-    }
-
-    #[test]
-    fn an_open_chats_menu_is_its_tabs_split_with_the_panes_other_tabs_and_closes_those_around_it() {
-        let tabs = [tab("a"), tab("b"), tab("c")];
-        let menu = OpenChatMenu { separate: false, split_with: vec![tab("a"), tab("c")], others: vec!["a".into(), "c".into()], left: vec!["a".into()], right: vec!["c".into()] };
-        assert_eq!(open_chat_menu(&tabs, "b", false), menu);
-    }
-
-    #[test]
-    fn an_open_chat_has_separate_split_view_in_split_withs_place_in_a_split_as_the_strips_tab_has() {
-        let menu = open_chat_menu(&[tab("a"), tab("b"), tab("c")], "a", true);
-        assert!(menu.separate);
-        assert!(menu.split_with.is_empty());
-        assert_eq!(menu.right, ["b", "c"]);
-    }
-
-    #[test]
-    fn an_open_chats_menu_leaves_out_what_would_close_nothing() {
-        let tabs = [tab("a"), tab("b"), tab("c")];
-        assert!(open_chat_menu(&tabs, "a", false).left.is_empty());
-        assert!(open_chat_menu(&tabs, "c", false).right.is_empty());
-        assert_eq!(open_chat_menu(&[tab("a")], "a", false), OpenChatMenu::default());
     }
 
     const OTHER: &str = "0190a3b2-0000-7000-8000-000000000007";

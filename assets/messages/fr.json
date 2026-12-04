@@ -1845,7 +1845,7 @@
 	"shell_more": "Plus",
 	"shell_more_chats": "{count,plural,one{# discussion supplémentaire} other{# discussions supplémentaires}}",
 	"shell_mute": "Couper le micro",
-	"shell_new_chat": "Nouvelle discussion",
+	"shell_new_chat": "Nouveau groupe",
 	"shell_new_tab": "Nouvel onglet",
 	"shell_no_other_tabs": "Aucun autre onglet",
 	"shell_nothing_unread": "Rien de non lu",

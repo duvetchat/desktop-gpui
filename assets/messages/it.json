@@ -1845,7 +1845,7 @@
 	"shell_more": "Di più",
 	"shell_more_chats": "{count,plural,one{# altra chiacchierata} other{Altre # chat}}",
 	"shell_mute": "Disattiva microfono",
-	"shell_new_chat": "Nuova chiacchierata",
+	"shell_new_chat": "Nuovo gruppo",
 	"shell_new_tab": "Nuova scheda",
 	"shell_no_other_tabs": "Nessun’altra scheda",
 	"shell_nothing_unread": "Niente di non letto",

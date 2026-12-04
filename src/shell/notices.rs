@@ -460,9 +460,10 @@ impl AppView {
             return None;
         }
         let th = theme(cx).clone();
-        // noticePlace: 10 px under the title line (52 px), centred on the main column (the line from the sidebar's edge
-        // to the window's), as wide as a notice (420) or as the column leaves room for, 16 px from its sides.
-        let column_left = if self.nav_docked() { self.sidebar_prefs.width } else { 60. };
+        // noticePlace: 10 px under the title line (52 px), centred on the main column (from the docked sidebar's edge,
+        // or the window's left while it's hidden, to the window's right), as wide as a notice (420) or as the column
+        // leaves room for, 16 px from its sides.
+        let column_left = if self.nav_docked() { self.sidebar_prefs.width } else { 0. };
         let column = f32::from(window.viewport_size().width) - column_left;
         let width = 420f32.min(column - 32.).max(0.);
         let left = column_left + (column - width) / 2.;
