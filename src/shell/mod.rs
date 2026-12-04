@@ -987,10 +987,10 @@ impl Render for AppView {
                         .child(self.region(
                             "sidebar",
                             region::filling(),
-                            |this, _, cx| {
+                            |this, window, cx| {
                                 // The playback bar, at the docked sidebar's foot (hidden, the sidebar has no profile row, and no bar).
                                 let note_bar = this.voice_note_bar(cx);
-                                this.sidebar(note_bar, cx).into_any_element()
+                                this.sidebar(note_bar, window, cx).into_any_element()
                             },
                             cx,
                         ))
@@ -1181,12 +1181,8 @@ mod tests {
         assert!(shell.contains("let dialogs = self.switcher.is_some()\n            || self.confirm.is_some()"));
         let sidebar = src(include_str!("sidebar.rs"));
         assert!(sidebar.contains("ui::icon_button(\"create\", \"square-pen\"") && sidebar.contains("Some(&crate::shell::shell_keys(crate::shell::ShellKey::Create))"));
-        // The New group button over the search field went, and the switch shows its picked option as its icon alone in
-        // a sidebar under 272 px.
+        // The New group button over the search field went (the switch's picked option: sidebar.rs's tests, #791).
         assert!(!sidebar.contains("\"new-chat\"") && !sidebar.contains("shell_new_chat"));
-        assert_eq!(sidebar::NARROW_SWITCH, 272.);
-        assert!(sidebar.contains("self.filter_switch(&st, self.sidebar_prefs.width < NARROW_SWITCH, cx)"));
-        assert!(sidebar.contains(".when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))"));
     }
 
     // desktop#777: the tabs hide whole. While they're hidden the title line has neither them nor New tab, but Show tabs;
