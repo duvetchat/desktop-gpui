@@ -579,7 +579,7 @@ impl AppView {
             }
             // TabBar's menu: Separate split view in a split, else Split with the pane's other tabs; Split with a chat;
             // Close tab, then Close other tabs, those to the left and those to the right, each disabled where it would
-            // close nothing; Close all tabs. It closes once the focused pane no longer has the tab.
+            // close nothing; Close all tabs; Hide tabs. It closes once the focused pane no longer has the tab.
             MenuOf::StripTab(channel) => {
                 let Some(leaf) = crate::shell::pane::find_leaf(&self.root, &self.focused).filter(|l| l.tabs.iter().any(|t| &t.channel_id == channel)).cloned() else {
                     self.sidebar_menu = None;
@@ -622,6 +622,10 @@ impl AppView {
                 }
                 items.push(menu::menu_separator(cx));
                 items.push(item("close-all", "", t("shell_close_all_tabs"), None, false, false, close(leaf.tabs.iter().map(|t| t.channel_id.clone()).collect()), cx));
+                // Hide tabs, the strip and all (#777): the title line's Show tabs brings them back.
+                items.push(menu::menu_separator(cx));
+                let hide_keys = crate::shell::shell_keys(crate::shell::ShellKey::ToggleTabs);
+                items.push(item("hide-tabs", "", t("shell_hide_tabs"), Some(hide_keys.as_str()), false, false, Rc::new(|this, _, cx| this.toggle_tabs(cx)), cx));
             }
             // StatusMenu's right-click: the statuses as a choice, the custom status, then Change display name, Copy user
             // ID and Settings, as the menu bar's Settings… opens them.

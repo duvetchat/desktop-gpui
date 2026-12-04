@@ -36,7 +36,7 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar, OpenCreate]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate]);
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -45,10 +45,11 @@ pub fn bind_keys(cx: &mut gpui::App) {
 
 /// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS, where
 /// Ctrl W closes a tab too (PaneView's, on every system); Ctrl K, Ctrl T, Ctrl W and Ctrl Shift S elsewhere. ⌃Tab and
-/// ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771).
+/// ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771), and ⌃⌘T or Ctrl Shift T shows or
+/// hides the tabs (#777).
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, close_tab, sidebar, create) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s", "ctrl-n") };
+    let (switcher, new_tab, close_tab, sidebar, tabs, create) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n") };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
         KeyBinding::new(new_tab, NewTab, None),
@@ -56,6 +57,7 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(sidebar, ToggleSidebar, None),
+        KeyBinding::new(tabs, ToggleTabs, None),
         KeyBinding::new(create, OpenCreate, None),
     ];
     if mac {
@@ -71,6 +73,7 @@ pub(crate) enum ShellKey {
     NewTab,
     CloseTab,
     ToggleSidebar,
+    ToggleTabs,
     Create,
 }
 
@@ -88,6 +91,7 @@ fn shell_keys_on(mac: bool, key: ShellKey) -> String {
             NewTab => "⌘T",
             CloseTab => "⌘W",
             ToggleSidebar => "⌃⌘S",
+            ToggleTabs => "⌃⌘T",
             Create => "⌘N",
         }
         .to_string();
@@ -99,6 +103,7 @@ fn shell_keys_on(mac: bool, key: ShellKey) -> String {
         CloseTab => ctrl("W"),
         Create => ctrl("N"),
         ToggleSidebar => crate::i18n::tv("keys_ctrl_shift_with", &[("key", "S".into())]),
+        ToggleTabs => crate::i18n::tv("keys_ctrl_shift_with", &[("key", "T".into())]),
     }
 }
 use crate::i18n::t;
@@ -300,6 +305,8 @@ pub struct AppView {
     pub(crate) focused_room: Option<String>,
     focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
+    /// Where Show tabs brings the open chats back to (shownChats): the mode they were hidden from, tabs at first.
+    pub(crate) shown_chats: String,
     /// A drag of the sidebar's edge: where it started and the width then.
     resizing: Option<(f32, f32)>,
     pub(crate) chats_expanded: bool,
@@ -479,6 +486,7 @@ impl AppView {
                 f
             },
             layout: edge::load_layout_prefs(),
+            shown_chats: "tabs".into(),
             resizing: None,
             chats_expanded: false,
             settings: None,
@@ -866,6 +874,14 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.step_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.step_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            // The tabs shown or hidden (#777), not over a dialog or a menu, as the source's shell keys aren't.
+            .on_action(cx.listener(|this, _: &ToggleTabs, _, cx| {
+                if this.dialog_or_menu_open() {
+                    cx.propagate();
+                    return;
+                }
+                this.toggle_tabs(cx);
+            }))
             // The Create chooser, not over a dialog or a menu: there the key stays theirs (the switcher's Ctrl N, its
             // next result).
             .on_action(cx.listener(|this, _: &OpenCreate, window, cx| {
@@ -1035,22 +1051,23 @@ mod tests {
         assert_eq!(at("cmd-w"), Some("shell::CloseTab"));
         assert_eq!(at("ctrl-w"), Some("shell::CloseTab"));
         assert_eq!(at("ctrl-cmd-s"), Some("shell::ToggleSidebar"));
+        assert_eq!(at("ctrl-cmd-t"), Some("shell::ToggleTabs"));
         assert_eq!(at("ctrl-tab"), Some("shell::NextTab"));
         assert_eq!(at("ctrl-shift-tab"), Some("shell::PreviousTab"));
         // Ctrl K and Ctrl T are the text fields' on macOS, as Ctrl Shift S is nothing there.
-        for keys in ["ctrl-k", "ctrl-t", "ctrl-shift-s"] {
+        for keys in ["ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t"] {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-n", "shell::OpenCreate")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate")];
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
     }
 
     #[test]
     fn the_labels_say_the_keys_each_system_takes() {
         use ShellKey::*;
-        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar].map(|k| shell_keys_on(true, k)), ["⌘K", "⌘T", "⌘W", "⌃⌘S"]);
-        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar].map(|k| shell_keys_on(false, k)), ["Ctrl K", "Ctrl T", "Ctrl W", "Ctrl Shift S"]);
+        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar, ToggleTabs].map(|k| shell_keys_on(true, k)), ["⌘K", "⌘T", "⌘W", "⌃⌘S", "⌃⌘T"]);
+        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar, ToggleTabs].map(|k| shell_keys_on(false, k)), ["Ctrl K", "Ctrl T", "Ctrl W", "Ctrl Shift S", "Ctrl Shift T"]);
         // Every place that writes them asks this.
         let src = |s: &str| s.replace("\r\n", "\n");
         let panes = src(include_str!("panes.rs"));
@@ -1085,5 +1102,47 @@ mod tests {
         assert_eq!(sidebar::NARROW_SWITCH, 272.);
         assert!(sidebar.contains("self.filter_switch(&st, self.sidebar_prefs.width < NARROW_SWITCH, cx)"));
         assert!(sidebar.contains(".when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))"));
+    }
+
+    // desktop#777: the tabs hide whole. While they're hidden the title line has neither them nor New tab, but Show tabs;
+    // a tab's menu ends with Hide tabs, Settings → Appearance offers Hidden, and ⌃⌘T or Ctrl Shift T shows or hides
+    // them, not over a dialog or a menu, while ⌘T and Ctrl T stay New tab. The words are in every language.
+    #[test]
+    fn the_tabs_hide_from_their_menu_settings_or_their_keys_and_show_tabs_brings_them_back() {
+        let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+        assert_eq!(on(true, "ctrl-cmd-t"), Some("shell::ToggleTabs"));
+        assert_eq!(on(false, "ctrl-shift-t"), Some("shell::ToggleTabs"));
+        assert_eq!((on(true, "cmd-t"), on(false, "ctrl-t")), (Some("shell::NewTab"), Some("shell::NewTab")));
+        assert_eq!(on(true, "ctrl-shift-t"), None);
+        assert_eq!([true, false].map(|mac| shell_keys_on(mac, ShellKey::ToggleTabs)), ["⌃⌘T", "Ctrl Shift T"]);
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let shell = src(include_str!("mod.rs"));
+        assert!(shell.contains("_: &ToggleTabs, _, cx| {\n                if this.dialog_or_menu_open() {\n                    cx.propagate();\n                    return;\n                }\n                this.toggle_tabs(cx);"));
+        let panes = src(include_str!("panes.rs"));
+        let strip = &panes[panes.find("pub(super) fn title_strip(").unwrap()..panes.find("fn strip_tab(").unwrap()];
+        let hidden = strip.find("if self.layout.open_chats == \"hidden\" {").unwrap();
+        let shown = hidden + strip[hidden..].find("} else {").unwrap();
+        assert!(strip[hidden..shown].contains("ui::icon_button(\"show-tabs\", \"panel-top\"") && strip[hidden..shown].contains("shell_keys(ShellKey::ToggleTabs)"));
+        assert!(!strip[hidden..shown].contains("\"new-tab\""));
+        assert!(strip[shown..].contains("bar.into_any_element(),") && strip[shown..].contains("ui::icon_button(\"new-tab\""));
+        assert!(strip.contains(".children(tabs)") && !strip.contains(".child(bar)"));
+        let menus = src(include_str!("sidebar_menus.rs"));
+        let tab = &menus[menus.find("MenuOf::StripTab(channel) => {").unwrap()..menus.find("MenuOf::Me => {").unwrap()];
+        let last = &tab[tab.rfind("items.push(").unwrap()..];
+        assert!(last.starts_with("items.push(item(\"hide-tabs\", \"\", t(\"shell_hide_tabs\"), Some(hide_keys.as_str()),"));
+        assert!(tab.find("\"close-all\"").unwrap() < tab.find("\"hide-tabs\"").unwrap());
+        let settings = src(include_str!("../settings/app_media.rs"));
+        assert!(settings.contains("const MODES: [&str; 3] = [\"tabs\", \"vertical\", \"hidden\"];"));
+        assert!(settings.contains("\"settings_open_chats_hidden\"].iter()") && settings.contains("this.set_open_chats(MODES[i], cx)"));
+        let words = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/messages");
+        let mut files = 0;
+        for file in std::fs::read_dir(words).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            for key in ["shell_hide_tabs", "shell_show_tabs", "settings_open_chats_hidden"] {
+                assert!(text.contains(&format!("\"{key}\"")), "{key}");
+            }
+            files += 1;
+        }
+        assert!(files >= 18);
     }
 }

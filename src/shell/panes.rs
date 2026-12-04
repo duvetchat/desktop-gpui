@@ -111,7 +111,8 @@ fn tab_join(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
 }
 
 impl AppView {
-    /// TitleStrip: the tabs, New tab, then empty room that drags the window.
+    /// TitleStrip: the tabs, New tab, then empty room that drags the window; while the tabs are hidden, Show tabs in
+    /// their place.
     pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
@@ -202,6 +203,15 @@ impl AppView {
         if sidebar_over && !joining {
             bar = bar.child(div().flex_none().px(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.accent_text).whitespace_nowrap().child(t("shell_open_room")));
         }
+        // While the tabs are hidden (#777), the strip has neither them nor New tab, but the button that shows them again.
+        let tabs: Vec<AnyElement> = if self.layout.open_chats == "hidden" {
+            vec![ui::icon_button("show-tabs", "panel-top", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_tabs(cx)), cx).tooltip(ui::tooltip::tip(t("shell_show_tabs"), Some(&shell_keys(ShellKey::ToggleTabs)))).into_any_element()]
+        } else {
+            vec![
+                bar.into_any_element(),
+                ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element(),
+            ]
+        };
         div()
             .h(px(52.))
             .w_full()
@@ -221,8 +231,7 @@ impl AppView {
                         .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&shell_keys(ShellKey::ToggleSidebar)))),
                 )
             })
-            .child(bar)
-            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))))
+            .children(tabs)
             .child(div().h_full().flex_1())
             .children(update_button(&th, cx))
     }
