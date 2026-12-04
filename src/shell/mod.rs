@@ -191,8 +191,8 @@ pub struct AppView {
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
-    /// Deafen's right-click menu in the profile row (the output volume), open at the pointer: where, and its corner there.
-    pub(crate) output_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
+    /// Deafen's right-click menu in the profile row (the output volume), open at the pointer.
+    pub(crate) output_menu: Option<sidebar::OutputMenu>,
     /// The Spaces tree's room or category under the pointer, whose controls show in place of its marks. GPUI applies a
     /// hover's style after the layout, so a hover can't take the marks out: the row is drawn again without them.
     pub(crate) tree_hover: Option<String>,
