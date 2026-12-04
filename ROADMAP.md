@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `972f35d` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `71218bd` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `972f35d` (version 1.2.19), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `71218bd` (version 1.2.19), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -119,6 +119,7 @@ The source's commits from `4844d6f` to `972f35d` (version 1.2.19), each checked 
 - ✅ Versions 1.2.17 and 1.2.18 in `X-Duvet-Client` and the identify, and the port's own 0.2.4 ([#225](https://github.com/duvetchat/desktop-gpui/pull/225))
 - ✅ Right-click menus for the sidebar's Friends and the user's own row, the folded edge (Friends, an open chat's tab menu, a Space's icon, the user's avatar, the media controls), a pane's title, an empty pane's recent chats, the Now section's call, friend request, team invite and voice room, and the emoji picker's emojis (desktop#753) ([#248](https://github.com/duvetchat/desktop-gpui/pull/248))
 - ✅ Version 1.2.19 in `X-Duvet-Client` and the identify, and the port's own 0.2.8 ([#253](https://github.com/duvetchat/desktop-gpui/pull/253))
+- ✅ The sidebar: no Call history row under the Spaces filter, New chat is New group, and Hide sidebar hides all of it: the folded edge goes, with #248's menus on it, and a user who loses Speak while it's hidden is muted all the same (desktop#767) ([#226](https://github.com/duvetchat/desktop-gpui/pull/226))
 
 ## Found by using it
 

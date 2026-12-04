@@ -1,6 +1,6 @@
 # Port of desktop-electrobun to GPUI
 
-Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `972f35dea075c405b448f8a740dfc347e9d91c4c` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 972f35dea075c405b448f8a740dfc347e9d91c4c:<path>`).
+Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `71218bd044a94729f5d7998c38de0b5a945080b3` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 71218bd044a94729f5d7998c38de0b5a945080b3:<path>`).
 
 ## Phases
 
@@ -150,7 +150,6 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/Rich.svelte
 - [x] src/mainview/src/lib/components/ServerSettings.svelte
 - [x] src/mainview/src/lib/components/SpaceBans.svelte
-- [ ] src/mainview/src/lib/components/SpaceEdge.svelte
 - [ ] src/mainview/src/lib/components/SpaceInviteModal.svelte
 - [x] src/mainview/src/lib/components/SpaceMemberDetails.svelte
 - [x] src/mainview/src/lib/components/SpaceMembers.svelte
