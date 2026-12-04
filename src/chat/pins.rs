@@ -14,7 +14,7 @@ use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, avatar::avatar};
+use crate::ui::{self, LitHover, avatar::avatar};
 
 pub struct PinsPanel {
     pub room: String,
@@ -79,7 +79,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                     .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
             );
             if long {
-                let (e, id) = (entity.clone(), m.id.clone());
+                let (e, id, ink) = (entity.clone(), m.id.clone(), th.c.ink);
                 body = body.child(
                     div()
                         .id(SharedString::from(format!("more-{}", m.id)))
@@ -88,7 +88,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(th.c.ink2)
                         .cursor_pointer()
-                        .hover(|s| s.underline())
+                        .lit_hover(move |s| s.text_color(ink).underline())
                         .on_click(move |_, _, cx| {
                             let _ = e.update(cx, |this, cx| {
                                 if !this.expanded_previews.remove(&id) {

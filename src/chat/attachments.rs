@@ -343,8 +343,8 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(
-                            div()
+                        .child({
+                            let name_el = div()
                                 .id(SharedString::from(format!("af-name-{}", a.id)))
                                 .truncate()
                                 .text_size(px(13.5))
@@ -352,14 +352,15 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(th.c.ink)
                                 .cursor_pointer()
-                                // An <a>: the base layer underlines it.
-                                .underline()
                                 .on_click({
                                     let src = src.clone();
                                     move |_, _, cx| cx.open_url(&src)
                                 })
-                                .child(name.to_string()),
-                        )
+                                .child(name.to_string());
+                            // An <a>: the base layer underlines it. A decrypted file's is a button, underlined under the
+                            // pointer alone.
+                            if a.sealed.is_some() { name_el.lit_hover(|s| s.underline()).into_any_element() } else { name_el.underline().into_any_element() }
+                        })
                         .child(div().text_size(px(11.5)).line_height(relative(1.25)).text_color(th.c.ink2).child(crate::i18n::format_file_size(a.size_bytes))),
                 ),
         )
@@ -806,5 +807,14 @@ mod tests {
         assert!(!player.contains("place.compact"), "a preview's voice note has a player of its own");
         assert!(player.contains("on_right_click("), "the voice note player has no menu");
         assert!(player.contains("vn::cycle_rate("), "the voice note player has no speed");
+    }
+
+    /// AudioFilePlayer's name is an <a>, which the base layer underlines, but a decrypted file's: a button, underlined
+    /// under the pointer alone (hover:underline).
+    #[test]
+    fn a_decrypted_audio_files_name_underlines_under_the_pointer_alone() {
+        let file = include_str!("attachments.rs").replace("\r\n", "\n");
+        let player = &file[file.find("fn audio_file(").unwrap()..file.find("/// A Space's sticker's picture").unwrap()];
+        assert!(player.contains("if a.sealed.is_some() { name_el.lit_hover(|s| s.underline()).into_any_element() } else { name_el.underline().into_any_element() }"));
     }
 }

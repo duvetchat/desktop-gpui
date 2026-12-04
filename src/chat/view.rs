@@ -910,7 +910,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                             .text_color(th.c.ink)
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover(|st| st.underline())
+                            .lit_hover(|st| st.underline())
                             .on_click(move |_, _, cx| {
                                 if let Some(id) = target.clone() {
                                     let r = r.clone();
@@ -928,7 +928,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                             .text_color(th.c.accent_text)
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover(|st| st.underline())
+                            .lit_hover(|st| st.underline())
                             .on_click(move |ev, _, cx| {
                                 let at = ev.position();
                                 let _ = e.update(cx, |this, cx| this.open_pins(&r, gpui::point(at.x + px(180.), at.y), cx));
@@ -996,10 +996,12 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child({
-                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
+                    // At least its 16.8 px line, in whole pixels: taffy can round the box down to 16 px, where truncate's
+                    // clip cut the underline GPUI draws at the line's foot.
+                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().min_h(px(17.)).truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
                     if row.member {
                         let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
-                        name.cursor_pointer().hover(|s| s.underline()).on_click(move |ev, _, cx| {
+                        name.cursor_pointer().lit_hover(|s| s.underline()).on_click(move |ev, _, cx| {
                             let at = ev.position();
                             let _ = e.update(cx, |this, cx| this.open_profile(&user, Some(space.clone()), gpui::point(at.x + px(20.), at.y - px(10.)), true, cx));
                         })
@@ -1111,7 +1113,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     let mut column = div().relative().max_w(relative(0.65)).min_w_0().flex().flex_col().gap(px(4.)).map(|d| if mine { d.items_end() } else { d.items_start() });
     if !mine && row.shape.first {
         let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
-        let name = if row.member { name.cursor_pointer().hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
+        let name = if row.member { name.cursor_pointer().lit_hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
         column = column.child(
             div()
                 .max_w_full()
@@ -1955,5 +1957,23 @@ mod tests {
         assert!(super::box_stays("thread:0194", &held, open, true));
         assert!(!super::box_stays("thread:0194", &held, open, false));
         assert!(!super::box_stays("thread:0193", &held, None, false));
+    }
+
+    // MessageList's authorName under the pointer (#278): a flat row's, 14 px on the 1.2 leading, lays out a 16.8 px line
+    // that taffy can round to a 16 px box, and truncate's clip cut the underline at the line's foot there. The box is at
+    // least the line, in whole pixels, and keeps the clip, which a long name's text needs; a bubble's, 12.5 px on the
+    // same leading, has a whole 15 px line.
+    #[test]
+    fn a_flat_rows_author_name_box_holds_its_whole_line() {
+        let view = source(include_str!("view.rs"));
+        let flat = &view[view.find("fn message_row_inner(").unwrap()..view.find("fn bubble_row(").unwrap()];
+        let at = flat.find("let name = div()").unwrap();
+        let head = &flat[flat[..at].rfind("div()\n").unwrap()..at];
+        assert!(head.contains(".text_size(px(14.))") && head.contains(".line_height(relative(1.2))"), "{head}");
+        let name = &flat[at..];
+        let name = &name[..name.find(';').unwrap()];
+        assert!(name.contains(&format!(".min_h(px({}.))", (14f32 * 1.2).ceil())), "the box can round below its line: {name}");
+        assert!(name.contains(".truncate()"));
+        assert!(flat[at..].contains("name.cursor_pointer().lit_hover(|s| s.underline())"));
     }
 }

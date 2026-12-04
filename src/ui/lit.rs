@@ -1,7 +1,7 @@
-//! A hover's text colour, which reaches the text (#257). GPUI lays text out, in the colour it inherits, before it knows
-//! whether the pointer is on the element, and a hover's style comes at paint: a `.hover` lit the fill, never the text.
-//! A `Lit` keeps whether the pointer is on it from frame to frame, and lays its text out in the hover's colour while
-//! it is; a `lit_part` inside it (an icon, a line in colours of its own) shows its lit look then.
+//! A hover's text colour and underline, which reach the text (#257, #278). GPUI lays text out, in the style it inherits,
+//! before it knows whether the pointer is on the element, and a hover's style comes at paint: a `.hover` lit the fill,
+//! never the text. A `Lit` keeps whether the pointer is on it from frame to frame, and lays its text out in the hover's
+//! text style while it is; a `lit_part` inside it (an icon, a line in colours of its own) shows its lit look then.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -224,5 +224,30 @@ mod tests {
         let view = include_str!("../chat/view.rs").replace("\r\n", "\n");
         assert!(view.contains("ui::lit_part(quote(r, names, th, th.c.ink2), quote(r, names, th, th.c.ink))"));
         assert!(view.contains("ui::lit(wrap.id(SharedString::from(format!(\"quote-{}\", m.id))))"));
+    }
+
+    /// A hover's underline reaches the text as its colour does (hover:underline, #278): `lit_hover` keeps it for the
+    /// layout, and no `.hover` or `.group_hover` anywhere underlines, which it can't reach. A group's underline is the
+    /// file component's name, drawn in both looks under the card's Lit.
+    #[test]
+    fn a_hovers_underline_reaches_the_text() {
+        let lit = div().id("lit").lit_hover(|s| s.underline());
+        assert!(lit.text.as_ref().and_then(|t| t.underline.as_ref()).is_some());
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        for (path, text) in &files {
+            if path.ends_with(Path::new("ui").join("lit.rs")) {
+                continue;
+            }
+            for name in [".hover(", ".group_hover("] {
+                for (at, _) in text.match_indices(name) {
+                    let call = call_at(text, at + name.len() - 1);
+                    assert!(!call.contains("underline"), "{}: a hover's underline never reaches the text: {call}", path.display());
+                }
+            }
+        }
+        let embeds = include_str!("../chat/embeds.rs").replace("\r\n", "\n");
+        assert!(embeds.contains("ui::lit(div().id(SharedString::from(format!(\"cfile-{}-{key}\", place.message))))"));
+        assert!(embeds.contains(".child(ui::lit_part(name_line(false), name_line(true)))"));
     }
 }

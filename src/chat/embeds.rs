@@ -13,7 +13,7 @@ use crate::chat::markdown::{Names, render_at};
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::{Theme, faces, radius};
-use crate::ui;
+use crate::ui::{self, LitHover};
 
 /// What the components of one message wait on: the custom IDs whose interaction is out, and why the last failed.
 #[derive(Default, Clone)]
@@ -370,14 +370,13 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
         component::FILE if c["file"].is_object() => {
             let hidden = c["spoiler"].as_bool() == Some(true) && !revealed(place, key, cx);
             let name = c["name"].as_str().map(str::to_string).unwrap_or_else(|| t("chat_file_unnamed"));
+            let name_line = |underline: bool| div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).when(underline, |d| d.underline()).child(name.clone());
             div()
                 .relative()
                 .w(px(300.))
                 .max_w_full()
                 .child(
-                    div()
-                        .id(SharedString::from(format!("cfile-{}-{key}", place.message)))
-                        .group("cfile")
+                    ui::lit(div().id(SharedString::from(format!("cfile-{}-{key}", place.message))))
                         .flex()
                         .items_center()
                         .gap(px(10.))
@@ -394,7 +393,7 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
                                 .flex()
                                 .flex_col()
                                 .min_w_0()
-                                .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).group_hover("cfile", |s| s.underline()).child(name))
+                                .child(ui::lit_part(name_line(false), name_line(true)))
                                 .children(c["size"].as_u64().map(|s| div().text_size(px(12.)).text_color(th.c.ink2).child(crate::i18n::format_file_size(s)))),
                         ),
                 )
@@ -741,7 +740,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
     let title_el = |t: String| {
         let d = div().line_clamp(2).text_size(px(14.5)).line_height(relative(1.3)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t);
         match url.clone() {
-            Some(u) => d.id(SharedString::from(format!("etitle-{}-{key}", place.message))).cursor_pointer().hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u)).into_any_element(),
+            Some(u) => d.id(SharedString::from(format!("etitle-{}-{key}", place.message))).cursor_pointer().lit_hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u)).into_any_element(),
             None => d.into_any_element(),
         }
     };
@@ -764,10 +763,11 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
         let mut text = div().flex().flex_col().flex_1().min_w_0().gap(px(4.));
         if let Some(name) = card["author"]["name"].as_str() {
             let author_url = card["author"]["url"].as_str().map(str::to_string);
-            let mut name_el = div().truncate().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(name.to_string()).id(SharedString::from(format!("eauthor-{}-{key}", place.message)));
-            if let Some(u) = author_url {
-                name_el = name_el.cursor_pointer().hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u));
-            }
+            let name_el = div().truncate().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(name.to_string()).id(SharedString::from(format!("eauthor-{}-{key}", place.message)));
+            let name_el = match author_url {
+                Some(u) => name_el.cursor_pointer().lit_hover(|s| s.underline()).on_mouse_down(gpui::MouseButton::Right, crate::chat::default_menu::link_target_menu(place.entity.clone(), u.clone())).on_click(open(u)).into_any_element(),
+                None => name_el.into_any_element(),
+            };
             text = text.child(
                 div()
                     .flex()
