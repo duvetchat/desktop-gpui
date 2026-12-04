@@ -43,6 +43,23 @@ pub struct RoomView {
     pub thread: Option<(String, String)>,
     /// The file dialog is open for it: its files come into this box (attach_files).
     pub picking: bool,
+    /// Where Chat's Ctrl+↑ and Ctrl+↓ are in the messages they reply to (replyMessageIndex), and Ctrl+Shift+↑ and ↓ in
+    /// the user's own they edit (editMessageIndex), counted from the newest: none before a step, once the reply or the
+    /// edit goes, and when no pane shows the chat (chat::shortcuts).
+    pub(crate) reply_step: Option<usize>,
+    pub(crate) edit_step: Option<usize>,
+    /// The message whose edit a step opened, brought into view as the list next draws.
+    pub(crate) reveal: Option<String>,
+    /// The rows its list drew last, which the steps go through.
+    shown: Rc<Vec<Row>>,
+}
+
+impl RoomView {
+    /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
+    /// device holds.
+    pub(crate) fn shown(&self) -> impl DoubleEndedIterator<Item = &GatewayMessage> {
+        self.shown.iter().map(|r| &r.message)
+    }
 }
 
 /// What a row needs, read once a frame.
@@ -208,6 +225,13 @@ impl AppView {
             let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.command.is_some() || v.picking;
             box_stays(key, held, open_thread.as_deref(), draft)
         });
+        // shownChat's effect: a chat left forgets where its steps were, and its rows.
+        for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
+            v.reply_step = None;
+            v.edit_step = None;
+            v.reveal = None;
+            v.shown = Rc::default();
+        }
     }
 
     /// The room a box sends to: a thread's box its thread's room, a room's box its own.
@@ -301,15 +325,7 @@ impl AppView {
                 },
                 // A thread's box edits nothing with Arrow Up.
                 MessageBoxEvent::EditLast if in_thread => {}
-                MessageBoxEvent::EditLast => {
-                    // Arrow Up in the empty box edits the user's last message there.
-                    let st = &store(cx).read(cx).state;
-                    let me = st.me().map(str::to_string);
-                    let last = st.room_messages.get(&room_id).and_then(|l| l.messages.iter().rev().find(|m| Some(m.author()) == me && !m.is_pending() && !m.is_notice() && m.kind == kind::DEFAULT).cloned());
-                    if let Some(m) = last {
-                        this.start_edit(&room_id, &m, window, cx);
-                    }
-                }
+                MessageBoxEvent::EditLast => this.edit_last(&room_id, window, cx),
                 // Escape closes the thread; the reply bar's × goes back to the root.
                 MessageBoxEvent::Escape if in_thread => {
                     this.thread = None;
@@ -327,7 +343,7 @@ impl AppView {
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false });
+            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal: None, shown: Rc::default() });
         }
     }
 
@@ -416,7 +432,15 @@ impl AppView {
         // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
         // field (#769), so it needs no room here.
         let count = rows.len() + usize::from(with_intro) + 1;
+        let editing_here = self.editing.as_ref().is_some_and(|e| e.room == room_id);
         let view = self.room_view(room_id, window, cx);
+        // Chat's effects on replyTo and editing: with no reply, or no edit here, the steps start over.
+        if view.reply.is_none() {
+            view.reply_step = None;
+        }
+        if !editing_here {
+            view.edit_step = None;
+        }
         let first = rows.first().map(|r| r.message.id.clone());
         let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
         if view.count != count || view.first != first || view.last != last {
@@ -446,6 +470,10 @@ impl AppView {
                     view.scrolled_to = Some(h);
                 }
             }
+        }
+        // The edit a step opened, as its box takes the focus (InlineMessageEditor's focus() scrolls it into view).
+        if let Some(i) = view.reveal.take().and_then(|id| rows.iter().position(|r| r.message.id == id)) {
+            view.list.scroll_to_reveal_item(i + usize::from(with_intro));
         }
         let list_state = view.list.clone();
         let input = view.input.clone();
@@ -524,6 +552,9 @@ impl AppView {
             }
         }
         let rows = Rc::new(rows);
+        if let Some(v) = self.room_views.get_mut(room_id) {
+            v.shown = rows.clone();
+        }
         let seen = Rc::new(crate::chat::embeds::Seen::of(self));
         let space_name = space.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let space_id = space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
@@ -605,11 +636,22 @@ impl AppView {
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
         let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));
+        let key_room = room_id.to_string();
         div()
             .size_full()
             .min_h_0()
             .flex()
             .flex_col()
+            // Ctrl+↑ and Ctrl+↓, with Shift to edit, are the chat's the focus is in (takesChatShortcut): its box, its
+            // edit, its messages; the focused pane's while the focus is in no chat (window_chat_key).
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                if let Some(step) = crate::chat::shortcuts::step_key(&ev.keystroke) {
+                    if !this.dialog_or_menu_open(cx) {
+                        cx.stop_propagation();
+                        this.chat_step(&key_room, step, window, cx);
+                    }
+                }
+            }))
             .child(body)
             .child(
                 div()
