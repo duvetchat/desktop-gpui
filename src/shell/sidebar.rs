@@ -333,6 +333,8 @@ impl AppView {
         sec = sec.child(
             div()
                 .id("friends-row")
+                .relative()
+                .child(crate::shell::keyboard::jump_spot(|this, _, cx| this.show_friends_view(cx)))
                 .h(px(44.))
                 .w_full()
                 .flex_none()
@@ -370,6 +372,7 @@ impl AppView {
         div()
             .id("call-history-row")
             .relative()
+            .child(crate::shell::keyboard::jump_spot(|this, _, cx| this.toggle_calls(cx)))
             .h(px(44.))
             .w_full()
             .flex_none()
@@ -439,6 +442,11 @@ impl AppView {
             list = list.child(
                 div()
                     .id(SharedString::from(format!("conv-{}", conv.id)))
+                    .relative()
+                    .child(crate::shell::keyboard::jump_spot({
+                        let id = conv.id.clone();
+                        move |this, _, cx| this.open_conversation(&id, OpenHow::Here, cx)
+                    }))
                     .on_drag(drag, |d, _, _, cx| {
                         crate::shell::room_drag::started(d);
                         cx.new(|_| crate::shell::room_drag::RoomDragView { name: d.name.clone().into(), category: false })
@@ -504,6 +512,11 @@ impl AppView {
             list = list.child(
                 div()
                     .id("more-chats")
+                    .relative()
+                    .child(crate::shell::keyboard::jump_spot(|this, _, cx| {
+                        this.chats_expanded = !this.chats_expanded;
+                        cx.notify();
+                    }))
                     .h(px(28.))
                     .flex()
                     .items_center()
@@ -554,6 +567,12 @@ impl AppView {
                     list = list.child(
                         div()
                             .id("quiet-spaces")
+                            .relative()
+                            .child(crate::shell::keyboard::jump_spot(move |this, _, cx| {
+                                this.space_tree.quiet_open = !open;
+                                this.save_tree(cx);
+                                cx.notify();
+                            }))
                             .h(px(36.))
                             .w_full()
                             .flex()
@@ -644,6 +663,10 @@ impl AppView {
             .id(SharedString::from(format!("space-{}", sp.id)))
             .group(group.clone())
             .relative()
+            .child(crate::shell::keyboard::jump_spot({
+                let id = sp.id.clone();
+                move |this, _, cx| this.toggle_space(&id, cx)
+            }))
             .h(px(36.))
             .w_full()
             .flex()
@@ -831,6 +854,15 @@ impl AppView {
         let mark_lit = if lit_voice || active { mark_ink } else { lit_ink };
         let mut row = div()
             .id(SharedString::from(format!("room-{}", r.id)))
+            .relative()
+            .child(crate::shell::keyboard::jump_spot({
+                let (space, room) = (sp.id.clone(), r.id.clone());
+                move |this, _, cx| {
+                    if can_join {
+                        this.open_room(&space, &room, OpenHow::Here, cx);
+                    }
+                }
+            }))
             .h(px(36.))
             .w_full()
             .flex()

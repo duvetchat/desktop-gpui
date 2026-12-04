@@ -181,7 +181,7 @@ impl AppView {
         if self.editing.as_ref().is_none_or(|e| e.room != room || e.id != m.id) {
             self.start_edit(room, m, window, cx);
             if let Some(v) = self.room_views.get_mut(room) {
-                v.reveal = Some(m.id.clone());
+                v.reveal_edit = Some(m.id.clone());
             }
         }
         if let Some(v) = self.room_views.get_mut(room) {

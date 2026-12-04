@@ -49,16 +49,37 @@ pub struct RoomView {
     pub(crate) reply_step: Option<usize>,
     pub(crate) edit_step: Option<usize>,
     /// The message whose edit a step opened, brought into view as the list next draws.
-    pub(crate) reveal: Option<String>,
-    /// The rows its list drew last, which the steps go through.
-    shown: Rc<Vec<Row>>,
+    pub(crate) reveal_edit: Option<String>,
+    /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
+    /// steps and keyboard navigation go through.
+    rows: Rc<Vec<Row>>,
+    with_intro: bool,
 }
 
 impl RoomView {
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
     /// device holds.
     pub(crate) fn shown(&self) -> impl DoubleEndedIterator<Item = &GatewayMessage> {
-        self.shown.iter().map(|r| &r.message)
+        self.rows.iter().map(|r| &r.message)
+    }
+
+    /// messagesIn: the chat's messages from the top of its list to the bottom, as it drew them last.
+    pub(crate) fn drawn_ids(&self) -> Vec<String> {
+        self.rows.iter().map(|r| r.message.id.clone()).collect()
+    }
+
+    /// The message `id` as the list drew it, and whether it's the user's own.
+    pub(crate) fn drawn(&self, id: &str) -> Option<(&GatewayMessage, bool)> {
+        self.rows.iter().find(|r| r.message.id == id).map(|r| (&r.message, r.mine))
+    }
+
+    /// placeCursor's scrollIntoView({block: "nearest"}): the list scrolls to show the row of `id` whole, unless it shows
+    /// it so already, which leaves a list following its newest messages as it is.
+    pub(crate) fn reveal(&self, id: &str) {
+        let Some(i) = self.rows.iter().position(|r| r.message.id == id) else { return };
+        if !crate::shell::keyboard::drawn_whole(id, self.list.viewport_bounds()) {
+            self.list.scroll_to_reveal_item(i + usize::from(self.with_intro));
+        }
     }
 }
 
@@ -88,6 +109,10 @@ struct Row {
     bubbles: bool,
     /// Where its fade up into its place is, eased, while it runs: a message that just came (RowFades).
     fade: Option<f32>,
+    /// Keyboard navigation's cursor is on it.
+    cursor: bool,
+    /// It's in the focused pane's chat, on screen: the cursor and the jump marks go by its place.
+    focused: bool,
 }
 
 /// How long a row's fade up runs (app.css's message-in, #781).
@@ -229,8 +254,8 @@ impl AppView {
         for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
             v.reply_step = None;
             v.edit_step = None;
-            v.reveal = None;
-            v.shown = Rc::default();
+            v.reveal_edit = None;
+            v.rows = Rc::default();
         }
     }
 
@@ -331,11 +356,13 @@ impl AppView {
                     this.thread = None;
                     cx.notify();
                 }
+                // handleEscape: the reply being written goes; with nothing to drop, keyboard navigation leaves the box for
+                // the messages.
                 MessageBoxEvent::Escape => {
-                    if let Some(v) = this.room_views.get_mut(&key_id) {
-                        if v.reply.take().is_some() {
-                            cx.notify();
-                        }
+                    if this.room_views.get_mut(&key_id).is_some_and(|v| v.reply.take().is_some()) {
+                        cx.notify();
+                    } else if this.layout.keyboard_navigation {
+                        this.leave_message_box(window, cx);
                     }
                 }
                 MessageBoxEvent::Focused | MessageBoxEvent::Blurred => {}
@@ -343,7 +370,7 @@ impl AppView {
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal: None, shown: Rc::default() });
+            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal_edit: None, rows: Rc::default(), with_intro: false });
         }
     }
 
@@ -407,6 +434,8 @@ impl AppView {
                     mention: runs[i],
                     bubbles,
                     fade: None,
+                    cursor: self.keyboard.cursor.as_deref() == Some(m.id.as_str()),
+                    focused,
                     message: m,
                 }
             })
@@ -472,7 +501,7 @@ impl AppView {
             }
         }
         // The edit a step opened, as its box takes the focus (InlineMessageEditor's focus() scrolls it into view).
-        if let Some(i) = view.reveal.take().and_then(|id| rows.iter().position(|r| r.message.id == id)) {
+        if let Some(i) = view.reveal_edit.take().and_then(|id| rows.iter().position(|r| r.message.id == id)) {
             view.list.scroll_to_reveal_item(i + usize::from(with_intro));
         }
         let list_state = view.list.clone();
@@ -552,8 +581,14 @@ impl AppView {
             }
         }
         let rows = Rc::new(rows);
+        // What the steps and keyboard navigation go by: the rows as drawn, and in the focused pane where the list lays
+        // them out.
         if let Some(v) = self.room_views.get_mut(room_id) {
-            v.shown = rows.clone();
+            v.rows = rows.clone();
+            v.with_intro = with_intro;
+        }
+        if focused {
+            crate::shell::keyboard::chat_drawn_anew();
         }
         let seen = Rc::new(crate::chat::embeds::Seen::of(self));
         let space_name = space.as_ref().map(|s| s.name.clone()).unwrap_or_default();
@@ -613,11 +648,14 @@ impl AppView {
             let line = crate::chat::context_menus::reply_line(row, st.me(), &name);
             Some(reply_bar(room_id, &line, at, menu, &th, cx))
         });
-        // The box takes the focus as its room comes on screen (takeFocus).
+        // The box takes the focus as its room comes on screen (takeFocus), unless keyboard navigation opened the room
+        // and goes on (keepNavigating).
         if focused && self.focused_room.as_deref() != Some(room_id) {
             self.focused_room = Some(room_id.to_string());
-            let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-            window.focus(&handle);
+            if !self.keyboard.keeps_navigating() {
+                let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+                window.focus(&handle);
+            }
         }
         // Who's typing here now, the user aside, each for 5 s after their notice; the next to end redraws.
         let now = crate::common::now_ms();
@@ -677,7 +715,8 @@ impl AppView {
 
 /// A conversation's call notice (callNoticeLine): its phone, red for a call the reader missed, its sentence and when it
 /// rang.
-fn call_notice_row(m: &GatewayMessage, room: &str, th: &Theme, cx: &mut App) -> AnyElement {
+fn call_notice_row(row: &Row, room: &str, th: &Theme, cx: &mut App) -> AnyElement {
+    let m = &row.message;
     let st = &store(cx).read(cx).state;
     let me = st.me();
     let joined = st.conversations.iter().find(|c| c.id == room).and_then(|c| c.members.iter().find(|x| Some(x.user_id.as_str()) == me)).map(|x| x.id.clone());
@@ -685,6 +724,7 @@ fn call_notice_row(m: &GatewayMessage, room: &str, th: &Theme, cx: &mut App) -> 
     let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice_line(n, me, joined.as_deref())).unwrap_or_default();
     let ink = if missed { th.c.danger } else { th.c.ink2 };
     div()
+        .relative()
         .my(px(12.))
         .px(px(40.))
         .flex()
@@ -697,7 +737,68 @@ fn call_notice_row(m: &GatewayMessage, room: &str, th: &Theme, cx: &mut App) -> 
         .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., ink))
         .child(div().when(missed, |d| d.text_color(th.c.danger)).child(line))
         .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&crate::chat::model::sent_at(m))))
+        .children(keyboard_marks(row, Some(12.), th))
         .into_any_element()
+}
+
+/// What keyboard navigation draws on a message's row: its place, while it's the focused pane's chat's (the cursor and
+/// the jump marks go by it); and the cursor's ring while the cursor is on it (outline-2 in the accent), inside the row's
+/// box (-outline-offset-2) with its corners (`radius`), or 2 px out from a bubble's (outline-offset-2, None), whose row
+/// is the list's width inside its 28 px. Its hint goes on rows that aren't still being sent, not on a notice's.
+fn keyboard_marks(row: &Row, radius: Option<f32>, th: &Theme) -> Vec<AnyElement> {
+    let mut marks = vec![];
+    if row.focused {
+        let spot = crate::shell::keyboard::message_spot(&row.message.id);
+        marks.push(if radius.is_some() { spot.into_any_element() } else { spot.left(px(28.)).right(px(28.)).into_any_element() });
+    }
+    if row.cursor {
+        let ring = div().absolute().border_2().border_color(th.c.accent);
+        marks.push(match radius {
+            Some(r) => ring.inset_0().rounded(px(r)),
+            None => ring.top(px(-4.)).bottom(px(-4.)).left(px(24.)).right(px(24.)).rounded(px(20.)),
+        }.into_any_element());
+    }
+    marks
+}
+
+/// cursorHint: what the keys do here while the cursor is on this message, in a glass chip over the row's bottom right
+/// (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply, and e to edit the
+/// user's own.
+fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
+    if !row.cursor || row.message.is_pending() {
+        return None;
+    }
+    let (ink, key_font) = (th.c.ink, faces::MONO);
+    let sentence = |key: &str, letter: &str| {
+        div().flex().items_baseline().children(crate::i18n::rich(&tv(key, &[("key", letter.to_string().into())])).into_iter().map(move |piece| match piece {
+            crate::i18n::Piece::Tag(_, k) => div().font_family(key_font).font_weight(FontWeight::BOLD).text_color(ink).child(k),
+            crate::i18n::Piece::Plain(s) => div().child(s.replace(' ', "\u{a0}")),
+        }))
+    };
+    Some(
+        div()
+            .absolute()
+            .right(px(right))
+            .bottom(px(-12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(2.))
+            .rounded(px(8.))
+            // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
+            // its edge (shadow-duvet-glass).
+            .bg(th.c.bg)
+            .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
+            .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
+            .shadow(th.shadow.float.clone())
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(th.c.ink2)
+            .child(sentence("chat_cursor_reply", "r"))
+            .when(row.mine, |d| d.child(sentence("chat_cursor_edit", "e")))
+            .into_any_element(),
+    )
 }
 
 /// GhostMark: the Duvet ghost, small, its eyes open.
@@ -879,6 +980,7 @@ fn author_menu(row: &Row, room: &str, space_id: &str, picture: bool, entity: &We
 /// A notice's line, centred between the rows (a pin's, a shared history's).
 fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
     div()
+        .relative()
         .my(px(12.))
         .px(px(40.))
         .py(px(4.))
@@ -917,7 +1019,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         );
     }
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
-        return col.child(call_notice_row(m, room, th, cx)).into_any_element();
+        return col.child(call_notice_row(row, room, th, cx)).into_any_element();
     }
     // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
     if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
@@ -930,7 +1032,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
             let b = names.users.get(to).cloned().unwrap_or_else(|| to.chars().take(8).collect());
             tv("e2e_shared", &[("a", row.author.clone().into()), ("range", range.into()), ("b", b.into())])
         };
-        return col.child(notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))).into_any_element();
+        return col.child(notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))).children(keyboard_marks(row, Some(12.), th))).into_any_element();
     }
     if m.is_notice() && m.kind != kind::HISTORY_SHARE {
         let place = if m.conversation_id.is_some() { "chat" } else { "room" };
@@ -986,7 +1088,8 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 notice_shell(row, th)
                     .child(ui::lucide("pin", 14., th.c.ink2))
                     .child(pieces)
-                    .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))),
+                    .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))
+                    .children(keyboard_marks(row, Some(12.), th)),
             )
             .into_any_element();
     }
@@ -1110,7 +1213,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
             }
         })
         .child(div().w(px(52.)).flex_none().child(gutter))
-        .child(body);
+        .child(body)
+        .children(keyboard_marks(row, Some(0.), th))
+        .children(cursor_hint(row, 12., th));
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
     if (row.hovered || menu_on_this) && !m.is_pending() && !m.is_ephemeral() && row.editing.is_none() {
         r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, entity, th, cx));
@@ -1225,7 +1330,9 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                 });
             }
         })
-        .child(line);
+        .child(line)
+        .children(keyboard_marks(row, None, th))
+        .children(cursor_hint(row, 40., th));
     let reactions = m.reactions.as_ref().filter(|r| !r.is_empty());
     if row.shape.last || reactions.is_some() {
         r = r.child(

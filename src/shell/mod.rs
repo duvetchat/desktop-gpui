@@ -363,7 +363,7 @@ pub struct AppView {
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
     pub(crate) member_scrolls: HashMap<String, gpui::ScrollHandle>,
-    /// KeyboardLayer's state: the sheet of shortcuts.
+    /// KeyboardLayer's state: the sheet of shortcuts, keyboard navigation's cursor and its jump marks.
     pub(crate) keyboard: keyboard::Keyboard,
 }
 
@@ -454,7 +454,7 @@ impl AppView {
             shown_frames: Default::default(),
             regions: Default::default(),
             member_scrolls: HashMap::new(),
-            keyboard: keyboard::Keyboard { hearing: Some(hearing), ..Default::default() },
+            keyboard: keyboard::Keyboard::hearing(hearing),
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
@@ -863,6 +863,8 @@ impl Render for AppView {
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
+        // Keyboard navigation: a field with the keys ends it, and the jump marks asked for gather from this frame.
+        self.keyboard_frame(window, cx);
         // Each pane's room's Space loads its first page of members as the pane's bar shows its members button, under the
         // Friends view too: a direct conversation's start names the Spaces its two people share from them (#220).
         let shown: Vec<String> = {
@@ -1004,39 +1006,39 @@ impl Render for AppView {
                 this.open_settings(cx);
             }))
             // A digit's tab, wherever the keyboard is, a message box too (KeyboardLayer hears the keys before the chats),
-            // but over a dialog or a menu.
-            .on_action(cx.listener(|this, a: &OpenTab, _, cx| {
+            // but over a dialog or a menu: run(shortcut, false), a chat it opens leaving the user writing in it.
+            .on_action(cx.listener(|this, a: &OpenTab, window, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.open_tab_at(a.index, cx);
+                this.run_command(keyboard::Command::Tab(a.index), false, window, cx);
             }))
             // Alt ↓ and Alt ↑, the focused pane's next and previous tab going round, and Alt Shift ↓, the next chat with
             // unread messages (KeyboardLayer's "chat" and "unread"): as the digits, not over a dialog or a menu.
-            .on_action(cx.listener(|this, _: &NextChat, _, cx| {
+            .on_action(cx.listener(|this, _: &NextChat, window, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.step_tab(1, cx);
+                this.run_command(keyboard::Command::Chat(1), false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &PreviousChat, _, cx| {
+            .on_action(cx.listener(|this, _: &PreviousChat, window, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.step_tab(-1, cx);
+                this.run_command(keyboard::Command::Chat(-1), false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NextUnread, _, cx| {
+            .on_action(cx.listener(|this, _: &NextUnread, window, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.open_next_unread(cx);
+                this.run_command(keyboard::Command::Unread, false, window, cx);
             }))
             // The shortcuts' sheet, shown or hidden; not over a dialog or a menu, as the other shortcuts.
-            .on_action(cx.listener(|this, _: &ToggleShortcuts, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleShortcuts, window, cx| {
                 if this.shell_key_waits(cx) {
                     return;
                 }
-                this.toggle_help(cx);
+                this.run_command(keyboard::Command::Help, false, window, cx);
             }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
@@ -1156,6 +1158,7 @@ impl Render for AppView {
             .children(self.stream_full_screen_view(window, cx))
             .children(crate::media::element::menu_view(cx))
             .children(self.help_sheet(window, cx))
+            .children(self.marks_view(cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }
@@ -1172,8 +1175,7 @@ impl AppView {
         Some(gpui::deferred(div().id("video-full-screen").occlude().absolute().inset_0().bg(gpui::black()).child(el)).with_priority(950).into_any_element())
     }
 
-    /// Ctrl+Tab and Ctrl+Shift+Tab, and Alt ↓ and Alt ↑: the next or previous of the focused pane's tabs, going round
-    /// (steppedTab, stepIndex).
+    /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous of the focused pane's tabs, going round.
     fn step_tab(&mut self, step: i32, cx: &mut Context<Self>) {
         let Some(leaf) = pane::find_leaf(&self.root, &self.focused) else { return };
         let ids: Vec<String> = leaf.tabs.iter().map(|t| t.channel_id.clone()).collect();
@@ -1235,9 +1237,9 @@ mod tests {
         }
         let shell = include_str!("mod.rs").replace("\r\n", "\n");
         let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
-        assert!(code.contains("|this, a: &OpenTab, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.open_tab_at(a.index, cx);"));
+        assert!(code.contains("|this, a: &OpenTab, window, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.run_command(keyboard::Command::Tab(a.index), false, window, cx);"));
         let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
-        assert!(keyboard.contains("if let Some(id) = tab_at(&leaf.tabs, index).map(|t| t.channel_id.clone()) {\n            self.activate_tab(&id, cx);"));
+        assert!(keyboard.contains("if let Some(tab) = tab_at(&tabs, index).cloned() {\n                    self.opening(navigating);\n                    self.activate_tab(&tab, cx);"));
         // Each tab of the strip has its key on macOS, the joined tab too, from its place among the focused pane's.
         let panes = include_str!("panes.rs").replace("\r\n", "\n");
         assert!(panes.contains("let keys = keyboard::tab_keys(i, shown, cfg!(target_os = \"macos\"));"));
@@ -1255,8 +1257,9 @@ mod tests {
         }
         let shell = include_str!("mod.rs").replace("\r\n", "\n");
         let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
-        for (action, then) in [("NextChat", "this.step_tab(1, cx);"), ("PreviousChat", "this.step_tab(-1, cx);"), ("NextUnread", "this.open_next_unread(cx);")] {
-            let waits = format!("_: &{action}, _, cx| {{\n                if this.shell_key_waits(cx) {{\n                    return;\n                }}\n                {then}");
+        for (action, then) in [("NextChat", "Command::Chat(1)"), ("PreviousChat", "Command::Chat(-1)"), ("NextUnread", "Command::Unread")] {
+            let then = format!("this.run_command(keyboard::{then}, false, window, cx);");
+            let waits = format!("_: &{action}, window, cx| {{\n                if this.shell_key_waits(cx) {{\n                    return;\n                }}\n                {then}");
             assert!(code.contains(&waits), "{action}");
         }
         // The next unread one opens as its row does, a room here with its Space, a conversation in the pane that has it;
@@ -1265,7 +1268,9 @@ mod tests {
         assert!(keyboard.contains("Some((id, None)) => self.open_conversation(&id, OpenHow::Here, cx),"));
         assert!(keyboard.contains("Some((id, Some(space))) => self.open_room(&space, &id, OpenHow::Here, cx),"));
         assert!(keyboard.contains("None => self.toast_with(t(\"shell_nothing_unread\"), Kind::Info, Duration::from_millis(2000), None, cx),"));
-        assert!(keyboard.contains("match next_unread(&order, &unread, self.active_channel().as_deref())"));
+        assert!(keyboard.contains("let next = next_unread(&order, &unread, self.active_channel().as_deref()).map(|at| chats[at].clone());"));
+        // The chat step goes round the focused pane's tabs as Ctrl Tab does.
+        assert!(keyboard.contains("if let Some(next) = pane::stepped_tab(&tabs, self.active_channel().as_deref(), step) {"));
     }
 
     // KeyboardLayer's sheet (#313): ⌘/ on macOS or Ctrl / elsewhere shows or hides it, not over a dialog or a menu, as
@@ -1277,9 +1282,9 @@ mod tests {
         assert_eq!((on(true, "cmd-/"), on(false, "ctrl-/"), on(true, "ctrl-/"), on(false, "cmd-/")), (Some("shell::ToggleShortcuts"), Some("shell::ToggleShortcuts"), None, None));
         let shell = include_str!("mod.rs").replace("\r\n", "\n");
         let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
-        assert!(code.contains("_: &ToggleShortcuts, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.toggle_help(cx);"));
-        assert!(code.contains("let hearing = keyboard::hear_keys(window, cx);") && code.contains("keyboard: keyboard::Keyboard { hearing: Some(hearing), ..Default::default() },"));
-        assert!(code.contains(".children(self.help_sheet(window, cx))\n            .children(self.toasts_view(window, cx))"));
+        assert!(code.contains("_: &ToggleShortcuts, window, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.run_command(keyboard::Command::Help, false, window, cx);"));
+        assert!(code.contains("let hearing = keyboard::hear_keys(window, cx);") && code.contains("keyboard: keyboard::Keyboard::hearing(hearing),"));
+        assert!(code.contains(".children(self.help_sheet(window, cx))\n            .children(self.marks_view(cx))\n            .children(self.toasts_view(window, cx))"));
         let dialogs = &code[code.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
         assert!(!dialogs[..dialogs.find("\n    }\n").unwrap()].contains("keyboard"));
         let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
