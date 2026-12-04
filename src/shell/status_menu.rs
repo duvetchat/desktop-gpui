@@ -48,7 +48,8 @@ pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chos
         .text_color(th.c.ink)
         .when(saving, |d| d.opacity(0.45))
         .when(!saving, |d| d.cursor_pointer().hover(move |s| s.bg(tint)).on_click(on_pick))
-        .child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot(status, false, 10., 0., th.c.bg, th)))
+        // The dot that stands alone, do not disturb's bar in the colour the menu's glass looks.
+        .child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot(status, false, None, th.c.pop_ring, th)))
         .child(
             div()
                 .min_w_0()

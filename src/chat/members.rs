@@ -385,7 +385,7 @@ impl AppView {
                                         .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
                                         .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
                                         .into_any_element(),
-                                    None => status_dot(m.status, m.mobile, 10., 2., ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                    None => status_dot(m.status, m.mobile, Some(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
                                 })
                         })
                         .child({

@@ -527,11 +527,12 @@ impl AppView {
                 .top(px(-48.))
                 .left(px(16.))
                 .rounded_full()
-                // The ring as padding: GPUI draws a border over what's placed at the box's edge (the status dot).
+                // The ring as padding: GPUI draws a border over what's placed at the box's edge (the status dot), which
+                // stands at the avatar's lower right, inside the ring, as inside the source's border.
                 .p(px(4.))
                 .bg(th.c.pop_ring)
                 .child(avatar(SharedString::from(format!("pf-av-{}", p.id)), p.avatar.clone(), &p.name, 80.))
-                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, 24., 4., th.c.pop_ring, &th).absolute().right_0().bottom_0()),
+                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, Some(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))),
         );
         body = body.child(actions).child(sunk);
         if can_message {

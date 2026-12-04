@@ -72,7 +72,7 @@ fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtit
         .flex()
         .items_center()
         .gap(px(gap))
-        .child(div().relative().flex_none().child(face).children(status.map(|st| status_dot(st, mobile, 14., 3., th.c.bg, th).absolute().right(px(-2.)).bottom(px(-2.)))))
+        .child(div().relative().flex_none().child(face).children(status.map(|st| status_dot(st, mobile, Some(40.), th.c.bg, th).absolute().right(px(-2.)).bottom(px(-2.)))))
         .child(
             div()
                 .min_w_0()
