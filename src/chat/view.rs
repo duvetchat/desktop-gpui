@@ -67,6 +67,68 @@ struct Row {
     mention: Option<(bool, bool)>,
     /// Bubbles, not flat rows (Settings → Appearance).
     bubbles: bool,
+    /// Where its fade up into its place is, eased, while it runs: a message that just came (RowFades).
+    fade: Option<f32>,
+}
+
+/// How long a row's fade up runs (app.css's message-in, #781).
+const FADE_MS: u128 = 180;
+/// How far below its place a row fading up starts.
+const FADE_RISE: f32 = 4.;
+
+/// rowFades (lib/arrivals.ts, #781): the rows of one message list that fade up as it draws them, each once: those of
+/// messages that just came (State::just_came), new to the list since it last drew. Nothing fades as the list opens on a
+/// chat, nor before its first page is in, nor while it shows a jump's pages, where what comes below is a page of
+/// history: it draws what it has at once. A row drawn already doesn't fade again, not as its list draws it again (an
+/// edit, a reaction) nor as it comes back a moment later (a jump's pages left it out, the present's brought it back).
+/// Each list follows its own rows: a chat shown in two panes fades a message in both.
+#[derive(Default)]
+pub struct RowFades {
+    chat: Option<String>,
+    /// Whether the list drew this chat with its first page in (MessageList's placeVisit).
+    placed: bool,
+    drawn: std::collections::HashSet<String>,
+    /// The rows it faded, while they still count as just come: after that, `came` holds them back by itself.
+    faded: std::collections::HashSet<String>,
+    /// The rows fading, and since when (ms since the epoch).
+    fading: std::collections::HashMap<String, u128>,
+}
+
+impl RowFades {
+    /// As the list draws `ids`, its chat's rows: the chat they are of, whether its first page is in (`loaded`), and
+    /// whether it is at the chat's newest messages rather than on a jump's pages (`present`). The rows that start to
+    /// fade.
+    pub fn step(&mut self, chat: &str, ids: &[&str], loaded: bool, present: bool, now: u128, came: impl Fn(&str) -> bool) -> Vec<String> {
+        if self.chat.as_deref() != Some(chat) {
+            *self = RowFades { chat: Some(chat.to_string()), ..RowFades::default() };
+        }
+        self.faded.retain(|id| came(id.as_str()));
+        self.fading.retain(|_, at| now.saturating_sub(*at) < FADE_MS);
+        let fresh: Vec<String> = if self.placed && present {
+            ids.iter().filter(|id| !self.drawn.contains(**id) && !self.faded.contains(**id) && came(**id)).map(|id| id.to_string()).collect()
+        } else {
+            vec![]
+        };
+        for id in &fresh {
+            self.faded.insert(id.clone());
+            self.fading.insert(id.clone(), now);
+        }
+        self.drawn = ids.iter().map(|id| id.to_string()).collect();
+        self.placed |= loaded;
+        fresh
+    }
+
+    /// Where a row's fade is at `now`, eased (about message-in's cubic-bezier(0.2, 0.9, 0.3, 1)): none once it's over.
+    pub fn progress(&self, id: &str, now: u128) -> Option<f32> {
+        let at = self.fading.get(id)?;
+        let t = now.saturating_sub(*at) as f32 / FADE_MS as f32;
+        (t < 1.).then(|| gpui::ease_out_quint()(t))
+    }
+
+    /// Whether a row of it still fades, for the next frame to go on with it.
+    pub fn running(&self, now: u128) -> bool {
+        self.fading.values().any(|at| now.saturating_sub(*at) < FADE_MS)
+    }
 }
 
 /// mentionRuns: each message's mention of the user, and its place in a run of them (the oldest, alone). A day or the
@@ -292,7 +354,7 @@ impl AppView {
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
         // The rows take the messages over: one copy of the list a frame, not three.
-        let rows: Vec<Row> = messages
+        let mut rows: Vec<Row> = messages
             .into_iter()
             .enumerate()
             .map(|(i, m)| {
@@ -312,10 +374,23 @@ impl AppView {
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                     mention: runs[i],
                     bubbles,
+                    fade: None,
                     message: m,
                 }
             })
             .collect();
+        // The fade of what comes (#781): this list's rows of messages that just came, new to it, fade up into their place
+        // as it draws them, each pane's list its own (the region it's drawn in), and the frames go on while one does.
+        let now = crate::common::now_ms();
+        let fades = self.row_fades.entry(window.current_view()).or_default();
+        let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
+        fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));
+        for row in rows.iter_mut() {
+            row.fade = fades.progress(&row.message.id, now);
+        }
+        if fades.running(now) {
+            window.request_animation_frame();
+        }
         let has_more = room_list.has_more && (!before_joining || crate::chat::conversation::pages_past_joining(cx.entity().downgrade(), room_id, oldest_seq, cx));
         let more_below = room_list.has_more_below;
         let loading = room_list.loading;
@@ -683,10 +758,37 @@ fn skeleton(th: &Theme) -> impl IntoElement {
 
 fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let inner = message_row_inner(row, room, space_id, names, seen, entity, th, cx);
-    match crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity) {
+    let inner = match crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity) {
         Some(on_menu) => div().w_full().on_mouse_down(gpui::MouseButton::Right, on_menu).child(inner).into_any_element(),
         None => inner,
+    };
+    // A message that comes fades up into its place (#781), its day's label with it; the unread line over it doesn't.
+    let inner = match row.fade {
+        Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),
+        None => inner,
+    };
+    match row.divider {
+        Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),
+        None => inner,
     }
+}
+
+/// The "new messages" line over the first unread message.
+fn unread_divider(n: usize, th: &Theme) -> impl IntoElement {
+    div()
+        .mt(px(16.))
+        .mb(px(8.))
+        .px(px(28.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .text_size(px(11.5))
+        .line_height(relative(1.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink)
+        .child(div().h(px(1.)).flex_1().bg(th.c.line))
+        .child(tv("chat_unread_divider", &[("count", n.into())]))
+        .child(div().h(px(1.)).flex_1().bg(th.c.line))
 }
 
 /// MessageList's author target: a right-click on an author's picture or name opens their member menu, whose Profile
@@ -737,24 +839,6 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
 fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
-    if let Some(n) = row.divider {
-        col = col.child(
-            div()
-                .mt(px(16.))
-                .mb(px(8.))
-                .px(px(28.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .text_size(px(11.5))
-                .line_height(relative(1.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(th.c.ink)
-                .child(div().h(px(1.)).flex_1().bg(th.c.line))
-                .child(tv("chat_unread_divider", &[("count", n.into())]))
-                .child(div().h(px(1.)).flex_1().bg(th.c.line)),
-        );
-    }
     if row.shape.new_day {
         col = col.child(
             div()
@@ -1654,6 +1738,9 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
 
 #[cfg(test)]
 mod tests {
+    use super::{FADE_MS, FADE_RISE, RowFades};
+    use std::collections::HashSet;
+
     // The file as committed: a Windows checkout has CRLF.
     fn source(s: &str) -> String {
         s.replace("\r\n", "\n")
@@ -1696,5 +1783,135 @@ mod tests {
         let view = source(include_str!("view.rs"));
         assert!(view.contains("\n        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))\n"));
         assert!(!view.contains(&["let reach", " = if row.mention"].concat()));
+    }
+
+    // desktop#781 (lib/arrivals.ts's rowFades): the rows of a list that fade up as it draws them, each once: those of
+    // messages that just came, new to the list since it last drew, once its first page is in and while it's at the
+    // chat's newest messages. Nothing else a list draws fades.
+    fn page(from: u32, to: u32) -> Vec<String> {
+        (from..=to).map(|n| format!("m{n:03}")).collect()
+    }
+
+    fn with(list: &[String], more: &[&str]) -> Vec<String> {
+        list.iter().cloned().chain(more.iter().map(|id| id.to_string())).collect()
+    }
+
+    /// One draw of `chat`'s rows, its first page in, at the present or on a jump's pages, at 0 ms.
+    fn draw(fades: &mut RowFades, chat: &str, rows: &[String], present: bool, came: &HashSet<String>) -> Vec<String> {
+        let ids: Vec<&str> = rows.iter().map(String::as_str).collect();
+        fades.step(chat, &ids, true, present, 0, |id| came.contains(id))
+    }
+
+    /// A room's list on screen, its newest page drawn as its first page came in.
+    fn opened(list: &[String], came: &HashSet<String>) -> RowFades {
+        let mut fades = RowFades::default();
+        let ids: Vec<&str> = list.iter().map(String::as_str).collect();
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+        assert!(draw(&mut fades, "room", list, true, came).is_empty());
+        fades
+    }
+
+    #[test]
+    fn a_message_that_comes_fades_up_as_its_list_draws_it_once() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        // Its list draws it again for a reaction, an edit, its card: it stays.
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+    }
+
+    #[test]
+    fn two_messages_that_come_together_both_fade() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.extend(["m131".to_string(), "m132".to_string()]);
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131", "m132"]), true, &came), ["m131", "m132"]);
+    }
+
+    #[test]
+    fn nothing_fades_as_a_list_opens_on_a_chat_what_just_came_there_too() {
+        let came: HashSet<String> = ["m130".to_string(), "m020".to_string()].into();
+        let mut fades = RowFades::default();
+        // A list the store kept, whose first page is in as it's first drawn.
+        assert!(draw(&mut fades, "room", &page(31, 130), true, &came).is_empty());
+        // Another chat's: the list opens on it.
+        assert!(draw(&mut fades, "other", &page(1, 20), true, &came).is_empty());
+    }
+
+    #[test]
+    fn a_page_of_history_above_or_a_jumps_pages_below_never_fades() {
+        let list = page(31, 130);
+        let came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        assert!(draw(&mut fades, "room", &[page(1, 30), list.clone()].concat(), true, &came).is_empty());
+        assert!(draw(&mut fades, "room", &[page(1, 30), list.clone(), page(131, 140)].concat(), false, &came).is_empty());
+    }
+
+    #[test]
+    fn nothing_fades_on_a_jumps_pages_and_what_came_meanwhile_stays_as_it_is_once_back() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), false, &came).is_empty());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+        // Nor before the list's first page is in.
+        let mut fades = RowFades::default();
+        let ids = ["m131"];
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+    }
+
+    #[test]
+    fn a_row_that_faded_doesnt_fade_again_as_it_comes_back_a_moment_later() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        // A jump's pages leave it out, and the present's bring it back.
+        assert!(draw(&mut fades, "room", &page(1, 100), false, &came).is_empty());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+    }
+
+    #[test]
+    fn each_list_follows_its_own_rows_a_chat_in_two_panes_fades_in_both() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut first = opened(&list, &came);
+        let mut second = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut first, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        assert_eq!(draw(&mut second, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+    }
+
+    // app.css's message-in: up 4 px into its place as it fades in, in 180 ms, then the row is drawn as any other; the
+    // frames go on while a row fades. The unread line over it doesn't fade.
+    #[test]
+    fn a_fade_rises_four_pixels_into_place_in_180_ms_then_is_over() {
+        assert_eq!((FADE_MS, FADE_RISE), (180, 4.));
+        let list = page(1, 3);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m004".to_string());
+        let rows = with(&list, &["m004"]);
+        let ids: Vec<&str> = rows.iter().map(String::as_str).collect();
+        assert_eq!(fades.step("room", &ids, true, true, 1_000, |id| came.contains(id)), ["m004"]);
+        assert_eq!(fades.progress("m004", 1_000), Some(0.));
+        let mid = fades.progress("m004", 1_000 + FADE_MS / 2).unwrap();
+        assert!(mid > 0.5 && mid < 1., "eased out: {mid}");
+        assert!(fades.running(1_000 + FADE_MS - 1));
+        assert_eq!(fades.progress("m004", 1_000 + FADE_MS), None);
+        assert!(!fades.running(1_000 + FADE_MS));
+        assert_eq!(fades.progress("m003", 1_000), None);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),"));
+        assert!(code.contains("Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),"));
+        assert!(code.contains("fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));"));
+        assert!(code.contains("if fades.running(now) {\n            window.request_animation_frame();"));
     }
 }

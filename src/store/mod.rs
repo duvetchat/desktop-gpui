@@ -395,6 +395,9 @@ impl Store {
                 crate::e2e::app::heard(&kind, &data);
                 self.state_mut().silence_ms = self.silence_before_last.as_millis();
                 self.state_mut().connection = self.connection;
+                // A resumed session's replay, until the heartbeat's answer behind it or a READY: its messages came while
+                // the connection was down, and none fades up as its list draws it (#781).
+                self.state_mut().replaying = self.resume_probe;
                 let effects = self.state_mut().apply(&kind, &data);
                 for fx in effects {
                     self.run(fx, cx);

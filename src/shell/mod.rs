@@ -168,6 +168,8 @@ pub struct AppView {
     held_lists: std::collections::HashSet<String>,
     /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
     pub(crate) kept_dividers: HashMap<String, String>,
+    /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
+    pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
@@ -389,6 +391,7 @@ impl AppView {
             room_views: HashMap::new(),
             held_lists: Default::default(),
             kept_dividers: HashMap::new(),
+            row_fades: HashMap::new(),
             hovered_message: None,
             message_menu: None,
             editing: None,

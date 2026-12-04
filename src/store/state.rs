@@ -82,6 +82,23 @@ impl State {
         }
     }
 
+    /// noteCame: a message the gateway brought into its list as one of its own, unless a resumed session's replay
+    /// brings it: its row fades up as a list on screen draws it. Not the event that confirms the user's own send, which
+    /// takes its copy's place.
+    pub(crate) fn note_came(&mut self, id: &str) {
+        if self.replaying {
+            return;
+        }
+        let now = crate::common::now_ms();
+        self.came.retain(|_, at| now.saturating_sub(*at) <= JUST_CAME_MS);
+        self.came.insert(id.to_string(), now);
+    }
+
+    /// justCame: whether a message just came (note_came), at `now`.
+    pub fn just_came(&self, id: &str, now: u128) -> bool {
+        self.came.get(id).is_some_and(|at| now.saturating_sub(*at) <= JUST_CAME_MS)
+    }
+
     /// The person's message the API took, by the nonce they sent it with (sendFollowed, a conversation's onSent): its
     /// list has the API's copy in the place of the one being sent, or after the newest when none shows.
     pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value) {
@@ -187,7 +204,18 @@ pub struct State {
     /// store before each event).
     pub silence_ms: u128,
     pub connection: u64,
+    /// Whether the event being applied is a resumed session's replay, which came while the connection was down: from an
+    /// identify that asks to resume until the answer to the heartbeat the gateway queues behind the replay, or a new
+    /// session's READY (set by the store before each event).
+    pub replaying: bool,
+    /// The messages that just came (noteCame, lib/arrivals.ts, #781), by ID, and when (ms since the epoch): a gateway
+    /// event's new message as it goes into its list, whose row fades up as a list on screen draws it.
+    pub came: HashMap<String, u128>,
 }
+
+/// JUST_CAME_MS: how long a message counts as just come, long enough for every list on screen to draw it, and over
+/// long before a list draws it again as history (a jump's pages, a page loaded above).
+pub const JUST_CAME_MS: u128 = 1000;
 
 fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
     match serde_json::from_value(data.clone()) {
@@ -713,8 +741,10 @@ impl State {
                         // Past a jump's pages, a message waits for the pages that reach it (#137).
                         None if list.has_more_below => {}
                         None => {
+                            let id = message.id.clone();
                             list.messages.push(message);
                             self.came_to(&room);
+                            self.note_came(&id);
                         }
                     }
                 }
@@ -1039,8 +1069,10 @@ impl State {
                             None => {
                                 // Before the person's own still being sent.
                                 let at = list.messages.iter().position(|m| m.is_pending()).unwrap_or(list.messages.len());
+                                let id = message.id.clone();
                                 list.messages.insert(at, message);
                                 self.came_to(&conv);
+                                self.note_came(&id);
                             }
                         }
                     }
@@ -1310,5 +1342,51 @@ mod tests {
         assert_eq!(bio(&st).as_deref(), Some("Hello"));
         st.apply("USER_UPDATE", &json!({"id": "a", "username": "alice", "bio": null}));
         assert_eq!(bio(&st), None);
+    }
+
+    // desktop#781: a message the gateway brings into its list, a room's or a conversation's, just came, so its row fades up
+    // as a list on screen draws it; not the event that confirms the user's own send, which takes its copy's place, nor
+    // one listed already, nor what a resumed session's replay brings, which came while the connection was down.
+    #[test]
+    fn a_message_that_comes_just_came_but_not_a_sends_confirmation_nor_a_replays() {
+        let mut st = State::default();
+        st.apply("READY", &ready("a", &[]));
+        for chat in ["r1", "c1"] {
+            st.room_messages.insert(chat.into(), RoomList::default());
+        }
+        let now = crate::common::now_ms;
+        let listed = |st: &State, chat: &str, id: &str| st.room_messages[chat].messages.iter().any(|m| m.id == id);
+        st.apply("MESSAGE_CREATE", &json!({"id": "m1", "room_id": "r1", "author_id": "b"}));
+        st.apply("DM_MESSAGE_CREATE", &json!({"id": "m2", "conversation_id": "c1", "author_id": "b", "seq": 1}));
+        assert!(st.just_came("m1", now()) && st.just_came("m2", now()));
+        // The user's own: the API's copy takes the place of the one being sent.
+        let sending = |nonce: &str| crate::chat::model::GatewayMessage { id: nonce.into(), nonce: Some(nonce.into()), author_id: Some("a".into()), ..Default::default() };
+        st.room_messages.get_mut("r1").unwrap().messages.push(sending("n1"));
+        st.room_messages.get_mut("c1").unwrap().messages.push(sending("n2"));
+        st.apply("MESSAGE_CREATE", &json!({"id": "m3", "room_id": "r1", "author_id": "a", "nonce": "n1"}));
+        st.apply("DM_MESSAGE_CREATE", &json!({"id": "m4", "conversation_id": "c1", "author_id": "a", "nonce": "n2", "seq": 2}));
+        assert!(listed(&st, "r1", "m3") && listed(&st, "c1", "m4"));
+        assert!(!st.just_came("m3", now()) && !st.just_came("m4", now()));
+        // One listed already: the event's copy takes its place.
+        st.room_messages.get_mut("r1").unwrap().messages.push(crate::chat::model::GatewayMessage { id: "m5".into(), ..Default::default() });
+        st.apply("MESSAGE_CREATE", &json!({"id": "m5", "room_id": "r1", "author_id": "b"}));
+        assert!(!st.just_came("m5", now()));
+        // A resumed session's replay; what comes after it, again.
+        st.replaying = true;
+        st.apply("MESSAGE_CREATE", &json!({"id": "m6", "room_id": "r1", "author_id": "b"}));
+        st.apply("DM_MESSAGE_CREATE", &json!({"id": "m7", "conversation_id": "c1", "author_id": "b", "seq": 3}));
+        assert!(listed(&st, "r1", "m6") && listed(&st, "c1", "m7"));
+        assert!(!st.just_came("m6", now()) && !st.just_came("m7", now()));
+        st.replaying = false;
+        st.apply("MESSAGE_CREATE", &json!({"id": "m8", "room_id": "r1", "author_id": "b"}));
+        assert!(st.just_came("m8", now()));
+        // For a moment.
+        assert!(!st.just_came("m8", now() + JUST_CAME_MS + 1));
+        // The store marks the replay from the identify that asks to resume until the heartbeat's answer behind it, or a
+        // READY, before each event is applied.
+        let store = include_str!("mod.rs").replace("\r\n", "\n");
+        let ready = store.find("self.resume_probe = false;\n                    self.last_seq = 0;").unwrap();
+        let marked = store.find("self.state_mut().replaying = self.resume_probe;\n                let effects = self.state_mut().apply(&kind, &data);").unwrap();
+        assert!(ready < marked);
     }
 }
