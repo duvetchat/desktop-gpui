@@ -333,7 +333,8 @@ pub struct AppView {
     pub(crate) command_focus: gpui::FocusHandle,
     /// The room whose box last took the focus as it came on screen.
     pub(crate) focused_room: Option<String>,
-    focus: gpui::FocusHandle,
+    /// The window's own focus, the page's body: where it falls when what had it goes.
+    pub(crate) focus: gpui::FocusHandle,
     pub(crate) layout: edge::LayoutPrefs,
     /// Where Show tabs brings the open chats back to (shownChats): the mode they were hidden from, tabs at first.
     pub(crate) shown_chats: String,

@@ -627,6 +627,11 @@ impl AppView {
         let viewport = window.viewport_size();
         let lf = self.list_focus.entry(region).or_insert_with(|| ListFocus::new(cx.focus_handle()));
         if lf.chat.as_deref() != Some(room_id) {
+            // The pane shows another chat: the rows went with the old one, and a focus the list held falls to the window,
+            // as the source's falls to body, so the new chat shows no ring nor bar and its keys aren't the list's.
+            if lf.handle.is_focused(window) {
+                window.focus(&self.focus);
+            }
             *lf = ListFocus { chat: Some(room_id.to_string()), ..ListFocus::new(lf.handle.clone()) };
         }
         let held = lf.handle.is_focused(window);
@@ -2728,5 +2733,22 @@ mod tests {
         // A right-click's menu and the bar's More know their list too: every row's place reaches its bar.
         assert!(code.contains("row_menu(room, space_id, &row.message, row.failed, row.focus.as_ref().map(|f| f.region), entity)"));
         assert!(code.contains("self.press_bar(&button, place, &l.room, &l.space, m, row.mine, Some((region, i)), window, cx);"));
+    }
+
+    // MessageList's rows go with their chat, and a focus one of them held falls to body: a pane whose chat changes while
+    // its list holds the focus (Ctrl+Tab, Ctrl+1 to 9, Alt+↑ and ↓, J, K, 1 to 9, u) hands the focus to the window before
+    // the new chat's rows are drawn, so none shows the ring or the bar and its keys aren't the list's; the box still takes
+    // the focus as its chat comes on screen, after.
+    #[test]
+    fn a_chat_that_changes_under_the_lists_focus_hands_the_focus_to_the_window() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let changed = code.find("if lf.chat.as_deref() != Some(room_id) {").unwrap();
+        let to_window = code.find("if lf.handle.is_focused(window) {\n                window.focus(&self.focus);\n            }\n            *lf = ListFocus { chat: Some(room_id.to_string()), ..ListFocus::new(lf.handle.clone()) };").unwrap();
+        let held = code.find("let held = lf.handle.is_focused(window);").unwrap();
+        let takes = code.find("// The box takes the focus as its room comes on screen (takeFocus)").unwrap();
+        assert!(changed < to_window && to_window < held && held < takes);
+        let shell = source(include_str!("../shell/mod.rs"));
+        assert!(shell.contains("    pub(crate) focus: gpui::FocusHandle,") && shell.contains(".track_focus(&self.focus)"));
     }
 }
