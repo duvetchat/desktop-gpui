@@ -640,7 +640,7 @@ impl AppView {
 
     /// Whether a dialog or a menu is open, as the source's page finds them (`[role="dialog"], [role="alertdialog"],
     /// [role="menu"]`): its sheets, popovers and menus. A shortcut that opens a dialog of its own waits for them.
-    pub(crate) fn dialog_or_menu_open(&self) -> bool {
+    pub(crate) fn dialog_or_menu_open(&self, cx: &gpui::App) -> bool {
         let menus = self.pane_menu.is_some()
             || self.message_menu.is_some()
             || self.mic_menu.is_some()
@@ -654,13 +654,13 @@ impl AppView {
             || self.member_menu.is_some()
             || self.status_menu.is_some()
             || self.sidebar_menu.is_some();
-        menus || self.dialog_open()
+        menus || self.dialog_open(cx)
     }
 
     /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's among them, or a
-    /// popover, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
-    pub(crate) fn dialog_open(&self) -> bool {
-        let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some();
+    /// popover, a chat's search panel too, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
+    pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {
+        let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some() || self.search_panel_open(cx);
         let dialogs = self.switcher.is_some()
             || self.confirm.is_some()
             || self.interaction_modal.is_some()
@@ -687,7 +687,7 @@ impl AppView {
     /// The shell's keys wait for a dialog or a menu, as runShellShortcut leaves the key to them: true, and the key goes
     /// on, while one is open.
     fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {
-        let waits = self.dialog_or_menu_open();
+        let waits = self.dialog_or_menu_open(cx);
         if waits {
             cx.propagate();
         }
@@ -897,7 +897,7 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 if this.switcher.is_some() {
                     this.close_switcher(cx);
-                } else if this.dialog_open() {
+                } else if this.dialog_open(cx) {
                     cx.propagate();
                 } else {
                     this.open_switcher(OpenHow::Here, window, cx);
@@ -1156,14 +1156,14 @@ mod tests {
         for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate"] {
             assert!(handler(action).contains("| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n"), "{action}");
         }
-        assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open();\n        if waits {\n            cx.propagate();"));
+        assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open(cx);\n        if waits {\n            cx.propagate();"));
         assert!(shell.contains("_: &ClosePaneTab, _, cx| this.close_active_tab(cx)))"));
-        assert!(handler("OpenSwitcher").contains("if this.switcher.is_some() {\n                    this.close_switcher(cx);\n                } else if this.dialog_open() {\n                    cx.propagate();\n                } else {\n                    this.open_switcher(OpenHow::Here, window, cx);"));
+        assert!(handler("OpenSwitcher").contains("if this.switcher.is_some() {\n                    this.close_switcher(cx);\n                } else if this.dialog_open(cx) {\n                    cx.propagate();\n                } else {\n                    this.open_switcher(OpenHow::Here, window, cx);"));
         // A menu isn't a dialog: the switcher's key opens it over one, as the source's does.
-        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self) -> bool {").unwrap()..];
+        let dialogs = &shell[shell.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
         let dialogs = &dialogs[..dialogs.find("\n    }\n").unwrap()];
         assert!(!dialogs.contains("_menu") && dialogs.contains("self.picker.is_some()") && dialogs.contains("self.switcher.is_some()"));
-        assert!(shell.contains("        menus || self.dialog_open()\n    }"));
+        assert!(shell.contains("        menus || self.dialog_open(cx)\n    }"));
     }
 
     // PaneView's Ctrl W closes the focused pane's active tab under the Friends view too, which only hides the panes, so
