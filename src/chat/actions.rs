@@ -3,7 +3,7 @@
 //! Unpin and Delete; InlineMessageEditor (Enter saves, Escape discards, a formatting key writes Markdown, Ctrl+Z goes
 //! back through its own history); and ConfirmDialog before a deletion.
 use gpui::{
-    AnyElement, App, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Bounds, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px, relative,
 };
 
@@ -147,9 +147,45 @@ pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, view:
     })
 }
 
-/// The hover bar.
+/// Whether a message's row has the bar: none on a notice, a message still sending (or that failed) or one only the user
+/// sees.
+pub fn has_bar(m: &GatewayMessage) -> bool {
+    !m.is_notice() && !m.is_pending() && !m.is_ephemeral()
+}
+
+/// A button of the hover bar.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BarButton {
+    React(String),
+    Add,
+    Reply,
+    Edit,
+    More,
+}
+
+/// The bar's buttons in their order, which Tab follows (#316): the quick reactions, Add reaction, Reply, Edit for the
+/// user's own text, and More.
+pub fn bar_buttons(m: &GatewayMessage, mine: bool) -> Vec<BarButton> {
+    let mut buttons: Vec<BarButton> = quick_reactions(&QUICK_REACTIONS, &recent_emoji()).into_iter().map(BarButton::React).collect();
+    buttons.extend([BarButton::Add, BarButton::Reply]);
+    if editable(m, mine) {
+        buttons.push(BarButton::Edit);
+    }
+    buttons.push(BarButton::More);
+    buttons
+}
+
+/// The More menu under its button: its start under the button's for one's own message, its end under the button's for
+/// anyone else's, 6 px below.
+pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button: Bounds<Pixels>) -> MessageMenu {
+    let (at, corner) = if mine { (button.bottom_left(), Corner::TopLeft) } else { (button.bottom_right(), Corner::TopRight) };
+    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), corner, author: None }
+}
+
+/// The hover bar. On its list's tab stop (`keys`, #316) it says where its buttons were drawn, for the keys, and rings the
+/// one the keyboard is on.
 #[allow(clippy::too_many_arguments)]
-pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, keys: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
     bar = match &place {
         BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
@@ -170,71 +206,81 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place:
         .bg(th.c.glass_strong)
         .shadow(th.shadow.float.clone())
         .child(ui::ring(1., th.c.glass_edge, px(12.)).top_0().left_0().right_0().bottom_0());
-    for emoji in quick_reactions(&QUICK_REACTIONS, &recent_emoji()) {
-        let (room, msg, e) = (room.to_string(), m.clone(), emoji.clone());
-        let hover = th.c.hover;
+    // Where each button was drawn: the stop's into its list's record, any other bar's its own, for More's menu.
+    let drawn = keys.map(|k| k.drawn.clone()).unwrap_or_default();
+    let ring_on = keys.filter(|k| k.keyed).and_then(|k| k.on);
+    for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {
+        let press = {
+            let (view, room, space, msg, button) = (view.clone(), room.to_string(), space.to_string(), m.clone(), button.clone());
+            move |at: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.press_bar(&button, at, &room, &space, &msg, mine, window, cx));
+            }
+        };
+        let at = |ev: &gpui::ClickEvent| Bounds::new(ev.position(), gpui::Size::default());
+        let el = match &button {
+            BarButton::React(emoji) => {
+                let hover = th.c.hover;
+                div()
+                    .id(SharedString::from(format!("quick-{}-{emoji}", m.id)))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(ui::tooltip::tip(tv("chat_react_with", &[("emoji", emoji.clone().into())]), None))
+                    .on_click(move |ev, window, cx| press(at(ev), window, cx))
+                    .child(crate::ui::twemoji::emoji_element(emoji, 18.))
+                    .into_any_element()
+            }
+            BarButton::Add => ui::icon_button(SharedString::from(format!("react-add-{}", m.id)), "smile-plus", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .tooltip(ui::tooltip::tip(t("chat_reaction_add"), None))
+                .into_any_element(),
+            BarButton::Reply => ui::icon_button(SharedString::from(format!("reply-{}", m.id)), "reply", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .tooltip(ui::tooltip::tip(t("chat_reply"), None))
+                .into_any_element(),
+            BarButton::Edit => ui::icon_button(SharedString::from(format!("edit-{}", m.id)), "pencil", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .tooltip(ui::tooltip::tip(t("chat_edit_message"), None))
+                .into_any_element(),
+            BarButton::More => {
+                let drawn = drawn.clone();
+                ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, false, false, |_, _, _| {}, cx)
+                    .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        let button = drawn.borrow().bar.get(i).copied().unwrap_or_default();
+                        press(button, window, cx);
+                    })
+                    .into_any_element()
+            }
+        };
+        if button == BarButton::Add {
+            bar = bar.child(div().mx(px(3.)).h(px(18.)).w(px(1.)).bg(th.c.line));
+        }
+        let (drawn, id) = (drawn.clone(), m.id.clone());
         bar = bar.child(
             div()
-                .id(SharedString::from(format!("quick-{}-{emoji}", m.id)))
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .tooltip(ui::tooltip::tip(tv("chat_react_with", &[("emoji", emoji.clone().into())]), None))
-                .on_click(move |_, _, cx| quick_react(&room, &msg, &e, cx))
-                .child(crate::ui::twemoji::emoji_element(&emoji, 18.)),
+                .relative()
+                .child(
+                    gpui::canvas(
+                        move |at, _, _| {
+                            let mut d = drawn.borrow_mut();
+                            d.bar_of = id;
+                            if d.bar.len() <= i {
+                                d.bar.resize(i + 1, Bounds::default());
+                            }
+                            d.bar[i] = at;
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(el)
+                .when(ring_on == Some(i), |d| d.child(ui::focus_ring(px(8.), th.c.accent))),
         );
     }
-    bar = bar.child(div().mx(px(3.)).h(px(18.)).w(px(1.)).bg(th.c.line));
-    let reply = (view.clone(), room.to_string(), m.id.clone());
-    let add = (view.clone(), room.to_string(), m.id.clone());
-    bar = bar.child(
-        ui::icon_button(SharedString::from(format!("react-add-{}", m.id)), "smile-plus", Size::Sm, false, false, move |ev, window, cx| {
-            let (view, room, id) = add.clone();
-            let at = ev.position();
-            let _ = view.update(cx, |this, cx| this.open_picker(crate::chat::picker::Target::Reaction { room, message: id }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx));
-        }, cx)
-        .tooltip(ui::tooltip::tip(t("chat_reaction_add"), None)),
-    );
-    bar = bar.child(
-        ui::icon_button(SharedString::from(format!("reply-{}", m.id)), "reply", Size::Sm, false, false, move |_, window, cx| {
-            let (view, room, id) = reply.clone();
-            let _ = view.update(cx, |this, cx| this.start_reply(&room, &id, window, cx));
-        }, cx)
-        .tooltip(ui::tooltip::tip(t("chat_reply"), None)),
-    );
-    if editable(m, mine) {
-        let edit = (view.clone(), room.to_string(), m.clone());
-        bar = bar.child(
-            ui::icon_button(SharedString::from(format!("edit-{}", m.id)), "pencil", Size::Sm, false, false, move |_, window, cx| {
-                let (view, room, msg) = edit.clone();
-                let _ = view.update(cx, |this, cx| this.start_edit(&room, &msg, window, cx));
-            }, cx)
-            .tooltip(ui::tooltip::tip(t("chat_edit_message"), None)),
-        );
-    }
-    let more = (view.clone(), room.to_string(), space.to_string(), m.clone());
-    let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
-    let b = bounds.clone();
-    bar = bar.child(
-        div().relative().child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().size_full()).child(
-            ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, false, false, |_, _, _| {}, cx)
-                .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    let (view, room, space, msg) = more.clone();
-                    let button = bounds.get();
-                    let (at, corner) = if mine { (button.bottom_left(), Corner::TopLeft) } else { (button.bottom_right(), Corner::TopRight) };
-                    let _ = view.update(cx, |this, cx| {
-                        this.message_menu = Some(MessageMenu { room, space, message: msg, at: at + gpui::point(px(0.), px(6.)), corner, author: None });
-                        cx.notify();
-                    });
-                }),
-        ),
-    );
     bar.into_any_element()
 }
 
@@ -323,6 +369,25 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
 }
 
 impl AppView {
+    /// A press on a button of the bar, by the pointer or the keys (#316): `at` is the pointer's place, or the button's
+    /// bounds for the keys.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn press_bar(&mut self, button: &BarButton, at: Bounds<Pixels>, room: &str, space: &str, m: &GatewayMessage, mine: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match button {
+            BarButton::React(emoji) => quick_react(room, m, emoji, cx),
+            BarButton::Add => {
+                let at = at.center();
+                self.open_picker(crate::chat::picker::Target::Reaction { room: room.to_string(), message: m.id.clone() }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx);
+            }
+            BarButton::Reply => self.start_reply(room, &m.id, window, cx),
+            BarButton::Edit => self.start_edit(room, m, window, cx),
+            BarButton::More => {
+                self.message_menu = Some(more_menu(room, space, m, mine, at));
+                cx.notify();
+            }
+        }
+    }
+
     /// onReply: the box replies to the message, mentioning its author, and takes the focus.
     pub(crate) fn start_reply(&mut self, room: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = self.room_views.get_mut(room) {

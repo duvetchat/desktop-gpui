@@ -200,6 +200,8 @@ pub struct AppView {
     pub(crate) kept_dividers: HashMap<String, String>,
     /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
+    /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
+    pub(crate) list_focus: HashMap<gpui::EntityId, crate::chat::view::ListFocus>,
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
@@ -434,6 +436,7 @@ impl AppView {
             held_lists: Default::default(),
             kept_dividers: HashMap::new(),
             row_fades: HashMap::new(),
+            list_focus: HashMap::new(),
             hovered_message: None,
             message_menu: None,
             editing: None,
