@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `3bc8f88` (dev,
-2026-12-04, version 1.2.20): 167 in all, the 51 merges into `dev`, the 24 merges inside a pull request, and the 92
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `30fcbfc` (dev,
+2026-12-04, version 1.2.21): 171 in all, the 53 merges into `dev`, the 24 merges inside a pull request, and the 94
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -210,3 +210,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 167 | 3bc8f88 | merge #794 | merge | 93a3b37 | ✅ #272, with the version |
 | 168 | 27e5252 | #796 | app | since #146 put Create beside the switch, its picked option's words were cut in some languages at the default 288 px: they show whole or not at all, by one measured rule at every width, in place of #149's container query | ✅ #287 (the room is the sidebar's width less the title line's other parts, worked out as it's drawn: GPUI can't try the words before a frame is painted) |
 | 169 | 54f4b6a | merge #796 | merge | 27e5252 | ✅ #287 |
+| 170 | d22ab60 | #797 | version | 1.2.21 | ✅ #290 (`APP_VERSION` 1.2.21) |
+| 171 | 30fcbfc | merge #798 | merge | d22ab60 | ✅ #290, with the version |
