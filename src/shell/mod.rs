@@ -38,7 +38,7 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings, NextChat, PreviousChat, NextUnread]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings, NextChat, PreviousChat, NextUnread, ToggleShortcuts]);
 
 /// A digit's tab, with ⌘ on macOS or Ctrl elsewhere (tabOf): `index` 0 to 7 for 1 to 8, -1 for 9, the last.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -57,13 +57,14 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
 /// ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777), and ⌘, or Ctrl , opens Settings (isSettingsShortcut).
 /// KeyboardLayer's shortcutCommand: ⌘ or Ctrl with 1 to 9 opens the focused pane's tabs, 9 the last; Alt with ↓ or ↑ its
-/// next or previous one, and Alt Shift ↓ the next chat with unread messages, on every system.
+/// next or previous one, and Alt Shift ↓ the next chat with unread messages, on every system; ⌘/ or Ctrl / shows or
+/// hides the shortcuts.
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, sidebar, tabs, create, settings) = if mac {
-        ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n", "cmd-,")
+    let (switcher, new_tab, sidebar, tabs, create, settings, shortcuts) = if mac {
+        ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n", "cmd-,", "cmd-/")
     } else {
-        ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n", "ctrl-,")
+        ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n", "ctrl-,", "ctrl-/")
     };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
@@ -78,6 +79,7 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new("alt-down", NextChat, None),
         KeyBinding::new("alt-up", PreviousChat, None),
         KeyBinding::new("alt-shift-down", NextUnread, None),
+        KeyBinding::new(shortcuts, ToggleShortcuts, None),
     ];
     if mac {
         keys.push(KeyBinding::new("cmd-w", CloseTab, None));
@@ -361,6 +363,8 @@ pub struct AppView {
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
     pub(crate) member_scrolls: HashMap<String, gpui::ScrollHandle>,
+    /// KeyboardLayer's state: the sheet of shortcuts.
+    pub(crate) keyboard: keyboard::Keyboard,
 }
 
 impl EventEmitter<Navigate> for AppView {}
@@ -407,6 +411,7 @@ impl AppView {
         friends::watch_inputs(&friend_query, &add_id, window, cx);
         let first = PaneNode::Leaf(pane::make_leaf(vec![], None));
         let focused = first.id().to_string();
+        let hearing = keyboard::hear_keys(window, cx);
         AppView {
             sidebar_prefs: prefs::parse_sidebar(crate::storage::Storage::shared().get(prefs::SIDEBAR_PREFS_KEY).as_deref()),
             space_tree: SpaceTree::default(),
@@ -445,6 +450,7 @@ impl AppView {
             shown_frames: Default::default(),
             regions: Default::default(),
             member_scrolls: HashMap::new(),
+            keyboard: keyboard::Keyboard { hearing: Some(hearing), ..Default::default() },
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
@@ -1021,6 +1027,13 @@ impl Render for AppView {
                 }
                 this.open_next_unread(cx);
             }))
+            // The shortcuts' sheet, shown or hidden; not over a dialog or a menu, as the other shortcuts.
+            .on_action(cx.listener(|this, _: &ToggleShortcuts, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.toggle_help(cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -1136,6 +1149,7 @@ impl Render for AppView {
             .children(self.video_full_screen_view(window, cx))
             .children(self.stream_full_screen_view(window, cx))
             .children(crate::media::element::menu_view(cx))
+            .children(self.help_sheet(window, cx))
             .children(self.toasts_view(window, cx))
             .into_any_element()
     }
@@ -1193,7 +1207,7 @@ mod tests {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings"), ("alt-down", "shell::NextChat"), ("alt-up", "shell::PreviousChat"), ("alt-shift-down", "shell::NextUnread")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings"), ("alt-down", "shell::NextChat"), ("alt-up", "shell::PreviousChat"), ("alt-shift-down", "shell::NextUnread"), ("ctrl-/", "shell::ToggleShortcuts")];
         let digits = (1..=9).map(|d| (format!("ctrl-{d}"), "shell::OpenTab"));
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).chain(digits).collect::<Vec<_>>());
     }
@@ -1246,6 +1260,29 @@ mod tests {
         assert!(keyboard.contains("Some((id, Some(space))) => self.open_room(&space, &id, OpenHow::Here, cx),"));
         assert!(keyboard.contains("None => self.toast_with(t(\"shell_nothing_unread\"), Kind::Info, Duration::from_millis(2000), None, cx),"));
         assert!(keyboard.contains("match next_unread(&order, &unread, self.active_channel().as_deref())"));
+    }
+
+    // KeyboardLayer's sheet (#313): ⌘/ on macOS or Ctrl / elsewhere shows or hides it, not over a dialog or a menu, as
+    // the other shortcuts; with it shown, Esc closes it before the key goes anywhere else, the message box's own Esc
+    // too. It's no dialog: the shortcuts still work under it. It's drawn over the chats (z-[350]), under the dialogs.
+    #[test]
+    fn cmd_or_ctrl_slash_shows_the_shortcuts_and_esc_closes_them_first() {
+        let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+        assert_eq!((on(true, "cmd-/"), on(false, "ctrl-/"), on(true, "ctrl-/"), on(false, "cmd-/")), (Some("shell::ToggleShortcuts"), Some("shell::ToggleShortcuts"), None, None));
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("_: &ToggleShortcuts, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.toggle_help(cx);"));
+        assert!(code.contains("let hearing = keyboard::hear_keys(window, cx);") && code.contains("keyboard: keyboard::Keyboard { hearing: Some(hearing), ..Default::default() },"));
+        assert!(code.contains(".children(self.help_sheet(window, cx))\n            .children(self.toasts_view(window, cx))"));
+        let dialogs = &code[code.find("pub(crate) fn dialog_open(&self, cx: &gpui::App) -> bool {").unwrap()..];
+        assert!(!dialogs[..dialogs.find("\n    }\n").unwrap()].contains("keyboard"));
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("if self.keyboard.help && ks.key == \"escape\" {\n            cx.stop_propagation();\n            self.toggle_help(cx);"));
+        assert!(keyboard.contains("if window.window_handle() == main {\n            let _ = view.update(cx, |this, cx| this.layer_key(&ev.keystroke, &ev.context_stack, window, cx));"));
+        assert!(keyboard.contains(".w(px(760.).min(vp.width - px(32.)))") && keyboard.contains("deferred(div().absolute().top(px(96.))"));
+        assert!(keyboard.contains(".with_priority(350)") && keyboard.contains("mascot(Mood::Awake, 0.4, th.mode, px(64.))"));
+        assert!(keyboard.contains("let wide = vp.width >= px(640.);"));
+        assert!(keyboard.contains("t(if nav_on { \"keys_sheet_note_on\" } else { \"keys_sheet_note_off\" })"));
     }
 
     #[test]
