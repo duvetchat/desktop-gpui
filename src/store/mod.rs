@@ -63,7 +63,10 @@ fn notify_of(kind: &str, data: &Value) -> Option<StoreEvent> {
 }
 
 pub struct Store {
-    pub state: State,
+    /// Shared with the views that read it as they render, so their copy is a count, not the whole state (every
+    /// loaded message of every room, cloned once per view each frame before). It changes through `state_mut`, which
+    /// copies it only while a view still holds the one before.
+    pub state: std::sync::Arc<State>,
     gateway: Option<Handle>,
     last_seq: u64,
     fresh_session_wanted: bool,
@@ -98,7 +101,7 @@ pub fn store(cx: &App) -> Entity<Store> {
 impl Store {
     pub fn new() -> Self {
         Store {
-            state: State::default(),
+            state: Default::default(),
             gateway: None,
             last_seq: 0,
             fresh_session_wanted: false,
@@ -113,6 +116,12 @@ impl Store {
             pages: Default::default(),
             bans: Default::default(),
         }
+    }
+
+    /// The state to change. A view that still holds the state it drew from (`Arc` clones taken in a render) makes this
+    /// copy it whole, so render code reads `state` and changes it only through `cx.defer` or a handler.
+    pub fn state_mut(&mut self) -> &mut State {
+        std::sync::Arc::make_mut(&mut self.state)
     }
 
     /// Opens the gateway connection (the app page's start): at once, unless the tokens are in their last hour, which
@@ -181,9 +190,9 @@ impl Store {
         if self.state.active_call.is_some() || calling_from_another_device(conversation, &self.state.own_calls_ringing, None) {
             return;
         }
-        self.state.placed_call = Some((conversation.to_string(), member_ids.clone(), self.connection, false));
+        self.state_mut().placed_call = Some((conversation.to_string(), member_ids.clone(), self.connection, false));
         self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conversation, "member_ids": member_ids }));
-        self.state.active_call = Some(ActiveCall {
+        self.state_mut().active_call = Some(ActiveCall {
             conversation_id: conversation.to_string(),
             initiator_id: me.id.clone(),
             initiator_name: me.name().to_string(),
@@ -192,12 +201,12 @@ impl Store {
             member_ids,
             video,
         });
-        self.state.conversations_with_calls.insert(conversation.to_string());
+        self.state_mut().conversations_with_calls.insert(conversation.to_string());
     }
 
     /// acceptCall: a CALL_ACCEPT, kept until the gateway's CALL_ACCEPTED for this user answers it.
     fn send_accept(&mut self, conversation: &str) {
-        self.state.pending_accept = Some((conversation.to_string(), self.connection));
+        self.state_mut().pending_accept = Some((conversation.to_string(), self.connection));
         self.send("CALL_ACCEPT", serde_json::json!({ "conversation_id": conversation }));
     }
 
@@ -205,7 +214,7 @@ impl Store {
     pub fn accept_call(&mut self) {
         let Some(conv) = self.state.active_call.as_ref().map(|c| c.conversation_id.clone()) else { return };
         self.send_accept(&conv);
-        if let Some(c) = self.state.active_call.as_mut() {
+        if let Some(c) = self.state_mut().active_call.as_mut() {
             c.state = crate::store::calls::CallState::Connected;
         }
         crate::voice::join_call(&conv);
@@ -213,17 +222,17 @@ impl Store {
 
     /// The call card's Decline.
     pub fn decline_call(&mut self) {
-        let Some(conv) = self.state.active_call.take().map(|c| c.conversation_id) else { return };
+        let Some(conv) = self.state_mut().active_call.take().map(|c| c.conversation_id) else { return };
         self.send("CALL_DECLINE", serde_json::json!({ "conversation_id": conv }));
     }
 
     /// cancelCall: the call this client places stops ringing; the gateway decides the rest.
     pub fn cancel_call(&mut self) {
-        let Some(conv) = self.state.active_call.take().map(|c| c.conversation_id) else { return };
+        let Some(conv) = self.state_mut().active_call.take().map(|c| c.conversation_id) else { return };
         self.send("CALL_CANCEL", serde_json::json!({ "conversation_id": conv }));
-        self.state.own_calls_ringing.remove(&conv);
+        self.state_mut().own_calls_ringing.remove(&conv);
         if self.state.placed_call.as_ref().is_some_and(|(c, ..)| *c == conv) {
-            self.state.placed_call = None;
+            self.state_mut().placed_call = None;
         }
     }
 
@@ -233,7 +242,7 @@ impl Store {
         let Some(me) = self.state.current_user.clone() else { return };
         self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conversation, "member_ids": member_ids }));
         self.send_accept(conversation);
-        self.state.active_call = Some(ActiveCall {
+        self.state_mut().active_call = Some(ActiveCall {
             conversation_id: conversation.to_string(),
             initiator_id: me.id.clone(),
             initiator_name: me.name().to_string(),
@@ -251,9 +260,9 @@ impl Store {
         if let Some(c) = self.state.active_call.clone().filter(|c| c.state == crate::store::calls::CallState::Connected) {
             if crate::voice::snapshot().room.as_deref() == Some(c.conversation_id.as_str()) {
                 self.send("CALL_LEAVE", serde_json::json!({ "conversation_id": c.conversation_id }));
-                self.state.active_call = None;
+                self.state_mut().active_call = None;
                 let me = self.state.me().map(str::to_string);
-                self.state.call_voice_states.retain(|v| !(v.room_id == c.conversation_id && Some(v.user_id.as_str()) == me.as_deref()));
+                self.state_mut().call_voice_states.retain(|v| !(v.room_id == c.conversation_id && Some(v.user_id.as_str()) == me.as_deref()));
             }
         }
         crate::voice::leave();
@@ -266,16 +275,16 @@ impl Store {
         let call = self.state.active_call.clone();
         if let Some((conv, on)) = self.state.pending_accept.clone() {
             if call.as_ref().map(|c| &c.conversation_id) != Some(&conv) {
-                self.state.pending_accept = None;
+                self.state_mut().pending_accept = None;
             } else if on != self.connection {
                 self.send_accept(&conv);
             }
         }
         if let Some((conv, members, on, answered)) = self.state.placed_call.clone() {
             if call.as_ref().is_none_or(|c| c.conversation_id != conv || c.state != CallState::Calling) {
-                self.state.placed_call = None;
+                self.state_mut().placed_call = None;
             } else if !answered && on != self.connection {
-                self.state.placed_call = Some((conv.clone(), members.clone(), self.connection, false));
+                self.state_mut().placed_call = Some((conv.clone(), members.clone(), self.connection, false));
                 self.send("CALL_INITIATE", serde_json::json!({ "conversation_id": conv, "member_ids": members }));
             }
         }
@@ -384,9 +393,9 @@ impl Store {
                 }
                 // The engine hears its events first: a DM's entry reaches the core before the views ask for its text.
                 crate::e2e::app::heard(&kind, &data);
-                self.state.silence_ms = self.silence_before_last.as_millis();
-                self.state.connection = self.connection;
-                let effects = self.state.apply(&kind, &data);
+                self.state_mut().silence_ms = self.silence_before_last.as_millis();
+                self.state_mut().connection = self.connection;
+                let effects = self.state_mut().apply(&kind, &data);
                 for fx in effects {
                     self.run(fx, cx);
                 }
@@ -421,8 +430,8 @@ impl Store {
     /// reads back as what the person sees (Parts.shown).
     pub fn conversations_listed(&mut self, list: Vec<Value>, cx: &mut Context<Self>) {
         let parsed: Vec<crate::model::Conversation> = list.into_iter().filter_map(|c| serde_json::from_value(c).ok()).collect();
-        self.state.remember_conversation_statuses(&parsed);
-        self.state.conversations = parsed;
+        self.state_mut().remember_conversation_statuses(&parsed);
+        self.state_mut().conversations = parsed;
         self.draw_conversations();
         cx.notify();
     }
@@ -436,14 +445,14 @@ impl Store {
     /// The person's message the API took, by the nonce they sent it with: its conversation's list has the API's copy in
     /// the place of the one being sent.
     pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value, cx: &mut Context<Self>) {
-        self.state.dm_sent(conversation, nonce, message);
+        self.state_mut().dm_sent(conversation, nonce, message);
         cx.notify();
     }
 
     /// A change this client made and the API took, applied as its gateway event will be (a Space saved or deleted from
     /// its settings): the app shows it at once, and the event, when it comes, changes nothing more.
     pub fn apply_local(&mut self, kind: &str, data: &Value, cx: &mut Context<Self>) {
-        let effects = self.state.apply(kind, data);
+        let effects = self.state_mut().apply(kind, data);
         for fx in effects {
             self.run(fx, cx);
         }
@@ -507,7 +516,7 @@ impl Store {
                         })
                         .await;
                     this.update(cx, |this, cx| {
-                        let st = &mut this.state;
+                        let st = this.state_mut();
                         match levels {
                             Ok(l) => st.notification_levels = l.into_iter().map(|s| (s.target_id, s.level)).collect(),
                             Err(e) => log::error!("[WS] Failed to load notification levels on READY: {e}"),
@@ -555,13 +564,13 @@ impl Store {
                             m
                         };
                         if let Ok(e) = emojis {
-                            this.state.emojis = by_space(e);
+                            this.state_mut().emojis = by_space(e);
                         }
                         if let Ok(s) = stickers {
-                            this.state.stickers = by_space(s);
+                            this.state_mut().stickers = by_space(s);
                         }
                         match invites {
-                            Ok(i) => this.state.team_invites = i,
+                            Ok(i) => this.state_mut().team_invites = i,
                             Err(e) => log::error!("[WS] Failed to load team invites on READY: {e}"),
                         }
                         cx.notify();
@@ -574,7 +583,7 @@ impl Store {
                 cx.spawn(async move |this: WeakEntity<Store>, cx: &mut AsyncApp| {
                     if let Ok(c) = cx.background_spawn(async { lists::mention_counts() }).await {
                         this.update(cx, |this, cx| {
-                            this.state.mention_counts = c;
+                            this.state_mut().mention_counts = c;
                             cx.notify();
                         })
                         .ok();
@@ -598,14 +607,14 @@ impl Store {
                         Ok((p, s, f)) => {
                             this.update(cx, |this, cx| {
                                 if let Some(p) = p {
-                                    this.state.pending = p;
+                                    this.state_mut().pending = p;
                                 }
                                 if let Some(s) = s {
-                                    this.state.sent = s;
+                                    this.state_mut().sent = s;
                                 }
                                 if let Some(f) = f {
-                                    this.state.remember_friend_statuses(&f);
-                                    this.state.friends = f;
+                                    this.state_mut().remember_friend_statuses(&f);
+                                    this.state_mut().friends = f;
                                 }
                                 cx.notify();
                             })
@@ -622,9 +631,9 @@ impl Store {
                         Ok(list) => {
                             this.update(cx, |this, cx| {
                                 if let Some(conv) = list.into_iter().find(|c| c.id == id) {
-                                    this.state.remember_conversation_statuses(std::slice::from_ref(&conv));
+                                    this.state_mut().remember_conversation_statuses(std::slice::from_ref(&conv));
                                     if !this.state.conversations.iter().any(|c| c.id == conv.id) {
-                                        this.state.conversations.insert(0, conv);
+                                        this.state_mut().conversations.insert(0, conv);
                                     }
                                     cx.notify();
                                 }
@@ -659,10 +668,10 @@ impl Store {
                     let (e, s) = cx.background_spawn(async move { (lists::space_emojis(&sp), lists::space_stickers(&sp)) }).await;
                     this.update(cx, |this, cx| {
                         if let Ok(e) = e {
-                            this.state.emojis.insert(space.clone(), e);
+                            this.state_mut().emojis.insert(space.clone(), e);
                         }
                         if let Ok(s) = s {
-                            this.state.stickers.insert(space.clone(), s);
+                            this.state_mut().stickers.insert(space.clone(), s);
                         }
                         cx.notify();
                     })
@@ -683,7 +692,7 @@ impl Store {
 
     pub fn add_members(&mut self, space: &str, rows: Vec<Value>) {
         let mut waited = vec![];
-        let Some(sp) = self.state.spaces.iter_mut().find(|s| s.id == space) else { return };
+        let Some(sp) = self.state_mut().spaces.iter_mut().find(|s| s.id == space) else { return };
         for row in rows {
             let member: crate::model::GatewayMember = serde_json::from_value(row.clone()).unwrap_or_default();
             if member.id.is_empty() {

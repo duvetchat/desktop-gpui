@@ -1,6 +1,6 @@
 [package]
 name = "duvet-desktop"
-version = "0.2.4"
+version = "0.2.8"
 edition = "2024"
 license = "MIT"
 
@@ -33,8 +33,8 @@ futures = "0.3"
 libc = "0.2"
 unicode-normalization = "0.1"
 qrcode = { version = "0.14", default-features = false }
-syntect = { version = "5", default-features = false, features = ["default-fancy"] }
-two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+syntect = { version = "5", default-features = false, features = ["default-onig"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-onig"] }
 rodio = { version = "0.20", default-features = false, features = ["vorbis", "symphonia-mp3", "symphonia-aac", "symphonia-isomp4", "symphonia-flac", "symphonia-wav"] }
 opus-pure = "0.2.6"
 cpal = "0.15"
@@ -57,6 +57,8 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 
 [workspace]
 members = ["crates/picture-shrink", "crates/update-manifest"]
+# Patched copies of crates (PLAN.md's notes): built as dependencies, not tested as the workspace's own.
+exclude = ["vendor/gpui", "vendor/blade-graphics"]
 
 [profile.dev]
 debug = 0
@@ -105,6 +107,8 @@ opt-level = 3
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+gpui = { path = "vendor/gpui" }
+blade-graphics = { path = "vendor/blade-graphics" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9.1"

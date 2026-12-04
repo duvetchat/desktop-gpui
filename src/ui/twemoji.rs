@@ -12,7 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::faces;
 
-const TWEMOJI_ASSETS: &str = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@16.0.1/assets";
+pub(crate) const TWEMOJI_ASSETS: &str = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@16.0.1/assets";
 
 fn presented(c: char) -> bool {
     matches!(c.emoji_status(), EmojiStatus::EmojiPresentation | EmojiStatus::EmojiPresentationAndModifierBase | EmojiStatus::EmojiPresentationAndEmojiComponent | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent)
@@ -92,22 +92,18 @@ pub fn paint_picture(url: &str, bounds: Bounds<Pixels>, window: &mut Window, cx:
     let scale = window.scale_factor();
     let side = f32::from(bounds.size.width.max(bounds.size.height));
     let source = crate::ui::picture::Sized { src: url.to_string().into(), width: (side * scale).ceil() as u32, height: (side * scale).ceil() as u32, fit: crate::ui::picture::Fit::Contain };
-    match window.use_asset::<crate::ui::picture::PictureLoader>(&source, cx) {
-        Some(Ok(image)) => {
+    let out = window.use_asset::<crate::ui::picture::PictureLoader>(&source, cx);
+    crate::ui::picture::note_drawn::<crate::ui::picture::PictureLoader>(window, &source, &out, cx);
+    match out {
+        Some(Ok(frames)) => {
+            let image = frames.now(window, cx);
             let d = image.size(0);
             let (w, h) = (d.width.0 as f32, d.height.0 as f32);
             let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let k = (bw / w.max(1.)).min(bh / h.max(1.));
             let (dw, dh) = (w * k, h * k);
             let origin = gpui::point(bounds.origin.x + px((bw - dw) / 2.), bounds.origin.y + px((bh - dh) / 2.));
-            let frames = image.frame_count();
-            let frame = if frames > 1 {
-                window.request_animation_frame();
-                crate::ui::picture::animated_frame(&image, frames)
-            } else {
-                0
-            };
-            if let Err(e) = window.paint_image(Bounds::new(origin, gpui::size(px(dw), px(dh))), gpui::Corners::default(), image, frame, false) {
+            if let Err(e) = window.paint_image(Bounds::new(origin, gpui::size(px(dw), px(dh))), gpui::Corners::default(), image, 0, false) {
                 log::warn!("[twemoji] A picture wasn't drawn: {e}");
             }
             true

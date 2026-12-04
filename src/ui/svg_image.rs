@@ -57,6 +57,35 @@ pub fn raster(svg: &str) -> Option<Arc<RenderImage>> {
     Some(image)
 }
 
+/// An SVG drawn in a `size` px square, rastered at that size in the window's pixels rather than at twice its own: the
+/// sidebar's logo says it's 1024 px, which took 16 MB to draw it at 22.
+pub fn svg_icon(svg: &str, size: f32) -> Img {
+    let svg: Arc<str> = svg.into();
+    img(ImageSource::Custom(Arc::new(move |window: &mut gpui::Window, _: &mut gpui::App| {
+        let side = (size * window.scale_factor()).ceil().max(1.) as u32;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (svg.as_ref(), side).hash(&mut h);
+        let k = h.finish();
+        if let Some(hit) = cache().lock().ok().and_then(|c| c.get(&k).cloned()) {
+            return Some(Ok(hit));
+        }
+        let image = match crate::ui::picture::svg_frames(svg.as_bytes(), side, side) {
+            Ok(frames) => Arc::new(RenderImage::new(frames)),
+            Err(err) => {
+                log::error!("svg icon: {err}");
+                return Some(Err(gpui::ImageCacheError::from(err)));
+            }
+        };
+        if let Ok(mut c) = cache().lock() {
+            if c.len() >= CACHE_MAX {
+                c.clear();
+            }
+            c.insert(k, image.clone());
+        }
+        Some(Ok(image))
+    })))
+}
+
 pub fn svg_image(svg: &str) -> Img {
     match raster(svg) {
         Some(image) => img(ImageSource::Render(image)),

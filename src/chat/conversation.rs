@@ -222,7 +222,7 @@ impl AppView {
             let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(div().min_w_0().flex_1().h_full().child(chat));
             if conv.kind == 2 && column_open {
                 let members = crate::chat::members::conversation_members(conv, &st);
-                body = body.child(self.members_column_of(members, None, Some(conv.id.clone()), cx));
+                body = body.child(self.members_column_of(members, None, Some(conv.id.clone()), &format!("conversation:{}", conv.id), cx));
             }
             return body.into_any_element();
         }
@@ -245,7 +245,7 @@ impl AppView {
         let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(unavailable);
         if conv.kind == 2 && column_open {
             let members = crate::chat::members::conversation_members(conv, &st);
-            body = body.child(self.members_column_of(members, None, None, cx));
+            body = body.child(self.members_column_of(members, None, None, &format!("conversation:{}", conv.id), cx));
         }
         body.into_any_element()
     }
@@ -832,7 +832,7 @@ impl AppView {
                     Ok(member) => {
                         if let Ok(member) = serde_json::from_value::<crate::model::ConversationMember>(member) {
                             store(cx).update(cx, |s, cx| {
-                                s.state.member_added(&conversation, member);
+                                s.state_mut().member_added(&conversation, member);
                                 cx.notify();
                             });
                         }
@@ -926,8 +926,8 @@ impl AppView {
 }
 
 impl AppView {
-    /// A group's items in its pane's More, after the pane's splits (groupActions): Rename for its owner, Leave for any
-    /// member. None for a DM.
+    /// A group's items in its pane's More, after the pane's splits (groupActions), and in its pane's title's menu (#753):
+    /// Rename for its owner, Leave for any member. None for a DM.
     pub(crate) fn group_menu_items(&mut self, conv: &Conversation, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let me = store(cx).read(cx).state.me().map(str::to_string);
         if conv.kind != 2 {
@@ -938,12 +938,14 @@ impl AppView {
             let (id, current) = (conv.id.clone(), conv.name.clone().unwrap_or_default());
             items.push(menu::menu_item("group-rename", Some("pencil"), t("people_group_rename_menu"), None, false, false, cx.listener(move |this, _, window, cx| {
                 this.pane_menu = None;
+                this.sidebar_menu = None;
                 this.rename_group(&id, &current, window, cx);
             }), cx));
         }
         let id = conv.id.clone();
         items.push(menu::menu_item("group-leave", Some("log-out"), t("people_group_leave_menu"), None, true, false, cx.listener(move |this, _, _, cx| {
             this.pane_menu = None;
+            this.sidebar_menu = None;
             this.leave_group(&id, cx);
         }), cx));
         items

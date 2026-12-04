@@ -24,6 +24,7 @@ pub(crate) mod voice_panel;
 mod share_menu;
 pub(crate) mod stream_window;
 pub(crate) mod e2e_gate;
+pub(crate) mod region;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -111,6 +112,8 @@ pub struct AppView {
     pub(crate) switcher: Option<switcher::Switcher>,
     /// Each room's list and message box, kept while the app runs.
     pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
+    /// The chats the panes show, whose lists the store keeps whole (keep): handed to it as they change.
+    held_lists: std::collections::HashSet<String>,
     /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
     pub(crate) kept_dividers: HashMap<String, String>,
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
@@ -204,6 +207,8 @@ pub struct AppView {
     pub(crate) flags_edit: Option<crate::chat::member_menu::FlagsEdit>,
     pub(crate) prompt: Option<crate::shell::prompt::Prompt>,
     pub(crate) status_menu: Option<crate::shell::status_menu::StatusMenuOpen>,
+    /// A status chosen is on its way, from the status menu or the user's own right-click menu (StatusMenu's saving).
+    pub(crate) status_saving: bool,
     /// CustomStatusDialog, while it's open (desktop#694).
     pub(crate) custom_status: Option<crate::shell::status_menu::CustomStatusAsk>,
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
@@ -258,6 +263,10 @@ pub struct AppView {
     pub(crate) add_state: friends::AddState,
     pub(crate) id_copied: bool,
     pub(crate) id_copy_round: u64,
+    /// The parts of the window drawn as views of their own, which GPUI keeps between frames (region.rs).
+    pub(crate) regions: region::Regions,
+    /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
+    pub(crate) member_scrolls: HashMap<String, gpui::ScrollHandle>,
 }
 
 impl EventEmitter<Navigate> for AppView {}
@@ -319,6 +328,7 @@ impl AppView {
             answering: Default::default(),
             switcher: None,
             room_views: HashMap::new(),
+            held_lists: Default::default(),
             kept_dividers: HashMap::new(),
             hovered_message: None,
             message_menu: None,
@@ -338,6 +348,8 @@ impl AppView {
             main_bounds: None,
             stages: HashMap::new(),
             shown_frames: Default::default(),
+            regions: Default::default(),
+            member_scrolls: HashMap::new(),
             camera_menu: false,
             share_menu: None,
             streams: Default::default(),
@@ -375,6 +387,7 @@ impl AppView {
             flags_edit: None,
             prompt: None,
             status_menu: None,
+            status_saving: false,
             custom_status: None,
             calls_popover: None,
             members_popover: None,
@@ -643,6 +656,16 @@ impl Render for AppView {
         for frame in std::mem::take(&mut self.shown_frames.to_drop).into_iter().chain(crate::media::player::take_replaced()) {
             let _ = window.drop_image(frame);
         }
+        // The parts the last frame placed, which GPUI shows as they drew last; then the pictures not drawn lately let
+        // go of their frames past their budget, those parts' pictures counting as drawn.
+        self.regions_drawn(window);
+        crate::ui::picture::forget_unseen(window, cx);
+        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
+        let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
+        if held != self.held_lists {
+            self.held_lists = held.clone();
+            cx.defer(move |cx| store(cx).update(cx, |s, cx| s.hold_lists(&held, cx)));
+        }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
         // The message a toast's click opens (takeClickedMessage), once the app is up.
@@ -684,7 +707,7 @@ impl Render for AppView {
             .when(docked, |d| d.border_l_1().border_color(th.c.line))
             .overflow_hidden()
             .child(if self.show_friends {
-                self.friends_view(window, cx).into_any_element()
+                self.region("friends", region::filling(), |this, window, cx| this.friends_view(window, cx).into_any_element(), cx)
             } else {
                 // The panes' width: the window's, less the sidebar while it's docked.
                 let width = f32::from(window.viewport_size().width) - if docked { width } else { 0. };
@@ -692,8 +715,6 @@ impl Render for AppView {
             });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
-        // The playback bar, at the docked sidebar's foot (hidden, the sidebar has no profile row, and no bar).
-        let note_bar = std::cell::Cell::new(if docked { self.voice_note_bar(cx) } else { None });
         div()
             .size_full()
             .flex()
@@ -744,7 +765,22 @@ impl Render for AppView {
                 let accent_tint = th.c.accent_tint;
                 let dragging = self.resizing.is_some();
                 d.child(
-                    div().relative().w(px(width)).h_full().flex_none().child(self.sidebar(note_bar.take(), cx)).child(
+                    div()
+                        .relative()
+                        .w(px(width))
+                        .h_full()
+                        .flex_none()
+                        .child(self.region(
+                            "sidebar",
+                            region::filling(),
+                            |this, _, cx| {
+                                // The playback bar, at the docked sidebar's foot (hidden, the sidebar has no profile row, and no bar).
+                                let note_bar = this.voice_note_bar(cx);
+                                this.sidebar(note_bar, cx).into_any_element()
+                            },
+                            cx,
+                        ))
+                        .child(
                         // The sidebar's right edge resizes it.
                         div()
                             .id("sidebar-resize")

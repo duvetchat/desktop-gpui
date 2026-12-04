@@ -186,7 +186,7 @@ impl AppView {
                     Ok(saved) => {
                         // applyOwnProfile: the new name and picture show everywhere at once.
                         store(cx).update(cx, |s, cx| {
-                            s.state.apply("USER_UPDATE", &saved);
+                            s.state_mut().apply("USER_UPDATE", &saved);
                             cx.notify();
                         });
                         this.reset_profile_form(cx);

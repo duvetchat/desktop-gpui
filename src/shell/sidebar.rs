@@ -17,7 +17,7 @@ use crate::shell::AppView;
 use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, Size, avatar::avatar, svg_image::svg_image};
+use crate::ui::{self, Size, avatar::avatar, svg_image::svg_icon};
 
 /// A count badge (countBadgeClass): 18 px round, bold figures.
 pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
@@ -197,7 +197,7 @@ impl AppView {
             .items_center()
             .gap(px(1.))
             .pr(px(8.))
-            .child(div().ml(px(18.)).flex_none().child(svg_image(&crate::shell::logo_svg(th.mode)).size(px(22.))))
+            .child(div().ml(px(18.)).flex_none().child(svg_icon(&crate::shell::logo_svg(th.mode), 22.).size(px(22.))))
             .child(div().h_full().flex_1())
             // The All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow sidebar cuts the
             // picked option's words short rather than the line.
@@ -326,6 +326,8 @@ impl AppView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_friends_view(cx);
                 }))
+                // Friends' menu (FriendsMenuItems, #753).
+                .on_mouse_down(MouseButton::Right, crate::shell::friends::friends_menu(cx.entity().downgrade()))
                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
                 .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
@@ -984,6 +986,11 @@ impl AppView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         let trigger = this.status_trigger.clone();
                         this.toggle_status_menu(&trigger, cx);
+                    }))
+                    // The user's own menu (StatusMenu's right-click, #753).
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ev.position, cx);
                     }))
                     // Speaking, the face gets the live ring.
                     .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))

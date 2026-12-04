@@ -347,7 +347,7 @@ impl AppView {
     }
 
     /// changeDisplayName: asked for, starting from the user's alias; an empty or unchanged name changes nothing.
-    fn change_display_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn change_display_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let st = store(cx).read(cx).state.clone();
         let Some(me) = st.current_user.clone() else { return };
         let alias = me.alias.clone().unwrap_or_default();
@@ -359,7 +359,7 @@ impl AppView {
                 let _ = this.update(cx, |this, cx| match res {
                     // applyOwnProfile: the name saved shows at once, as the USER_UPDATE that follows would show it.
                     Ok(saved) => store(cx).update(cx, |s, cx| {
-                        s.state.apply("USER_UPDATE", &saved);
+                        s.state_mut().apply("USER_UPDATE", &saved);
                         cx.notify();
                     }),
                     Err(e) => this.toast(crate::api::api_error(&e, &t("people_display_name_failed")), Kind::Error, cx),

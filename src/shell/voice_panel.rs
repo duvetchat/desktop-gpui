@@ -150,39 +150,9 @@ impl AppView {
         }));
         let (space_id, open_room, is_call) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone(), call.is_some());
         let hover_ink = th.c.ink;
-        // A right-click opens the voice room or call, as the place's click does, and leaves it, as Disconnect does
-        // (#445). It goes once the user's voice is elsewhere. In the main window alone: the pop-out draws this view's
-        // panel, and this view's menus draw in the main window.
-        let menu = framed.then(|| {
-            let (space_id, room, where_) = (space_id.clone(), room_id.clone(), place.clone());
-            crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, _| {
-                use crate::chat::context_menus::Item;
-                if crate::voice::snapshot().room.as_deref() != Some(room.as_str()) {
-                    return vec![];
-                }
-                let mut items = vec![];
-                if !where_.is_empty() {
-                    let (space_id, room) = (space_id.clone(), room.clone());
-                    items.push(Item::new("arrow-up-right", crate::i18n::tv("call_open_place", &[("place", where_.clone().into())]), move |this, _, cx| {
-                        if is_call {
-                            this.open_conversation(&room, crate::shell::pane::OpenHow::Here, cx)
-                        } else {
-                            this.open_room(&space_id, &room, crate::shell::pane::OpenHow::Here, cx)
-                        }
-                    }));
-                }
-                items.push(
-                    Item::new("phone-off", t(if is_call { "call_leave_call" } else { "call_disconnect" }), |_, _, cx| {
-                        crate::store::store(cx).update(cx, |s, cx| {
-                            s.disconnect_voice();
-                            cx.notify();
-                        })
-                    })
-                    .danger(),
-                );
-                vec![items]
-            })
-        });
+        // Its menu on a right-click (PlaceMenuItems), in the main window alone: the pop-out draws this view's panel, and
+        // this view's menus draw in the main window.
+        let menu = framed.then(|| place_menu(cx.entity().downgrade(), space_id.clone(), room_id.clone(), place.clone(), is_call));
         let status = div()
             .when_some(menu, |d, menu| d.on_mouse_down(gpui::MouseButton::Right, menu))
             .flex()
@@ -396,6 +366,39 @@ impl AppView {
             .into_any_element(),
         )
     }
+}
+
+/// PlaceMenuItems: the voice the user is in, on a right-click (#445): its room or call (`where_` names it) opens, as the
+/// place's own button does, and Disconnect or Leave call takes them out of it. The call panel's place row and the folded
+/// edge's media controls (#753) have it. It goes once the user's voice is elsewhere.
+pub(crate) fn place_menu(view: gpui::WeakEntity<AppView>, space_id: String, room: String, where_: String, is_call: bool) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    crate::chat::context_menus::on_right_click(view, move |_, _, _| {
+        use crate::chat::context_menus::Item;
+        if crate::voice::snapshot().room.as_deref() != Some(room.as_str()) {
+            return vec![];
+        }
+        let mut items = vec![];
+        if !where_.is_empty() {
+            let (space_id, room) = (space_id.clone(), room.clone());
+            items.push(Item::new("arrow-up-right", crate::i18n::tv("call_open_place", &[("place", where_.clone().into())]), move |this, _, cx| {
+                if is_call {
+                    this.open_conversation(&room, crate::shell::pane::OpenHow::Here, cx)
+                } else {
+                    this.open_room(&space_id, &room, crate::shell::pane::OpenHow::Here, cx)
+                }
+            }));
+        }
+        items.push(
+            Item::new("phone-off", t(if is_call { "call_leave_call" } else { "call_disconnect" }), |_, _, cx| {
+                crate::store::store(cx).update(cx, |s, cx| {
+                    s.disconnect_voice();
+                    cx.notify();
+                })
+            })
+            .danger(),
+        );
+        vec![items]
+    })
 }
 
 /// canSpeakInVoice: SpeakInVoice in the voice room the user is in; anywhere else nothing stops the microphone.

@@ -96,7 +96,7 @@ impl AppView {
                         if let Ok(conv) = serde_json::from_value::<crate::model::Conversation>(v) {
                             store(cx).update(cx, |s, cx| {
                                 if !s.state.conversations.iter().any(|c| c.id == conv.id) {
-                                    s.state.conversations.insert(0, conv);
+                                    s.state_mut().conversations.insert(0, conv);
                                 }
                                 cx.notify();
                             });

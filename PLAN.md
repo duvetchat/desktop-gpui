@@ -1,6 +1,6 @@
 # Port of desktop-electrobun to GPUI
 
-Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `683ce0337418247853b02fbdb48e72777b962020` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 683ce0337418247853b02fbdb48e72777b962020:<path>`).
+Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `972f35dea075c405b448f8a740dfc347e9d91c4c` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 972f35dea075c405b448f8a740dfc347e9d91c4c:<path>`).
 
 ## Phases
 
@@ -22,6 +22,14 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - GPUI has no letter-spacing: the wordmark's `tracking-[-0.03em]` is set into a Fraunces instance's advances
   (`assets/fonts/fraunces-wordmark.ttf`).
 - `vendor/xattr` is xattr 0.2.3 (pulled in by gpui_http_client) patched for libc's Linux `ENODATA`.
+- `vendor/gpui` is gpui 0.2.2 and `vendor/blade-graphics` blade-graphics 0.7.1, without their examples (and gpui's
+  `[[example]]` entries), patched as `vendor/gpui.patch` and `vendor/blade-graphics.patch` show (`patch -p1` onto a
+  newer copy). An atlas gives a removed picture's space back to its texture three frames on (what the frames still on
+  the GPU, or the scene being painted, draw); blade destroys a texture its last picture left three frames on, not at
+  once, and drops what waited to be written to it; Metal's atlas drops a removed picture's key whatever its texture
+  still holds (0.2.2 kept it, and a picture drawn again then took a texture it no longer counted in, which went while
+  still in use); and blade gives a texture of 4 MiB or more (an atlas page) Vulkan memory of its own, which goes back to
+  the system with it.
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

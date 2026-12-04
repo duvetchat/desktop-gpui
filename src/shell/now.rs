@@ -165,8 +165,35 @@ impl AppView {
                 let name = call_name(st, id);
                 let open = id.clone();
                 let hover = th.c.sb_hover;
+                // Its right-click opens its chat, as the card's click does, and joins it, as its Join, but while the
+                // user's own call, placed on another device, still rings there (#753).
+                let menu = {
+                    let (id, name) = (id.clone(), name.clone());
+                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                        use crate::chat::context_menus::Item;
+                        let st = &crate::store::store(cx).read(cx).state;
+                        if !st.conversations_with_calls.contains(&id) {
+                            return vec![];
+                        }
+                        let waits = crate::store::calls::calling_from_another_device(&id, &st.own_calls_ringing, st.active_call.as_ref());
+                        let members = st.conversations.iter().find(|c| c.id == id).map(|c| c.members.iter().map(|m| m.user_id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+                        let (open, join) = (id.clone(), id.clone());
+                        let mut items = vec![Item::new("message-circle", tv("shell_now_open_call", &[("name", name.clone().into())]), move |this, _, cx| this.open_conversation(&open, OpenHow::Here, cx))];
+                        if !waits {
+                            items.push(Item::new("phone", t("shell_now_join"), move |_, _, cx| {
+                                let (join, members) = (join.clone(), members.clone());
+                                crate::store::store(cx).update(cx, |s, cx| {
+                                    s.join_conversation_call(&join, members);
+                                    cx.notify();
+                                });
+                            }));
+                        }
+                        vec![items]
+                    })
+                };
                 list = list.child(
                     card(&th)
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .child(
                             div()
                                 .id(SharedString::from(format!("now-call-{id}")))
@@ -200,8 +227,46 @@ impl AppView {
                 let name = other.alias.clone().unwrap_or(other.username.clone());
                 let busy = self.answering.contains(&req.id);
                 let (yes, no) = (req.id.clone(), req.id.clone());
+                // Its right-click has its answers while none is on its way, then who sent it: their profile beside the
+                // card, and their ID (#753).
+                let at: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> = Default::default();
+                let menu = {
+                    let (id, user, at) = (req.id.clone(), other.id.clone(), at.clone());
+                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                        use crate::chat::context_menus::Item;
+                        if !crate::store::store(cx).read(cx).state.pending.iter().any(|r| r.id == id) {
+                            return vec![];
+                        }
+                        let mut answers = vec![];
+                        if !this.answering.contains(&id) {
+                            let (a, d) = (id.clone(), id.clone());
+                            answers.push(Item::new("check", t("shell_now_accept"), move |this, _, cx| this.answer_request(&a, true, cx)));
+                            answers.push(Item::new("x", t("shell_now_decline"), move |this, _, cx| this.answer_request(&d, false, cx)).danger());
+                        }
+                        let (p, at, request) = (user.clone(), at.clone(), id.clone());
+                        vec![
+                            answers,
+                            vec![
+                                Item::new("user", t("people_menu_profile"), move |this, _, cx| {
+                                    let card = at.get();
+                                    this.open_profile(&p, None, gpui::point(card.right(), card.top()), true, cx);
+                                    if let Some(open) = this.profile.as_mut().filter(|o| o.user == p) {
+                                        open.for_request = Some(request.clone());
+                                    }
+                                }),
+                                Item::copy("copy", t("people_menu_copy_id"), user.clone()),
+                            ],
+                        ]
+                    })
+                };
                 list = list.child(
                     card(&th)
+                        .relative()
+                        .child({
+                            let at = at.clone();
+                            gpui::canvas(move |b, _, _| at.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+                        })
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .child(
                             div()
                                 .min_w_0()
@@ -223,8 +288,25 @@ impl AppView {
                 let by = inv.get("invited_by_username").and_then(Value::as_str).unwrap_or("").to_string();
                 let busy = self.answering.contains(&id);
                 let (yes, no) = (id.clone(), id.clone());
+                // Its right-click has its answers, while none is on its way (#753).
+                let menu = {
+                    let id = id.clone();
+                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                        use crate::chat::context_menus::Item;
+                        let pending = crate::store::store(cx).read(cx).state.team_invites.iter().any(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                        if !pending || this.answering.contains(&id) {
+                            return vec![];
+                        }
+                        let (a, d) = (id.clone(), id.clone());
+                        vec![vec![
+                            Item::new("check", t("shell_now_accept"), move |this, _, cx| this.answer_invite(&a, true, cx)),
+                            Item::new("x", t("shell_now_decline"), move |this, _, cx| this.answer_invite(&d, false, cx)).danger(),
+                        ]]
+                    })
+                };
                 list = list.child(
                     card(&th)
+                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .child(
                             div()
                                 .min_w_0()
@@ -277,6 +359,27 @@ impl AppView {
                             .hover(move |st| st.bg(hover))
                             .tooltip(ui::tooltip::tip(tv("shell_now_room_in_space", &[("room", room.name.clone().into()), ("space", sp.name.clone().into())]), None))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_room(&s, &r, OpenHow::Here, cx)))
+                            // Its right-click opens it, as its click does, joins its voice, as the room's Join does, and has
+                            // the room's own Copy room ID (#753).
+                            .on_mouse_down(gpui::MouseButton::Right, {
+                                let (space, room) = (space_id.clone(), room_id.clone());
+                                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                                    use crate::chat::context_menus::Item;
+                                    // Gone with its row: once nobody's in its voice, or the user is.
+                                    let people = crate::store::store(cx).read(cx).state.space(&space).is_some_and(|sp| sp.voice_states.iter().any(|v| v.room_id == room));
+                                    if !people || crate::voice::snapshot().room.as_deref() == Some(room.as_str()) {
+                                        return vec![];
+                                    }
+                                    let (s, r, join) = (space.clone(), room.clone(), room.clone());
+                                    vec![
+                                        vec![
+                                            Item::new("volume-2", t("shell_open_room"), move |this, _, cx| this.open_room(&s, &r, OpenHow::Here, cx)),
+                                            Item::new("phone", t("call_join_room"), move |_, _, _| crate::voice::join(&join)),
+                                        ],
+                                        vec![Item::copy("copy", t("shell_room_copy_id"), room.clone())],
+                                    ]
+                                })
+                            })
                             .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 22., &th))
                             .child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.alive))
                             .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
@@ -382,6 +485,12 @@ impl AppView {
             .into_any_element()
     }
 
+    /// Whether the Now section shows a friend request's card: in the docked sidebar, outside the Friends view (which
+    /// lists the requests itself), while the request waits for an answer.
+    pub(crate) fn now_shows_request(&self, id: &str, cx: &gpui::App) -> bool {
+        self.nav_docked() && !self.show_friends && crate::store::store(cx).read(cx).state.pending.iter().any(|r| r.id == id)
+    }
+
     /// answerRequest: accepted or declined once; a second click while it goes does nothing.
     fn answer_request(&mut self, id: &str, accept: bool, cx: &mut Context<Self>) {
         if !self.answering.insert(id.to_string()) {
@@ -428,7 +537,7 @@ impl AppView {
                 this.answering.remove(&iid);
                 if ok {
                     crate::store::store(cx).update(cx, |s, cx| {
-                        s.state.team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(iid.as_str()));
+                        s.state_mut().team_invites.retain(|i| i.get("id").and_then(Value::as_str) != Some(iid.as_str()));
                         cx.notify();
                     });
                 }

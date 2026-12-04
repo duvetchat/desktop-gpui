@@ -254,7 +254,8 @@ impl AppView {
         let st = store(cx).read(cx).state.clone();
         let failed_nonces = store(cx).read(cx).failed_nonces.clone();
         let me = st.me().map(str::to_string);
-        let room_list = st.room_messages.get(room_id).cloned().unwrap_or_default();
+        let no_list = crate::store::state::RoomList::default();
+        let room_list = st.room_messages.get(room_id).unwrap_or(&no_list);
         let conversation = if space.is_none() { st.conversations.iter().find(|c| c.id == room_id).cloned() } else { None };
         let members: Vec<crate::chat::members::Member> = match (&space, &conversation) {
             (Some(sp), _) => crate::chat::members::space_members(sp, &st),
@@ -282,13 +283,13 @@ impl AppView {
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
+        // The rows take the messages over: one copy of the list a frame, not three.
         let rows: Vec<Row> = messages
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(i, m)| {
-                let (author, avatar, is_bot) = author_of(m, space.as_ref());
+                let (author, avatar, is_bot) = author_of(&m, space.as_ref());
                 Row {
-                    message: m.clone(),
                     shape: shapes[i],
                     divider: (unread_from == Some(i) && unread_count > 0).then_some(unread_count),
                     author,
@@ -303,6 +304,7 @@ impl AppView {
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                     mention: runs[i],
                     bubbles,
+                    message: m,
                 }
             })
             .collect();
@@ -407,6 +409,13 @@ impl AppView {
         // A room on screen at its bottom is read: its newest message is acked as it comes. A bottom-aligned list that
         // nobody scrolled follows its end (its logical top is past its last item).
         let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
+        // On screen, a list is cut back to its newest page once its reader is at its bottom with more than
+        // LIST_ON_SCREEN_MAX messages in it, from a long read up there or from what came since (#326): every frame drew
+        // from all of them. After the update that brought the message, as the source cuts it after a tick.
+        if following && !more_below && room_list.messages.len() > crate::store::messages::LIST_ON_SCREEN_MAX {
+            let room = room.clone();
+            cx.defer(move |cx| store(cx).update(cx, |s, cx| s.trim_room(&room, crate::store::messages::LIST_ON_SCREEN_MAX, cx)));
+        }
         if focused && (rows.len() <= 8 || following) && !more_below {
             if let Some(id) = newest.clone() {
                 if st.unread_rooms.contains(room_id) || st.unread_conversations.contains(room_id) || st.mention_counts.contains_key(room_id) {
@@ -426,6 +435,7 @@ impl AppView {
         let conversation_intro = conversation.as_ref().map(|c| crate::chat::conversation::intro(c, &st, before_joining));
         let intro_view = cx.entity().downgrade();
         let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
+        let all_rows = rows.clone();
         let list_el = list(list_state, move |ix, _window, cx| {
             let th = theme(cx).clone();
             if with_intro && ix == 0 {
@@ -435,14 +445,14 @@ impl AppView {
                 return chat_intro(&room_name_s, &space_name, intro_invite.clone(), &intro_th).into_any_element();
             }
             let i = ix - usize::from(with_intro);
-            match rows.get(i) {
+            match all_rows.get(i) {
                 Some(row) => message_row(row, &room, &space_id, &md_names, &seen, &entity, &th, cx),
                 None => div().h(px(20.)).into_any_element(),
             }
         })
         .flex_1()
         .size_full();
-        let body: AnyElement = if failed && messages.is_empty() {
+        let body: AnyElement = if failed && rows.is_empty() {
             let room = room_id.to_string();
             div()
                 .flex_1()
@@ -457,13 +467,13 @@ impl AppView {
                     store(cx).update(cx, |s, cx| s.load_room(&room, cx));
                 }))
                 .into_any_element()
-        } else if loading && messages.is_empty() {
+        } else if loading && rows.is_empty() {
             skeleton(&th).into_any_element()
         } else {
             div().flex_1().min_h_0().flex().flex_col().child(list_el).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
-            let row = messages.iter().find(|m| m.id == id)?;
+            let row = &rows.iter().find(|r| r.message.id == id)?.message;
             let (name, _, _) = author_of(row, space.as_ref());
             // Its menu (#445): the message it replies to, its @ while the reply may mention its author, Cancel reply.
             let link = crate::chat::context_menus::message_in(space.as_ref().map(|s| s.id.as_str()).unwrap_or(""), room_id, &row.id);

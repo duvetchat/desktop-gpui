@@ -208,7 +208,7 @@ impl Store {
     /// withWaitingRoles: the role changes that waited for these members, applied in order, each once.
     pub fn apply_waiting_roles(&mut self, space: &str, member: &str, user: &str) {
         let Some(changes) = self.pages.waiting_roles.get_mut(space).and_then(|w| w.remove(member)) else { return };
-        let Some(sp) = self.state.spaces.iter_mut().find(|s| s.id == space) else { return };
+        let Some(sp) = self.state_mut().spaces.iter_mut().find(|s| s.id == space) else { return };
         let held = sp.member_roles.entry(user.to_string()).or_default();
         for (role, has) in changes {
             if has && !held.contains(&role) {

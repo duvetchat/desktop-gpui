@@ -31,6 +31,7 @@ mod i18n_units;
 mod licenses;
 mod local_time;
 mod media;
+mod memory;
 mod storage;
 mod theme;
 mod toasts;
@@ -47,6 +48,7 @@ use theme::{Mode, Theme};
 pub static OPEN_LINKS: std::sync::Mutex<Vec<toasts::Link>> = std::sync::Mutex::new(Vec::new());
 
 fn main() {
+    memory::tune();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // A toast's click starts the app with its link: a Duvet running already takes it, and this start ends. Else this one
     // opens it once it's up, and listens for the links of later starts.
