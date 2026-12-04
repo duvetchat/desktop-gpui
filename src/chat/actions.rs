@@ -383,7 +383,7 @@ impl AppView {
             BarButton::React(emoji) => quick_react(room, m, emoji, cx),
             BarButton::Add => {
                 let at = at.center();
-                self.open_picker(crate::chat::picker::Target::Reaction { room: room.to_string(), message: m.id.clone() }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx);
+                self.open_picker(crate::chat::picker::Target::Reaction { room: room.to_string(), message: m.id.clone(), from }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx);
             }
             BarButton::Reply => self.start_reply(room, &m.id, window, cx),
             BarButton::Edit => self.start_edit(room, m, window, cx),
@@ -679,7 +679,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         this.message_menu = None;
                         let at = ev.position();
-                        this.open_picker(crate::chat::picker::Target::Reaction { room: r.clone(), message: id.clone() }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(18.), at.y - px(18.)), window, cx);
+                        this.open_picker(crate::chat::picker::Target::Reaction { room: r.clone(), message: id.clone(), from: None }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(18.), at.y - px(18.)), window, cx);
                     }))
                     .child(ui::lucide("smile-plus", 18., th.c.ink2)),
             );
