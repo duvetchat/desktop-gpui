@@ -384,6 +384,10 @@ impl AppView {
         cx.observe_in(&s, window, |this, _, window, cx| this.notify_waiting(window, cx)).detach();
         // Whether the window is focused (pageVisible), which a notice waited for goes by.
         cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
+        // The focus a box or a field took goes back to the window as it goes (an edit closed, a dialog's field), as the
+        // page's goes to its body, whose keys are the chats' (handleGlobalKeyDown): GPUI would leave it on nothing, where
+        // no key reaches the app's view.
+        cx.on_focus_lost(window, |this, window, _| this.focus.focus(window)).detach();
         s.update(cx, |s, cx| s.connect(cx));
         let friend_query = cx.new(|cx| TextInput::new(cx, t("people_friends_search")));
         let add_id = cx.new(|cx| TextInput::new(cx, t("people_friends_user_id")));
@@ -989,6 +993,8 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }
             }))
+            // Chat's keys that no chat took, the focus in none (chat::shortcuts).
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.window_chat_key(ev, window, cx)))
             .when(self.resizing.is_some(), |d| d.cursor(gpui::CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
                 if let Some((x, w)) = this.resizing {
