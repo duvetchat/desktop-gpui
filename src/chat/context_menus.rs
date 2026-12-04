@@ -97,6 +97,19 @@ pub fn reply_toggle(m: &GatewayMessage, me: Option<&str>, mention: bool) -> Opti
     can_mention(m, me).then_some(mention)
 }
 
+/// The reply bar's line (draftBars' chat_reply_to), the chat's and a thread's, as plain text: whom the reply is to, by
+/// `name`, or yourself on a reply to one's own message.
+pub fn reply_line(m: &GatewayMessage, me: Option<&str>, name: &str) -> String {
+    let own = m.author_id.as_deref() == me;
+    let line = crate::i18n::tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.into())]);
+    crate::i18n::rich(&line)
+        .into_iter()
+        .map(|p| match p {
+            crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
+        })
+        .collect()
+}
+
 /// repliedInThread: whether a message of a thread is replied to from it, as its Reply button is there: not a notice, a
 /// bot's ephemeral one, nor one still being sent (its ID is its nonce).
 pub fn replied_in_thread(m: &GatewayMessage) -> bool {
@@ -737,6 +750,18 @@ mod tests {
         assert_eq!(reply_toggle(&theirs, Some(USER), true), None);
         assert_eq!(reply_toggle(&GatewayMessage { webhook_id: Some("w".into()), ..theirs.clone() }, Some("me"), true), None);
         assert_eq!(reply_toggle(&GatewayMessage { kind: kind::CALL, ..theirs }, Some("me"), false), None);
+    }
+
+    #[test]
+    fn the_reply_bar_says_yourself_on_a_reply_to_ones_own_message() {
+        let theirs = GatewayMessage { author_id: Some(USER.into()), ..Default::default() };
+        let other = reply_line(&theirs, Some("me"), "Ana");
+        let own = reply_line(&theirs, Some(USER), "Ana");
+        // Someone else's message names its author; one's own says yourself (chat_reply_to's own), as plain text.
+        assert!(other.contains("Ana"));
+        assert!(!own.contains("Ana"));
+        assert_ne!(own, other);
+        assert!(!own.contains('<') && !other.contains('<'));
     }
 
     #[test]

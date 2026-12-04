@@ -480,7 +480,8 @@ impl AppView {
             let mentions = crate::chat::context_menus::can_mention(row, st.me());
             let menu = crate::chat::context_menus::reply_menu(cx.entity().downgrade(), crate::chat::context_menus::BoxOf::Chat(room_id.to_string()), link, name.clone(), mentions);
             let at = crate::chat::context_menus::reply_toggle(row, st.me(), mention);
-            Some(reply_bar(room_id, &name, at, menu, &th, cx))
+            let line = crate::chat::context_menus::reply_line(row, st.me(), &name);
+            Some(reply_bar(room_id, &line, at, menu, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus).
         if focused && self.focused_room.as_deref() != Some(room_id) {
@@ -1431,8 +1432,9 @@ pub fn encode(s: &str) -> String {
 }
 
 /// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
-/// The chat's reply bar: whom it replies to, its @ where the reply may mention them (`at`: reply_toggle), and Cancel.
-fn reply_bar(room: &str, name: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+/// The chat's reply bar: whom it replies to (`line`: reply_line), its @ where the reply may mention them (`at`:
+/// reply_toggle), and Cancel.
+fn reply_bar(room: &str, line: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
     div()
         .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -1446,12 +1448,7 @@ fn reply_bar(room: &str, name: &str, at: Option<bool>, menu: impl Fn(&gpui::Mous
         .bg(th.c.card)
         .text_size(px(12.5))
         .text_color(th.c.ink2)
-        .child(div().flex_1().min_w_0().truncate().child({
-            let line = tv("chat_reply_to", &[("own", "no".into()), ("name", name.to_string().into())]);
-            crate::i18n::rich(&line).into_iter().map(|p| match p {
-                crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
-            }).collect::<String>()
-        }))
+        .child(div().flex_1().min_w_0().truncate().child(line.to_string()))
         .children(at.map(|mention| {
             div()
                 .id("reply-mention")

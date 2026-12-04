@@ -194,8 +194,6 @@ impl AppView {
         let mut foot = div().flex().flex_col().when(ready, |d| d.mx(px(-16.)).mt(px(5.)).mb(px(-4.)).px(px(16.)).pt(px(8.)).border_t_1().border_color(th.c.line));
         if let Some((m, mention)) = picked {
             let (name, _, _) = crate::chat::view::author_of(&m, space.as_ref());
-            let me = st.me().map(str::to_string);
-            let own = m.author_id == me;
             // Its menu (#445): the message it replies to, its @ while the reply may mention its author, Cancel reply.
             let menu = crate::chat::context_menus::reply_menu(
                 entity.clone(),
@@ -204,9 +202,7 @@ impl AppView {
                 name.clone(),
                 crate::chat::context_menus::can_mention(&m, st.me()),
             );
-            let line: String = crate::i18n::rich(&tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.clone().into())])).into_iter().map(|p| match p {
-                crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
-            }).collect();
+            let line = crate::chat::context_menus::reply_line(&m, st.me(), &name);
             let at = crate::chat::context_menus::reply_toggle(&m, st.me(), mention);
             foot = foot.child(
                 div()
