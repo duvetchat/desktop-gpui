@@ -593,6 +593,7 @@ impl AppView {
                     .text_color(th.c.ink2)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_add_space(window, cx)))
                     .child(div().size(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).border_1().border_dashed().border_color(th.c.line).child(ui::lucide("plus", 16., th.c.ink2)))
                     .child(t("shell_join_or_create_space")),
             );
@@ -611,7 +612,7 @@ impl AppView {
                     .pl(px(10.))
                     .child(div().text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(t("shell_spaces")))
                     // Collapse all, at rest as the Spaces' arrows are, each of which stands under it: its middle 44 px
-                    // from the end. The place after it is Join or create's, which waits for AddSpaceModal.
+                    // from the end. Then Join or create, which opens Add a Space (add_space.rs).
                     .child(
                         div()
                             .flex()
@@ -619,7 +620,10 @@ impl AppView {
                             .gap(px(1.))
                             .mb(px(-4.))
                             .child(ui::icon_button("collapse-all", "chevrons-down-up", Size::Sm, false, false, cx.listener(|this, _, _, cx| this.collapse_everything(cx)), cx).tooltip(ui::tooltip::tip(t("shell_collapse_all"), None)))
-                            .child(div().size(px(26.)).flex_none()),
+                            .child(
+                                ui::icon_button("join-or-create", "plus", Size::Sm, false, false, cx.listener(|this, _, window, cx| this.open_add_space(window, cx)), cx)
+                                    .tooltip(ui::tooltip::tip(t("shell_join_or_create_space"), None)),
+                            ),
                     ),
             )
             .child(list)

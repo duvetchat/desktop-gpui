@@ -10,6 +10,7 @@ pub mod pane;
 mod panes;
 pub mod new_chat;
 mod create_chooser;
+mod add_space;
 pub mod invite;
 pub mod prompt;
 pub mod sidebar_menus;
@@ -275,6 +276,9 @@ pub struct AppView {
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
     /// The Create chooser, open (#771).
     pub(crate) create_chooser: Option<create_chooser::CreateChooser>,
+    /// Add a Space, open (AddSpaceModal), and Join a Space, which its Join half opens (JoinInviteModal).
+    pub(crate) add_space: Option<add_space::AddSpace>,
+    pub(crate) join_invite: Option<add_space::JoinInvite>,
     /// The Add people sheet of a group, open.
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     /// A contact's security number, open (SafetyNumberDialog).
@@ -462,6 +466,8 @@ impl AppView {
             members_popover: None,
             new_chat: None,
             create_chooser: None,
+            add_space: None,
+            join_invite: None,
             add_member: None,
             safety: None,
             share_ask: None,
@@ -673,6 +679,8 @@ impl AppView {
             || self.custom_status.is_some()
             || self.new_chat.is_some()
             || self.create_chooser.is_some()
+            || self.add_space.is_some()
+            || self.join_invite.is_some()
             || self.add_member.is_some()
             || self.safety.is_some()
             || self.share_ask.is_some()
@@ -1045,6 +1053,8 @@ impl Render for AppView {
             .children(self.ban_view(window, cx))
             .children(self.new_chat_view(window, cx))
             .children(self.create_chooser_view(window, cx))
+            .children(self.add_space_view(window, cx))
+            .children(self.join_invite_view(window, cx))
             .children(self.add_member_view(window, cx))
             .children(self.safety_view(window, cx))
             .children(self.share_history_view(window, cx))

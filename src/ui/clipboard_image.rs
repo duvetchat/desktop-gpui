@@ -150,14 +150,16 @@ pub fn uri_list_paths(text: &str) -> Option<Vec<std::path::PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+/// decodeURIComponent: each `%XX` its byte, the bytes UTF-8; None, where the source's throws, for a `%` without two hex
+/// digits after it or bytes that aren't UTF-8.
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            let hex = bytes.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             i += 3;
         } else {
             out.push(bytes[i]);
