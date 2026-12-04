@@ -208,3 +208,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 165 | 215e70b | merge #792 | merge | a423e48, f2135c0 | ✅ #266 |
 | 166 | 93a3b37 | #793 | version | 1.2.20 | ✅ #272 (`APP_VERSION` 1.2.20) |
 | 167 | 3bc8f88 | merge #794 | merge | 93a3b37 | ✅ #272, with the version |
+| 168 | 27e5252 | #796 | app | since #146 put Create beside the switch, its picked option's words were cut in some languages at the default 288 px: they show whole or not at all, by one measured rule at every width, in place of #149's container query | ✅ #287 (the room is the sidebar's width less the title line's other parts, worked out as it's drawn: GPUI can't try the words before a frame is painted) |
+| 169 | 54f4b6a | merge #796 | merge | 27e5252 | ✅ #287 |
