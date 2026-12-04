@@ -640,8 +640,6 @@ impl AppView {
 
     /// Whether a dialog or a menu is open, as the source's page finds them (`[role="dialog"], [role="alertdialog"],
     /// [role="menu"]`): its sheets, popovers and menus. A shortcut that opens a dialog of its own waits for them.
-    /// shortcut: the E2E engine's own sheets (a recovery key to save, a new device's setup) aren't counted; count them
-    /// if a shortcut over one turns out to matter.
     pub(crate) fn dialog_or_menu_open(&self) -> bool {
         let menus = self.pane_menu.is_some()
             || self.message_menu.is_some()
@@ -659,8 +657,8 @@ impl AppView {
         menus || self.dialog_open()
     }
 
-    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet or a popover, not a menu. The
-    /// switcher's key waits for them alone (handleWindowKeydown).
+    /// Whether a dialog is open (`[role="dialog"], [role="alertdialog"]`): a sheet, the encryption gate's among them, or a
+    /// popover, not a menu. The switcher's key waits for them alone (handleWindowKeydown).
     pub(crate) fn dialog_open(&self) -> bool {
         let popovers = self.picker.is_some() || self.pins_panel.is_some() || self.profile.is_some() || self.reactors.is_some() || self.calls_popover.is_some() || self.members_popover.is_some();
         let dialogs = self.switcher.is_some()
@@ -683,7 +681,7 @@ impl AppView {
             || self.crop.is_some()
             || self.space_settings.is_some()
             || self.room_settings.is_some();
-        popovers || dialogs
+        popovers || dialogs || self.gate_sheet_open()
     }
 
     /// The shell's keys wait for a dialog or a menu, as runShellShortcut leaves the key to them: true, and the key goes
