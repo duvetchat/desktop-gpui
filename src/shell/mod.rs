@@ -696,6 +696,11 @@ impl Render for AppView {
         }
         let th = theme(cx).clone();
         let docked = self.nav_docked();
+        // Losing Speak mutes the user as the call panel is drawn (voice_panel_of). The hidden sidebar draws none, and
+        // the source's hidden column, still mounted, mutes them all the same (desktop#767): so does this.
+        if !docked && !crate::shell::voice_panel::voice_can_speak(&store(cx).read(cx).state) {
+            crate::voice::mute_without_speak();
+        }
         let width = self.sidebar_prefs.width;
         let main = div()
             .min_w_0()
