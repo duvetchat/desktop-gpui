@@ -27,6 +27,7 @@ mod share_menu;
 pub(crate) mod stream_window;
 pub(crate) mod e2e_gate;
 pub(crate) mod region;
+pub(crate) mod keyboard;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -39,6 +40,13 @@ use crate::app::{Navigate, Route};
 
 gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings]);
 
+/// A digit's tab, with ⌘ on macOS or Ctrl elsewhere (tabOf): `index` 0 to 7 for 1 to 8, -1 for 9, the last.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = shell, no_json)]
+pub struct OpenTab {
+    pub index: i32,
+}
+
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys(shell_bindings(cfg!(target_os = "macos")));
@@ -48,6 +56,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// Ctrl T and Ctrl Shift S elsewhere. Ctrl W closes a tab on every system (PaneView's own key, which no dialog or menu
 /// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
 /// ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777), and ⌘, or Ctrl , opens Settings (isSettingsShortcut).
+/// KeyboardLayer's shortcutCommand: ⌘ or Ctrl with 1 to 9 opens the focused pane's tabs, 9 the last.
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
     let (switcher, new_tab, sidebar, tabs, create, settings) = if mac {
@@ -68,6 +77,10 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     ];
     if mac {
         keys.push(KeyBinding::new("cmd-w", CloseTab, None));
+    }
+    let primary = if mac { "cmd" } else { "ctrl" };
+    for digit in 1..=9 {
+        keys.push(KeyBinding::new(&format!("{primary}-{digit}"), OpenTab { index: if digit == 9 { -1 } else { digit - 1 } }, None));
     }
     keys
 }
@@ -980,6 +993,14 @@ impl Render for AppView {
                 }
                 this.open_settings(cx);
             }))
+            // A digit's tab, wherever the keyboard is, a message box too (KeyboardLayer hears the keys before the chats),
+            // but over a dialog or a menu.
+            .on_action(cx.listener(|this, a: &OpenTab, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.open_tab_at(a.index, cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -1154,7 +1175,34 @@ mod tests {
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
         let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings")];
-        assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
+        let digits = (1..=9).map(|d| (format!("ctrl-{d}"), "shell::OpenTab"));
+        assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).chain(digits).collect::<Vec<_>>());
+    }
+
+    // KeyboardLayer's shortcutCommand (#311): ⌘ on macOS, Ctrl elsewhere, with 1 to 8 opens the focused pane's tab in
+    // that place, and with 9 its last; the other system's modifier opens none. They work wherever the keys are, a
+    // message box too, but over a dialog or a menu, whose keys they stay.
+    #[test]
+    fn cmd_or_ctrl_with_a_digit_opens_the_focused_panes_tab_but_not_over_a_dialog() {
+        for (mac, primary, other) in [(true, "cmd", "ctrl"), (false, "ctrl", "cmd")] {
+            let keys = shell_bindings(mac);
+            for digit in 1..=9 {
+                let at = |m: &str| keys.iter().find(|b| written(b).0 == format!("{m}-{digit}"));
+                let b = at(primary).unwrap_or_else(|| panic!("{primary}-{digit}"));
+                let open = b.action().as_any().downcast_ref::<OpenTab>().unwrap();
+                assert_eq!(open.index, if digit == 9 { -1 } else { digit - 1 });
+                assert!(b.predicate().is_none() && at(other).is_none(), "{other}-{digit}");
+            }
+        }
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("|this, a: &OpenTab, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.open_tab_at(a.index, cx);"));
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("if let Some(id) = tab_at(&leaf.tabs, index).map(|t| t.channel_id.clone()) {\n            self.activate_tab(&id, cx);"));
+        // Each tab of the strip has its key on macOS, the joined tab too, from its place among the focused pane's.
+        let panes = include_str!("panes.rs").replace("\r\n", "\n");
+        assert!(panes.contains("let keys = keyboard::tab_keys(i, shown, cfg!(target_os = \"macos\"));"));
+        assert!(panes.contains("self.paired_tab(tab, &halves, marks, keys, &st, &th, cx)") && panes.contains("self.strip_tab(tab, is_active, marks, keys, &st, &th, cx)"));
     }
 
     #[test]
