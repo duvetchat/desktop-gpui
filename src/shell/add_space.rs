@@ -250,11 +250,11 @@ impl AppView {
         // FIELD_LABEL, over its field.
         let label = |words: AnyElement| div().text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(words);
         let labelled = |words: AnyElement, field: gpui::Div| div().flex().flex_col().gap(px(6.)).child(label(words)).child(field);
-        // ui/Segmented, as wide as the sheet's body.
-        let width = ADD_SPACE_WIDTH.min(f32::from(window.viewport_size().width) - 48.) - 32.;
+        // ui/Segmented, as wide as the sheet's body by its share: at the body's width in pixels the card's min-content
+        // width was its own, and Taffy took that layout's height for the card's, its wrapping foot a line per button.
         let view = cx.entity().downgrade();
         let halves = [(t("people_add_space_tab_create"), !a.join), (t("people_add_space_tab_join"), a.join)];
-        let segmented = crate::settings::app_media::segmented("add-space-half", &halves, width, move |i, window, cx| {
+        let segmented = crate::settings::app_media::segmented("add-space-half", &halves, relative(1.), move |i, window, cx| {
             let _ = view.update(cx, |this, cx| this.pick_add_space_half(i == 1, window, cx));
         }, cx);
         let mut body = div().track_focus(&a.focus).flex().flex_col().gap(px(12.)).child(segmented);
@@ -435,5 +435,14 @@ mod tests {
         let row = &sidebar[sidebar.find(".id(\"join-space\")").unwrap()..];
         assert!(row[..row.find(".child(t(\"shell_join_or_create_space\"))").unwrap()].contains(".on_click(cx.listener(|this, _, window, cx| this.open_add_space(window, cx)))"));
         assert_eq!((t("people_add_space_title"), t("people_join_title")), ("Add a Space".to_string(), "Join a Space".to_string()));
+    }
+
+    // Its Segmented spans the body by its share, never by the body's width in pixels, at which the card came out 50 px
+    // taller than what it holds (add_space_view says why).
+    #[test]
+    fn the_halves_span_the_body_by_its_share() {
+        let src = include_str!("add_space.rs").replace("\r\n", "\n");
+        let call = &src[src.find("app_media::segmented(\"add-space-half\"").unwrap()..];
+        assert!(call.starts_with("app_media::segmented(\"add-space-half\", &halves, relative(1.),"));
     }
 }
