@@ -673,6 +673,15 @@ impl Render for AppView {
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
+        // Each pane's room's Space loads its first page of members as the pane's bar shows its members button, under the
+        // Friends view too: a direct conversation's start names the Spaces its two people share from them (#220).
+        let shown: Vec<String> = {
+            let st = &store(cx).read(cx).state;
+            pane::spaces_shown(&self.root).into_iter().filter(|s| st.space(s).is_some()).collect()
+        };
+        if !shown.is_empty() {
+            store(cx).update(cx, |s, cx| shown.iter().for_each(|space| s.load_space_members_once(space, cx)));
+        }
         // The message a toast's click opens (takeClickedMessage), once the app is up.
         if store(cx).read(cx).state.friends_ready {
             let links = std::mem::take(&mut *crate::OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()));
