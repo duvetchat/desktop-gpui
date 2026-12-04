@@ -812,10 +812,11 @@ impl AppView {
         let active = self.active_channel().as_deref() == Some(r.id.as_str());
         let can_join = r.kind != ROOM_VOICE || has_permission(sp, r, flag::JOIN_VOICE);
         let voice: Vec<_> = sp.voice_states.iter().filter(|v| v.room_id == r.id).collect();
-        let ink = if unread || active { th.c.ink } else { th.c.ink2 };
+        // The voice room the user is in reads as live.
+        let connected = r.kind == ROOM_VOICE && crate::voice::snapshot().room.as_deref() == Some(r.id.as_str());
+        let (ink, lit_ink, weight) = room_name_look(active, unread, connected, &th);
         let (space_id, room_id) = (sp.id.clone(), r.id.clone());
         let hover = th.c.sb_hover;
-        let hover_ink = th.c.ink;
         let mark = if r.kind == ROOM_VOICE { "volume-2" } else { "hash" };
         // Who may manage the room has its settings under the pointer at the row's end, in place of its marks.
         let manage = has_permission(sp, r, flag::MANAGE_CHANNELS);
@@ -823,7 +824,7 @@ impl AppView {
         let lit_voice = r.kind == ROOM_VOICE && !voice.is_empty();
         let mark_ink = if lit_voice { th.c.alive_text } else { ink };
         // The mark lights with the name, but a voice room's with people in it, which keeps its green.
-        let mark_lit = if lit_voice || active { mark_ink } else { hover_ink };
+        let mark_lit = if lit_voice || active { mark_ink } else { lit_ink };
         let mut row = div()
             .id(SharedString::from(format!("room-{}", r.id)))
             .h(px(36.))
@@ -836,17 +837,17 @@ impl AppView {
             .when(hovered, |d| d.pr(px(32.)))
             .rounded(radius::TILE)
             .text_size(px(13.5))
-            .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .font_weight(weight)
             .text_color(ink)
             .when(active, |d| d.bg(th.c.accent_tint))
-            .lit_hover(move |s| if active { s } else { s.bg(hover).text_color(hover_ink) })
+            .lit_hover(move |s| if active { s } else { s.bg(hover).text_color(lit_ink) })
             .when(!can_join, |d| d.opacity(0.5))
             .when(can_join, |d| d.cursor_pointer())
             .child(
                 div()
                     .relative()
                     .flex_none()
-                    .when(!(unread || active || lit_voice), |d| d.opacity(0.75))
+                    .when(!(unread || active || connected || lit_voice), |d| d.opacity(0.75))
                     .child({
                         let typers = crate::shell::typing::typers_at(st, &r.id, crate::common::now_ms());
                         if typers.is_empty() {
@@ -1237,6 +1238,16 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
         .child(ui::lit_lucide(glyph, size, th.c.ink2, hover_ink))
 }
 
+/// A room row's name: its colour, its colour under the pointer, and its weight. The voice room the user is in
+/// (`connected`) reads as live, in the alive green and semibold, ahead of the unread, active and plain rows; the pointer
+/// lights only a plain row's name, so it stays green, and as the active row it takes the ink, which wins over the green
+/// in the source's stylesheet.
+fn room_name_look(active: bool, unread: bool, connected: bool, th: &Theme) -> (gpui::Hsla, gpui::Hsla, FontWeight) {
+    let ink = if active { th.c.ink } else if connected { th.c.alive_text } else if unread { th.c.ink } else { th.c.ink2 };
+    let weight = if connected || unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
+    (ink, if connected { ink } else { th.c.ink }, weight)
+}
+
 /// What the sidebar lists under its filter, in order (SpaceNav's sections).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rows {
@@ -1492,5 +1503,33 @@ mod tests {
         let label = |status: &str| crate::i18n::tv("status_menu_label_custom", &[("name", "Ana".into()), ("custom", "🌴 Away".into()), ("status", status.into())]);
         assert_eq!(label("dnd"), "Ana, Do not disturb, 🌴 Away");
         assert_eq!(label("online"), "Ana, 🌴 Away");
+    }
+
+    // ChannelsSidebar.svelte: the voice room the user is in reads as live, its name in the alive green and semibold,
+    // ahead of the unread, active and plain rows; the pointer lights only a plain row's name, so it stays green, and as
+    // the active row it has the ink, semibold. The row read nothing of the user's voice, and drew it as any other.
+    #[test]
+    fn the_voice_room_the_user_is_in_reads_as_live() {
+        use super::room_name_look;
+        use gpui::FontWeight;
+        let th = crate::theme::Theme::new(crate::theme::Mode::Dark);
+        let c = &th.c;
+        // (active, unread, connected): the name's colour, its colour under the pointer, its weight.
+        assert_eq!(room_name_look(false, false, false, &th), (c.ink2, c.ink, FontWeight::MEDIUM));
+        assert_eq!(room_name_look(false, true, false, &th), (c.ink, c.ink, FontWeight::SEMIBOLD));
+        assert_eq!(room_name_look(true, false, false, &th), (c.ink, c.ink, FontWeight::MEDIUM));
+        assert_eq!(room_name_look(true, true, false, &th), (c.ink, c.ink, FontWeight::SEMIBOLD));
+        assert_eq!(room_name_look(false, false, true, &th), (c.alive_text, c.alive_text, FontWeight::SEMIBOLD));
+        assert_eq!(room_name_look(true, false, true, &th), (c.ink, c.ink, FontWeight::SEMIBOLD));
+        // The row goes by the voice room the user is in, and its mark, at full strength then, by its name's colours.
+        let src = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let row = &src[src.find("fn room_row(").unwrap()..src.find("fn tree_hover_listener(").unwrap()];
+        assert!(row.contains("let connected = r.kind == ROOM_VOICE && crate::voice::snapshot().room.as_deref() == Some(r.id.as_str());"));
+        assert!(row.contains("let (ink, lit_ink, weight) = room_name_look(active, unread, connected, &th);"));
+        assert!(row.contains(".font_weight(weight)\n            .text_color(ink)"));
+        assert!(row.contains(".lit_hover(move |s| if active { s } else { s.bg(hover).text_color(lit_ink) })"));
+        assert!(row.contains("let mark_ink = if lit_voice { th.c.alive_text } else { ink };"));
+        assert!(row.contains("let mark_lit = if lit_voice || active { mark_ink } else { lit_ink };"));
+        assert!(row.contains(".when(!(unread || active || connected || lit_voice), |d| d.opacity(0.75))"));
     }
 }
