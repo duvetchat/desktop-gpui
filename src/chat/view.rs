@@ -51,6 +51,8 @@ pub struct RoomView {
     pub(crate) edit_step: Option<usize>,
     /// The message whose edit a step opened, brought into view as the list next draws.
     pub(crate) reveal_edit: Option<String>,
+    /// Its box's next change is a key typed outside it (focusAndInsert), which looks for no suggestions.
+    pub(crate) quiet_change: bool,
     /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
     /// steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
@@ -468,7 +470,10 @@ impl AppView {
                             .detach();
                         }
                     }
-                    this.refresh_suggestion(&key_id, cx);
+                    // A key typed outside the box looks for no suggestions (focusAndInsert); its next key in the box does.
+                    if !this.room_views.get_mut(&key_id).is_some_and(|v| std::mem::take(&mut v.quiet_change)) {
+                        this.refresh_suggestion(&key_id, cx);
+                    }
                 }
                 MessageBoxEvent::Submitted => this.send_from_box(&key_id, cx),
                 // handlePaste: a paste's pictures join the draft's files, after those it has.
@@ -528,7 +533,7 @@ impl AppView {
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal_edit: None, rows: Rc::default(), with_intro: false });
+            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal_edit: None, quiet_change: false, rows: Rc::default(), with_intro: false });
         }
     }
 

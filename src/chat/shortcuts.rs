@@ -117,6 +117,11 @@ impl AppView {
         let Some(typed) = typed_char(&ev.keystroke) else { return };
         // A command's row has no message box, nor a recording's, which takes its place.
         let Some(input) = self.room_views.get(&chat).filter(|v| v.command.is_none() && !self.recordings.contains_key(&chat)).map(|v| v.input.clone()) else { return };
+        // focusAndInsert writes the character without looking for suggestions: an @, a # or a / opens none until the
+        // box's next key.
+        if let Some(v) = self.room_views.get_mut(&chat) {
+            v.quiet_change = true;
+        }
         cx.stop_propagation();
         input.update(cx, |b, cx| b.insert_at_end(&typed, cx));
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));
@@ -350,5 +355,21 @@ mod tests {
         let own = src(include_str!("shortcuts.rs"));
         let window_key = &own[own.find("pub(crate) fn window_chat_key(").unwrap()..];
         assert!(window_key.find("self.dialog_or_menu_open(cx)").unwrap() < window_key.find("self.focused_chat(cx)").unwrap());
+    }
+
+    // focusAndInsert skips checkAutocomplete: an @, a # or a / typed outside the box opens no suggestions, and the box's
+    // next key looks for them, as any typing does.
+    #[test]
+    fn a_key_typed_outside_the_box_opens_no_suggestions() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let own = src(include_str!("shortcuts.rs"));
+        let key = &own[own.find("pub(crate) fn window_chat_key(").unwrap()..];
+        let key = &key[..key.find("\n    }\n").unwrap()];
+        assert!(key.find("v.quiet_change = true;").unwrap() < key.find("b.insert_at_end(&typed, cx)").unwrap());
+        let view = src(include_str!("view.rs"));
+        let changed = &view[view.find("MessageBoxEvent::Changed => {").unwrap()..];
+        let changed = &changed[..changed.find("MessageBoxEvent::Submitted").unwrap()];
+        assert!(changed.contains("if !this.room_views.get_mut(&key_id).is_some_and(|v| std::mem::take(&mut v.quiet_change)) {\n                        this.refresh_suggestion(&key_id, cx);"));
+        assert_eq!(changed.matches("this.refresh_suggestion(").count(), 1);
     }
 }
