@@ -95,6 +95,14 @@ fn mention_runs(messages: &[GatewayMessage], shapes: &[GroupShape], unread_from:
         .collect()
 }
 
+/// PRISM_WASH (lib/prism.ts): the wash behind a flat row that mentions the user, alone or in a run of them (#780). It is
+/// one gradient from left to right, from the mention's violet at the row's left edge, by its border, to nothing at its
+/// right. That violet is Prism's tint (prism_gem), not the border's: the names on the row are written in the border's,
+/// which as a fill would hide them.
+fn mention_wash(th: &Theme) -> gpui::Background {
+    gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), 1.))
+}
+
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
 pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, Option<String>, bool) {
     if let Some(w) = m.webhook_author.as_ref() {
@@ -937,10 +945,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(row.shape.first, |d| if row.mention.is_some_and(|(top, _)| !top) { d.pt(px(6.)) } else { d.mt(px(12.)).pt(px(6.)) })
         .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
         .when(row.highlighted && !row.failed, |d| d.bg(th.c.accent_tint))
-        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| {
-            let reach = if row.mention.is_some_and(|(_, only)| only) { 0.55 } else { 0.62 };
-            d.bg(gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), reach)))
-        })
+        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))
         .when(!row.failed && row.mention.is_none(), |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
         .on_hover({
@@ -1679,5 +1684,17 @@ mod tests {
         let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
         assert!(field.contains(".child(ui::ring(1., th.c.line, px(16.)))"));
         assert!(!field.contains("focused") && !field.contains("th.c.accent_tint, px(16.)"));
+    }
+
+    // desktop#780: a mention's wash is one gradient straight across its row, from the mention's violet at its left to
+    // nothing at its right, a lone mention's and a run's alike, where a lone one's ended a little past the middle.
+    #[test]
+    fn a_mentions_wash_runs_from_its_violet_on_the_left_to_nothing_on_the_right() {
+        let th = crate::theme::Theme::new(crate::theme::Mode::Dark);
+        let gem = th.c.prism_gem;
+        assert_eq!(super::mention_wash(&th), gpui::linear_gradient(90., gpui::linear_color_stop(gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(gem, 0.), 1.)));
+        let view = source(include_str!("view.rs"));
+        assert!(view.contains("\n        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))\n"));
+        assert!(!view.contains(&["let reach", " = if row.mention"].concat()));
     }
 }
