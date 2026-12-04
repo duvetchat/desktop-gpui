@@ -645,6 +645,11 @@ impl AppView {
             let ids: Vec<&str> = rows.iter().rev().map(|r| r.message.id.as_str()).collect();
             tab_stop(&ids, lf.last.as_deref()).map(str::to_string)
         };
+        // focusRow's lastFocusedId, on any focus: the message the list holds the focus on, however it came there (Tab, its
+        // bar, the arrows, a press), is the one it keeps, so a newer message that comes doesn't take the stop.
+        if held {
+            lf.last.clone_from(&stop);
+        }
         let mut key_menu_now = None;
         if let Some((id, on, frames)) = lf.menu_soon.take() {
             match rows.iter().find(|r| r.message.id == id).and_then(|r| key_menu(r, room_id, &space_key, on, &drawn, viewport, region)) {
@@ -2750,5 +2755,23 @@ mod tests {
         assert!(changed < to_window && to_window < held && held < takes);
         let shell = source(include_str!("../shell/mod.rs"));
         assert!(shell.contains("    pub(crate) focus: gpui::FocusHandle,") && shell.contains(".track_focus(&self.focus)"));
+    }
+
+    // MessageList's focusRow notes lastFocusedId on any focusin: the message the list holds the focus on is noted as it's
+    // drawn, however the focus came there (Tab, the bar, the arrows, a press), so the stop stays on it as newer messages
+    // come.
+    #[test]
+    fn the_message_the_list_holds_the_focus_on_stays_its_stop_as_newer_ones_come() {
+        use super::tab_stop;
+        // Tab puts the focus on the newest, which the list notes as it draws it...
+        let noted = tab_stop(&["b", "a"], None).map(str::to_string);
+        assert_eq!(noted.as_deref(), Some("b"));
+        // ...so a message that comes then doesn't take the stop.
+        assert_eq!(tab_stop(&["c", "b", "a"], noted.as_deref()), Some("b"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let stop = code.find("tab_stop(&ids, lf.last.as_deref()).map(str::to_string)").unwrap();
+        let notes = code.find("if held {\n            lf.last.clone_from(&stop);\n        }").unwrap();
+        assert!(stop < notes && notes < code.find("let keyed = held && lf.keyboard;").unwrap());
     }
 }
