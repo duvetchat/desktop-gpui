@@ -191,6 +191,15 @@ pub struct Drawn {
     pub bar: Vec<gpui::Bounds<gpui::Pixels>>,
 }
 
+impl Drawn {
+    /// A row as it's laid out: a list that lays its items out again in a frame (an autoscroll) draws a row twice, and its
+    /// last place counts, as the jump marks' do (keyboard.rs's spot).
+    fn place(&mut self, id: String, at: gpui::Bounds<gpui::Pixels>) {
+        self.rows.retain(|(x, _)| *x != id);
+        self.rows.push((id, at));
+    }
+}
+
 /// What a row does with the keyboard's focus (#316): its list's part of the window, whose stop a press on the row moves
 /// to it; where its list's rows were drawn; and, on the stop, whether the keyboard put the focus there (its ring and its
 /// bar, :focus-visible) and on which button of its bar.
@@ -1167,7 +1176,7 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
     if let Some(f) = &row.focus {
         let (drawn, id, region, view) = (f.drawn.clone(), row.message.id.clone(), f.region, entity.clone());
         let pressed = id.clone();
-        wrap = wrap.child(gpui::canvas(move |at, _, _| drawn.borrow_mut().rows.push((id, at)), |_, _, _, _| {}).absolute().size_full()).on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+        wrap = wrap.child(gpui::canvas(move |at, _, _| drawn.borrow_mut().place(id, at), |_, _, _, _| {}).absolute().size_full()).on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(lf) = this.list_focus.get_mut(&region).filter(|lf| lf.last.as_deref() != Some(pressed.as_str())) {
                     lf.last = Some(pressed.clone());
@@ -2704,7 +2713,7 @@ mod tests {
         assert_eq!(code.matches("if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
         assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 2);
         let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
-        assert!(row.contains("drawn.borrow_mut().rows.push((id, at))") && row.contains("lf.last = Some(pressed.clone());"));
+        assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
         assert!(bar.contains("for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {"));
@@ -2773,5 +2782,18 @@ mod tests {
         let stop = code.find("tab_stop(&ids, lf.last.as_deref()).map(str::to_string)").unwrap();
         let notes = code.find("if held {\n            lf.last.clone_from(&stop);\n        }").unwrap();
         assert!(stop < notes && notes < code.find("let keyed = held && lf.keyboard;").unwrap());
+    }
+
+    // A list that lays its items out again in a frame (an autoscroll) draws a row twice: the keys scroll by, and open the
+    // menus at, its last place, never the first one it was drawn at.
+    #[test]
+    fn a_row_drawn_twice_in_a_frame_keeps_its_last_place() {
+        use gpui::{bounds, point, px, size};
+        let at = |y: f32| bounds(point(px(0.), px(y)), size(px(900.), px(40.)));
+        let mut drawn = super::Drawn::default();
+        drawn.place("a".into(), at(100.));
+        drawn.place("b".into(), at(140.));
+        drawn.place("a".into(), at(300.));
+        assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
     }
 }
