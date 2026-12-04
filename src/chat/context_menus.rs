@@ -154,6 +154,12 @@ pub fn reference_link(m: &GatewayMessage, space: &str, channel: &str) -> Option<
     Some(MessageLink { space: space.into(), room: channel.into(), message: used.into(), conversation: None })
 }
 
+/// jumpToQuoted (MessageReference): where a click on a reply's quote goes, the message it quotes, as its menu's Jump to
+/// message does; none once that message is deleted. A command's line has a click of its own.
+pub fn quote_click(m: &GatewayMessage, space: &str, channel: &str) -> Option<MessageLink> {
+    m.referenced_message.as_ref().and_then(|_| reference_link(m, space, channel))
+}
+
 /// viewableRoom: a room a mention names, with its Space, while the user can view it (as its click opens it); none once
 /// it's gone or out of sight since the message was drawn.
 pub fn viewable_room<'a>(spaces: &'a [Space], room: &str) -> Option<(&'a Space, &'a GatewayRoom)> {
@@ -765,6 +771,23 @@ mod tests {
         assert_eq!(reference_link(&used, SPACE, ROOM), Some(MessageLink { space: SPACE.into(), room: ROOM.into(), message: MESSAGE.into(), conversation: None }));
         // A conversation's quote names the conversation.
         assert_eq!(reference_link(&reply, "", ROOM).and_then(|l| l.conversation), Some(ROOM.into()));
+    }
+
+    #[test]
+    fn a_quotes_click_jumps_where_its_menu_does_and_a_stickers_shows_it_as_view() {
+        let r = ReferencedMessage { kind: Some(0), message_id: Some(MESSAGE.into()), room_id: Some(ROOM.into()), space_id: Some(SPACE.into()), created_at: Some("2026-11-01T10:00:00Z".into()), ..Default::default() };
+        let reply = GatewayMessage { referenced_message: Some(r.clone()), ..Default::default() };
+        assert_eq!(quote_click(&reply, SPACE, ROOM), Some(MessageLink { space: SPACE.into(), room: ROOM.into(), message: MESSAGE.into(), conversation: None }));
+        assert_eq!(quote_click(&reply, "", ROOM).and_then(|l| l.conversation), Some(ROOM.into()));
+        // A deleted message's quote takes no click, and a command's line has a click of its own.
+        let gone = GatewayMessage { referenced_message: Some(ReferencedMessage { created_at: None, ..r }), ..Default::default() };
+        assert_eq!(quote_click(&gone, SPACE, ROOM), None);
+        let used = GatewayMessage { interaction_metadata: Some(serde_json::json!({ "id": "i", "type": 3, "interacted_message_id": MESSAGE })), ..Default::default() };
+        assert!(reference_link(&used, SPACE, ROOM).is_some());
+        assert_eq!(quote_click(&used, SPACE, ROOM), None);
+        // A Space's sticker's click shows its picture whole, as its menu's View does.
+        let view = crate::chat::default_menu::Lead::View { src: format!("{}/attachments/{ATTACHMENT}", crate::common::host_url()), alt: String::new(), size: None };
+        assert_eq!(crate::chat::attachments::sticker_view(ATTACHMENT), view);
     }
 
     #[test]

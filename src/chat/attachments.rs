@@ -378,6 +378,17 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
         .into_any_element()
 }
 
+/// A Space's sticker's picture, as the API serves its attachment.
+fn sticker_src(attachment: &str) -> String {
+    format!("{}/attachments/{attachment}", crate::common::host_url())
+}
+
+/// What a Space's sticker's click does, as its menu's View: ImagePreview of its picture, with no name and no size
+/// (onPreview of its URL alone).
+pub(crate) fn sticker_view(attachment: &str) -> crate::chat::default_menu::Lead {
+    crate::chat::default_menu::Lead::View { src: sticker_src(attachment), alt: String::new(), size: None }
+}
+
 /// A picture in its box: the sunk frame it waits in, then its pixels, cropped or whole.
 /// A picture's click: ImagePreview of it, whole (onPreview).
 fn opens(place: &Place, a: &Attachment) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
@@ -666,18 +677,33 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         };
         return Some(div().flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::chat::default_stickers::sticker_image(id, 136., th)).into_any_element());
     }
-    // A Space's sticker: its right-click offers View, its name and its Space (while it's one of the user's Spaces'), then
-    // its picture's items (#445).
+    // A Space's sticker: its click shows it whole, as its right-click's View does, and its right-click offers View, its
+    // name and its Space (while it's one of the user's Spaces'), then its picture's items (#445).
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
-        let src = format!("{}/attachments/{sticker}", crate::common::host_url());
+        let src = sticker_src(sticker);
         let (entity, attachment, shown) = (place.entity.clone(), sticker.clone(), src.clone());
         let menu = move |ev: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut App| {
-            use crate::chat::default_menu::{Lead, Media, MenuTarget, target_menu};
+            use crate::chat::default_menu::{Media, MenuTarget, target_menu};
             let found = crate::chat::context_menus::sticker_of(&attachment, &crate::store::store(cx).read(cx).state.stickers).filter(|(name, _)| !name.is_empty());
-            let target = MenuTarget { media: Some(Media { video: false, src: shown.clone(), decrypted: false }), lead: Some(Lead::View { src: shown.clone(), alt: String::new(), size: None }), sticker: found.map(|(name, space)| (name, Some(space))), ..Default::default() };
+            let target = MenuTarget { media: Some(Media { video: false, src: shown.clone(), decrypted: false }), lead: Some(sticker_view(&attachment)), sticker: found.map(|(name, space)| (name, Some(space))), ..Default::default() };
             target_menu(entity.clone(), target)(ev, window, cx)
         };
-        return Some(div().size(px(136.)).flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::ui::picture::picture(src, 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain)).into_any_element());
+        let (view, clicked) = (place.entity.clone(), sticker.clone());
+        return Some(
+            div()
+                .id(SharedString::from(format!("sticker-{}", m.id)))
+                .size(px(136.))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    if let crate::chat::default_menu::Lead::View { src, alt, size } = sticker_view(&clicked) {
+                        let _ = view.update(cx, |this, cx| this.open_preview(src, alt, size, cx));
+                    }
+                })
+                .on_mouse_down(gpui::MouseButton::Right, menu)
+                .child(crate::ui::picture::picture(src, 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain))
+                .into_any_element(),
+        );
     }
     if atts.is_empty() {
         return None;

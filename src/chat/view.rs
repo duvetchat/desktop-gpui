@@ -1229,11 +1229,23 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
     body
 }
 
-/// A reply's quote, or a command's line, with its menu (#445) where it names a message.
+/// A reply's quote, or a command's line, with its menu (#445) where it names a message. A quote's click jumps to the
+/// message it quotes (quote_click); a command's line has its own.
 pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &str, room: &str, entity: &WeakEntity<AppView>) -> AnyElement {
-    match crate::chat::context_menus::reference_menu(m, space, room, entity) {
-        Some(menu) => div().max_w_full().min_w_0().on_mouse_down(gpui::MouseButton::Right, menu).child(line).into_any_element(),
-        None => line,
+    let Some(menu) = crate::chat::context_menus::reference_menu(m, space, room, entity) else { return line };
+    let wrap = div().max_w_full().min_w_0().on_mouse_down(gpui::MouseButton::Right, menu);
+    match crate::chat::context_menus::quote_click(m, space, room) {
+        Some(link) => {
+            let view = entity.clone();
+            wrap.id(SharedString::from(format!("quote-{}", m.id)))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.jump_to_link(&link, cx));
+                })
+                .child(line)
+                .into_any_element()
+        }
+        None => wrap.child(line).into_any_element(),
     }
 }
 
