@@ -168,7 +168,7 @@
 	"call_video_camera_limit_reached": "Notice: the camera can't go on, as the most cameras allowed are on. {place} says whether it's a voice room or a call.",
 	"call_video_cameras_off": "Notice: no camera is allowed in this voice room or call. {place} says which.",
 	"call_video_not_allowed": "Notice and tooltip: the user has no permission to use the camera or share the screen. {place} says whether it's a voice room or a call.",
-	"call_voice_controls": "[short] The microphone, deafen and noise suppression controls: the title of their own window, their group's name, and the name of the panel the profile row's voice button opens.",
+	"call_voice_controls": "[short] The microphone, deafen and noise suppression controls: the title of their own window, and the name of the panel the profile row's voice button opens.",
 	"call_voice_disconnected": "A notice: a moderator disconnected the user from the voice room they were in.",
 	"call_volume": "Screen reader name of the volume slider of voice notes and audio files.",
 	"call_volume_label": "Screen reader name of the speaker button of voice notes and audio files. {volume} is a percentage, already written, e.g. 50%.",
