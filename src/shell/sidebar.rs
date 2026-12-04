@@ -177,9 +177,32 @@ pub fn first_text_room(space: &Space) -> Option<String> {
     order.into_iter().find(|r| r.kind == ROOM_TEXT).map(|r| r.id.clone())
 }
 
-/// The sidebar's width under which the All · Chats · Spaces switch shows its picked option as its icon alone (its title
-/// line's 264 px inside its padding, SidebarFilterSwitch's `@max-[264px]/title`).
-pub const NARROW_SWITCH: f32 = 272.;
+/// The width the title line leaves the switch's picked option's word, in a sidebar `width` wide: the line less its 8 px
+/// of padding and its two 1 px gaps, the logo's corner (18 px of margin and the 22 px logo), Create and Hide sidebar
+/// (30 px each) and the 4 px gaps beside the switch, and in the switch its 2 px of padding and gaps, the other two
+/// options (30 px each) and the picked one's padding, icon and gap (8 + 15 + 6 + 10). The room that drags the window
+/// gives up all of its width first, and nothing else in the line changes with the sidebar's width, so this is the room
+/// the layout gives the word: 63 px at the default 288, as the source measures it (#791).
+pub fn switch_words_room(width: f32) -> f32 {
+    let line = 8. + (18. + 22.) + 2. * 1.;
+    let beside = 30. + 4. + 4. + 30.;
+    let switch = 2. * 2. + 2. * 2. + 2. * 30. + (8. + 15. + 6. + 10.);
+    width - line - beside - switch
+}
+
+/// wordsFit (recipes.ts): whether words `words` wide keep all of their width in a box `room` wide. Under a thousandth is
+/// rounding, not a cut.
+pub fn words_fit(words: f32, room: f32) -> bool {
+    words - room < 0.001
+}
+
+/// The width of the switch's word in its face, size and weight (12.5 px Inter, semibold), as the text system lays it
+/// out.
+fn switch_word_width(word: &str, window: &gpui::Window) -> f32 {
+    let font = gpui::Font { weight: FontWeight::SEMIBOLD, ..gpui::font(faces::SANS) };
+    let run = gpui::TextRun { len: word.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(SharedString::from(word.to_string()), px(12.5), &[run], None).width)
+}
 
 /// Kbd: a key, small, on the key fill.
 pub fn kbd(text: &str, th: &Theme) -> Div {
@@ -203,7 +226,7 @@ pub fn conversation_title(conv: &Conversation, me: Option<&str>) -> String {
 }
 
 impl AppView {
-    pub(super) fn sidebar(&mut self, note_bar: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sidebar(&mut self, note_bar: Option<AnyElement>, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
         let filter = self.sidebar_prefs.filter;
@@ -217,8 +240,8 @@ impl AppView {
             .pr(px(8.))
             .child(div().ml(px(18.)).flex_none().child(svg_icon(&crate::shell::logo_svg(th.mode), 22.).size(px(22.))))
             .child(div().h_full().flex_1())
-            // Create (#771), the All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, so a narrow
-            // sidebar cuts the picked option's words short rather than the line, and under 272 px shows it as its icon.
+            // Create (#771), the All · Chats · Spaces switch, then Hide sidebar. Their room can shrink, and the
+            // switch's picked option shows its word only where the line leaves room for all of it (#791).
             .child(
                 div()
                     .min_w_0()
@@ -232,7 +255,7 @@ impl AppView {
                         ui::icon_button("create", "square-pen", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_create(false, window, cx)), cx)
                             .tooltip(ui::tooltip::tip(t("shell_create"), Some(&crate::shell::shell_keys(crate::shell::ShellKey::Create)))),
                     )
-                    .child(self.filter_switch(&st, self.sidebar_prefs.width < NARROW_SWITCH, cx))
+                    .child(self.filter_switch(&st, window, cx))
                     .child(ui::icon_button("hide-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)),
             );
         // The search field, which opens the quick switcher, right under the title line: Create took the New group button
@@ -1139,9 +1162,11 @@ impl AppView {
 
     /// SidebarFilterSwitch: the All · Chats · Spaces switch in the sidebar's half of the title line. The line has little
     /// room, so only the picked option shows its words beside its icon; the others are their icon (30 px), named by
-    /// their tooltip, and carry a dot while something on their side, which isn't listed, is unread. In a sidebar under
-    /// NARROW_SWITCH (`narrow`), the picked option is its icon too: beside Create, its words had room for a letter.
-    fn filter_switch(&mut self, st: &State, narrow: bool, cx: &mut Context<Self>) -> Div {
+    /// their tooltip, and carry a dot while something on their side, which isn't listed, is unread. The picked option's
+    /// words show whole or not at all (#791): wherever the line leaves them less room than they take, at any width of
+    /// the sidebar and in any language, the picked option is its icon alone too, as wide as the others. Measured each
+    /// time it's drawn, so its words come back once they fit.
+    fn filter_switch(&mut self, st: &State, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let options = [
             (Filter::All, "shell_filter_all", "shell_filter_all_title", "layers"),
@@ -1149,10 +1174,13 @@ impl AppView {
             (Filter::Spaces, "shell_spaces", "shell_filter_spaces_title", "layout-grid"),
         ];
         let picked = self.sidebar_prefs.filter;
+        let room = switch_words_room(self.sidebar_prefs.width);
         let (unread_chats, unread_rooms) = unread_sides(st);
         let mut track = div().min_w_0().flex_shrink().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(10.)).bg(th.c.seg_track);
         for (value, label, title, glyph) in options {
             let chosen = value == picked;
+            // The picked option's words, while the line has room for all of them.
+            let words = Some(t(label)).filter(|w| chosen && words_fit(switch_word_width(w, window), room));
             let ink = if chosen { th.c.ink } else { th.c.ink2 };
             let hover_ink = th.c.ink;
             let dot = filter_dot(value, picked, unread_chats, unread_rooms);
@@ -1172,9 +1200,8 @@ impl AppView {
                     .cursor_pointer()
                     .tooltip(ui::tooltip::tip(t(title), None))
                     .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
-                    .when(chosen && !narrow, |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)))
-                    .when(chosen && narrow, |d| d.w(px(30.)).flex_none().justify_center())
-                    .when(!chosen, |d| d.w(px(30.)).flex_none().justify_center())
+                    .when(words.is_some(), |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)))
+                    .when(words.is_none(), |d| d.w(px(30.)).flex_none().justify_center())
                     .lit_hover(move |s| if chosen { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar_prefs.filter = value;
@@ -1182,7 +1209,7 @@ impl AppView {
                         cx.notify();
                     }))
                     .child(ui::lit_lucide(glyph, 15., ink, hover_ink))
-                    .when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))
+                    .when_some(words, |d, words| d.child(div().min_w_0().truncate().child(words)))
                     .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent))),
             );
         }
@@ -1283,7 +1310,7 @@ fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, disabled: 
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, Rows, filter_dot, rows_of, unread_sides};
+    use super::{Filter, Rows, filter_dot, rows_of, switch_words_room, unread_sides, words_fit};
 
     // SpaceNav's unreadChats and unreadRooms: the switch's dots went by every unread chat and room, a quiet one's and a
     // silenced Space's too, and not by a friend request.
@@ -1325,6 +1352,47 @@ mod tests {
         assert_eq!(rows_of(Filter::All), [Rows::Chats, Rows::Spaces]);
         assert_eq!(rows_of(Filter::Chats), [Rows::Chats]);
         assert_eq!(rows_of(Filter::Spaces), [Rows::Spaces]);
+    }
+
+    // recipes.test.ts (#791): at the sidebar's default 288 px the title line leaves the switch's picked option 63 px of
+    // words: English's Spaces take 44, Russian's Пространства 88.
+    #[test]
+    fn words_fit_a_box_as_wide_as_they_are_and_not_one_a_layout_unit_narrower() {
+        assert!(words_fit(44., 63.));
+        assert!(!words_fit(88., 63.));
+        assert!(words_fit(44.484375, 44.484375));
+        // A 128th of a pixel: one layout unit on a screen at 200%.
+        assert!(!words_fit(44.484375, 44.484375 - 1. / 128.));
+        // Sizes rounded apart.
+        assert!(words_fit(44.48439, 44.484375));
+    }
+
+    // SpaceNav.test.ts (#791): the picked option's words show whole or its icon alone, as wide as the others, by one
+    // rule at every width. The room the line leaves them is the sidebar's width less the line's other parts, which don't
+    // change with it: the source's measured 63 px at the default 288, 7 at the narrowest, and at 340 room for Russian's
+    // Пространства.
+    #[test]
+    fn the_switch_shows_its_picked_options_words_whole_or_its_icon_alone() {
+        use crate::shell::prefs::{SIDEBAR_DEFAULT, SIDEBAR_MIN};
+        assert_eq!(switch_words_room(SIDEBAR_DEFAULT), 63.);
+        assert_eq!(switch_words_room(SIDEBAR_MIN), 7.);
+        assert_eq!(switch_words_room(340.), 115.);
+        // The parts it counts are the line's own.
+        let code = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let header = &code[code.find("let header = div()").unwrap()..code.find("// The search field, which opens").unwrap()];
+        for part in [".gap(px(1.))", ".pr(px(8.))", ".ml(px(18.))", "22.).size(px(22.))", ".gap(px(4.))", "\"create\", \"square-pen\", Size::Md", "\"hide-sidebar\", \"panel-left\", Size::Md"] {
+            assert!(header.contains(part), "{part}");
+        }
+        let switch = &code[code.find("fn filter_switch(").unwrap()..code.find("/// A room's or a category's control").unwrap()];
+        for part in [".gap(px(2.)).p(px(2.))", ".when(words.is_some(), |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)))", ".when(words.is_none(), |d| d.w(px(30.)).flex_none().justify_center())", "ui::lit_lucide(glyph, 15., ink, hover_ink)"] {
+            assert!(switch.contains(part), "{part}");
+        }
+        // The picked option's words, measured in their face each time it's drawn, against that room.
+        assert!(switch.contains("let words = Some(t(label)).filter(|w| chosen && words_fit(switch_word_width(w, window), room));"));
+        assert!(switch.contains(".when_some(words, |d, words| d.child(div().min_w_0().truncate().child(words)))"));
+        assert!(code.contains("let font = gpui::Font { weight: FontWeight::SEMIBOLD, ..gpui::font(faces::SANS) };") && switch.contains(".text_size(px(12.5))"));
+        // One rule at every width: no width of the sidebar's besides.
+        assert!(!code.contains(&["NARROW", "SWITCH"].join("_")));
     }
 
     // The dot marks the side that isn't listed while something there is unread; a listed side shows its own news.

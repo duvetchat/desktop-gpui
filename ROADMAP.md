@@ -130,6 +130,7 @@ The source's commits from `4844d6f` to `3bc8f88` (version 1.2.20), each checked 
 - ✅ The profile row keeps the custom status in Do not disturb, as when online (desktop#787) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
 - ✅ Mute, deafen and Settings three buttons again, the microphones on mute's right-click and the output volume on deafen's; the open chats' third mode, hidden, from a tab's menu, Settings or ⌃⌘T and Ctrl Shift T, and Show tabs (desktop#792) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
 - ✅ Version 1.2.20 in `X-Duvet-Client` and the identify, and the port's own 0.2.9 ([#272](https://github.com/duvetchat/desktop-gpui/pull/272))
+- ✅ The switch's picked option shows its words whole or its icon alone, by one rule at every width of the sidebar and in every language (desktop#796) ([#287](https://github.com/duvetchat/desktop-gpui/pull/287))
 
 ## Found by using it
 
