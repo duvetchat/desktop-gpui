@@ -258,7 +258,7 @@ impl AppView {
                 .on_click(cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
                 .child(ui::lucide("search", 15., th.c.ink2))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_search_or_jump")))
-                .child(kbd(if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" }, &th)),
+                .child(kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)),
         );
         let mut rows = div().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(12.));
         for part in rows_of(filter) {

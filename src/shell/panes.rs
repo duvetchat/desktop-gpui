@@ -13,6 +13,7 @@ use crate::shell::pane::{self, OpenHow, PaneLeaf, PaneNode, Tab, make_leaf, make
 use crate::shell::prefs::chip_count;
 use crate::shell::sidebar::{group_mark, kbd, space_icon};
 use crate::shell::AppView;
+use crate::shell::{ShellKey, shell_keys};
 use crate::shell::region;
 use crate::store::state::State;
 use crate::store::store;
@@ -217,11 +218,11 @@ impl AppView {
             .when(!self.nav_docked(), |d| {
                 d.child(
                     ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
-                        .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&tv("keys_ctrl_shift_with", &[("key", "S".into())])))),
+                        .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&shell_keys(ShellKey::ToggleSidebar)))),
                 )
             })
             .child(bar)
-            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&tv("keys_ctrl_with", &[("key", "T".into())])))))
+            .child(ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))))
             .child(div().h_full().flex_1())
             .children(update_button(&th, cx))
     }
@@ -693,7 +694,7 @@ impl AppView {
     /// EmptyPane: "Where to?", the switcher's keys, and the four latest chats, each opened here by a click, or as its row
     /// in the sidebar's chats opens it from its right-click (#753), from this pane.
     fn empty_pane(&mut self, leaf_id: &str, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let keys = tv("keys_ctrl_with", &[("key", "K".into())]);
+        let keys = shell_keys(ShellKey::Switcher);
         let hint = tv("shell_empty_pane_hint", &[("keys", keys.clone().into())]);
         let mut line = div().flex().flex_wrap().items_center().justify_center().gap(px(6.)).text_size(px(13.)).text_color(th.c.ink2);
         for piece in rich(&hint) {

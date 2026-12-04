@@ -614,8 +614,7 @@ impl AppView {
                 }), cx));
                 items.push(menu::menu_separator(cx));
                 let close = |ids: Vec<String>| -> Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)> { Rc::new(move |this, _, cx| this.close_tabs(&ids, cx)) };
-                // The port takes Ctrl+W for Close tab on every system: macOS writes it ⌃W.
-                let close_keys = if mac { "⌃W".to_string() } else { tv("keys_ctrl_with", &[("key", "W".into())]) };
+                let close_keys = crate::shell::shell_keys(crate::shell::ShellKey::CloseTab);
                 items.push(item("close", "", t("shell_close_tab"), Some(close_keys.as_str()), false, false, close(vec![channel.clone()]), cx));
                 for (id, key, ids) in [("close-others", "shell_close_other_tabs", tab_menu.others), ("close-left", "shell_close_tabs_left", tab_menu.left), ("close-right", "shell_close_tabs_right", tab_menu.right)] {
                     let none = ids.is_empty();

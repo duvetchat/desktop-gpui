@@ -39,15 +39,62 @@ gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, NextTab, PreviousTab, Tog
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys(shell_bindings(cfg!(target_os = "macos")));
+}
+
+/// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS, where
+/// Ctrl W closes a tab too (PaneView's, on every system); Ctrl K, Ctrl T, Ctrl W and Ctrl Shift S elsewhere. ⌃Tab and
+/// ⌃⇧Tab step through the tabs on both.
+fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    cx.bind_keys([
-        KeyBinding::new("ctrl-k", OpenSwitcher, None),
-        KeyBinding::new("ctrl-t", NewTab, None),
-        KeyBinding::new("ctrl-w", CloseTab, None),
+    let (switcher, new_tab, close_tab, sidebar) = if mac { ("cmd-k", "cmd-t", "cmd-w", "ctrl-cmd-s") } else { ("ctrl-k", "ctrl-t", "ctrl-w", "ctrl-shift-s") };
+    let mut keys = vec![
+        KeyBinding::new(switcher, OpenSwitcher, None),
+        KeyBinding::new(new_tab, NewTab, None),
+        KeyBinding::new(close_tab, CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
-    ]);
+        KeyBinding::new(sidebar, ToggleSidebar, None),
+    ];
+    if mac {
+        keys.push(KeyBinding::new("ctrl-w", CloseTab, None));
+    }
+    keys
+}
+
+/// A shell shortcut, as its tooltip or menu writes it (SHELL_KEYS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShellKey {
+    Switcher,
+    NewTab,
+    CloseTab,
+    ToggleSidebar,
+}
+
+/// keysFor(isMac, SHELL_KEYS.x): a shell shortcut as this system writes it.
+pub(crate) fn shell_keys(key: ShellKey) -> String {
+    shell_keys_on(cfg!(target_os = "macos"), key)
+}
+
+/// macOS's symbols, or Ctrl's keys in the app's language.
+fn shell_keys_on(mac: bool, key: ShellKey) -> String {
+    use ShellKey::*;
+    if mac {
+        return match key {
+            Switcher => "⌘K",
+            NewTab => "⌘T",
+            CloseTab => "⌘W",
+            ToggleSidebar => "⌃⌘S",
+        }
+        .to_string();
+    }
+    let ctrl = |key: &str| crate::i18n::tv("keys_ctrl_with", &[("key", key.into())]);
+    match key {
+        Switcher => ctrl("K"),
+        NewTab => ctrl("T"),
+        CloseTab => ctrl("W"),
+        ToggleSidebar => crate::i18n::tv("keys_ctrl_shift_with", &[("key", "S".into())]),
+    }
 }
 use crate::i18n::t;
 use crate::store::{StoreEvent, store};
@@ -901,5 +948,52 @@ impl AppView {
         if let Some(next) = pane::stepped_tab(&ids, self.active_channel().as_deref(), step) {
             self.activate_tab(&next, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A binding as written, the same on every system that runs the tests: GPUI writes ⌘ as super- on Linux.
+    fn written(b: &gpui::KeyBinding) -> (String, &'static str) {
+        let k = b.keystrokes()[0].inner();
+        let m = k.modifiers;
+        let keys = format!("{}{}{}{}", if m.control { "ctrl-" } else { "" }, if m.platform { "cmd-" } else { "" }, if m.shift { "shift-" } else { "" }, k.key);
+        (keys, b.action().name())
+    }
+
+    #[test]
+    fn macos_takes_the_shell_keys_with_cmd_and_ctrl_w_still_closes_a_tab() {
+        let mac: Vec<_> = shell_bindings(true).iter().map(written).collect();
+        let at = |keys: &str| mac.iter().find(|(k, _)| k == keys).map(|(_, a)| *a);
+        assert_eq!(at("cmd-k"), Some("shell::OpenSwitcher"));
+        assert_eq!(at("cmd-t"), Some("shell::NewTab"));
+        assert_eq!(at("cmd-w"), Some("shell::CloseTab"));
+        assert_eq!(at("ctrl-w"), Some("shell::CloseTab"));
+        assert_eq!(at("ctrl-cmd-s"), Some("shell::ToggleSidebar"));
+        assert_eq!(at("ctrl-tab"), Some("shell::NextTab"));
+        assert_eq!(at("ctrl-shift-tab"), Some("shell::PreviousTab"));
+        // Ctrl K and Ctrl T are the text fields' on macOS, as Ctrl Shift S is nothing there.
+        for keys in ["ctrl-k", "ctrl-t", "ctrl-shift-s"] {
+            assert_eq!(at(keys), None, "{keys}");
+        }
+        let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::CloseTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar")];
+        assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_labels_say_the_keys_each_system_takes() {
+        use ShellKey::*;
+        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar].map(|k| shell_keys_on(true, k)), ["⌘K", "⌘T", "⌘W", "⌃⌘S"]);
+        assert_eq!([Switcher, NewTab, CloseTab, ToggleSidebar].map(|k| shell_keys_on(false, k)), ["Ctrl K", "Ctrl T", "Ctrl W", "Ctrl Shift S"]);
+        // Every place that writes them asks this.
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let panes = src(include_str!("panes.rs"));
+        assert!(panes.contains("shell_keys(ShellKey::ToggleSidebar)") && panes.contains("shell_keys(ShellKey::NewTab)") && panes.contains("shell_keys(ShellKey::Switcher)"));
+        assert!(src(include_str!("sidebar_menus.rs")).contains("crate::shell::shell_keys(crate::shell::ShellKey::CloseTab)"));
+        assert!(src(include_str!("sidebar.rs")).contains("kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)"));
+        assert!(!panes.contains("\"keys_ctrl_with\"") && !panes.contains("\"keys_ctrl_shift_with\""));
     }
 }
