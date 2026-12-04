@@ -1981,7 +1981,6 @@
 	"shell_update_ready_title": "Duvet {version} on valmis",
 	"shell_update_restart": "Käynnistä uudelleen päivittääksesi",
 	"shell_update_restarting": "Käynnistetään uudelleen…",
-	"shell_voice_button": "{state,select,deafened{Ääniohjaimet, kuuroutunut}muted{Ääniohjaimet, mykistetty}other{Ääniohjaimet}}",
 	"shell_voice_camera_on": "Kamera päällä",
 	"shell_voice_connected": "Yhdistetty",
 	"shell_voice_deafened": "Kuuroutunut",

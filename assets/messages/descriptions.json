@@ -1696,7 +1696,6 @@
 	"shell_update_ready_title": "The tooltip of the title bar's Restart to update. {version} is the version, e.g. 1.2.0.",
 	"shell_update_restart": "[short] The title bar's button when a newer version is downloaded and ready.",
 	"shell_update_restarting": "[short] The title bar's button while the app restarts into the newer version.",
-	"shell_voice_button": "The name of the profile row's one voice button, which opens the panel with mute and deafen, read by a screen reader and shown as its tooltip: the panel's name, then how the user stands. `state` is deafened, muted, or anything else for neither.",
 	"shell_voice_camera_on": "A camera icon's name beside someone in a voice room, for a screen reader.",
 	"shell_voice_connected": "[short] A badge in a voice room's pane while the user is in it.",
 	"shell_voice_deafened": "An icon's name beside someone in a voice room, for a screen reader: they hear nothing.",

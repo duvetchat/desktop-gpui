@@ -1981,7 +1981,6 @@
 	"shell_update_ready_title": "Duvet {version} está listo",
 	"shell_update_restart": "Reiniciar para actualizar",
 	"shell_update_restarting": "Reiniciando…",
-	"shell_voice_button": "{state, select, deafened {Controles de voz, ensordecido} muted {Controles de voz, silenciado} other {Controles de voz}}",
 	"shell_voice_camera_on": "Cámara activada",
 	"shell_voice_connected": "Conectado",
 	"shell_voice_deafened": "Ensordecido",

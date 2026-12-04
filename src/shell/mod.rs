@@ -181,13 +181,13 @@ pub struct AppView {
     pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
     /// A redraw a second on, while a profile shows activity times.
     pub(crate) activity_tick: bool,
-    /// The microphone picker open at the voice panel: where, and the corner it hangs from.
+    /// The microphone picker open, from the call panel or the profile row's mute: where, and the corner it hangs from.
     pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
-    /// The profile row's voice panel (mute, deafen, the microphone, the output volume), open.
-    pub(crate) voice_menu: bool,
+    /// Deafen's right-click menu in the profile row (the output volume), open at the pointer: where, and its corner there.
+    pub(crate) output_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
     /// The Spaces tree's room or category under the pointer, whose controls show in place of its marks. GPUI applies a
     /// hover's style after the layout, so a hover can't take the marks out: the row is drawn again without them.
     pub(crate) tree_hover: Option<String>,
@@ -402,7 +402,7 @@ impl AppView {
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,
-            voice_menu: false,
+            output_menu: None,
             tree_hover: None,
             call_folded: false,
             typing_redraw_at: None,
@@ -638,7 +638,7 @@ impl AppView {
         let menus = self.pane_menu.is_some()
             || self.message_menu.is_some()
             || self.mic_menu.is_some()
-            || self.voice_menu
+            || self.output_menu.is_some()
             || self.camera_menu
             || self.share_menu.is_some()
             || self.default_menu.is_some()
@@ -983,7 +983,7 @@ impl Render for AppView {
             .children(self.mic_menu_view(cx))
             .children(self.share_menu_view(cx))
             .children(self.eye_list_view(cx))
-            .children(self.voice_menu_view(window, cx))
+            .children(self.output_menu_view(window, cx))
             .children(self.e2e_gate_view(window, cx))
             .children(self.video_full_screen_view(window, cx))
             .children(self.stream_full_screen_view(window, cx))
