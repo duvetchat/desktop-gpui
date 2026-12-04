@@ -205,6 +205,7 @@ impl AppView {
             cx.notify();
         })
         .detach();
+        self.focus_when_drawn(&name, cx);
         self.create_room = Some(CreateRoom { space: space.to_string(), kind: 1, category, name, creating: false, open_select: None, type_field: Default::default(), category_field: Default::default() });
         cx.notify();
     }

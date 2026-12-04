@@ -179,6 +179,7 @@ impl AppView {
         let kind = if r.kind == ROOM_CATEGORY { "category" } else { "room" };
         let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        self.focus_when_drawn(&query, cx);
         let name = cx.new(|cx| {
             let mut i = TextInput::new(cx, tv("room_name_placeholder", &[("kind", kind.into())]));
             i.set_max_len(64);
