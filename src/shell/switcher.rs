@@ -191,7 +191,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn close_switcher(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_switcher(&mut self, cx: &mut Context<Self>) {
         self.switcher = None;
         cx.notify();
     }
