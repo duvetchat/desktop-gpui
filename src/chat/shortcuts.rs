@@ -1,6 +1,7 @@
 //! Chat's window keys (Chat.svelte's handleGlobalKeyDown): Ctrl+↑ and Ctrl+↓ pick the message the box replies to, and
 //! with Shift one of the user's own messages to edit. They're the keys of the chat the focus is in, else the focused
-//! pane's (takesChatShortcut), never a dialog's or a menu's.
+//! pane's (takesChatShortcut), never a dialog's or a menu's. A character typed while no field has the focus goes into
+//! the focused pane's message box.
 use std::collections::HashSet;
 
 use gpui::{App, Context, Keystroke, Window};
@@ -26,6 +27,20 @@ pub(crate) fn step_key(k: &Keystroke) -> Option<Step> {
         _ => return None,
     };
     k.modifiers.control.then_some(Step { edit: k.modifiers.shift, older })
+}
+
+/// The character a key types, which the source reads as `event.key` of one character (one UTF-16 unit), with neither
+/// Ctrl, Alt nor ⌘ held: a letter, a digit, a mark, a space; none for a named key.
+pub(crate) fn typed_char(k: &Keystroke) -> Option<String> {
+    let m = &k.modifiers;
+    if m.control || m.alt || m.platform {
+        return None;
+    }
+    // Windows names Space without the character it types.
+    let typed = k.key_char.as_deref().or((k.key == "space").then_some(" "))?;
+    let mut chars = typed.chars();
+    let c = chars.next()?;
+    (chars.next().is_none() && c.len_utf16() == 1 && !c.is_control()).then(|| typed.to_string())
 }
 
 /// stepFrom (lib/keyboard.ts): where a step goes on from, its message's place in the list now, wherever the messages
@@ -82,8 +97,9 @@ impl AppView {
         (chat && self.room_views.contains_key(&tab.channel_id)).then(|| tab.channel_id.clone())
     }
 
-    /// handleGlobalKeyDown for a key no chat took, the focus in none: Ctrl+arrows are the focused pane's chat's. Keys
-    /// pressed in a dialog or a menu are theirs.
+    /// handleGlobalKeyDown for a key no chat took, the focus in none: Ctrl+arrows are the focused pane's chat's, and a
+    /// character typed while no field has the focus goes into its box (focusAndInsert): at the end of its text, the box
+    /// taking the focus, its caret after it. Keys pressed in a dialog or a menu are theirs.
     pub(crate) fn window_chat_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_or_menu_open(cx) {
             return;
@@ -92,7 +108,18 @@ impl AppView {
         if let Some(step) = step_key(&ev.keystroke) {
             cx.stop_propagation();
             self.chat_step(&chat, step, window, cx);
+            return;
         }
+        // isOtherInputActive: a field keeps what's typed in it, the platform's text input putting it there.
+        if window.context_stack().iter().any(|c| c.contains("TextInput") || c.contains("MessageBox")) {
+            return;
+        }
+        let Some(typed) = typed_char(&ev.keystroke) else { return };
+        // A command's row has no message box, nor a recording's, which takes its place.
+        let Some(input) = self.room_views.get(&chat).filter(|v| v.command.is_none() && !self.recordings.contains_key(&chat)).map(|v| v.input.clone()) else { return };
+        cx.stop_propagation();
+        input.update(cx, |b, cx| b.insert_at_end(&typed, cx));
+        window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));
     }
 
     /// One of Chat's Ctrl+arrows in the chat `room` (its box's key), which steps on from its message (#656): to an older
@@ -259,6 +286,48 @@ mod tests {
         let failed: HashSet<String> = ["n11".to_string()].into();
         assert_eq!(ids(own_messages(list.iter(), "me", &failed)), ["n10", "m1"]);
         assert!(own_messages(list.iter(), "nobody", &failed).is_empty());
+    }
+
+    // The keys that type (#310): a character with neither Ctrl, Alt nor ⌘, Shift's capitals and accents included, and
+    // Space, which Windows names without its character; not a named key, a control character, or one past the BMP,
+    // which the source's `key.length` counts as two.
+    #[test]
+    fn a_typed_character_is_one_without_ctrl_alt_or_cmd() {
+        let typed = |keys: &str, ch: Option<&str>| {
+            let mut k = Keystroke::parse(keys).expect("a keystroke");
+            k.key_char = ch.map(str::to_string);
+            typed_char(&k)
+        };
+        assert_eq!(typed("a", Some("a")).as_deref(), Some("a"));
+        assert_eq!(typed("shift-a", Some("A")).as_deref(), Some("A"));
+        assert_eq!(typed("2", Some("@")).as_deref(), Some("@"));
+        assert_eq!(typed("e", Some("é")).as_deref(), Some("é"));
+        assert_eq!(typed("space", Some(" ")).as_deref(), Some(" "));
+        assert_eq!(typed("space", None).as_deref(), Some(" "));
+        for (keys, ch) in [("ctrl-a", None), ("alt-a", Some("å")), ("cmd-a", Some("a")), ("ctrl-shift-space", None), ("enter", Some("\n")), ("tab", Some("\t")), ("escape", None), ("backspace", None), ("up", None), ("f2", None)] {
+            assert_eq!(typed(keys, ch), None, "{keys}");
+        }
+        assert_eq!(typed("x", Some("😀")), None);
+        assert_eq!(typed("x", Some("ab")), None);
+    }
+
+    // Where a typed key goes (#310): only with no dialog or menu open, no field focused, and the focused pane showing a
+    // chat; then into that chat's box, which takes the focus, but for a command's row or a recording, which have none.
+    // The fields are the two kinds of box the app has.
+    #[test]
+    fn a_key_typed_outside_the_fields_goes_into_the_focused_panes_box() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let own = src(include_str!("shortcuts.rs"));
+        let key = &own[own.find("pub(crate) fn window_chat_key(").unwrap()..];
+        let key = &key[..key.find("\n    }\n").unwrap()];
+        let at = |part: &str| key.find(part).unwrap_or_else(|| panic!("{part}"));
+        assert!(at("self.dialog_or_menu_open(cx)") < at("self.focused_chat(cx)"));
+        assert!(at("self.chat_step(&chat, step, window, cx);\n            return;") < at("window.context_stack().iter().any(|c| c.contains(\"TextInput\") || c.contains(\"MessageBox\"))"));
+        assert!(at("c.contains(\"MessageBox\")") < at("typed_char(&ev.keystroke)"));
+        assert!(key.contains(".filter(|v| v.command.is_none() && !self.recordings.contains_key(&chat))"));
+        assert!(at("cx.stop_propagation();\n        input.update(cx, |b, cx| b.insert_at_end(&typed, cx));") < at("window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));"));
+        assert!(src(include_str!("../ui/text_input.rs")).contains(".key_context(\"TextInput\")"));
+        assert!(src(include_str!("../ui/message_box.rs")).contains(".key_context(if self.edits.is_some() { \"MessageBox EditBox\" } else { \"MessageBox\" })"));
     }
 
     // Where the keys go (#309): the chat with the focus takes them, its box, its edit and its messages, unless a dialog
