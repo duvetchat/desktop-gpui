@@ -109,6 +109,34 @@ fn tab_join(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
     d.bg(th.c.accent_tint).text_color(th.c.ink).child(inset_ring(1.5, th.c.accent))
 }
 
+/// halfTitle: the chat a half of the joined tab shows, or New tab.
+fn half_title(half: &pane::StripHalf, st: &State) -> String {
+    half.tab.as_ref().map(|t| pane::tab_title(t, &st.conversations, st.me())).unwrap_or_else(|| t("shell_new_tab"))
+}
+
+/// The tab of a focused pane with no chat open, after its own tabs.
+#[derive(Debug, PartialEq)]
+enum EmptyPaneTab {
+    /// In a split, the joined tab, its empty half marked.
+    Pair,
+    /// A lone pane without tabs: New tab.
+    New,
+}
+
+/// Which one the strip draws: none while the pane shows a chat (in a split the joined tab stands in for its tab), nor
+/// while the Friends view shows, nor for a lone pane with tabs.
+fn empty_pane_tab(leaf: Option<&PaneLeaf>, halves: &[pane::StripHalf], friends: bool) -> Option<EmptyPaneTab> {
+    if friends || leaf.is_some_and(|l| l.active_channel_id.is_some()) {
+        None
+    } else if halves.len() > 1 {
+        Some(EmptyPaneTab::Pair)
+    } else if leaf.is_none_or(|l| l.tabs.is_empty()) {
+        Some(EmptyPaneTab::New)
+    } else {
+        None
+    }
+}
+
 impl AppView {
     /// TitleStrip: the tabs, New tab, then empty room that drags the window; while the tabs are hidden, Show tabs in
     /// their place.
@@ -178,6 +206,7 @@ impl AppView {
         }
         let halves = pane::strip_halves(&self.root, &self.focused);
         let paired = halves.len() > 1 && !self.show_friends;
+        let empty = empty_pane_tab(leaf.as_ref(), &halves, self.show_friends);
         let mut shown = 0;
         if let Some(leaf) = leaf {
             // previewTabs: the tabs where they are. One being dragged stays in its place, dimmed, and a mark shows the
@@ -194,6 +223,25 @@ impl AppView {
                 };
                 bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, &st, &th, cx) });
             }
+        }
+        // A pane with no chat open: its tab says so, alone or as its half of a split. It has no Close, nor a menu, and
+        // only its halves take a press.
+        match empty {
+            Some(EmptyPaneTab::Pair) => {
+                let tip = halves.iter().map(|h| half_title(h, &st)).collect::<Vec<_>>().join(" · ");
+                let d = tab_active(tab_base("strip-empty-pair".into(), &th), &th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));
+                bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));
+            }
+            Some(EmptyPaneTab::New) => {
+                bar = bar.child(
+                    tab_active(tab_base("strip-new-tab".into(), &th), &th)
+                        .w(px(144.))
+                        .px(px(10.))
+                        .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("search", 14., th.c.ink)))
+                        .child(div().min_w_0().flex_1().truncate().child(t("shell_new_tab"))),
+                );
+            }
+            None => {}
         }
         // The after-last-tab drop indicator, and what a room or a conversation dropped here does.
         if over.as_ref().and_then(|o| o.at) == Some(shown) && (from.is_some() || sidebar_over) {
@@ -324,15 +372,20 @@ impl AppView {
     /// The joined tab: each pane of the split, side by side, the focused one lit.
     fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th);
-        let mut d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
-        d = self.with_marks(d, &tab.channel_id, marks, th);
+        let d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
+        let d = self.with_marks(d, &tab.channel_id, marks, th);
+        self.pair_halves(d, halves, st, th, cx).into_any_element()
+    }
+
+    /// pairHalves: a split's panes, side by side in one tab, the focused one lit; a press on one focuses its pane.
+    fn pair_halves(&mut self, mut d: gpui::Stateful<Div>, halves: &[pane::StripHalf], st: &State, th: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         for (i, half) in halves.iter().enumerate() {
             if i > 0 {
                 d = d.child(div().mx(px(2.)).h(px(16.)).w(px(1.)).flex_none().bg(th.c.line));
             }
             let leaf_id = half.leaf_id.clone();
             let hover_ink = th.c.ink;
-            let title = half.tab.as_ref().map(|t| pane::tab_title(t, &st.conversations, st.me())).unwrap_or_else(|| t("shell_new_tab"));
+            let title = half_title(half, st);
             d = d.child(
                 div()
                     .id(SharedString::from(format!("half-{}", half.leaf_id)))
@@ -356,13 +409,14 @@ impl AppView {
                     .child(
                         div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
                             Some(t) => icon_of(t, 12., true, st, th),
-                            None => ui::lit_lucide("search", 14., th.c.ink2, if half.focused { th.c.ink2 } else { hover_ink }).into_any_element(),
+                            // The focused half's in its ink, as its words are.
+                            None => ui::lit_lucide("search", 14., if half.focused { th.c.ink } else { th.c.ink2 }, hover_ink).into_any_element(),
                         }),
                     )
                     .child(div().min_w_0().truncate().child(title)),
             );
         }
-        d.into_any_element()
+        d
     }
 
     /// The index in the focused pane of the tab being dragged, when it's one of the strip's (TabBar's dragSrcIndex).
@@ -861,4 +915,59 @@ fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
             .child(label)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EmptyPaneTab, empty_pane_tab};
+    use crate::shell::pane::{PaneNode, Tab, find_leaf, make_leaf, make_split, strip_halves};
+
+    fn tab(id: &str) -> Tab {
+        Tab { channel_id: id.into(), channel_name: id.into(), channel_type: "text".into(), space_id: "s".into(), kind: None }
+    }
+
+    // TabBar.svelte ({#if !activeTabId && !friendsActive}): after the focused pane's tabs, a pane with no chat open has
+    // a tab that says so: in a split, the joined tab, the pane's half marked and empty; alone and without tabs, New tab.
+    // The strip drew neither, so a split's new pane, and a pane whose tabs were all closed, had no tab.
+    #[test]
+    fn a_focused_pane_without_a_chat_has_its_tab_after_its_own() {
+        // A pane with two rooms, split by its More menu: the new pane, empty, has the focus.
+        let rooms = make_leaf(vec![tab("a"), tab("b")], Some("a".into()));
+        let fresh = make_leaf(vec![], None);
+        let (left, right) = (rooms.id.clone(), fresh.id.clone());
+        let split = make_split(PaneNode::Leaf(rooms), PaneNode::Leaf(fresh), "h", 0.5);
+        let halves = strip_halves(&split, &right);
+        assert_eq!(empty_pane_tab(find_leaf(&split, &right), &halves, false), Some(EmptyPaneTab::Pair));
+        assert!(!halves[0].focused && halves[1].focused && halves[1].tab.is_none());
+        // The left pane focused, the joined tab stands in its active tab's place, and nothing comes after.
+        assert_eq!(empty_pane_tab(find_leaf(&split, &left), &strip_halves(&split, &left), false), None);
+        // The Friends view has its own tab alone.
+        assert_eq!(empty_pane_tab(find_leaf(&split, &right), &halves, true), None);
+        // A lone pane whose tabs were all closed: New tab.
+        let lone = PaneNode::Leaf(make_leaf(vec![], None));
+        assert_eq!(empty_pane_tab(find_leaf(&lone, lone.id()), &strip_halves(&lone, lone.id()), false), Some(EmptyPaneTab::New));
+        assert_eq!(empty_pane_tab(find_leaf(&lone, lone.id()), &[], true), None);
+        // A lone pane with tabs, none of them open, has none (tabs.length === 0).
+        let idle = PaneNode::Leaf(make_leaf(vec![tab("a")], None));
+        assert_eq!(empty_pane_tab(find_leaf(&idle, idle.id()), &[], false), None);
+
+        // Drawn after the pane's tabs, as the source's: the joined tab 340 wide, its halves' chats its tooltip; New tab 144
+        // wide with the search icon in the ink; neither with a Close, a menu or a press of its own. The focused empty
+        // half's icon takes the half's ink.
+        let src = include_str!("panes.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        let strip = &code[code.find("fn title_strip(").unwrap()..code.find("fn strip_tab(").unwrap()];
+        let (tabs, empty, after) = (strip.find("self.paired_tab(tab, &halves").unwrap(), strip.find("match empty {").unwrap(), strip.find("// The after-last-tab drop indicator").unwrap());
+        assert!(tabs < empty && empty < after);
+        let drawn = &strip[empty..after];
+        assert!(drawn.contains(".w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));"));
+        assert!(drawn.contains("halves.iter().map(|h| half_title(h, &st)).collect::<Vec<_>>().join(\" · \")"));
+        assert!(drawn.contains("bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));"));
+        assert!(drawn.contains(".w(px(144.))\n                        .px(px(10.))"));
+        assert!(drawn.contains("ui::lucide(\"search\", 14., th.c.ink)") && drawn.contains("t(\"shell_new_tab\")"));
+        for handler in ["on_click", "on_mouse", "close"] {
+            assert!(!drawn.contains(handler), "{handler}");
+        }
+        assert!(code.contains("ui::lit_lucide(\"search\", 14., if half.focused { th.c.ink } else { th.c.ink2 }, hover_ink)"));
+    }
 }
