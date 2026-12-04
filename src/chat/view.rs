@@ -479,7 +479,8 @@ impl AppView {
             let link = crate::chat::context_menus::message_in(space.as_ref().map(|s| s.id.as_str()).unwrap_or(""), room_id, &row.id);
             let mentions = crate::chat::context_menus::can_mention(row, st.me());
             let menu = crate::chat::context_menus::reply_menu(cx.entity().downgrade(), crate::chat::context_menus::BoxOf::Chat(room_id.to_string()), link, name.clone(), mentions);
-            Some(reply_bar(room_id, &name, mention, menu, &th, cx))
+            let at = crate::chat::context_menus::reply_toggle(row, st.me(), mention);
+            Some(reply_bar(room_id, &name, at, menu, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus).
         if focused && self.focused_room.as_deref() != Some(room_id) {
@@ -1430,7 +1431,8 @@ pub fn encode(s: &str) -> String {
 }
 
 /// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
-fn reply_bar(room: &str, name: &str, mention: bool, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+/// The chat's reply bar: whom it replies to, its @ where the reply may mention them (`at`: reply_toggle), and Cancel.
+fn reply_bar(room: &str, name: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
     div()
         .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -1450,7 +1452,7 @@ fn reply_bar(room: &str, name: &str, mention: bool, menu: impl Fn(&gpui::MouseDo
                 crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
             }).collect::<String>()
         }))
-        .child(
+        .children(at.map(|mention| {
             div()
                 .id("reply-mention")
                 .px(px(6.))
@@ -1466,8 +1468,8 @@ fn reply_bar(room: &str, name: &str, mention: bool, menu: impl Fn(&gpui::MouseDo
                     }
                     cx.notify();
                 }))
-                .child(format!("@ {}", if mention { t("chat_reply_mention_on") } else { t("chat_reply_mention_off") })),
-        )
+                .child(format!("@ {}", if mention { t("chat_reply_mention_on") } else { t("chat_reply_mention_off") }))
+        }))
         .child(ui::icon_button("reply-cancel", "x", ui::Size::Sm, false, false, cx.listener(move |this, _, _, cx| {
             if let Some(v) = this.room_views.get_mut(&r2) {
                 v.reply = None;

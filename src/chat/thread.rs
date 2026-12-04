@@ -207,6 +207,7 @@ impl AppView {
             let line: String = crate::i18n::rich(&tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.clone().into())])).into_iter().map(|p| match p {
                 crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
             }).collect();
+            let at = crate::chat::context_menus::reply_toggle(&m, st.me(), mention);
             foot = foot.child(
                 div()
                     .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -220,7 +221,7 @@ impl AppView {
                     .child(ui::lucide("reply", 14., th.c.ink2))
                     .child(div().flex_none().child(line))
                     .child(div().min_w_0().flex_1().truncate().child(m.content.clone().unwrap_or_default()))
-                    .child(
+                    .children(at.map(|mention| {
                         div()
                             .id("thr-mention")
                             .h(px(26.))
@@ -240,8 +241,8 @@ impl AppView {
                                 cx.notify();
                             }))
                             .child(ui::lucide("at-sign", 13., if mention { th.c.accent_text } else { th.c.ink2 }))
-                            .child(t(if mention { "chat_reply_mention_on" } else { "chat_reply_mention_off" })),
-                    )
+                            .child(t(if mention { "chat_reply_mention_on" } else { "chat_reply_mention_off" }))
+                    }))
                     .child(ui::icon_button("thr-reply-cancel", "x", ui::Size::Sm, false, false, {
                         let e = entity.clone();
                         move |_, _, cx| {

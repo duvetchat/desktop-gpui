@@ -91,6 +91,12 @@ pub fn can_mention(m: &GatewayMessage, me: Option<&str>) -> bool {
     m.author_id.as_deref() != me && m.webhook_id.is_none() && !m.is_notice()
 }
 
+/// The reply bar's @ (draftBars), the chat's and a thread's: whether the reply mentions its author, where it may
+/// (canMention); none where it can't, as on a reply to one's own message, a webhook's or a notice.
+pub fn reply_toggle(m: &GatewayMessage, me: Option<&str>, mention: bool) -> Option<bool> {
+    can_mention(m, me).then_some(mention)
+}
+
 /// repliedInThread: whether a message of a thread is replied to from it, as its Reply button is there: not a notice, a
 /// bot's ephemeral one, nor one still being sent (its ID is its nonce).
 pub fn replied_in_thread(m: &GatewayMessage) -> bool {
@@ -720,6 +726,17 @@ mod tests {
         assert!(!can_mention(&theirs, Some(USER)));
         assert!(!can_mention(&GatewayMessage { webhook_id: Some("w".into()), ..Default::default() }, Some("me")));
         assert!(!can_mention(&GatewayMessage { kind: kind::PIN_NOTICE, ..theirs }, Some("me")));
+    }
+
+    #[test]
+    fn the_reply_bars_at_shows_only_where_the_reply_may_mention_its_author() {
+        let theirs = GatewayMessage { author_id: Some(USER.into()), ..Default::default() };
+        assert_eq!(reply_toggle(&theirs, Some("me"), true), Some(true));
+        assert_eq!(reply_toggle(&theirs, Some("me"), false), Some(false));
+        // One's own message, a webhook's and a notice have nobody to mention: the bar has no @ at all.
+        assert_eq!(reply_toggle(&theirs, Some(USER), true), None);
+        assert_eq!(reply_toggle(&GatewayMessage { webhook_id: Some("w".into()), ..theirs.clone() }, Some("me"), true), None);
+        assert_eq!(reply_toggle(&GatewayMessage { kind: kind::CALL, ..theirs }, Some("me"), false), None);
     }
 
     #[test]
