@@ -83,6 +83,12 @@ pub fn call_name(st: &State, conversation_id: &str) -> String {
         .unwrap_or_else(|| t("shell_call_untitled"))
 }
 
+/// A call card's note and whether it offers Join: the user's own call, placed on another device and still ringing the
+/// others from there (callingFromAnotherDevice), says so, without Join; any other is going on, with Join.
+pub fn call_card(waits: bool) -> (&'static str, bool) {
+    if waits { ("shell_now_call_elsewhere", false) } else { ("shell_now_call_going_on", true) }
+}
+
 /// FaceStack: overlapping faces ringed in what's behind them, then "+N".
 fn face_stack(id: &str, faces: &[(String, Option<String>, String)], more: usize, size: f32, th: &Theme) -> Div {
     let mut stack = div().flex().items_center();
@@ -163,6 +169,7 @@ impl AppView {
             let mut list = div().flex().flex_col().gap(px(6.)).px(px(2.)).pt(px(8.));
             for id in &calls {
                 let name = call_name(st, id);
+                let (note, offers_join) = call_card(crate::store::calls::calling_from_another_device(id, &st.own_calls_ringing, st.active_call.as_ref()));
                 let open = id.clone();
                 let hover = th.c.sb_hover;
                 // Its right-click opens its chat, as the card's click does, and joins it, as its Join, but while the
@@ -208,9 +215,9 @@ impl AppView {
                                 .hover(move |s| s.bg(hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&open, OpenHow::Here, cx)))
                                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(crate::theme::mix_alpha(th.c.alive, 0.14)).child(ui::lucide("phone", 16., th.c.alive_text)))
-                                .child(card_text(name, t("shell_now_call_going_on"), &th)),
+                                .child(card_text(name, t(note), &th)),
                         )
-                        .child({
+                        .children(offers_join.then(|| {
                             let (join, members) = (id.clone(), st.conversations.iter().find(|c| &c.id == id).map(|c| c.members.iter().map(|m| m.user_id.clone()).collect::<Vec<_>>()).unwrap_or_default());
                             ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx).on_click(cx.listener(move |_, _, _, cx| {
                                 let (join, members) = (join.clone(), members.clone());
@@ -219,7 +226,7 @@ impl AppView {
                                     cx.notify();
                                 });
                             }))
-                        }),
+                        })),
                 );
             }
             for req in &requests {
@@ -559,6 +566,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn ones_own_call_still_ringing_from_another_device_is_calling_without_join() {
+        let ringing: std::collections::HashSet<String> = ["c".to_string()].into();
+        let waits = crate::store::calls::calling_from_another_device("c", &ringing, None);
+        assert_eq!(call_card(waits), ("shell_now_call_elsewhere", false));
+        // Once someone answers it, it rings no more: going on, with Join.
+        let answered = crate::store::calls::calling_from_another_device("c", &Default::default(), None);
+        assert_eq!(call_card(answered), ("shell_now_call_going_on", true));
+    }
 
     #[test]
     fn busiest_first_and_faces_capped() {

@@ -2,7 +2,7 @@
 //! NotificationSubmenu, and the dialogs they open: ChannelsSidebar's Create room and Delete room, and Leave Space. A
 //! Space's menu is the same from its … button and a right click on its row. A pane's title and an empty pane's recent
 //! chats, and the user's own row (StatusMenu's right-click) have theirs here too (#753), as they share the column's
-//! items and its submenu.
+//! items and its submenu, and so do the title line's tabs (TabBar's menu).
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -33,6 +33,8 @@ pub enum MenuOf {
     RecentChat { conversation: String, leaf: String },
     /// A pane's title (its leaf): the pane's More, then the room's own items, or a group's.
     PaneTitle(String),
+    /// One of the focused pane's tabs in the title line's strip, by its chat's ID: its tab's menu (TabBar's).
+    StripTab(String),
     /// The user's own row: the statuses as a choice, the custom status, Change display name, Copy user ID and Settings.
     Me,
 }
@@ -40,7 +42,7 @@ pub enum MenuOf {
 pub struct SidebarMenu {
     pub of: MenuOf,
     pub at: Point<Pixels>,
-    /// Its submenu is open: Notifications.
+    /// Its submenu is open: Notifications, or a strip tab's Split with.
     pub sub_open: bool,
 }
 
@@ -203,6 +205,7 @@ impl AppView {
             cx.notify();
         })
         .detach();
+        self.focus_when_drawn(&name, cx);
         self.create_room = Some(CreateRoom { space: space.to_string(), kind: 1, category, name, creating: false, open_select: None, type_field: Default::default(), category_field: Default::default() });
         cx.notify();
     }
@@ -573,6 +576,53 @@ impl AppView {
                     items.push(menu::menu_separator(cx));
                     items.extend(group);
                 }
+            }
+            // TabBar's menu: Separate split view in a split, else Split with the pane's other tabs; Split with a chat;
+            // Close tab, then Close other tabs, those to the left and those to the right, each disabled where it would
+            // close nothing; Close all tabs. It closes once the focused pane no longer has the tab.
+            MenuOf::StripTab(channel) => {
+                let Some(leaf) = crate::shell::pane::find_leaf(&self.root, &self.focused).filter(|l| l.tabs.iter().any(|t| &t.channel_id == channel)).cloned() else {
+                    self.sidebar_menu = None;
+                    return None;
+                };
+                let tab_menu = crate::chat::context_menus::tab_menu(&leaf.tabs, channel, matches!(self.root, crate::shell::pane::PaneNode::Split { .. }));
+                if tab_menu.separate {
+                    items.push(item("separate", "", t("shell_separate_split"), None, false, false, Rc::new(|this, _, cx| this.separate_split(cx)), cx));
+                } else {
+                    let mut panel: Vec<AnyElement> = tab_menu
+                        .split_with
+                        .iter()
+                        .map(|other| {
+                            let (keep, moved) = (channel.clone(), other.channel_id.clone());
+                            let title = crate::shell::pane::tab_title(other, &st.conversations, st.me());
+                            menu::menu_item(SharedString::from(format!("sbm-split-{}", other.channel_id)), None, title, None, false, false, cx.listener(move |this, _, _, cx| {
+                                this.sidebar_menu = None;
+                                this.split_tabs(&keep, &moved, cx);
+                                cx.notify();
+                            }), cx)
+                        })
+                        .collect();
+                    if panel.is_empty() {
+                        panel.push(menu::menu_item("sbm-split-none", None, t("shell_no_other_tabs"), None, false, true, |_, _, _| {}, cx));
+                    }
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, left, panel, open_sub(), cx));
+                }
+                let c1 = channel.clone();
+                items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
+                    this.activate_tab(&c1, cx);
+                    this.open_switcher(OpenHow::Beside, window, cx);
+                }), cx));
+                items.push(menu::menu_separator(cx));
+                let close = |ids: Vec<String>| -> Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)> { Rc::new(move |this, _, cx| this.close_tabs(&ids, cx)) };
+                // The port takes Ctrl+W for Close tab on every system: macOS writes it ⌃W.
+                let close_keys = if mac { "⌃W".to_string() } else { tv("keys_ctrl_with", &[("key", "W".into())]) };
+                items.push(item("close", "", t("shell_close_tab"), Some(close_keys.as_str()), false, false, close(vec![channel.clone()]), cx));
+                for (id, key, ids) in [("close-others", "shell_close_other_tabs", tab_menu.others), ("close-left", "shell_close_tabs_left", tab_menu.left), ("close-right", "shell_close_tabs_right", tab_menu.right)] {
+                    let none = ids.is_empty();
+                    items.push(item(id, "", t(key), None, false, none, close(ids), cx));
+                }
+                items.push(menu::menu_separator(cx));
+                items.push(item("close-all", "", t("shell_close_all_tabs"), None, false, false, close(leaf.tabs.iter().map(|t| t.channel_id.clone()).collect()), cx));
             }
             // StatusMenu's right-click: the statuses as a choice, the custom status, then Change display name, Copy user
             // ID and Settings, as the menu bar's Settings… opens them.

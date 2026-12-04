@@ -129,6 +129,22 @@ pub fn leaves_of(node: &PaneNode) -> Vec<&PaneLeaf> {
     }
 }
 
+/// The Spaces of the rooms the panes show, each pane's active tab's, once each: their bars' members button loads each
+/// one's first page of members as it shows (MembersButton's ensureMembers), the Friends view hiding the panes without
+/// unmounting them.
+pub fn spaces_shown(node: &PaneNode) -> Vec<String> {
+    let mut spaces: Vec<String> = vec![];
+    for leaf in leaves_of(node) {
+        let active = leaf.tabs.iter().find(|t| leaf.active_channel_id.as_deref() == Some(t.channel_id.as_str()));
+        if let Some(tab) = active.filter(|t| !t.is_conversation() && !t.space_id.is_empty())
+            && !spaces.contains(&tab.space_id)
+        {
+            spaces.push(tab.space_id.clone());
+        }
+    }
+    spaces
+}
+
 pub fn find_leaf<'a>(node: &'a PaneNode, id: &str) -> Option<&'a PaneLeaf> {
     leaves_of(node).into_iter().find(|l| l.id == id)
 }
@@ -619,6 +635,23 @@ mod tests {
 
     fn tab(id: &str) -> Tab {
         Tab { channel_id: id.into(), channel_name: id.into(), channel_type: "text".into(), space_id: "s".into(), kind: None }
+    }
+
+    #[test]
+    fn each_panes_room_has_its_space_load_its_members_once() {
+        let room = |id: &str, space: &str| Tab { space_id: space.into(), ..tab(id) };
+        let dm = Tab { channel_type: "conversation".into(), space_id: String::new(), kind: Some("conversation".into()), ..tab("dm") };
+        // #general's pane, with the DM behind it; the DM's, with a room of another Space behind it; another room of
+        // #general's Space; a room of a third Space; and a pane that shows no tab.
+        let panes = [
+            make_leaf(vec![room("general", "s1"), dm.clone()], Some("general".into())),
+            make_leaf(vec![room("news", "s2"), dm.clone()], Some("dm".into())),
+            make_leaf(vec![room("voice", "s1")], Some("voice".into())),
+            make_leaf(vec![room("lobby", "s3")], Some("lobby".into())),
+            make_leaf(vec![room("hidden", "s4")], None),
+        ];
+        let tree = panes.into_iter().map(PaneNode::Leaf).reduce(|a, b| make_split(a, b, "h", 0.5)).unwrap();
+        assert_eq!(spaces_shown(&tree), ["s1", "s3"]);
     }
 
     #[test]

@@ -160,6 +160,7 @@ impl AppView {
         let Some(space) = self.space_of(space_id, cx) else { return };
         let query = cx.new(|cx| TextInput::new(cx, t("settings_search_placeholder")));
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        self.focus_when_drawn(&query, cx);
         let overview = overview::OverviewForm::new(&space, cx);
         let roles = roles::RolesForm::new(cx);
         let members = members::MembersForm::new(cx);
@@ -318,6 +319,22 @@ mod tests {
         // Managing a Space's files alone opens its attachments.
         assert_eq!(settings_sections(flag::MANAGE_SPACE_ATTACHMENTS), vec![Emojis, Stickers, Attachments]);
         assert_eq!(settings_sections(flag::BAN_MEMBERS | flag::MANAGE_INVITES), vec![Invites, Bans, Emojis, Stickers]);
+    }
+
+    #[test]
+    fn space_settings_room_settings_and_create_room_open_with_their_field_focused() {
+        // The opener's body, from its name to its closing brace (a Windows checkout has CRLF).
+        let opener = |src: &str, name: &str| -> String {
+            let src = src.replace("\r\n", "\n");
+            let from = &src[src.find(name).unwrap()..];
+            from[..from.find("\n    }\n").unwrap()].to_string()
+        };
+        assert!(opener(include_str!("mod.rs"), "fn open_space_settings_screen(").contains("self.focus_when_drawn(&query, cx);"));
+        assert!(opener(include_str!("room.rs"), "fn open_room_settings(").contains("self.focus_when_drawn(&query, cx);"));
+        assert!(opener(include_str!("../shell/sidebar_menus.rs"), "fn open_create_room(").contains("self.focus_when_drawn(&name, cx);"));
+        // The app focuses it as it next draws, before anything is drawn.
+        let render = opener(include_str!("../shell/mod.rs"), "fn render(&mut self, window: &mut Window, cx: &mut Context<Self>)");
+        assert!(render.contains("if let Some(f) = self.focus_soon.take() {\n            f.focus(window);"));
     }
 
     #[test]

@@ -263,6 +263,11 @@ pub struct AppView {
     pub(crate) add_state: friends::AddState,
     pub(crate) id_copied: bool,
     pub(crate) id_copy_round: u64,
+    /// The link card whose Copy link was pressed last ("<message>:<card>"), which shows a check for 1.2 s (EmbedCard).
+    pub(crate) link_copied: Option<String>,
+    pub(crate) link_copy_round: u64,
+    /// The field a dialog just opened with the keyboard in, focused as the app next draws (focus_when_drawn).
+    focus_soon: Option<gpui::FocusHandle>,
     /// The parts of the window drawn as views of their own, which GPUI keeps between frames (region.rs).
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
@@ -430,6 +435,9 @@ impl AppView {
             add_state: friends::AddState::default(),
             id_copied: false,
             id_copy_round: 0,
+            link_copied: None,
+            link_copy_round: 0,
+            focus_soon: None,
         }
     }
 
@@ -558,6 +566,12 @@ impl AppView {
         cx.notify();
     }
 
+    /// The field a dialog opens with the keyboard in (its sections' search field, its name field), as the source's sheets
+    /// focus it as they open: the openers have no window, so the app focuses it as it next draws.
+    pub(crate) fn focus_when_drawn(&mut self, input: &Entity<TextInput>, cx: &gpui::App) {
+        self.focus_soon = Some(gpui::Focusable::focus_handle(input.read(cx), cx));
+    }
+
     /// activateTab: one of the focused pane's tabs, shown.
     pub(crate) fn activate_tab(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         self.show_friends = false;
@@ -649,6 +663,9 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.main_bounds = Some(window.bounds());
+        if let Some(f) = self.focus_soon.take() {
+            f.focus(window);
+        }
         stream_window::next_frame();
         crate::capture::note_window(window);
         // The video frames no longer drawn let go of their textures.
@@ -668,6 +685,15 @@ impl Render for AppView {
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).
         self.keep_voice_people_known(cx);
+        // Each pane's room's Space loads its first page of members as the pane's bar shows its members button, under the
+        // Friends view too: a direct conversation's start names the Spaces its two people share from them (#220).
+        let shown: Vec<String> = {
+            let st = &store(cx).read(cx).state;
+            pane::spaces_shown(&self.root).into_iter().filter(|s| st.space(s).is_some()).collect()
+        };
+        if !shown.is_empty() {
+            store(cx).update(cx, |s, cx| shown.iter().for_each(|space| s.load_space_members_once(space, cx)));
+        }
         // The message a toast's click opens (takeClickedMessage), once the app is up.
         if store(cx).read(cx).state.friends_ready {
             let links = std::mem::take(&mut *crate::OPEN_LINKS.lock().unwrap_or_else(|e| e.into_inner()));

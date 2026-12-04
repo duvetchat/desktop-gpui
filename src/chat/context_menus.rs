@@ -15,6 +15,7 @@ use crate::chat::emoji_data::CustomEmoji;
 use crate::chat::model::{GatewayMessage, MessageReaction, ReferencedMessage, kind};
 use crate::model::{GatewayRoom, Space};
 use crate::shell::AppView;
+use crate::shell::pane::Tab;
 use crate::ui::menu;
 
 // ── Links ────────────────────────────────────────────────────────────────────
@@ -91,6 +92,25 @@ pub fn can_mention(m: &GatewayMessage, me: Option<&str>) -> bool {
     m.author_id.as_deref() != me && m.webhook_id.is_none() && !m.is_notice()
 }
 
+/// The reply bar's @ (draftBars), the chat's and a thread's: whether the reply mentions its author, where it may
+/// (canMention); none where it can't, as on a reply to one's own message, a webhook's or a notice.
+pub fn reply_toggle(m: &GatewayMessage, me: Option<&str>, mention: bool) -> Option<bool> {
+    can_mention(m, me).then_some(mention)
+}
+
+/// The reply bar's line (draftBars' chat_reply_to), the chat's and a thread's, as plain text: whom the reply is to, by
+/// `name`, or yourself on a reply to one's own message.
+pub fn reply_line(m: &GatewayMessage, me: Option<&str>, name: &str) -> String {
+    let own = m.author_id.as_deref() == me;
+    let line = crate::i18n::tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.into())]);
+    crate::i18n::rich(&line)
+        .into_iter()
+        .map(|p| match p {
+            crate::i18n::Piece::Plain(s) | crate::i18n::Piece::Tag(_, s) => s,
+        })
+        .collect()
+}
+
 /// repliedInThread: whether a message of a thread is replied to from it, as its Reply button is there: not a notice, a
 /// bot's ephemeral one, nor one still being sent (its ID is its nonce).
 pub fn replied_in_thread(m: &GatewayMessage) -> bool {
@@ -154,6 +174,12 @@ pub fn reference_link(m: &GatewayMessage, space: &str, channel: &str) -> Option<
     Some(MessageLink { space: space.into(), room: channel.into(), message: used.into(), conversation: None })
 }
 
+/// jumpToQuoted (MessageReference): where a click on a reply's quote goes, the message it quotes, as its menu's Jump to
+/// message does; none once that message is deleted. A command's line has a click of its own.
+pub fn quote_click(m: &GatewayMessage, space: &str, channel: &str) -> Option<MessageLink> {
+    m.referenced_message.as_ref().and_then(|_| reference_link(m, space, channel))
+}
+
 /// viewableRoom: a room a mention names, with its Space, while the user can view it (as its click opens it); none once
 /// it's gone or out of sight since the message was drawn.
 pub fn viewable_room<'a>(spaces: &'a [Space], room: &str) -> Option<(&'a Space, &'a GatewayRoom)> {
@@ -204,6 +230,33 @@ pub fn tile_menu(tile: TileOf, now: TileNow) -> (TileFocus, Option<TileStream>) 
 }
 
 // ── The sidebar, the panes and the emoji picker (#753) ───────────────────────
+
+/// A strip tab's menu: Separate split view in a split, else Split with's tabs; and what each Close closes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabMenu {
+    pub separate: bool,
+    pub split_with: Vec<Tab>,
+    pub others: Vec<String>,
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+/// The menu of one of the focused pane's tabs in the title line's strip (TabBar.svelte's). In a split, Separate split
+/// view stands in Split with's place; else Split with lists the pane's other tabs, No other tabs alone without any.
+/// Close other tabs, and those to the left or to the right, close the tabs there are (their IDs), disabled where there
+/// are none.
+pub fn tab_menu(tabs: &[Tab], channel: &str, split: bool) -> TabMenu {
+    let at = tabs.iter().position(|t| t.channel_id == channel);
+    let ids = |list: &[Tab]| list.iter().map(|t| t.channel_id.clone()).collect::<Vec<_>>();
+    let others: Vec<Tab> = tabs.iter().filter(|t| t.channel_id != channel).cloned().collect();
+    TabMenu {
+        separate: split,
+        split_with: if split { vec![] } else { others.clone() },
+        others: ids(&others),
+        left: at.map(|i| ids(&tabs[..i])).unwrap_or_default(),
+        right: at.map(|i| ids(&tabs[i + 1..])).unwrap_or_default(),
+    }
+}
 
 /// What a Space's menu has beside what it always has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,6 +770,29 @@ mod tests {
     }
 
     #[test]
+    fn the_reply_bars_at_shows_only_where_the_reply_may_mention_its_author() {
+        let theirs = GatewayMessage { author_id: Some(USER.into()), ..Default::default() };
+        assert_eq!(reply_toggle(&theirs, Some("me"), true), Some(true));
+        assert_eq!(reply_toggle(&theirs, Some("me"), false), Some(false));
+        // One's own message, a webhook's and a notice have nobody to mention: the bar has no @ at all.
+        assert_eq!(reply_toggle(&theirs, Some(USER), true), None);
+        assert_eq!(reply_toggle(&GatewayMessage { webhook_id: Some("w".into()), ..theirs.clone() }, Some("me"), true), None);
+        assert_eq!(reply_toggle(&GatewayMessage { kind: kind::CALL, ..theirs }, Some("me"), false), None);
+    }
+
+    #[test]
+    fn the_reply_bar_says_yourself_on_a_reply_to_ones_own_message() {
+        let theirs = GatewayMessage { author_id: Some(USER.into()), ..Default::default() };
+        let other = reply_line(&theirs, Some("me"), "Ana");
+        let own = reply_line(&theirs, Some(USER), "Ana");
+        // Someone else's message names its author; one's own says yourself (chat_reply_to's own), as plain text.
+        assert!(other.contains("Ana"));
+        assert!(!own.contains("Ana"));
+        assert_ne!(own, other);
+        assert!(!own.contains('<') && !other.contains('<'));
+    }
+
+    #[test]
     fn a_threads_message_is_replied_to_but_a_notice_an_ephemeral_one_and_one_being_sent() {
         let m = GatewayMessage { id: MESSAGE.into(), nonce: Some("n".into()), kind: kind::DEFAULT, ..Default::default() };
         assert!(replied_in_thread(&m));
@@ -765,6 +841,23 @@ mod tests {
         assert_eq!(reference_link(&used, SPACE, ROOM), Some(MessageLink { space: SPACE.into(), room: ROOM.into(), message: MESSAGE.into(), conversation: None }));
         // A conversation's quote names the conversation.
         assert_eq!(reference_link(&reply, "", ROOM).and_then(|l| l.conversation), Some(ROOM.into()));
+    }
+
+    #[test]
+    fn a_quotes_click_jumps_where_its_menu_does_and_a_stickers_shows_it_as_view() {
+        let r = ReferencedMessage { kind: Some(0), message_id: Some(MESSAGE.into()), room_id: Some(ROOM.into()), space_id: Some(SPACE.into()), created_at: Some("2026-11-01T10:00:00Z".into()), ..Default::default() };
+        let reply = GatewayMessage { referenced_message: Some(r.clone()), ..Default::default() };
+        assert_eq!(quote_click(&reply, SPACE, ROOM), Some(MessageLink { space: SPACE.into(), room: ROOM.into(), message: MESSAGE.into(), conversation: None }));
+        assert_eq!(quote_click(&reply, "", ROOM).and_then(|l| l.conversation), Some(ROOM.into()));
+        // A deleted message's quote takes no click, and a command's line has a click of its own.
+        let gone = GatewayMessage { referenced_message: Some(ReferencedMessage { created_at: None, ..r }), ..Default::default() };
+        assert_eq!(quote_click(&gone, SPACE, ROOM), None);
+        let used = GatewayMessage { interaction_metadata: Some(serde_json::json!({ "id": "i", "type": 3, "interacted_message_id": MESSAGE })), ..Default::default() };
+        assert!(reference_link(&used, SPACE, ROOM).is_some());
+        assert_eq!(quote_click(&used, SPACE, ROOM), None);
+        // A Space's sticker's click shows its picture whole, as its menu's View does.
+        let view = crate::chat::default_menu::Lead::View { src: format!("{}/attachments/{ATTACHMENT}", crate::common::host_url()), alt: String::new(), size: None };
+        assert_eq!(crate::chat::attachments::sticker_view(ATTACHMENT), view);
     }
 
     #[test]
@@ -821,6 +914,26 @@ mod tests {
         assert_eq!(tile_menu(TileOf { screen: true, own: true }, now).1, None);
         assert_eq!(tile_menu(screen, TileNow { connected: false, ..now }).1, None);
         assert_eq!(tile_menu(screen, TileNow { incoming_video: false, ..now }).1, None);
+    }
+
+    fn tab(id: &str) -> Tab {
+        Tab { channel_id: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_strip_tabs_menu_splits_with_the_panes_other_tabs_and_closes_those_around_it() {
+        let tabs = [tab("a"), tab("b"), tab("c")];
+        let menu = TabMenu { separate: false, split_with: vec![tab("a"), tab("c")], others: vec!["a".into(), "c".into()], left: vec!["a".into()], right: vec!["c".into()] };
+        assert_eq!(tab_menu(&tabs, "b", false), menu);
+        // In a split, Separate split view stands in Split with's place.
+        let split = tab_menu(&tabs, "a", true);
+        assert!(split.separate && split.split_with.is_empty());
+        assert_eq!(split.right, ["b", "c"]);
+        // What would close nothing is there, disabled: the first tab's left, the last's right, a lone tab's others; a
+        // lone tab splits with no other tab.
+        assert!(tab_menu(&tabs, "a", false).left.is_empty());
+        assert!(tab_menu(&tabs, "c", false).right.is_empty());
+        assert_eq!(tab_menu(&[tab("a")], "a", false), TabMenu::default());
     }
 
     const OTHER: &str = "0190a3b2-0000-7000-8000-000000000007";

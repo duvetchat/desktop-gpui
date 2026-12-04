@@ -289,6 +289,7 @@ impl AppView {
             })
             .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tabs(std::slice::from_ref(&middle_id), cx)))
+            .on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()))
             .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, 12., true, st, th)))
             .child(
                 div()
@@ -310,7 +311,7 @@ impl AppView {
     /// The joined tab: each pane of the split, side by side, the focused one lit.
     fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th);
-        let mut d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.));
+        let mut d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
         d = self.with_marks(d, &tab.channel_id, marks, th);
         for (i, half) in halves.iter().enumerate() {
             if i > 0 {
@@ -756,8 +757,8 @@ impl AppView {
             .into_any_element()
     }
 
-    /// splitTabs: two of the focused pane's tabs side by side, as a tab dropped with Alt on another's middle has them
-    /// (and the source's tab menus' Split with): the first stays, the second moves to a pane on its right.
+    /// splitTabs: two of the focused pane's tabs side by side, as a strip tab's Split with and a tab dropped with Alt on
+    /// another's middle have them: the first stays, the second moves to a pane on its right.
     pub(crate) fn split_tabs(&mut self, keep: &str, moved: &str, cx: &mut Context<Self>) {
         let focused = self.focused.clone();
         let Some(moved_tab) = pane::find_leaf(&self.root, &focused).and_then(|l| l.tabs.iter().find(|t| t.channel_id == moved)).cloned() else { return };
@@ -767,6 +768,13 @@ impl AppView {
         let Some((root, focus)) = pane::drop_in_pane(&self.root, &focused, &moved_tab, Some(&focused), Some(pane::Zone::Right)) else { return };
         let root = update_leaf(&root, &focused, &|l| PaneNode::Leaf(PaneLeaf { active_channel_id: Some(keep.to_string()), ..l.clone() }));
         self.set_panes(root, focus.unwrap_or(focused), cx);
+    }
+
+    /// separateSplit (Separate split view): the split's panes become tabs of the focused one (mergedLeaf).
+    pub(crate) fn separate_split(&mut self, cx: &mut Context<Self>) {
+        let merged = pane::merged_leaf(&self.root, &self.focused);
+        let id = merged.id.clone();
+        self.set_panes(PaneNode::Leaf(merged), id, cx);
     }
 
     /// splitH / splitV: the pane beside or below gets a new, empty pane, which takes the focus.
@@ -785,6 +793,16 @@ impl AppView {
         let focused = if self.focused == leaf_id { pane::first_leaf(&root).id.clone() } else { self.focused.clone() };
         self.pane_menu = None;
         self.set_panes(root, focused, cx);
+    }
+}
+
+/// A strip tab's right-click, the joined tab of a split's too: the tab's menu, at the pointer (sidebar_menus.rs:
+/// MenuOf::StripTab).
+fn strip_tab_menu(view: gpui::WeakEntity<AppView>, channel: String) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+    move |ev, _, cx| {
+        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::StripTab(channel.clone()), ev.position, cx)).is_ok() {
+            cx.stop_propagation();
+        }
     }
 }
 

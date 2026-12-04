@@ -73,10 +73,11 @@ fn room_name(place: &Place, cx: &App) -> Option<String> {
 }
 
 /// VoiceNotePlayer: play or pause, the note's bars (lit up to where it is, a press on them seeks), its time, and its
-/// speed, which a click steps on. Its bars are made up from its URL until its analysis is in.
+/// speed, which a click steps on. Its bars are made up from its URL until its analysis is in. A message's preview (the
+/// pins, the search results, a thread) has the chat's player, menu and speed included, as MessageAttachments draws it
+/// without `compact` there too: only Settings' list of files has the compact one.
 fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> AnyElement {
     use crate::chat::voice_notes as vn;
-    let compact = place.compact;
     let src = src_of(a);
     let id = a.id.clone();
     let now = vn::note().filter(|n| n.attachment_id == id);
@@ -93,7 +94,7 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
         let (id, src, author, channel, link) = (id.clone(), src.clone(), author.clone(), channel.clone(), place.link.clone());
         move |at: Option<f64>| vn::play(&id, &src, &author, channel.as_deref(), None, link.clone(), at)
     };
-    let size = if compact { 28. } else { 34. };
+    let size = 34.;
     let button = {
         let play = play.clone();
         div()
@@ -113,7 +114,7 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
                 cx.stop_propagation();
                 play(None);
             })
-            .child(ui::lucide(if playing { "pause-filled" } else { "play-filled" }, if compact { 13. } else { 16. }, th.c.on_accent))
+            .child(ui::lucide(if playing { "pause-filled" } else { "play-filled" }, 16., th.c.on_accent))
     };
     // The line seeks where it's pressed, from its own bounds.
     let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
@@ -123,7 +124,7 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
         .flex()
         .flex_1()
         .min_w_0()
-        .h(px(if compact { 20. } else { 24. }))
+        .h(px(24.))
         .items_center()
         .gap(px(2.))
         .rounded(px(6.))
@@ -151,9 +152,9 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     }
     let time = div().flex_none().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(crate::audio::decode::format_duration(if lit { current } else { duration }));
     let mut player = div().bg(th.c.card).shadow(th.shadow.raised.clone()).flex().items_center().child(button).child(line).child(time);
-    // A right-click offers its play button and its speed, as their buttons do (#445); the compact player, which has no
-    // speed, has no menu. Speed keeps the menu open, so each press steps to the next.
-    if !compact {
+    // A right-click offers its play button and its speed, as their buttons do (#445). Speed keeps the menu open, so each
+    // press steps to the next.
+    {
         let (id, play) = (id.clone(), play.clone());
         player = player.on_mouse_down(
             gpui::MouseButton::Right,
@@ -169,34 +170,32 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
             }),
         );
     }
-    player = if compact { player.min_w_0().gap(px(8.)).rounded(px(12.)).px(px(8.)).py(px(6.)) } else { player.w(px(300.)).max_w_full().gap(px(10.)).rounded(px(18.)).py(px(7.)).pl(px(7.)).pr(px(10.)) };
-    if !compact {
-        let rate = vn::rate_of(&id);
-        let hover = th.c.hover;
-        let hover_ink = th.c.ink;
-        let rid = id.clone();
-        player = player.child(
-            div()
-                .id(SharedString::from(format!("vn-rate-{}", a.id)))
-                .flex_none()
-                .h(px(22.))
-                .px(px(6.))
-                .flex()
-                .items_center()
-                .rounded(radius::CHIP)
-                .cursor_pointer()
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(th.c.ink2)
-                .hover(move |s| s.bg(hover).text_color(hover_ink))
-                .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    vn::cycle_rate(&rid);
-                })
-                .child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(rate as f64))])),
-        );
-    }
+    player = player.w(px(300.)).max_w_full().gap(px(10.)).rounded(px(18.)).py(px(7.)).pl(px(7.)).pr(px(10.));
+    let rate = vn::rate_of(&id);
+    let hover = th.c.hover;
+    let hover_ink = th.c.ink;
+    let rid = id.clone();
+    player = player.child(
+        div()
+            .id(SharedString::from(format!("vn-rate-{}", a.id)))
+            .flex_none()
+            .h(px(22.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .rounded(radius::CHIP)
+            .cursor_pointer()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(th.c.ink2)
+            .hover(move |s| s.bg(hover).text_color(hover_ink))
+            .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                vn::cycle_rate(&rid);
+            })
+            .child(tv("media_playback_rate", &[("rate", crate::i18n::Arg::Num(rate as f64))])),
+    );
     player.into_any_element()
 }
 
@@ -376,6 +375,17 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
                 .child(volume),
         )
         .into_any_element()
+}
+
+/// A Space's sticker's picture, as the API serves its attachment.
+fn sticker_src(attachment: &str) -> String {
+    format!("{}/attachments/{attachment}", crate::common::host_url())
+}
+
+/// What a Space's sticker's click does, as its menu's View: ImagePreview of its picture, with no name and no size
+/// (onPreview of its URL alone).
+pub(crate) fn sticker_view(attachment: &str) -> crate::chat::default_menu::Lead {
+    crate::chat::default_menu::Lead::View { src: sticker_src(attachment), alt: String::new(), size: None }
 }
 
 /// A picture in its box: the sunk frame it waits in, then its pixels, cropped or whole.
@@ -666,18 +676,33 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         };
         return Some(div().flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::chat::default_stickers::sticker_image(id, 136., th)).into_any_element());
     }
-    // A Space's sticker: its right-click offers View, its name and its Space (while it's one of the user's Spaces'), then
-    // its picture's items (#445).
+    // A Space's sticker: its click shows it whole, as its right-click's View does, and its right-click offers View, its
+    // name and its Space (while it's one of the user's Spaces'), then its picture's items (#445).
     if let Some(sticker) = m.sticker_attachment_id.as_ref() {
-        let src = format!("{}/attachments/{sticker}", crate::common::host_url());
+        let src = sticker_src(sticker);
         let (entity, attachment, shown) = (place.entity.clone(), sticker.clone(), src.clone());
         let menu = move |ev: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut App| {
-            use crate::chat::default_menu::{Lead, Media, MenuTarget, target_menu};
+            use crate::chat::default_menu::{Media, MenuTarget, target_menu};
             let found = crate::chat::context_menus::sticker_of(&attachment, &crate::store::store(cx).read(cx).state.stickers).filter(|(name, _)| !name.is_empty());
-            let target = MenuTarget { media: Some(Media { video: false, src: shown.clone(), decrypted: false }), lead: Some(Lead::View { src: shown.clone(), alt: String::new(), size: None }), sticker: found.map(|(name, space)| (name, Some(space))), ..Default::default() };
+            let target = MenuTarget { media: Some(Media { video: false, src: shown.clone(), decrypted: false }), lead: Some(sticker_view(&attachment)), sticker: found.map(|(name, space)| (name, Some(space))), ..Default::default() };
             target_menu(entity.clone(), target)(ev, window, cx)
         };
-        return Some(div().size(px(136.)).flex_none().on_mouse_down(gpui::MouseButton::Right, menu).child(crate::ui::picture::picture(src, 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain)).into_any_element());
+        let (view, clicked) = (place.entity.clone(), sticker.clone());
+        return Some(
+            div()
+                .id(SharedString::from(format!("sticker-{}", m.id)))
+                .size(px(136.))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    if let crate::chat::default_menu::Lead::View { src, alt, size } = sticker_view(&clicked) {
+                        let _ = view.update(cx, |this, cx| this.open_preview(src, alt, size, cx));
+                    }
+                })
+                .on_mouse_down(gpui::MouseButton::Right, menu)
+                .child(crate::ui::picture::picture(src, 136., 136., ObjectFit::Contain).size(px(136.)).object_fit(ObjectFit::Contain))
+                .into_any_element(),
+        );
     }
     if atts.is_empty() {
         return None;
@@ -770,5 +795,16 @@ mod tests {
         assert_eq!(box_of(&a, 360., 380.), (360., 203.));
         let b = Attachment::default();
         assert_eq!(box_of(&b, 360., 380.), (360., 380.));
+    }
+
+    /// MessageAttachments draws VoiceNotePlayer without `compact` in the chat and in a message's preview alike (the
+    /// pins, the search results, a thread): the player reads nothing of a preview's place, and keeps its menu and speed.
+    #[test]
+    fn a_previews_voice_note_has_the_chats_player() {
+        let file = include_str!("attachments.rs").replace("\r\n", "\n");
+        let player = &file[file.find("fn voice_note(").unwrap()..file.find("/// AudioFilePlayer").unwrap()];
+        assert!(!player.contains("place.compact"), "a preview's voice note has a player of its own");
+        assert!(player.contains("on_right_click("), "the voice note player has no menu");
+        assert!(player.contains("vn::cycle_rate("), "the voice note player has no speed");
     }
 }
