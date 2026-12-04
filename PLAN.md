@@ -29,7 +29,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   once, and drops what waited to be written to it; Metal's atlas drops a removed picture's key whatever its texture
   still holds (0.2.2 kept it, and a picture drawn again then took a texture it no longer counted in, which went while
   still in use); and blade gives a texture of 4 MiB or more (an atlas page) Vulkan memory of its own, which goes back to
-  the system with it.
+  the system with it. A group name (`div().group(…)`) leaves GPUI's map of group hitboxes once its last hitbox is
+  popped: 0.2.2 kept every name ever painted, so each message row's `row-<id>` stayed, about 11 MB per 100 rooms of
+  1000 messages.
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

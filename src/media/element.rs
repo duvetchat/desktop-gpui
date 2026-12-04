@@ -95,10 +95,9 @@ fn fraction(map: &'static std::thread::LocalKey<RefCell<HashMap<String, Bounds<P
 
 /// The element; its box is the caller's.
 pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
-    if spec.preload {
-        player::preload(&spec.key, &spec.url, spec.muted);
-    }
-    let v = player::view(&spec.key);
+    // Before a play, `preload` shows the first picture as a poster of ui::picture's, and the controls what it told of
+    // the file: no player holds the file until it's played or sought (player::view_of).
+    let v = player::view_of(&spec.key, &spec.url, spec.preload);
     let key = spec.key.clone();
     let group = SharedString::from(format!("video-{key}"));
     let ink = gpui::white();
@@ -107,10 +106,19 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
     // The poster, then the pictures.
     if showing_frame {
         if let Some(frame) = v.frame.clone() {
-            el = el.child(img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(spec.fit).rounded(spec.radius));
+            // The player's picture, noted as on screen where it's drawn: a player no longer on screen goes
+            // (player::let_go).
+            let shown = key.clone();
+            let load = move |window: &mut gpui::Window, _: &mut App| {
+                crate::ui::picture::note_shown(window, &shown);
+                Some(Ok(frame.clone()))
+            };
+            el = el.child(img(gpui::ImageSource::Custom(std::sync::Arc::new(load))).absolute().inset_0().size_full().object_fit(spec.fit).rounded(spec.radius));
         }
     } else if let Some(poster) = &spec.poster {
         el = el.child(crate::ui::picture::picture(poster.clone(), spec.size.0, spec.size.1, spec.fit).absolute().inset_0().size_full().rounded(spec.radius));
+    } else if spec.preload {
+        el = el.child(crate::ui::picture::poster(spec.url.clone(), spec.size.0, spec.size.1, spec.fit).absolute().inset_0().size_full().rounded(spec.radius));
     }
     let failed = v.load == Load::Failed;
     // A click on the picture plays or pauses, as on the web view's element.
@@ -137,6 +145,7 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
     let timeline = {
         let k = key.clone();
         let k2 = key.clone();
+        let (url, url2, muted) = (spec.url.clone(), spec.url.clone(), spec.muted);
         div()
             .id(SharedString::from(format!("video-time-{key}")))
             .relative()
@@ -162,15 +171,13 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
             .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| {
                 cx.stop_propagation();
                 if let Some(f) = fraction(&TIMELINES, &k, e.position.x) {
-                    let d = player::view(&k).duration;
-                    player::seek(&k, f as f64 * d);
+                    player::seek_to(&k, &url, muted, f);
                 }
             })
             .on_mouse_move(move |e, _, _| {
                 if e.pressed_button == Some(gpui::MouseButton::Left) {
                     if let Some(f) = fraction(&TIMELINES, &k2, e.position.x) {
-                        let d = player::view(&k2).duration;
-                        player::seek(&k2, f as f64 * d);
+                        player::seek_to(&k2, &url2, muted, f);
                     }
                 }
             })

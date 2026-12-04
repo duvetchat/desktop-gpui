@@ -1,5 +1,7 @@
 //! The bytes of pictures that never change, kept on disk: an attachment, a copy of another host's image and a default
-//! sticker by the API's address without its signature, and Twemoji's pictures at their pinned version. A picture let go
+//! sticker by the API's address without its signature, and Twemoji's pictures at their pinned version; a video
+//! attachment's file too, up to the 64 MiB a play reads, which its poster (ui::picture::poster) and its play
+//! (media::player) read. A picture let go
 //! of in memory (ui::picture's UNSEEN_KEPT), or shown again after a restart, is read here instead of downloaded again,
 //! as the source's webview reads its HTTP cache. Only the bytes as fetched are kept: nothing decrypted (an encrypted
 //! conversation's files are drawn from memory, never through this cache), and nothing decoded.
@@ -18,6 +20,9 @@ const DISK_MAX: u64 = 256 * 1024 * 1024;
 
 /// A picture larger than this isn't kept (a photo's original, which a message shows shrunk).
 const FILE_MAX: usize = 16 * 1024 * 1024;
+
+/// A video's file larger than this isn't kept: the largest a play reads (media::player's `MAX_BYTES`).
+const VIDEO_FILE_MAX: usize = 64 * 1024 * 1024;
 
 /// The API's paths whose files never change under their address.
 const STEADY: &[&str] = &["/attachments/", "/media/", "/stickers/"];
@@ -78,7 +83,16 @@ pub fn has(address: &str) -> bool {
 
 /// Keeps a picture's bytes: written beside its place, then moved there whole.
 pub fn write(address: &str, bytes: &[u8]) {
-    if bytes.is_empty() || bytes.len() > FILE_MAX {
+    write_up_to(address, bytes, FILE_MAX);
+}
+
+/// Keeps a video's file, as `write` keeps a picture's bytes: its poster and its play read it here.
+pub fn write_video(address: &str, bytes: &[u8]) {
+    write_up_to(address, bytes, VIDEO_FILE_MAX);
+}
+
+fn write_up_to(address: &str, bytes: &[u8], max: usize) {
+    if bytes.is_empty() || bytes.len() > max {
         return;
     }
     let path = file_of(address);

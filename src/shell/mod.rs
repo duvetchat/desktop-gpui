@@ -785,10 +785,16 @@ impl Render for AppView {
         // go of their frames past their budget, those parts' pictures counting as drawn.
         self.regions_drawn(window);
         crate::ui::picture::forget_unseen(window, cx);
+        // The videos' players no longer on screen let go of their files past their budget; their pictures' textures
+        // go with the next frame (media::player::take_replaced).
+        let gone = crate::media::player::let_go(crate::ui::picture::unseen_shown(window));
+        crate::ui::picture::forget_shown(&gone);
         // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
         let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
         if held != self.held_lists {
             self.held_lists = held.clone();
+            // The boxes of the chats the panes no longer show go too, but those holding a draft.
+            self.let_go_of_boxes(&held, cx);
             cx.defer(move |cx| store(cx).update(cx, |s, cx| s.hold_lists(&held, cx)));
         }
         // The people in the user's voice room named, not «Unknown» (keepVoicePeopleKnown).

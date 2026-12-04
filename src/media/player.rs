@@ -6,6 +6,13 @@
 //!
 //! The windows draw again on every new picture and change; a video that plays to its end stops there, its last
 //! picture kept, and its next play starts it over.
+//!
+//! A video only shown has no player: its first picture is a picture of ui::picture's (`poster_of`), decoded at its
+//! box's size and let go of as any picture there, and what its controls show before a play (its length, its sound, a
+//! file no decoder here takes) is kept apart, small (`Facts`). A player comes with a play or a seek, holding the whole
+//! file, its sound decoded and its picture at full size; one that's paused or ended and no longer on screen goes
+//! (`let_go`), those seen longest ago first, past `PLAYERS_KEPT`. Each player kept for good held a room's videos
+//! twice over, decoded and in the window's atlas, until the GPU ran out of memory.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -65,6 +72,10 @@ struct Player {
     turn: u64,
     /// Wanted to play before the file was in.
     play_when_ready: bool,
+    /// Sought before the file was in: where, as a share of its length.
+    seek_when_ready: Option<f32>,
+    /// What the file takes once in: its samples and its sound, decoded.
+    bytes: usize,
 }
 
 impl Player {
@@ -149,7 +160,7 @@ pub fn preload(key: &str, url: &str, muted: bool) {
     if s.contains_key(key) {
         return;
     }
-    s.insert(key.to_string(), Player { url: url.to_string(), load: Load::Loading, movie: None, frame: None, playing: false, started: false, ended: false, position: 0., clock: None, muted, volume: 1., rate: 1., sink: None, turn: 0, play_when_ready: false });
+    s.insert(key.to_string(), Player { url: url.to_string(), load: Load::Loading, movie: None, frame: None, playing: false, started: false, ended: false, position: 0., clock: None, muted, volume: 1., rate: 1., sink: None, turn: 0, play_when_ready: false, seek_when_ready: None, bytes: 0 });
     drop(s);
     let (key, url) = (key.to_string(), url.to_string());
     std::thread::spawn(move || {
@@ -164,18 +175,27 @@ pub fn preload(key: &str, url: &str, muted: bool) {
                 (None, None)
             }
         };
-        let play = {
+        let (play, seek) = {
             let mut s = store();
             let Some(p) = s.get_mut(&key) else { return };
             p.load = if movie.is_some() { Load::Ready } else { Load::Failed };
+            p.bytes = movie.as_deref().map(movie_bytes).unwrap_or(0);
+            let length = movie.as_ref().map(|m| m.duration).unwrap_or(0.);
             p.movie = movie;
             if p.frame.is_none() {
                 p.frame = poster;
             }
-            std::mem::take(&mut p.play_when_ready) && p.load == Load::Ready
+            let ready = p.load == Load::Ready;
+            let seek = p.seek_when_ready.take().filter(|_| ready).map(|f| (f as f64 * length).clamp(0., length));
+            if let Some(t) = seek {
+                p.position = t;
+            }
+            (std::mem::take(&mut p.play_when_ready) && ready, seek)
         };
         if play {
             start(&key);
+        } else if let Some(t) = seek {
+            seek_at(&key, t);
         }
         redraw();
     });
@@ -186,20 +206,109 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     if let Some(bytes) = crate::e2e::decrypted::bytes_of_src(url) {
         return bytes;
     }
+    // A file of the API's that never changes, which its poster (ui::picture::poster) fetched already.
+    if let Some(bytes) = crate::ui::picture::read_kept(url) {
+        return Ok(bytes);
+    }
     let res = ureq::get(url).timeout(Duration::from_secs(120)).call().map_err(|e| e.to_string())?;
+    // One byte past the most it reads tells a longer file, cut there and not kept.
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(res.into_reader(), MAX_BYTES), &mut bytes).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(res.into_reader(), MAX_BYTES + 1), &mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        bytes.truncate(MAX_BYTES as usize);
+    } else {
+        crate::ui::picture::keep_on_disk(url, &bytes);
+    }
     Ok(bytes)
 }
 
+/// What a file takes once demuxed: its samples, and its sound decoded.
+fn movie_bytes(m: &Movie) -> usize {
+    m.samples.iter().map(|s| s.data.len()).sum::<usize>() + m.audio.as_ref().map(|a| a.data.len() * std::mem::size_of::<f32>()).unwrap_or(0)
+}
+
 fn first_picture(m: &Movie) -> Option<Arc<RenderImage>> {
+    first_decoded(m).map(image_of)
+}
+
+/// The first picture of the first 60 samples that gives one.
+fn first_decoded(m: &Movie) -> Option<movie::Picture> {
     let mut decoder = movie::Decoder::new(m).ok()?;
     for s in m.samples.iter().take(60) {
         if let Some(p) = decoder.decode(s) {
-            return Some(image_of(p));
+            return Some(p);
         }
     }
     None
+}
+
+/// What a video's controls show before a play: its length, whether it has sound, its size, or that no decoder here
+/// takes it (its play then hands it to the system's player).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    pub duration: f64,
+    pub has_audio: bool,
+    pub size: (u32, u32),
+    pub failed: bool,
+}
+
+/// The facts of the videos shown lately, by their address as ui::picture keeps it: `FACTS_KEPT` at most, the oldest
+/// going first.
+#[derive(Default)]
+struct FactsKept {
+    by_address: HashMap<String, Facts>,
+    order: std::collections::VecDeque<String>,
+}
+
+const FACTS_KEPT: usize = 4096;
+
+impl FactsKept {
+    fn note(&mut self, address: String, facts: Facts) {
+        if self.by_address.insert(address.clone(), facts).is_none() {
+            self.order.push_back(address);
+        }
+        while self.order.len() > FACTS_KEPT {
+            let Some(old) = self.order.pop_front() else { break };
+            self.by_address.remove(&old);
+        }
+    }
+}
+
+fn facts_kept() -> std::sync::MutexGuard<'static, FactsKept> {
+    static F: OnceLock<Mutex<FactsKept>> = OnceLock::new();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes a video's facts, as its poster is decoded (or fails to be).
+pub fn note_facts(url: &str, facts: Facts) {
+    let address = crate::ui::picture::kept_by(url).into_owned();
+    facts_kept().note(address, facts);
+}
+
+fn facts_of(url: &str) -> Option<Facts> {
+    facts_kept().by_address.get(crate::ui::picture::kept_by(url).as_ref()).cloned()
+}
+
+/// A video's facts and its first picture, when one of its first 60 decodes, from its file's bytes (ui::picture's
+/// poster loader, on a thread of its own), its sound not decoded. An error is a file no decoder here takes.
+pub fn poster_of(bytes: &[u8]) -> Result<(Option<movie::Picture>, Facts), String> {
+    let (m, has_audio) = movie::demux_pictures(bytes)?;
+    let facts = Facts { duration: m.duration, has_audio, size: (m.width, m.height), failed: false };
+    Ok((first_decoded(&m), facts))
+}
+
+/// What the element of a video draws: its player's, or, before any (`preload`), what its poster told of it.
+pub fn view_of(key: &str, url: &str, preload: bool) -> View {
+    let mut v = view(key);
+    if v.load == Load::Idle && preload {
+        if let Some(f) = facts_of(url) {
+            v.load = if f.failed { Load::Failed } else { Load::Ready };
+            v.duration = f.duration;
+            v.has_audio = f.has_audio;
+            v.size = Some(f.size);
+        }
+    }
+    v
 }
 
 fn image_of(p: movie::Picture) -> Arc<RenderImage> {
@@ -334,9 +443,39 @@ pub fn pause(key: &str) {
     redraw();
 }
 
+/// A seek on the timeline, `fraction` of the way: a video with no player yet (only shown) gets one, and the seek is
+/// made once its file is in.
+pub fn seek_to(key: &str, url: &str, muted: bool, fraction: f32) {
+    let duration = store().get(key).and_then(|p| p.movie.as_ref().map(|m| m.duration));
+    if let Some(d) = duration {
+        seek_at(key, fraction as f64 * d);
+        return;
+    }
+    preload(key, url, muted);
+    // The seek waits for the file, or, when it's in already (read from the disk), is made now. A file that failed to
+    // load has nothing to seek in.
+    let fraction = fraction.clamp(0., 1.);
+    let ready = {
+        let mut s = store();
+        match s.get_mut(key) {
+            Some(p) if p.load == Load::Loading => {
+                p.seek_when_ready = Some(fraction);
+                p.started = true;
+                None
+            }
+            Some(p) => p.movie.as_ref().map(|m| m.duration),
+            None => None,
+        }
+    };
+    if let Some(d) = ready {
+        seek_at(key, fraction as f64 * d);
+    }
+    redraw();
+}
+
 /// A seek: the picture and the sound from `t`, playing or paused as it was. Paused, the picture at `t` is decoded
 /// once and shown.
-pub fn seek(key: &str, t: f64) {
+fn seek_at(key: &str, t: f64) {
     let (playing, movie) = {
         let mut s = store();
         let Some(p) = s.get_mut(key) else { return };
@@ -421,6 +560,49 @@ pub fn url_of(key: &str) -> Option<String> {
     store().get(key).map(|p| p.url.clone())
 }
 
+/// What the players paused or ended and no longer on screen may keep: past it, those seen longest ago go.
+const PLAYERS_KEPT: usize = 32 * 1024 * 1024;
+
+/// The players of `unseen` (keys no longer on screen, each with when it was seen last, as ui::picture tells them)
+/// that go: paused or ended, not waiting to play or seek, those seen longest ago first until the rest fit in
+/// `PLAYERS_KEPT`. A player that goes takes its file and its sound with it, and its picture's texture goes
+/// (`take_replaced`); its element shows its poster again. Returns the keys no longer to follow: those gone, and those
+/// with no player.
+pub fn let_go(unseen: Vec<(String, Instant)>) -> Vec<String> {
+    if unseen.is_empty() {
+        return vec![];
+    }
+    let mut s = store();
+    let mut done = vec![];
+    let mut idle = vec![];
+    for (key, at) in unseen {
+        match s.get(&key) {
+            None => done.push(key),
+            Some(p) if !p.playing && !p.play_when_ready && p.seek_when_ready.is_none() && p.load != Load::Loading => {
+                let frame = p.frame.as_ref().map(|f| f.size(0)).map(|z| z.width.0.max(0) as usize * z.height.0.max(0) as usize * 4).unwrap_or(0);
+                idle.push((key, at, p.bytes + frame));
+            }
+            Some(_) => {}
+        }
+    }
+    let mut gone = false;
+    for key in crate::ui::picture::over_budget(idle, PLAYERS_KEPT) {
+        if let Some(p) = s.remove(&key) {
+            if let Some(frame) = p.frame {
+                REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push(frame);
+                gone = true;
+            }
+        }
+        done.push(key);
+    }
+    drop(s);
+    // The next frame lets go of the pictures' textures.
+    if gone {
+        redraw();
+    }
+    done
+}
+
 /// A sink playing the sound from `at` seconds, at `volume` and `rate` (each channel stretched apart, its pitch kept).
 fn sink_at(audio: &crate::audio::decode::Audio, at: f64, volume: f32, rate: f32) -> Option<rodio::Sink> {
     let handle = crate::sounds::output()?;
@@ -470,6 +652,77 @@ pub fn clock_text(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A player in the store, as a play leaves one: paused, its file in, `bytes` of it and a picture of `side`².
+    fn kept_player(key: &str, bytes: usize, side: u32, playing: bool, load: Load) {
+        let frame = (side > 0).then(|| Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(image::RgbaImage::new(side, side))])));
+        store().insert(key.into(), Player { url: format!("https://x.test/{key}"), load, movie: None, frame, playing, started: true, ended: false, position: 0., clock: None, muted: false, volume: 1., rate: 1., sink: None, turn: 0, play_when_ready: false, seek_when_ready: None, bytes });
+    }
+
+    #[test]
+    fn players_off_screen_go_past_their_budget_those_seen_longest_ago_first() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        kept_player("go-old", PLAYERS_KEPT / 2, 64, false, Load::Ready);
+        kept_player("go-new", PLAYERS_KEPT / 2, 64, false, Load::Ready);
+        kept_player("go-playing", PLAYERS_KEPT, 0, true, Load::Ready);
+        kept_player("go-loading", PLAYERS_KEPT, 0, false, Load::Loading);
+        let unseen = vec![("go-old".to_string(), at(1)), ("go-new".to_string(), at(2)), ("go-playing".to_string(), at(0)), ("go-loading".to_string(), at(0)), ("go-none".to_string(), at(0))];
+        let mut done = let_go(unseen);
+        done.sort();
+        // The two idle ones take a little more than the budget (their pictures): the older goes; the one playing and
+        // the one loading stay whatever they take; a key with no player is done with.
+        assert_eq!(done, vec!["go-none".to_string(), "go-old".to_string()]);
+        let s = store();
+        assert!(!s.contains_key("go-old") && s.contains_key("go-new") && s.contains_key("go-playing") && s.contains_key("go-loading"));
+        drop(s);
+        // Its picture's texture goes with the next frame.
+        assert!(take_replaced().iter().any(|f| f.size(0).width.0 == 64));
+        for k in ["go-new", "go-playing", "go-loading"] {
+            store().remove(k);
+        }
+    }
+
+    #[test]
+    fn before_a_play_the_controls_show_what_the_poster_told() {
+        let url = "https://x.test/facts.mp4";
+        note_facts(url, Facts { duration: 12.5, has_audio: true, size: (640, 360), failed: false });
+        let v = view_of("facts-key", url, true);
+        assert_eq!((v.load, v.duration, v.has_audio, v.size), (Load::Ready, 12.5, true, Some((640, 360))));
+        // An element that doesn't preload (an embed's) waits for its play, as before.
+        assert_eq!(view_of("facts-key", url, false).load, Load::Idle);
+        // A file no decoder here takes: its play hands it to the system's player.
+        note_facts("https://x.test/vp9.webm", Facts { duration: 0., has_audio: false, size: (0, 0), failed: true });
+        assert_eq!(view_of("vp9-key", "https://x.test/vp9.webm", true).load, Load::Failed);
+    }
+
+    #[test]
+    fn facts_kept_stay_few() {
+        // A store of its own, so the test noting facts beside it keeps them.
+        let mut f = FactsKept::default();
+        for i in 0..FACTS_KEPT + 10 {
+            f.note(format!("https://x.test/many/{i}.mp4"), Facts { duration: 1., has_audio: false, size: (1, 1), failed: false });
+        }
+        assert!(f.by_address.len() <= FACTS_KEPT && f.order.len() <= FACTS_KEPT);
+        assert!(!f.by_address.contains_key("https://x.test/many/0.mp4"));
+        assert!(f.by_address.contains_key(&format!("https://x.test/many/{}.mp4", FACTS_KEPT + 9)));
+    }
+
+    /// Files on disk (`DUVET_TEST_VIDEOS`, as movie's test): each one's poster and facts.
+    #[test]
+    #[ignore]
+    fn posters_of_the_files_given() {
+        let dir = std::env::var("DUVET_TEST_VIDEOS").expect("DUVET_TEST_VIDEOS");
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let (picture, facts) = poster_of(&bytes).unwrap_or_else(|e| panic!("{:?}: {e}", entry.path()));
+            let picture = picture.unwrap_or_else(|| panic!("{:?}: no picture decodes", entry.path()));
+            eprintln!("{:?}: {}x{} poster, {facts:?}", entry.path().file_name().unwrap(), picture.width, picture.height);
+            assert_eq!(picture.bgra.len(), (picture.width * picture.height * 4) as usize);
+            assert_eq!(facts.size, (picture.width, picture.height));
+            assert!(facts.duration > 0. && !facts.failed);
+        }
+    }
 
     #[test]
     fn times_read_as_the_controls_write_them() {
