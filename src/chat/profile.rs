@@ -28,6 +28,9 @@ pub struct ProfileOpen {
     pub request: &'static str,
     /// The card's height as last drawn, which keeps it inside the window.
     pub height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The friend request whose menu's Profile opened it (#753): it shows beside the request's card in the Now section
+    /// while the card is there.
+    pub for_request: Option<String>,
 }
 
 /// A person as the card shows them.
@@ -176,7 +179,7 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default() });    observe_contact(user, cx);
+            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default(), for_request: None });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -186,7 +189,7 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default() });    observe_contact(user, cx);
+            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default(), for_request: None });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -220,6 +223,13 @@ impl AppView {
     }
 
     pub(crate) fn profile_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.profile.as_ref()?;
+        // A request's sender, from its menu's Profile, goes with the request's card (#753).
+        if open.for_request.as_deref().is_some_and(|id| !self.now_shows_request(id, cx)) {
+            self.profile = None;
+            cx.notify();
+            return None;
+        }
         let open = self.profile.as_ref()?;
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();

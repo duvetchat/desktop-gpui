@@ -178,8 +178,8 @@ fn attachment_src(id: &str) -> String {
     format!("{}/attachments/{id}", crate::common::host_url())
 }
 
-/// A grid cell: the emoji, 22 px, which a click picks.
-fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Window, &mut App) + 'static, th: &Theme) -> AnyElement {
+/// A grid cell: the emoji, 22 px, which a click picks; its menu on a right-click (emoji_menu).
+fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Window, &mut App) + 'static, on_menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static, th: &Theme) -> AnyElement {
     let hover = th.c.hover;
     div()
         .id(SharedString::from(id))
@@ -191,9 +191,23 @@ fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Wind
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(move |_, window, cx| on_pick(window, cx))
+        .on_mouse_down(gpui::MouseButton::Right, on_menu)
         .child(glyph)
         .tooltip(ui::tooltip::tip(title, None))
         .into_any_element()
+}
+
+/// An emoji's menu in the emoji picker (#753): Copy it, as a reaction's Copy does, and Open the Space a custom one comes
+/// from (pickerEmojiMenu).
+fn emoji_menu(view: gpui::WeakEntity<AppView>, menu: crate::chat::context_menus::PickerEmojiMenu) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    crate::chat::context_menus::on_right_click(view, move |_, _, cx| {
+        use crate::chat::context_menus::Item;
+        let mut items = vec![Item::copy("copy", t(if menu.custom { "media_reaction_copy_name" } else { "media_reaction_copy" }), menu.text.clone())];
+        if let Some(from) = menu.space.as_ref().and_then(|id| store(cx).read(cx).state.space(id).cloned()) {
+            items.push(Item::new("arrow-up-right", tv("shell_menu_open_space", &[("name", from.name.clone().into())]), move |this, _, cx| this.open_place(&from.id, None, crate::shell::pane::OpenHow::Here, cx)));
+        }
+        vec![items]
+    })
 }
 
 /// A sticker's menu in the picker (#445): Send, as its click, and the Space a Space's sticker comes from.
@@ -532,13 +546,14 @@ impl AppView {
                 let _ = e.update(a, |this, cx| this.pick_emoji(code.clone(), w, cx));
             }
         };
+        let menu = |code: &str, custom: Option<&CustomEmoji>| emoji_menu(entity.clone(), crate::chat::context_menus::picker_emoji_menu(code, custom));
         // A Space's emojis under its name: its tab's grid, and the current Space's section under Recently used.
         let space_emojis = |group: &PickerGroup<CustomEmoji>, cx: &mut Context<Self>| {
             let mut cells: Vec<AnyElement> = vec![];
             for ce in &group.items {
                 let code = format!("<:{}:>", ce.id);
                 let f = pick(code.clone(), cx);
-                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
+                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), menu(&code, Some(ce)), th));
             }
             (group.space.name.clone(), cells)
         };
@@ -551,11 +566,11 @@ impl AppView {
             for ce in emoji_groups.iter().flat_map(|g| g.items.iter()).filter(|ce| ce.name.to_lowercase().contains(&query)) {
                 let code = format!("<:{}:>", ce.id);
                 let f = pick(code.clone(), cx);
-                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), th));
+                cells.push(cell(format!("pk-{code}"), emoji_glyph(&code, Some(ce)), format!(":{}:", ce.name), move |w, a| f(&(), w, a), menu(&code, Some(ce)), th));
             }
             for e in emoji_data::search(&query) {
                 let f = pick(e.emoji.clone(), cx);
-                cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+                cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), menu(&e.emoji, None), th));
             }
             if !cells.is_empty() {
                 sections.push((t("media_search_results"), cells));
@@ -607,7 +622,7 @@ impl AppView {
                         let custom = code.strip_prefix("<:").and_then(|r| r.strip_suffix(":>")).and_then(|id| custom_by_id.get(id));
                         let title = custom.map(|c| format!(":{}:", c.name)).or_else(|| emoji_data::all().find(|e| &e.emoji == code).map(|e| e.name.clone())).unwrap_or_else(|| code.clone());
                         let f = pick(code.clone(), cx);
-                        cells.push(cell(format!("pk-r-{code}"), emoji_glyph(code, custom), title, move |w, a| f(&(), w, a), th));
+                        cells.push(cell(format!("pk-r-{code}"), emoji_glyph(code, custom), title, move |w, a| f(&(), w, a), menu(code, custom), th));
                     }
                     sections.push((t("media_emoji_recent"), cells));
                     if let Some(group) = here {
@@ -619,7 +634,7 @@ impl AppView {
                     let mut cells: Vec<AnyElement> = vec![];
                     for e in &emoji_data::categories()[i] {
                         let f = pick(e.emoji.clone(), cx);
-                        cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), th));
+                        cells.push(cell(format!("pk-{}", e.emoji), emoji_glyph(&e.emoji, None), e.name.clone(), move |w, a| f(&(), w, a), menu(&e.emoji, None), th));
                     }
                     sections.push((t(CATEGORIES[i].0), cells));
                 }

@@ -328,6 +328,8 @@ impl AppView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_friends_view(cx);
                 }))
+                // Friends' menu (FriendsMenuItems, #753).
+                .on_mouse_down(MouseButton::Right, crate::shell::friends::friends_menu(cx.entity().downgrade()))
                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
                 .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
@@ -986,6 +988,11 @@ impl AppView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         let trigger = this.status_trigger.clone();
                         this.toggle_status_menu(&trigger, cx);
+                    }))
+                    // The user's own menu (StatusMenu's right-click, #753).
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ev.position, cx);
                     }))
                     // Speaking, the face gets the live ring.
                     .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))
