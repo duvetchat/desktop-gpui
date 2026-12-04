@@ -37,7 +37,7 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings]);
 
 /// The shell's keys (shellShortcut, and PaneView's Ctrl+W): the switcher, the sidebar, and the focused pane's tabs.
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -47,10 +47,14 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// shellShortcut's keys on each system, as the source's desktop app takes them: ⌘K, ⌘T, ⌘W and ⌃⌘S on macOS; Ctrl K,
 /// Ctrl T and Ctrl Shift S elsewhere. Ctrl W closes a tab on every system (PaneView's own key, which no dialog or menu
 /// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
-/// and ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777).
+/// ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777), and ⌘, or Ctrl , opens Settings (isSettingsShortcut).
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
-    let (switcher, new_tab, sidebar, tabs, create) = if mac { ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n") } else { ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n") };
+    let (switcher, new_tab, sidebar, tabs, create, settings) = if mac {
+        ("cmd-k", "cmd-t", "ctrl-cmd-s", "ctrl-cmd-t", "cmd-n", "cmd-,")
+    } else {
+        ("ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t", "ctrl-n", "ctrl-,")
+    };
     let mut keys = vec![
         KeyBinding::new(switcher, OpenSwitcher, None),
         KeyBinding::new(new_tab, NewTab, None),
@@ -60,6 +64,7 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(tabs, ToggleTabs, None),
         KeyBinding::new(create, OpenCreate, None),
+        KeyBinding::new(settings, OpenSettings, None),
     ];
     if mac {
         keys.push(KeyBinding::new("cmd-w", CloseTab, None));
@@ -963,6 +968,14 @@ impl Render for AppView {
                 }
                 this.open_create(true, window, cx);
             }))
+            // Settings' own key, not while they're open or over another dialog (ProfileControls' openSettings). Over a
+            // menu it waits too, as the other shell keys do, rather than open Settings under it.
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.open_settings(cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -1128,12 +1141,13 @@ mod tests {
         assert_eq!(at("ctrl-cmd-t"), Some("shell::ToggleTabs"));
         assert_eq!(at("ctrl-tab"), Some("shell::NextTab"));
         assert_eq!(at("ctrl-shift-tab"), Some("shell::PreviousTab"));
+        assert_eq!(at("cmd-,"), Some("shell::OpenSettings"));
         // Ctrl K and Ctrl T are the text fields' on macOS, as Ctrl Shift S is nothing there.
         for keys in ["ctrl-k", "ctrl-t", "ctrl-shift-s", "ctrl-shift-t"] {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings")];
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).collect::<Vec<_>>());
     }
 
@@ -1165,7 +1179,7 @@ mod tests {
             let at = shell.find(&format!("_: &{action}, ")).unwrap_or_else(|| panic!("{action}"));
             shell[at..].split_once("}))").unwrap().0.to_string()
         };
-        for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate"] {
+        for action in ["NewTab", "CloseTab", "NextTab", "PreviousTab", "ToggleSidebar", "ToggleTabs", "OpenCreate", "OpenSettings"] {
             assert!(handler(action).contains("| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n"), "{action}");
         }
         assert!(shell.contains("fn shell_key_waits(&self, cx: &mut Context<Self>) -> bool {\n        let waits = self.dialog_or_menu_open(cx);\n        if waits {\n            cx.propagate();"));
