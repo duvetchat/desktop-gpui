@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::i18n::format_percent;
 use crate::theme::{radius, theme};
+use crate::ui::LitHover;
 
 const PANEL_W: f32 = 44.;
 
@@ -97,10 +98,10 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
             .rounded(px(8.))
             .cursor_pointer()
             .text_color(th.c.ink2)
-            .hover(move |s| s.bg(hover).text_color(hover_ink))
+            .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
             .child(canvas(move |b, _, _| with(&k1, |s| s.button = b), |_, _, _, _| {}).absolute().size_full())
             .on_hover(move |on, _, cx| hovered(&k2, false, *on, cx))
-            .child(crate::ui::lucide(icon, 14., th.c.ink2))
+            .child(crate::ui::lit_lucide(icon, 14., th.c.ink2, hover_ink))
     };
     let mut out = div().flex_none().child(button);
     if open {

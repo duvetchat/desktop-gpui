@@ -13,7 +13,7 @@ use crate::shell::AppView;
 use crate::store::messages::{DraftFile, Outgoing};
 use crate::store::store;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, LitHover};
 
 /// How often a recording says so to the room.
 const NOTICE_EVERY: Duration = Duration::from_secs(3);
@@ -172,10 +172,10 @@ impl AppView {
         }
         let state = div().flex_none().text_size(px(12.)).text_color(th.c.ink2).child(if paused { t("chat_recording_paused") } else { t("chat_recording_on") });
         let pause = square("rec-pause")
-            .hover(move |s| s.bg(hover).text_color(hover_ink))
+            .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
             .tooltip(ui::tooltip::tip(if paused { t("chat_recording_resume") } else { t("chat_recording_pause") }, None))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_recording_pause(&r2, cx)))
-            .child(ui::lucide(if paused { "play-filled" } else { "pause-filled" }, 16., th.c.ink2));
+            .child(ui::lit_lucide(if paused { "play-filled" } else { "pause-filled" }, 16., th.c.ink2, hover_ink));
         let send = div()
             .id("rec-send")
             .my(px(7.))

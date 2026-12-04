@@ -8,7 +8,7 @@ use crate::model::Space;
 use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::theme::{faces, theme};
-use crate::ui::{self, toast::Kind};
+use crate::ui::{self, LitHover, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -109,10 +109,10 @@ impl AppView {
                     .opacity(0.)
                     .group_hover(group.clone(), |s| s.opacity(1.))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.15)).text_color(danger))
+                    .lit_hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.15)).text_color(danger))
                     .tooltip(ui::tooltip::tip(t("space_invite_revoke"), None))
                     .on_click(cx.listener(move |this, _, _, cx| this.revoke_invite(&sid, &inv, cx)))
-                    .child(ui::lucide("trash-2", 14., th.c.ink2))
+                    .child(ui::lit_lucide("trash-2", 14., th.c.ink2, danger))
                     .child(t("space_invite_revoke"));
                 div()
                     .id(SharedString::from(format!("inv-row-{}", invite.id)))

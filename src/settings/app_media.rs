@@ -14,7 +14,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::storage::Storage;
 use crate::theme::{radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// lib/message-layout.ts's key, and the platform's default: flat rows on Windows, Linux and the web.
 pub const MESSAGE_LAYOUT_KEY: &str = "duvet.messages.layout.v1";
@@ -105,7 +105,8 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: f32, on_pick: impl
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .when(*chosen, |d| d.bg(th.c.seg_thumb).text_color(th.c.ink).shadow(th.shadow.control.clone()))
-                .when(!*chosen, |d| d.text_color(th.c.ink2).hover(move |s| s.text_color(ink)))
+                .when(!*chosen, |d| d.text_color(th.c.ink2))
+                .lit_hover(move |s| if *chosen { s } else { s.text_color(ink) })
                 .on_click(move |_, w, cx| pick(i, w, cx))
                 .child(div().truncate().child(label.clone())),
         );

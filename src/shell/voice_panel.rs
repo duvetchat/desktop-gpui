@@ -160,9 +160,7 @@ impl AppView {
             .gap(px(8.))
             .child(signal)
             .child(
-                div()
-                    .id("vp-place")
-                    .group("vp-place")
+                ui::lit(div().id("vp-place"))
                     .min_w_0()
                     .flex_1()
                     .flex()
@@ -195,7 +193,10 @@ impl AppView {
                                     .when(snap.server_deafened, |d| d.child(crate::chat::voice_tiles::server_voice_mark(false, 10., &th)))
                                     .children(live_mark.map(|(icon, tip)| div().id("vp-live").flex_none().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(icon, 13., if live { th.c.alive_text } else { th.c.ink2 })))),
                             )
-                            .child(div().w_full().h(px(14.4)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(14.4)).text_color(th.c.ink2).group_hover("vp-place", move |s| s.text_color(hover_ink).underline()).child(place)),
+                            .child({
+                                let line = |ink: gpui::Hsla| div().w_full().h(px(14.4)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(14.4)).text_color(ink).child(place.clone());
+                                ui::lit_part(line(th.c.ink2), line(hover_ink).underline())
+                            }),
                     ),
             )
             .when(!people.is_empty(), |d| d.child(faces))

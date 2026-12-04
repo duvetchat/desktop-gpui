@@ -9,7 +9,7 @@ use crate::chat::embeds::Place;
 use crate::chat::model::{Attachment, GatewayMessage, kind};
 use crate::i18n::{chat_file_size, t, tv};
 use crate::theme::{Theme, radius};
-use crate::ui;
+use crate::ui::{self, LitHover};
 
 const PREFIX: &str = "SPOILER_";
 
@@ -188,7 +188,7 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.c.ink2)
-            .hover(move |s| s.bg(hover).text_color(hover_ink))
+            .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
             .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -291,7 +291,7 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(th.c.ink2)
-        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
         .tooltip(ui::tooltip::tip(tv("media_playback_speed", &[("rate", crate::i18n::Arg::Num(rate as f64))]), None))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

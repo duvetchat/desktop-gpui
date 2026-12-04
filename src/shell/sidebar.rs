@@ -17,7 +17,7 @@ use crate::shell::AppView;
 use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, Size, avatar::avatar, svg_image::svg_icon};
+use crate::ui::{self, LitHover, Size, avatar::avatar, svg_image::svg_icon};
 
 /// A count badge (countBadgeClass): 18 px round, bold figures.
 pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
@@ -25,7 +25,12 @@ pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
 }
 
 pub fn chevron(open: bool, th: &Theme) -> impl IntoElement {
-    svg().path(icon("chevron-down")).size(px(12.)).flex_none().text_color(th.c.ink2).with_transformation(Transformation::rotate(gpui::radians(if open { 0. } else { -std::f32::consts::FRAC_PI_2 })))
+    chevron_in(open, th.c.ink2)
+}
+
+/// The chevron in `color`: a lit heading's.
+pub fn chevron_in(open: bool, color: gpui::Hsla) -> impl IntoElement {
+    svg().path(icon("chevron-down")).size(px(12.)).flex_none().text_color(color).with_transformation(Transformation::rotate(gpui::radians(if open { 0. } else { -std::f32::consts::FRAC_PI_2 })))
 }
 
 /// SpaceIcon: the picture, or the name's first letter in the serif on the secondary fill; a rounded square.
@@ -249,9 +254,9 @@ impl AppView {
                 .text_color(th.c.ink2)
                 .text_size(px(13.))
                 .cursor_pointer()
-                .hover(move |s| s.text_color(ink))
+                .lit_hover(move |s| s.text_color(ink))
                 .on_click(cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
-                .child(ui::lucide("search", 15., th.c.ink2))
+                .child(ui::lit_lucide("search", 15., th.c.ink2, ink))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_search_or_jump")))
                 .child(kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)),
         );
@@ -537,14 +542,14 @@ impl AppView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(th.c.ink2)
                             .cursor_pointer()
-                            .hover(move |s| s.text_color(ink))
+                            .lit_hover(move |s| s.text_color(ink))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.space_tree.quiet_open = !open;
                                 this.save_tree(cx);
                                 cx.notify();
                             }))
                             .child(div().truncate().child(tv("shell_quiet_spaces", &[("count", n.into())])))
-                            .child(chevron(open, &th)),
+                            .child(ui::lit_part(chevron(open, &th), chevron_in(open, ink))),
                     );
                 }
             }
@@ -715,7 +720,7 @@ impl AppView {
                     .text_size(px(10.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
-                    .hover(move |s| s.text_color(ink))
+                    .lit_hover(move |s| s.text_color(ink))
                     .on_mouse_down(MouseButton::Right, {
                         let (s, r) = (sp.id.clone(), c.id.clone());
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -729,7 +734,7 @@ impl AppView {
                         this.save_tree(cx);
                         cx.notify();
                     }))
-                    .child(chevron(open, &th))
+                    .child(ui::lit_part(chevron(open, &th), chevron_in(open, ink)))
                     .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
                     .when(mentions > 0 && !open && !hovered, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
                     .when(mentions == 0 && unread && !open && !hovered, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)));
@@ -794,6 +799,8 @@ impl AppView {
         let hovered = manage && self.tree_hover.as_deref() == Some(r.id.as_str());
         let lit_voice = r.kind == ROOM_VOICE && !voice.is_empty();
         let mark_ink = if lit_voice { th.c.alive_text } else { ink };
+        // The mark lights with the name, but a voice room's with people in it, which keeps its green.
+        let mark_lit = if lit_voice || active { mark_ink } else { hover_ink };
         let mut row = div()
             .id(SharedString::from(format!("room-{}", r.id)))
             .h(px(36.))
@@ -809,7 +816,7 @@ impl AppView {
             .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(ink)
             .when(active, |d| d.bg(th.c.accent_tint))
-            .when(!active, |d| d.hover(move |s| s.bg(hover).text_color(hover_ink)))
+            .lit_hover(move |s| if active { s } else { s.bg(hover).text_color(hover_ink) })
             .when(!can_join, |d| d.opacity(0.5))
             .when(can_join, |d| d.cursor_pointer())
             .child(
@@ -819,7 +826,13 @@ impl AppView {
                     .when(!(unread || active || lit_voice), |d| d.opacity(0.75))
                     .child({
                         let typers = crate::shell::typing::typers_at(st, &r.id, crate::common::now_ms());
-                        if typers.is_empty() { ui::lucide(mark, 15., mark_ink).into_any_element() } else { crate::shell::typing::typing_mark(&format!("row-{}", r.id), &typers, 16., mark_ink, th.c.danger) }
+                        if typers.is_empty() {
+                            ui::lit_lucide(mark, 15., mark_ink, mark_lit).into_any_element()
+                        } else {
+                            let key = format!("row-{}", r.id);
+                            let typing = |ink| crate::shell::typing::typing_mark(&key, &typers, 16., ink, th.c.danger);
+                            ui::lit_part(typing(mark_ink), typing(mark_lit)).into_any_element()
+                        }
                     })
                     .when(!can_join, |d| d.child(div().absolute().right(px(-8.)).bottom(px(-4.)).rounded_full().bg(th.c.sb_ring).child(ui::lucide("lock", 14., th.c.danger)))),
             )
@@ -1161,13 +1174,14 @@ impl AppView {
                     .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
                     .when(chosen && !narrow, |d| d.min_w_0().gap(px(6.)).pl(px(8.)).pr(px(10.)))
                     .when(chosen && narrow, |d| d.w(px(30.)).flex_none().justify_center())
-                    .when(!chosen, |d| d.w(px(30.)).flex_none().justify_center().hover(move |s| s.text_color(hover_ink)))
+                    .when(!chosen, |d| d.w(px(30.)).flex_none().justify_center())
+                    .lit_hover(move |s| if chosen { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sidebar_prefs.filter = value;
                         crate::shell::prefs::save_sidebar(&this.sidebar_prefs);
                         cx.notify();
                     }))
-                    .child(svg().path(icon(glyph)).size(px(15.)).flex_none().text_color(ink))
+                    .child(ui::lit_lucide(glyph, 15., ink, hover_ink))
                     .when(chosen && !narrow, |d| d.child(div().min_w_0().truncate().child(t(label))))
                     .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent))),
             );
@@ -1178,7 +1192,7 @@ impl AppView {
 
 /// A room's or a category's control under the pointer (iconButtonClass("sm"), 26 px): the pointer's alone, as the
 /// row's menu holds the same for the keys.
-fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx: &gpui::App) -> gpui::Stateful<Div> {
+fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx: &gpui::App) -> ui::Lit {
     let th = theme(cx);
     let (hover, hover_ink) = (th.c.sb_hover, th.c.ink);
     div()
@@ -1191,9 +1205,9 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
         .rounded(px(8.))
         .text_color(th.c.ink2)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
         .tooltip(ui::tooltip::tip(tip, None))
-        .child(svg().path(icon(glyph)).size(px(size)).text_color(th.c.ink2))
+        .child(ui::lit_lucide(glyph, size, th.c.ink2, hover_ink))
 }
 
 /// What the sidebar lists under its filter, in order (SpaceNav's sections).
