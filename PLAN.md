@@ -60,7 +60,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 
 ## Components
 - [ ] src/mainview/src/lib/components/ActivityList.svelte
-- [ ] src/mainview/src/lib/components/AddSpaceModal.svelte
+- [x] src/mainview/src/lib/components/AddSpaceModal.svelte
 - [ ] src/mainview/src/lib/components/AudioFilePlayer.svelte
 - [ ] src/mainview/src/lib/components/AuthScene.svelte
 - [x] src/mainview/src/lib/components/AuthorTag.svelte
@@ -80,7 +80,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ComponentSelect.svelte (the closed field; its popover to come)
 - [x] src/mainview/src/lib/components/ConfirmDialog.svelte
 - [ ] src/mainview/src/lib/components/ConversationView.svelte (bar actions, members column and ConversationUnavailable on this platform; the messages come with the E2E core)
-- [ ] src/mainview/src/lib/components/CreateChooser.svelte (Chat and Group; Space waits for AddSpaceModal)
+- [x] src/mainview/src/lib/components/CreateChooser.svelte
 - [x] src/mainview/src/lib/components/DMSidebar.svelte
 - [ ] src/mainview/src/lib/components/DefaultContextMenu.svelte
 - [x] src/mainview/src/lib/components/DeferredResponse.svelte
@@ -103,7 +103,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/InteractionModal.svelte
 - [ ] src/mainview/src/lib/components/InviteEmbed.svelte
 - [x] src/mainview/src/lib/components/InviteModal.svelte
-- [ ] src/mainview/src/lib/components/JoinInviteModal.svelte
+- [x] src/mainview/src/lib/components/JoinInviteModal.svelte
 - [ ] src/mainview/src/lib/components/KeyboardLayer.svelte
 - [x] src/mainview/src/lib/components/Licenses.svelte
 - [x] src/mainview/src/lib/components/MascotPeek.svelte
@@ -260,7 +260,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/api/error-wording.ts
 - [ ] src/mainview/src/lib/api/friends.ts
 - [ ] src/mainview/src/lib/api/interactions.ts
-- [ ] src/mainview/src/lib/api/invites.ts
+- [x] src/mainview/src/lib/api/invites.ts
 - [ ] src/mainview/src/lib/api/messages.ts
 - [x] src/mainview/src/lib/api/moderation.ts
 - [ ] src/mainview/src/lib/api/notifications.ts
