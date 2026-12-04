@@ -4,10 +4,12 @@
 //! volume where it lands, and a drag follows the pointer anywhere in the window until the button is released.
 //!
 //! Each control's state is kept by its id, outside any view, so a message's player (drawn with no window at hand) has
-//! one as the playback bar's does.
+//! one as the playback bar's does. Past `STATES_KEPT` controls, those left alone (pointed at by nothing, closed, not
+//! dragged) go: each frame notes again where the controls shown are.
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -28,14 +30,34 @@ struct VolumeState {
     over_panel: bool,
     open: bool,
     dragging: bool,
-    /// Moves on every hover change, so a delay that ran out finds whether something changed meanwhile.
+    /// Moves on every hover change, so a delay that ran out finds whether something changed meanwhile: unique across
+    /// every control (`TURNS`), so a control forgotten and noted again never takes an older delay's turn.
     turn: u64,
     button: Bounds<Pixels>,
 }
 
-fn with<T>(id: &str, f: impl FnOnce(&mut VolumeState) -> T) -> T {
+impl VolumeState {
+    /// Nothing points at it, its panel is closed and nothing drags it: what it holds is noted again as it's drawn.
+    fn left_alone(&self) -> bool {
+        !(self.over_button || self.over_panel || self.open || self.dragging)
+    }
+}
+
+/// The controls kept before those left alone go.
+const STATES_KEPT: usize = 256;
+
+static TURNS: AtomicU64 = AtomicU64::new(0);
+
+fn states() -> std::sync::MutexGuard<'static, HashMap<String, VolumeState>> {
     static STATES: OnceLock<Mutex<HashMap<String, VolumeState>>> = OnceLock::new();
-    let mut all = STATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    STATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn with<T>(id: &str, f: impl FnOnce(&mut VolumeState) -> T) -> T {
+    let mut all = states();
+    if all.len() >= STATES_KEPT && !all.contains_key(id) {
+        all.retain(|_, s| !s.left_alone());
+    }
     f(all.entry(id.to_string()).or_default())
 }
 
@@ -52,7 +74,7 @@ fn hovered(id: &str, panel: bool, on: bool, cx: &mut App) {
         } else {
             s.over_button = on;
         }
-        s.turn += 1;
+        s.turn = TURNS.fetch_add(1, Ordering::Relaxed) + 1;
         s.turn
     });
     let wait = if on { 80 } else { 250 };
@@ -203,6 +225,19 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_left_alone_go_past_their_budget() {
+        with("vol-test-open", |s| s.open = true);
+        with("vol-test-dragged", |s| s.dragging = true);
+        for i in 0..STATES_KEPT * 3 {
+            with(&format!("vol-test-{i}"), |s| s.button = Bounds::default());
+        }
+        let all = states();
+        assert!(all.len() <= STATES_KEPT + 2, "{} controls kept", all.len());
+        assert!(all.get("vol-test-open").is_some_and(|s| s.open));
+        assert!(all.get("vol-test-dragged").is_some_and(|s| s.dragging));
+    }
 
     #[test]
     fn the_volume_rises_from_the_tracks_foot() {

@@ -4,8 +4,8 @@
 //! video without sound), full screen and ⋮ (Download, Playback speed); under them, the timeline (the part played white,
 //! the part loaded lighter), which seeks where it's pressed or dragged. Picture in picture has no window here. A file
 //! no decoder here takes (VP9, HEVC, AV1) hands its play to the system's player, as the port did before.
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{AnyElement, App, Bounds, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder, px};
 
@@ -30,17 +30,17 @@ pub struct VideoSpec {
     pub size: (f32, f32),
 }
 
-thread_local! {
-    static TIMELINES: RefCell<HashMap<String, Bounds<Pixels>>> = Default::default();
-    static VOLUMES: RefCell<HashMap<String, Bounds<Pixels>>> = Default::default();
+/// Where a control is drawn, which its handlers read: one for each control of each render, which its canvas sets as the
+/// frame is laid out and which goes with that frame's element. A map by video kept every video's controls.
+type Placed = Rc<Cell<Bounds<Pixels>>>;
+
+/// A canvas that notes where it's laid out.
+fn placed(at: Placed) -> gpui::Canvas<()> {
+    gpui::canvas(move |b, _, _| at.set(b), |_, _, _, _| {})
 }
 
 /// The ⋮ menu open: its video's key and URL, and the button it opens from.
 static MENU: std::sync::Mutex<Option<(String, String, Bounds<Pixels>)>> = std::sync::Mutex::new(None);
-
-thread_local! {
-    static MENU_BUTTONS: RefCell<HashMap<String, Bounds<Pixels>>> = Default::default();
-}
 
 /// Chromium's playback speeds.
 const RATES: [f32; 8] = [0.25, 0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
@@ -87,8 +87,8 @@ pub fn leave_full_screen() {
     *FULL_SCREEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-fn fraction(map: &'static std::thread::LocalKey<RefCell<HashMap<String, Bounds<Pixels>>>>, key: &str, x: Pixels) -> Option<f32> {
-    let b = map.with(|m| m.borrow().get(key).copied())?;
+/// Where `x` falls along a control laid out at `b`, from 0 to 1; none before it's laid out.
+fn fraction(b: Bounds<Pixels>, x: Pixels) -> Option<f32> {
     let w = f32::from(b.size.width);
     (w > 0.).then(|| (f32::from(x - b.origin.x) / w).clamp(0., 1.))
 }
@@ -139,13 +139,14 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
     let paused = !v.playing;
     let shown_always = paused || failed;
     // The controls: a gradient, the timeline, then the row.
-    let timeline_key = key.clone();
     let loaded = v.load == Load::Ready;
     let played = if v.duration > 0. { (v.position / v.duration).clamp(0., 1.) as f32 } else { 0. };
     let timeline = {
         let k = key.clone();
         let k2 = key.clone();
         let (url, url2, muted) = (spec.url.clone(), spec.url.clone(), spec.muted);
+        let at = Placed::default();
+        let (at_down, at_move) = (at.clone(), at.clone());
         div()
             .id(SharedString::from(format!("video-time-{key}")))
             .relative()
@@ -155,7 +156,7 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
             .flex()
             .items_center()
             .cursor_pointer()
-            .child(gpui::canvas(move |b, _, _| TIMELINES.with(|m| m.borrow_mut().insert(timeline_key.clone(), b)), |_, _, _, _| {}).absolute().size_full())
+            .child(placed(at).absolute().size_full())
             .child(
                 div()
                     .relative()
@@ -170,13 +171,13 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| {
                 cx.stop_propagation();
-                if let Some(f) = fraction(&TIMELINES, &k, e.position.x) {
+                if let Some(f) = fraction(at_down.get(), e.position.x) {
                     player::seek_to(&k, &url, muted, f);
                 }
             })
             .on_mouse_move(move |e, _, _| {
                 if e.pressed_button == Some(gpui::MouseButton::Left) {
-                    if let Some(f) = fraction(&TIMELINES, &k2, e.position.x) {
+                    if let Some(f) = fraction(at_move.get(), e.position.x) {
                         player::seek_to(&k2, &url2, muted, f);
                     }
                 }
@@ -212,7 +213,8 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
     let volume = {
         let k = key.clone();
         let k2 = key.clone();
-        let vk = key.clone();
+        let at = Placed::default();
+        let at_down = at.clone();
         let muted = v.muted;
         let level = if v.muted { 0. } else { v.volume };
         let vol_group = SharedString::from(format!("video-vol-{key}"));
@@ -243,12 +245,12 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .child(gpui::canvas(move |b, _, _| VOLUMES.with(|m| m.borrow_mut().insert(vk.clone(), b)), |_, _, _, _| {}).absolute().size_full())
+                    .child(placed(at).absolute().size_full())
                     .child(div().relative().w_full().h(px(4.)).rounded_full().bg(gpui::hsla(0., 0., 1., 0.3)).child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(level)).rounded_full().bg(ink)))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| {
                         cx.stop_propagation();
-                        if let Some(f) = fraction(&VOLUMES, &k2, e.position.x) {
+                        if let Some(f) = fraction(at_down.get(), e.position.x) {
                             player::set_volume(&k2, f);
                         }
                     }),
@@ -266,12 +268,13 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
     };
     let more = {
         let (key, url) = (key.clone(), spec.url.clone());
-        let mk = key.clone();
+        let at = Placed::default();
+        let at_click = at.clone();
         button(format!("video-more-{key}"), "ellipsis-vertical")
-            .child(gpui::canvas(move |b, _, _| MENU_BUTTONS.with(|m| m.borrow_mut().insert(mk.clone(), b)), |_, _, _, _| {}).absolute().size_full())
+            .child(placed(at).absolute().size_full())
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let at = MENU_BUTTONS.with(|m| m.borrow().get(&key).copied()).unwrap_or_default();
+                let at = at_click.get();
                 let mut m = MENU.lock().unwrap_or_else(|e| e.into_inner());
                 *m = if m.as_ref().is_some_and(|(k, _, _)| *k == key) { None } else { Some((key.clone(), url.clone(), at)) };
                 drop(m);

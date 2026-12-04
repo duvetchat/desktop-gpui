@@ -252,25 +252,36 @@ pub struct Facts {
     pub failed: bool,
 }
 
-/// The facts of the videos shown lately, by their address as ui::picture keeps it: `FACTS_KEPT` at most, the oldest
-/// going first.
+/// The facts of the videos shown lately, by a hash of their address as ui::picture keeps it (an address is a few
+/// hundred bytes, which every video shown kept twice): `FACTS_KEPT` at most, the oldest going first.
 #[derive(Default)]
 struct FactsKept {
-    by_address: HashMap<String, Facts>,
-    order: std::collections::VecDeque<String>,
+    by_address: HashMap<u64, Facts>,
+    order: std::collections::VecDeque<u64>,
 }
 
 const FACTS_KEPT: usize = 4096;
 
+/// An address's key among the facts kept: 64 bits, which two of 4096 addresses share once in about 10^12 times.
+fn facts_key(address: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(address)
+}
+
 impl FactsKept {
-    fn note(&mut self, address: String, facts: Facts) {
-        if self.by_address.insert(address.clone(), facts).is_none() {
-            self.order.push_back(address);
+    fn note(&mut self, address: &str, facts: Facts) {
+        let key = facts_key(address);
+        if self.by_address.insert(key, facts).is_none() {
+            self.order.push_back(key);
         }
         while self.order.len() > FACTS_KEPT {
             let Some(old) = self.order.pop_front() else { break };
             self.by_address.remove(&old);
         }
+    }
+
+    fn get(&self, address: &str) -> Option<&Facts> {
+        self.by_address.get(&facts_key(address))
     }
 }
 
@@ -281,12 +292,11 @@ fn facts_kept() -> std::sync::MutexGuard<'static, FactsKept> {
 
 /// Notes a video's facts, as its poster is decoded (or fails to be).
 pub fn note_facts(url: &str, facts: Facts) {
-    let address = crate::ui::picture::kept_by(url).into_owned();
-    facts_kept().note(address, facts);
+    facts_kept().note(&crate::ui::picture::kept_by(url), facts);
 }
 
 fn facts_of(url: &str) -> Option<Facts> {
-    facts_kept().by_address.get(crate::ui::picture::kept_by(url).as_ref()).cloned()
+    facts_kept().get(&crate::ui::picture::kept_by(url)).cloned()
 }
 
 /// A video's facts and its first picture, when one of its first 60 decodes, from its file's bytes (ui::picture's
@@ -701,11 +711,16 @@ mod tests {
         // A store of its own, so the test noting facts beside it keeps them.
         let mut f = FactsKept::default();
         for i in 0..FACTS_KEPT + 10 {
-            f.note(format!("https://x.test/many/{i}.mp4"), Facts { duration: 1., has_audio: false, size: (1, 1), failed: false });
+            f.note(&format!("https://x.test/many/{i}.mp4"), Facts { duration: i as f64, has_audio: false, size: (1, 1), failed: false });
         }
         assert!(f.by_address.len() <= FACTS_KEPT && f.order.len() <= FACTS_KEPT);
-        assert!(!f.by_address.contains_key("https://x.test/many/0.mp4"));
-        assert!(f.by_address.contains_key(&format!("https://x.test/many/{}.mp4", FACTS_KEPT + 9)));
+        assert!(f.get("https://x.test/many/0.mp4").is_none());
+        let last = FACTS_KEPT + 9;
+        assert_eq!(f.get(&format!("https://x.test/many/{last}.mp4")).map(|f| f.duration), Some(last as f64));
+        // The same address noted again keeps one place.
+        f.note(&format!("https://x.test/many/{last}.mp4"), Facts { duration: 0., has_audio: true, size: (1, 1), failed: false });
+        assert!(f.by_address.len() <= FACTS_KEPT && f.order.len() <= FACTS_KEPT);
+        assert_eq!(f.get(&format!("https://x.test/many/{last}.mp4")).map(|f| f.has_audio), Some(true));
     }
 
     /// Files on disk (`DUVET_TEST_VIDEOS`, as movie's test): each one's poster and facts.
