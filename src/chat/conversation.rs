@@ -554,7 +554,7 @@ pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>,
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .when(*status == 1, |d| d.child(crate::shell::sidebar::status_dot(1, *mobile_only, 8., 0., th.c.bg, th)))
+                    .when(*status == 1, |d| d.child(crate::shell::sidebar::status_dot(1, *mobile_only, None, th.c.bg, th)))
                     .child(crate::i18n::tv("people_conversation_status", &[("status", status_key.into())])),
             );
             if let Some((listening, text)) = &intro.activity {

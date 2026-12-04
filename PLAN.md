@@ -1,6 +1,6 @@
 # Port of desktop-electrobun to GPUI
 
-Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `71218bd044a94729f5d7998c38de0b5a945080b3` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 71218bd044a94729f5d7998c38de0b5a945080b3:<path>`).
+Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `215e70bbbed5ba594cf3085fbc644146b5c62a2d` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 215e70bbbed5ba594cf3085fbc644146b5c62a2d:<path>`).
 
 ## Phases
 
@@ -78,6 +78,7 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ComponentSelect.svelte (the closed field; its popover to come)
 - [x] src/mainview/src/lib/components/ConfirmDialog.svelte
 - [ ] src/mainview/src/lib/components/ConversationView.svelte (bar actions, members column and ConversationUnavailable on this platform; the messages come with the E2E core)
+- [ ] src/mainview/src/lib/components/CreateChooser.svelte (Chat and Group; Space waits for AddSpaceModal)
 - [x] src/mainview/src/lib/components/DMSidebar.svelte
 - [ ] src/mainview/src/lib/components/DefaultContextMenu.svelte
 - [x] src/mainview/src/lib/components/DeferredResponse.svelte

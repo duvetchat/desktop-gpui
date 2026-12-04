@@ -252,7 +252,6 @@ impl AppView {
                     }, cx)),
             );
         }
-        let focused = tv_.input.read(cx).is_focused(window);
         if !tv_.loading && tv_.error.is_none() {
             // The chat's box with the thread's draft: its suggestions, files and error over it.
             let key = format!("thread:{}", tv_.root.id);
@@ -263,7 +262,7 @@ impl AppView {
             foot = foot
                 .children(crate::chat::composer::files_tray(&key, &files, &th, cx))
                 .children(self.box_error.get(&key).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
-                .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, &key, !files.is_empty(), picker_open, focused, true, &th, cx)));
+                .child(div().relative().children(suggest_menu).child(crate::chat::composer::field(&input, &key, !files.is_empty(), picker_open, true, &th, cx)));
         }
         let close = {
             let e = entity.clone();

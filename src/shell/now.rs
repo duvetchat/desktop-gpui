@@ -15,7 +15,7 @@ use crate::i18n::{t, tv};
 use crate::model::ROOM_VOICE;
 use crate::permissions::{flag, has_permission, shown_rooms};
 use crate::shell::pane::OpenHow;
-use crate::shell::sidebar::{chevron, space_icon, status_dot};
+use crate::shell::sidebar::{chevron, space_icon, with_presence};
 use crate::shell::AppView;
 use crate::store::state::State;
 use crate::theme::{Theme, theme};
@@ -437,9 +437,9 @@ impl AppView {
                             .rounded_full()
                             .cursor_pointer()
                             .tooltip(ui::tooltip::tip(tip, None))
-                            .child(avatar(SharedString::from(format!("now-face-{uid}")), src.clone(), name, 26.))
+                            // The face's ring, then the face with the dot its Avatar draws (OnlineFriendFaces).
                             .child(ui::ring(2., th.c.sb_ring, px(13.)))
-                            .child(status_dot(*status, *mobile, 9., 2., th.c.sb_ring, &th).absolute().right(px(-1.)).bottom(px(-1.))),
+                            .child(with_presence(avatar(SharedString::from(format!("now-face-{uid}")), src.clone(), name, 26.), 26., Some(*status), *mobile, th.c.sb_ring, &th)),
                     );
                 }
                 if more > 0 {

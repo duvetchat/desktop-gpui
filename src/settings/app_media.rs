@@ -260,8 +260,20 @@ impl AppView {
                 });
             }, cx)
         };
+        // The open chats: tabs on top, a vertical list, or hidden (#777), which the tabs' toggle shows again where they
+        // were hidden from.
+        let chats = {
+            const MODES: [&str; 3] = ["tabs", "vertical", "hidden"];
+            let labels: Vec<String> = ["settings_open_chats_tabs", "settings_open_chats_vertical", "settings_open_chats_hidden"].iter().map(|k| t(k)).collect();
+            let width = segmented_width(&labels);
+            let opts: Vec<(String, bool)> = labels.into_iter().zip(MODES).map(|(label, mode)| (label, lp.open_chats == mode)).collect();
+            let v = cx.entity().downgrade();
+            segmented("seg-chats", &opts, width, move |i, _, cx| {
+                let _ = v.update(cx, |this, cx| this.set_open_chats(MODES[i], cx));
+            }, cx)
+        };
         let rows = vec![
-            recipes::row(None, t("settings_open_chats_label"), Some(t("settings_open_chats_line")), false, vec![seg("seg-chats", ["settings_open_chats_tabs", "settings_open_chats_vertical"], lp.open_chats == "tabs", |l, first| l.open_chats = if first { "tabs" } else { "vertical" }.into(), cx)], cx),
+            recipes::row(None, t("settings_open_chats_label"), Some(t("settings_open_chats_line")), false, vec![chats], cx),
             recipes::row(None, t("settings_keyboard_label"), Some(t("settings_keyboard_line")), false, vec![seg("seg-keys", ["settings_keyboard_off", "settings_keyboard_on"], !lp.keyboard_navigation, |l, first| l.keyboard_navigation = !first, cx)], cx),
         ];
         out.push(recipes::group(Some(t("settings_layout_title")), None, false, rows, cx));

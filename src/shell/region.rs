@@ -80,6 +80,8 @@ impl AppView {
             }
             kept
         });
+        // A list's fades go with its part: shown again, it opens on its chat, and nothing fades.
+        self.row_fades.retain(|id, _| placed.contains(id));
         crate::ui::picture::note_placed(window, &placed);
     }
 }

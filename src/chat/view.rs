@@ -67,6 +67,68 @@ struct Row {
     mention: Option<(bool, bool)>,
     /// Bubbles, not flat rows (Settings → Appearance).
     bubbles: bool,
+    /// Where its fade up into its place is, eased, while it runs: a message that just came (RowFades).
+    fade: Option<f32>,
+}
+
+/// How long a row's fade up runs (app.css's message-in, #781).
+const FADE_MS: u128 = 180;
+/// How far below its place a row fading up starts.
+const FADE_RISE: f32 = 4.;
+
+/// rowFades (lib/arrivals.ts, #781): the rows of one message list that fade up as it draws them, each once: those of
+/// messages that just came (State::just_came), new to the list since it last drew. Nothing fades as the list opens on a
+/// chat, nor before its first page is in, nor while it shows a jump's pages, where what comes below is a page of
+/// history: it draws what it has at once. A row drawn already doesn't fade again, not as its list draws it again (an
+/// edit, a reaction) nor as it comes back a moment later (a jump's pages left it out, the present's brought it back).
+/// Each list follows its own rows: a chat shown in two panes fades a message in both.
+#[derive(Default)]
+pub struct RowFades {
+    chat: Option<String>,
+    /// Whether the list drew this chat with its first page in (MessageList's placeVisit).
+    placed: bool,
+    drawn: std::collections::HashSet<String>,
+    /// The rows it faded, while they still count as just come: after that, `came` holds them back by itself.
+    faded: std::collections::HashSet<String>,
+    /// The rows fading, and since when (ms since the epoch).
+    fading: std::collections::HashMap<String, u128>,
+}
+
+impl RowFades {
+    /// As the list draws `ids`, its chat's rows: the chat they are of, whether its first page is in (`loaded`), and
+    /// whether it is at the chat's newest messages rather than on a jump's pages (`present`). The rows that start to
+    /// fade.
+    pub fn step(&mut self, chat: &str, ids: &[&str], loaded: bool, present: bool, now: u128, came: impl Fn(&str) -> bool) -> Vec<String> {
+        if self.chat.as_deref() != Some(chat) {
+            *self = RowFades { chat: Some(chat.to_string()), ..RowFades::default() };
+        }
+        self.faded.retain(|id| came(id.as_str()));
+        self.fading.retain(|_, at| now.saturating_sub(*at) < FADE_MS);
+        let fresh: Vec<String> = if self.placed && present {
+            ids.iter().filter(|id| !self.drawn.contains(**id) && !self.faded.contains(**id) && came(**id)).map(|id| id.to_string()).collect()
+        } else {
+            vec![]
+        };
+        for id in &fresh {
+            self.faded.insert(id.clone());
+            self.fading.insert(id.clone(), now);
+        }
+        self.drawn = ids.iter().map(|id| id.to_string()).collect();
+        self.placed |= loaded;
+        fresh
+    }
+
+    /// Where a row's fade is at `now`, eased (about message-in's cubic-bezier(0.2, 0.9, 0.3, 1)): none once it's over.
+    pub fn progress(&self, id: &str, now: u128) -> Option<f32> {
+        let at = self.fading.get(id)?;
+        let t = now.saturating_sub(*at) as f32 / FADE_MS as f32;
+        (t < 1.).then(|| gpui::ease_out_quint()(t))
+    }
+
+    /// Whether a row of it still fades, for the next frame to go on with it.
+    pub fn running(&self, now: u128) -> bool {
+        self.fading.values().any(|at| now.saturating_sub(*at) < FADE_MS)
+    }
 }
 
 /// mentionRuns: each message's mention of the user, and its place in a run of them (the oldest, alone). A day or the
@@ -93,6 +155,14 @@ fn mention_runs(messages: &[GatewayMessage], shapes: &[GroupShape], unread_from:
             Some((!older, !older && !newer))
         })
         .collect()
+}
+
+/// PRISM_WASH (lib/prism.ts): the wash behind a flat row that mentions the user, alone or in a run of them (#780). It is
+/// one gradient from left to right, from the mention's violet at the row's left edge, by its border, to nothing at its
+/// right. That violet is Prism's tint (prism_gem), not the border's: the names on the row are written in the border's,
+/// which as a fill would hide them.
+fn mention_wash(th: &Theme) -> gpui::Background {
+    gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), 1.))
 }
 
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
@@ -284,7 +354,7 @@ impl AppView {
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
         // The rows take the messages over: one copy of the list a frame, not three.
-        let rows: Vec<Row> = messages
+        let mut rows: Vec<Row> = messages
             .into_iter()
             .enumerate()
             .map(|(i, m)| {
@@ -304,18 +374,31 @@ impl AppView {
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                     mention: runs[i],
                     bubbles,
+                    fade: None,
                     message: m,
                 }
             })
             .collect();
+        // The fade of what comes (#781): this list's rows of messages that just came, new to it, fade up into their place
+        // as it draws them, each pane's list its own (the region it's drawn in), and the frames go on while one does.
+        let now = crate::common::now_ms();
+        let fades = self.row_fades.entry(window.current_view()).or_default();
+        let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
+        fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));
+        for row in rows.iter_mut() {
+            row.fade = fades.progress(&row.message.id, now);
+        }
+        if fades.running(now) {
+            window.request_animation_frame();
+        }
         let has_more = room_list.has_more && (!before_joining || crate::chat::conversation::pages_past_joining(cx.entity().downgrade(), room_id, oldest_seq, cx));
         let more_below = room_list.has_more_below;
         let loading = room_list.loading;
         let failed = room_list.failed;
         // The chat's start shows above its oldest message once there's nothing older.
         let with_intro = !has_more && !failed;
-        // The list's last row is the 20 px it leaves under its newest message (its pb-4 and the message's mb-1), where the
-        // typing line sits without covering a message.
+        // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
+        // field (#769), so it needs no room here.
         let count = rows.len() + usize::from(with_intro) + 1;
         let view = self.room_view(room_id, window, cx);
         let first = rows.first().map(|r| r.message.id.clone());
@@ -447,7 +530,7 @@ impl AppView {
             let i = ix - usize::from(with_intro);
             match all_rows.get(i) {
                 Some(row) => message_row(row, &room, &space_id, &md_names, &seen, &entity, &th, cx),
-                None => div().h(px(20.)).into_any_element(),
+                None => div().h(px(14.)).into_any_element(),
             }
         })
         .flex_1()
@@ -489,7 +572,6 @@ impl AppView {
             let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
             window.focus(&handle);
         }
-        let focused_ring = input.read(cx).is_focused(window);
         // Who's typing here now, the user aside, each for 5 s after their notice; the next to end redraws.
         let now = crate::common::now_ms();
         let typers: Vec<crate::store::state::Typer> = st.typing.get(room_id).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
@@ -501,7 +583,6 @@ impl AppView {
             })
             .detach();
         }
-        let typing_line = (!typers.is_empty()).then(|| typing_line(&typers, &th));
         let key_notices = conversation.as_ref().map(|c| self.key_change_notices(c, cx)).unwrap_or_default();
         let state_bar = conversation.as_ref().and_then(|c| self.conversation_state_bar(c, cx));
         let offers = conversation.as_ref().map(|c| self.shared_offers(c, cx)).unwrap_or_default();
@@ -519,8 +600,6 @@ impl AppView {
                     .relative()
                     .flex_none()
                     .px(px(28.))
-                    .pb(px(14.))
-                    .children(typing_line)
                     .children(key_notices)
                     .children(state_bar)
                     .children(offers)
@@ -529,8 +608,10 @@ impl AppView {
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
                     .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
                         Some(row) => d.child(row),
-                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, focused_ring, false, &th, cx)),
-                    })),
+                        None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, false, &th, cx)),
+                    }))
+                    // Its last row: who's typing, the room under the field, which has no padding of its own (#769).
+                    .child(typing_line(&typers, &th)),
             )
             .into_any_element()
     }
@@ -574,8 +655,19 @@ fn ghost_mark(size: f32, th: &Theme) -> AnyElement {
     crate::ui::svg_image::svg_image(&svg).w(px(size * 64. / 72.)).h(px(size)).into_any_element()
 }
 
-/// TypingIndicator: a small glass pill over the list's bottom: the ghost, its violet dots, then who's typing.
+/// TYPING_STRIP: the height of the strip that says who's typing under the message box, whether or not anyone does: the
+/// room under the box's field, as much as the sidebar's foot keeps under the profile row, so the two stay level.
+pub(crate) const TYPING_STRIP: f32 = 20.;
+
+/// TypingIndicator: the strip under the message box (#769), the composer bar's last row and as wide as the box. It has
+/// no surface of its own: the bar's ground, with the ghost, its violet dots and who's typing on it while someone types,
+/// and nothing while nobody does. Its TYPING_STRIP px are kept either way, so neither the box nor the list moves as it
+/// fills and empties.
 fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement {
+    let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);
+    if typers.is_empty() {
+        return strip.into_any_element();
+    }
     let sentence = crate::shell::typing::typing_sentence(typers).unwrap_or_default();
     // The dots while someone types; recording alone, the sentence says it.
     let typing = typers.iter().any(|t| !t.recording);
@@ -592,22 +684,8 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
             },
         )
     };
-    div()
-        .absolute()
-        .top(px(-22.))
-        .left(px(28.))
-        .h(px(20.))
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .pl(px(6.))
-        .pr(px(8.))
-        .rounded_full()
-        .bg(th.c.glass)
-        .text_size(px(12.))
-        .text_color(th.c.ink2)
-        .child(ghost_mark(20., th))
+    strip
+        .child(ghost_mark(16., th))
         .when(typing, |d| d.child(div().mr(px(2.)).flex().items_center().gap(px(4.)).child(dot(0)).child(dot(1)).child(dot(2))))
         .child(div().min_w_0().truncate().child(sentence))
         .into_any_element()
@@ -680,10 +758,37 @@ fn skeleton(th: &Theme) -> impl IntoElement {
 
 fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let inner = message_row_inner(row, room, space_id, names, seen, entity, th, cx);
-    match crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity) {
+    let inner = match crate::chat::actions::row_menu(room, space_id, &row.message, row.failed, entity) {
         Some(on_menu) => div().w_full().on_mouse_down(gpui::MouseButton::Right, on_menu).child(inner).into_any_element(),
         None => inner,
+    };
+    // A message that comes fades up into its place (#781), its day's label with it; the unread line over it doesn't.
+    let inner = match row.fade {
+        Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),
+        None => inner,
+    };
+    match row.divider {
+        Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),
+        None => inner,
     }
+}
+
+/// The "new messages" line over the first unread message.
+fn unread_divider(n: usize, th: &Theme) -> impl IntoElement {
+    div()
+        .mt(px(16.))
+        .mb(px(8.))
+        .px(px(28.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .text_size(px(11.5))
+        .line_height(relative(1.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink)
+        .child(div().h(px(1.)).flex_1().bg(th.c.line))
+        .child(tv("chat_unread_divider", &[("count", n.into())]))
+        .child(div().h(px(1.)).flex_1().bg(th.c.line))
 }
 
 /// MessageList's author target: a right-click on an author's picture or name opens their member menu, whose Profile
@@ -734,24 +839,6 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
 fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
-    if let Some(n) = row.divider {
-        col = col.child(
-            div()
-                .mt(px(16.))
-                .mb(px(8.))
-                .px(px(28.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .text_size(px(11.5))
-                .line_height(relative(1.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(th.c.ink)
-                .child(div().h(px(1.)).flex_1().bg(th.c.line))
-                .child(tv("chat_unread_divider", &[("count", n.into())]))
-                .child(div().h(px(1.)).flex_1().bg(th.c.line)),
-        );
-    }
     if row.shape.new_day {
         col = col.child(
             div()
@@ -942,10 +1029,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(row.shape.first, |d| if row.mention.is_some_and(|(top, _)| !top) { d.pt(px(6.)) } else { d.mt(px(12.)).pt(px(6.)) })
         .when(row.failed, |d| d.bg(crate::theme::mix_alpha(th.c.danger, 0.1)))
         .when(row.highlighted && !row.failed, |d| d.bg(th.c.accent_tint))
-        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| {
-            let reach = if row.mention.is_some_and(|(_, only)| only) { 0.55 } else { 0.62 };
-            d.bg(gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), reach)))
-        })
+        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))
         .when(!row.failed && row.mention.is_none(), |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
         .on_hover({
@@ -1650,4 +1734,184 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
     let _ = view.update(cx, |this, cx| {
         this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), cx);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FADE_MS, FADE_RISE, RowFades};
+    use std::collections::HashSet;
+
+    // The file as committed: a Windows checkout has CRLF.
+    fn source(s: &str) -> String {
+        s.replace("\r\n", "\n")
+    }
+
+    // desktop#769: who's typing is the composer bar's last row, a strip of TYPING_STRIP px whether or not anyone types,
+    // in place of a pill over the list; the bar has no padding under the field, as the sidebar's foot keeps the strip's
+    // height under the profile row, so the two stay level; and the message box shows no ring as it takes the focus.
+    #[test]
+    fn who_is_typing_is_the_strip_under_the_box_and_the_box_has_no_focus_ring() {
+        assert_eq!(super::TYPING_STRIP, 20.);
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        let bar = &chat[chat.find(".child(body)").unwrap()..];
+        assert!(bar.contains(".flex_none()\n                    .px(px(28.))\n                    .children(key_notices)"), "the composer bar keeps no padding under the field");
+        let field = bar.find("crate::chat::composer::field(").unwrap();
+        assert!(bar[field..].contains(".child(typing_line(&typers, &th)),\n            )"), "the strip is the bar's last row");
+        assert!(!chat.contains("(!typers.is_empty()).then(|| typing_line"), "the strip is there while nobody types too");
+        let line = &view[view.find("fn typing_line(").unwrap()..view.find("/// ChatIntro").unwrap()];
+        assert!(line.contains("let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);"));
+        assert!(!line.contains(".absolute()") && !line.contains("th.c.glass"), "no pill over the list");
+        // The list leaves 14 px over the bar, as it holds no typing line any more.
+        assert!(chat.contains("None => div().h(px(14.)).into_any_element(),"));
+        // The sidebar's foot keeps the strip's height under the profile row.
+        assert!(source(include_str!("../shell/sidebar.rs")).contains(".pt(px(8.))\n            .pb(px(crate::chat::view::TYPING_STRIP))"));
+        // One line round the field, focused or not.
+        let composer = source(include_str!("composer.rs"));
+        let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
+        assert!(field.contains(".child(ui::ring(1., th.c.line, px(16.)))"));
+        assert!(!field.contains("focused") && !field.contains("th.c.accent_tint, px(16.)"));
+    }
+
+    // desktop#780: a mention's wash is one gradient straight across its row, from the mention's violet at its left to
+    // nothing at its right, a lone mention's and a run's alike, where a lone one's ended a little past the middle.
+    #[test]
+    fn a_mentions_wash_runs_from_its_violet_on_the_left_to_nothing_on_the_right() {
+        let th = crate::theme::Theme::new(crate::theme::Mode::Dark);
+        let gem = th.c.prism_gem;
+        assert_eq!(super::mention_wash(&th), gpui::linear_gradient(90., gpui::linear_color_stop(gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(gem, 0.), 1.)));
+        let view = source(include_str!("view.rs"));
+        assert!(view.contains("\n        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))\n"));
+        assert!(!view.contains(&["let reach", " = if row.mention"].concat()));
+    }
+
+    // desktop#781 (lib/arrivals.ts's rowFades): the rows of a list that fade up as it draws them, each once: those of
+    // messages that just came, new to the list since it last drew, once its first page is in and while it's at the
+    // chat's newest messages. Nothing else a list draws fades.
+    fn page(from: u32, to: u32) -> Vec<String> {
+        (from..=to).map(|n| format!("m{n:03}")).collect()
+    }
+
+    fn with(list: &[String], more: &[&str]) -> Vec<String> {
+        list.iter().cloned().chain(more.iter().map(|id| id.to_string())).collect()
+    }
+
+    /// One draw of `chat`'s rows, its first page in, at the present or on a jump's pages, at 0 ms.
+    fn draw(fades: &mut RowFades, chat: &str, rows: &[String], present: bool, came: &HashSet<String>) -> Vec<String> {
+        let ids: Vec<&str> = rows.iter().map(String::as_str).collect();
+        fades.step(chat, &ids, true, present, 0, |id| came.contains(id))
+    }
+
+    /// A room's list on screen, its newest page drawn as its first page came in.
+    fn opened(list: &[String], came: &HashSet<String>) -> RowFades {
+        let mut fades = RowFades::default();
+        let ids: Vec<&str> = list.iter().map(String::as_str).collect();
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+        assert!(draw(&mut fades, "room", list, true, came).is_empty());
+        fades
+    }
+
+    #[test]
+    fn a_message_that_comes_fades_up_as_its_list_draws_it_once() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        // Its list draws it again for a reaction, an edit, its card: it stays.
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+    }
+
+    #[test]
+    fn two_messages_that_come_together_both_fade() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.extend(["m131".to_string(), "m132".to_string()]);
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131", "m132"]), true, &came), ["m131", "m132"]);
+    }
+
+    #[test]
+    fn nothing_fades_as_a_list_opens_on_a_chat_what_just_came_there_too() {
+        let came: HashSet<String> = ["m130".to_string(), "m020".to_string()].into();
+        let mut fades = RowFades::default();
+        // A list the store kept, whose first page is in as it's first drawn.
+        assert!(draw(&mut fades, "room", &page(31, 130), true, &came).is_empty());
+        // Another chat's: the list opens on it.
+        assert!(draw(&mut fades, "other", &page(1, 20), true, &came).is_empty());
+    }
+
+    #[test]
+    fn a_page_of_history_above_or_a_jumps_pages_below_never_fades() {
+        let list = page(31, 130);
+        let came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        assert!(draw(&mut fades, "room", &[page(1, 30), list.clone()].concat(), true, &came).is_empty());
+        assert!(draw(&mut fades, "room", &[page(1, 30), list.clone(), page(131, 140)].concat(), false, &came).is_empty());
+    }
+
+    #[test]
+    fn nothing_fades_on_a_jumps_pages_and_what_came_meanwhile_stays_as_it_is_once_back() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), false, &came).is_empty());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+        // Nor before the list's first page is in.
+        let mut fades = RowFades::default();
+        let ids = ["m131"];
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+        assert!(fades.step("room", &ids, false, true, 0, |id| came.contains(id)).is_empty());
+    }
+
+    #[test]
+    fn a_row_that_faded_doesnt_fade_again_as_it_comes_back_a_moment_later() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        // A jump's pages leave it out, and the present's bring it back.
+        assert!(draw(&mut fades, "room", &page(1, 100), false, &came).is_empty());
+        assert!(draw(&mut fades, "room", &with(&list, &["m131"]), true, &came).is_empty());
+    }
+
+    #[test]
+    fn each_list_follows_its_own_rows_a_chat_in_two_panes_fades_in_both() {
+        let list = page(31, 130);
+        let mut came = HashSet::new();
+        let mut first = opened(&list, &came);
+        let mut second = opened(&list, &came);
+        came.insert("m131".to_string());
+        assert_eq!(draw(&mut first, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+        assert_eq!(draw(&mut second, "room", &with(&list, &["m131"]), true, &came), ["m131"]);
+    }
+
+    // app.css's message-in: up 4 px into its place as it fades in, in 180 ms, then the row is drawn as any other; the
+    // frames go on while a row fades. The unread line over it doesn't fade.
+    #[test]
+    fn a_fade_rises_four_pixels_into_place_in_180_ms_then_is_over() {
+        assert_eq!((FADE_MS, FADE_RISE), (180, 4.));
+        let list = page(1, 3);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m004".to_string());
+        let rows = with(&list, &["m004"]);
+        let ids: Vec<&str> = rows.iter().map(String::as_str).collect();
+        assert_eq!(fades.step("room", &ids, true, true, 1_000, |id| came.contains(id)), ["m004"]);
+        assert_eq!(fades.progress("m004", 1_000), Some(0.));
+        let mid = fades.progress("m004", 1_000 + FADE_MS / 2).unwrap();
+        assert!(mid > 0.5 && mid < 1., "eased out: {mid}");
+        assert!(fades.running(1_000 + FADE_MS - 1));
+        assert_eq!(fades.progress("m004", 1_000 + FADE_MS), None);
+        assert!(!fades.running(1_000 + FADE_MS));
+        assert_eq!(fades.progress("m003", 1_000), None);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),"));
+        assert!(code.contains("Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),"));
+        assert!(code.contains("fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));"));
+        assert!(code.contains("if fades.running(now) {\n            window.request_animation_frame();"));
+    }
 }

@@ -1,8 +1,8 @@
 //! MembersColumn, MembersPanel, MemberList and MembersButton, with lib/members.ts's memberGroups and
 //! lib/name-colors.ts's nameColor: a Space's members at the pane's right (260 px), under their highest hoisted role
-//! while online, the other online ones under Online, everyone offline under Offline, each by name, a row 48 px with a
-//! 35 px avatar; and the bar's button, the members' icon and the word, that opens and closes the column, which each
-//! kind of chat keeps in the layout prefs.
+//! while online, the other online ones under Online, everyone offline under Offline, each by name, a row 44 px with a
+//! 35 px avatar and a 1 px gap below it; and the bar's button, the members' icon, that opens and closes the column,
+//! which each kind of chat keeps in the layout prefs.
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
@@ -21,8 +21,13 @@ use crate::ui::{self, avatar::avatar};
 pub const MEMBERS_COLUMN_MIN_PANE: f32 = 700.;
 /// MembersColumn's width (its w-65).
 pub const MEMBERS_COLUMN: f32 = 260.;
-/// MEMBER_ROW: a members list's row (MEMBER_ROW_TRIGGER's h-12), within its 8 px margins.
-pub const MEMBER_ROW: f32 = 48.;
+/// MEMBER_ROW_GAP: the gap below each row of a members list (MemberList's pb-px), so that one row, and the banner behind
+/// it, reads apart from the next (#770): a whole px, as half of one draws unevenly from one display's scale to another's.
+pub const MEMBER_ROW_GAP: f32 = 1.;
+/// A members list's row (MEMBER_ROW_TRIGGER's h-11), within its 8 px margins.
+const MEMBER_ROW_HEIGHT: f32 = 44.;
+/// MEMBER_ROW: a members list's row with the gap below it, the stride its rows in view and its spacers are counted by.
+pub const MEMBER_ROW: f32 = MEMBER_ROW_HEIGHT + MEMBER_ROW_GAP;
 /// GROUP_HEADING: a group's heading in a members list (its h-9).
 pub const GROUP_HEADING: f32 = 36.;
 const ROW_MARGIN: f32 = 8.;
@@ -166,66 +171,54 @@ impl AppView {
         self.members_button_of(roomy.then_some(false), column_open, MembersOf::Space(space.id.clone()), t("people_members_title"), Some(room.to_string()), cx)
     }
 
-    /// MembersButton over any chat's members: the members' icon and the word, where a few of their faces were, which
-    /// read as people to press rather than as the list's button. With a column (`Some(group)`) it toggles the rooms'
-    /// column or the groups'; without one (a DM, a narrow pane) it opens the member list in a popover under it, its
-    /// right edge at the button's. It is the last of a chat's actions, right before the pane's More.
+    /// MembersButton over any chat's members: the members' icon alone, an icon button the size and look of the pins'
+    /// beside it (#776). It had the word too, which made it too big a button for what it does, and a few of the members'
+    /// faces before that, which read as people to press rather than as the list's button. With a column (`Some(group)`)
+    /// it toggles the rooms' column or the groups', its tooltip saying what a press does; without one (a DM, a narrow
+    /// pane) it opens the member list in a popover under it, its right edge at the button's, its tooltip its name: the
+    /// members and how many are online. It is the last of a chat's actions, right before the pane's More.
     pub(crate) fn members_button_of(&mut self, column: Option<bool>, column_open: bool, of: MembersOf, title: String, room: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let popover_open = column.is_none() && self.members_popover.as_ref().is_some_and(|p| p.of == of);
         let column_open = column_open || popover_open;
         let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
-        let th = theme(cx).clone();
-        let hover = th.c.hover;
-        div()
-            .id("members-button")
-            .h(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .pl(px(7.))
-            .pr(px(9.))
-            .rounded(radius::TILE)
-            .text_size(px(12.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(th.c.ink2)
-            .cursor_pointer()
-            .when(column_open, |d| d.bg(th.c.accent_tint))
-            .when(!column_open, |d| d.hover(move |s| s.bg(hover)))
-            .tooltip(ui::tooltip::tip(match column {
-                None => t("people_members_title"),
-                Some(_) if column_open => t("people_members_hide"),
-                Some(_) => t("people_members_show"),
-            }, None))
-            .relative()
-            .child({
-                // The button's own box, its padding included, which the popover's right edge goes by.
-                let b = bounds.clone();
-                gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
-            })
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let Some(group) = column else {
-                    this.members_popover = if this.members_popover.as_ref().is_some_and(|p| p.of == of) {
-                        None
-                    } else {
-                        Some(MembersPopover { of: of.clone(), room: room.clone(), title: title.clone(), anchor: bounds.get() })
-                    };
-                    cx.notify();
-                    return;
+        let (b, tip_of) = (bounds.clone(), of.clone());
+        let on_click = cx.listener(move |this, _, _, cx| {
+            let Some(group) = column else {
+                this.members_popover = if this.members_popover.as_ref().is_some_and(|p| p.of == of) {
+                    None
+                } else {
+                    Some(MembersPopover { of: of.clone(), room: room.clone(), title: title.clone(), anchor: bounds.get() })
                 };
-                if group {
-                    this.layout.members_column.groups = !this.layout.members_column.groups;
-                    crate::shell::edge::save_layout_prefs(&this.layout);
-                    cx.notify();
-                    return;
-                }
-                this.layout.members_column.rooms = !this.layout.members_column.rooms;
+                cx.notify();
+                return;
+            };
+            if group {
+                this.layout.members_column.groups = !this.layout.members_column.groups;
                 crate::shell::edge::save_layout_prefs(&this.layout);
                 cx.notify();
-            }))
-            .child(ui::lucide("users", 16., th.c.ink2))
-            .child(t("people_members_title"))
+                return;
+            }
+            this.layout.members_column.rooms = !this.layout.members_column.rooms;
+            crate::shell::edge::save_layout_prefs(&this.layout);
+            cx.notify();
+        });
+        // Pressed while the column or the popover is open.
+        ui::icon_button("members-button", "users", ui::Size::Md, column_open, false, on_click, cx)
+            .relative()
+            // The button's own box, which the popover's right edge goes by.
+            .child(gpui::canvas(move |at, _, _| b.set(at), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(move |window, cx| {
+                let text = match column {
+                    None => {
+                        let st = crate::store::store(cx).read(cx).state.clone();
+                        tv("people_members_label", &[("online", members_of(&tip_of, &st).map_or(0, |m| m.iter().filter(|m| m.status != 0).count()).into())])
+                    }
+                    Some(_) if column_open => t("people_members_hide"),
+                    Some(_) => t("people_members_show"),
+                };
+                ui::tooltip::tip(text, None)(window, cx)
+            })
             .into_any_element()
     }
 
@@ -316,7 +309,8 @@ impl AppView {
                         .id(SharedString::from(format!("member-{}", m.user_id)))
                         .mx(px(ROW_MARGIN))
                         .flex_none()
-                        .h(px(MEMBER_ROW))
+                        .h(px(MEMBER_ROW_HEIGHT))
+                        .mb(px(MEMBER_ROW_GAP))
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -350,7 +344,7 @@ impl AppView {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW)).opacity(if offline { 0.15 } else { 0.25 }))
+                                .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW_HEIGHT, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW_HEIGHT)).opacity(if offline { 0.15 } else { 0.25 }))
                                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
                         }))
                         .child({
@@ -379,7 +373,7 @@ impl AppView {
                                         .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
                                         .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
                                         .into_any_element(),
-                                    None => status_dot(m.status, m.mobile, 10., 2., ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                    None => status_dot(m.status, m.mobile, Some(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
                                 })
                         })
                         .child({
@@ -465,6 +459,15 @@ pub enum MembersOf {
     Conversation(String),
 }
 
+/// The members a popover lists, and its button counts the online ones of: a Space's or a conversation's, none once it's
+/// gone.
+pub fn members_of(of: &MembersOf, st: &State) -> Option<Vec<Member>> {
+    match of {
+        MembersOf::Space(id) => st.space(id).map(|sp| space_members(sp, st)),
+        MembersOf::Conversation(id) => st.conversations.iter().find(|c| &c.id == id).map(|c| conversation_members(c, st)),
+    }
+}
+
 /// MembersButton's popover, open: whose members, the text room Mention writes in, its heading, and the button.
 pub struct MembersPopover {
     pub of: MembersOf,
@@ -481,15 +484,10 @@ impl AppView {
         let (of, room, title, anchor) = (p.of.clone(), p.room.clone(), p.title.clone(), p.anchor);
         let th = theme(cx).clone();
         let st = crate::store::store(cx).read(cx).state.clone();
-        let (members, space) = match &of {
-            MembersOf::Space(id) => match st.space(id) {
-                Some(sp) => (space_members(sp, &st), Some(id.clone())),
-                None => return None,
-            },
-            MembersOf::Conversation(id) => match st.conversations.iter().find(|c| &c.id == id) {
-                Some(c) => (conversation_members(c, &st), None),
-                None => return None,
-            },
+        let members = members_of(&of, &st)?;
+        let space = match &of {
+            MembersOf::Space(id) => Some(id.clone()),
+            MembersOf::Conversation(_) => None,
         };
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) - 20.).min(340.);
@@ -554,6 +552,22 @@ pub fn conversation_members(conv: &crate::model::Conversation, st: &State) -> Ve
 mod tests {
     use super::*;
 
+    // desktop#770: members' rows touched, and two banners one after the other read as one block. A row is 44 px, with a
+    // 1 px gap below it, outside the banner; the rows in view and the spacers go by the stride, row and gap, or the rows
+    // below the top spacer would move a px each time one left the view.
+    #[test]
+    fn a_row_is_44_px_with_a_1_px_gap_below_it_and_the_list_counts_both() {
+        assert_eq!((MEMBER_ROW_HEIGHT, MEMBER_ROW_GAP, MEMBER_ROW), (44., 1., 45.));
+        let src = include_str!("members.rs").replace("\r\n", "\n");
+        // The code, without these tests, which name what they look for.
+        let code = &src[..src.find("mod tests {").unwrap()];
+        assert!(code.contains(".h(px(MEMBER_ROW_HEIGHT))\n                        .mb(px(MEMBER_ROW_GAP))"));
+        // The banner is the row's height, the gap outside it.
+        assert!(code.contains("picture(src, BANNER_W, MEMBER_ROW_HEIGHT, gpui::ObjectFit::Cover)"));
+        // A group of 10 rows under its heading is 10 strides tall.
+        assert_eq!(shown_rows(&[10], 0., GROUP_HEADING + 10. * MEMBER_ROW, 0, MEMBER_ROW), vec![(0, 10)]);
+    }
+
     // lib/members.test.ts's shownRows cases.
     #[test]
     fn the_rows_in_view_and_the_overscan_on_each_side_for_one_group() {
@@ -584,5 +598,20 @@ mod tests {
     fn an_empty_group_and_a_view_of_nothing() {
         assert_eq!(shown_rows(&[0, 3], 0., 1000., 10, MEMBER_ROW), vec![(0, 0), (0, 3)]);
         assert_eq!(shown_rows(&[], 0., 1000., 10, MEMBER_ROW), vec![]);
+    }
+
+    // desktop#776: the bar's members button is the members' icon alone, an icon button as the pins' beside it, pressed
+    // while its column or its popover is open. With a column its tooltip says what a press does; with the popover it is
+    // its name, the members and how many are online.
+    #[test]
+    fn the_members_button_is_the_icon_alone_as_the_pins_button() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let button = src(include_str!("members.rs"));
+        assert!(button.contains("ui::icon_button(\"members-button\", \"users\", ui::Size::Md, column_open, false, on_click, cx)"));
+        assert!(!button.contains(&[".child(t(\"people_members_title\"))", "\n            .into_any_element()"].concat()));
+        assert!(src(include_str!("conversation.rs")).contains("ui::icon_button(SharedString::from(format!(\"pins-{leaf}\")), \"pin\", ui::Size::Md, pins_open, false,"));
+        assert!(button.contains("None => {\n                        let st = crate::store::store(cx).read(cx).state.clone();\n                        tv(\"people_members_label\""));
+        assert_eq!(tv("people_members_label", &[("online", 2usize.into())]), "Members, 2 online");
+        assert_eq!([t("people_members_show"), t("people_members_hide")], ["Show members", "Hide members"]);
     }
 }
