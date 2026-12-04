@@ -263,6 +263,9 @@ pub struct AppView {
     pub(crate) add_state: friends::AddState,
     pub(crate) id_copied: bool,
     pub(crate) id_copy_round: u64,
+    /// The link card whose Copy link was pressed last ("<message>:<card>"), which shows a check for 1.2 s (EmbedCard).
+    pub(crate) link_copied: Option<String>,
+    pub(crate) link_copy_round: u64,
     /// The parts of the window drawn as views of their own, which GPUI keeps between frames (region.rs).
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
@@ -430,6 +433,8 @@ impl AppView {
             add_state: friends::AddState::default(),
             id_copied: false,
             id_copy_round: 0,
+            link_copied: None,
+            link_copy_round: 0,
         }
     }
 
