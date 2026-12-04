@@ -8,8 +8,8 @@ src/mainview/src/lib/fonts), with fontTools and Google's woff2_decompress (fontT
   vietnamese and symbols, as many as the source ships. A browser picks a family's file by each face's unicode-range;
   GPUI's text systems take a face whole, so a face holds every script the source draws in it (#288).
 - Roboto's slanted cuts are the browser's synthetic oblique, which the source draws its italic Roboto with: each glyph
-  sheared by a quarter of its height around its own origin. Its layout tables, advances and side bearings stay the
-  upright's.
+  sheared by a quarter of its height around its own origin, a composite's parts with it (#296). Its layout tables,
+  advances and side bearings stay the upright's.
 
 It checks what it makes: each subset's glyphs drawn as the subset draws them in the merged face, and each slanted glyph
 the upright's sheared.
@@ -65,9 +65,9 @@ def outline(font, glyph):
 
 
 def points(font, name):
-    """A simple glyph's points as its `glyf` entry holds them."""
+    """A glyph's points as its `glyf` entry holds them, a composite's components in their places."""
     glyph = font["glyf"][name]
-    return list(glyph.getCoordinates(font["glyf"])[0]) if glyph.numberOfContours > 0 else []
+    return list(glyph.getCoordinates(font["glyf"])[0]) if glyph.numberOfContours != 0 else []
 
 
 def merged(repo, commit, face, weight):
@@ -98,7 +98,13 @@ def slanted(upright):
     glyf = font["glyf"]
     for name in font.getGlyphOrder():
         glyph = glyf[name]
-        if not glyph.isComposite() and glyph.numberOfContours > 0:
+        if glyph.isComposite():
+            # The browser skews a glyph as it's drawn, its components put together: each one's place moves too (#296).
+            for component in glyph.components:
+                # Placed by its points or transformed, a component would take more than its offset's shear.
+                assert hasattr(component, "x") and not hasattr(component, "transform"), f"{name}: {component.glyphName}"
+                component.x = otRound(component.x + component.y * SLANT)
+        elif glyph.numberOfContours > 0:
             coordinates = glyph.coordinates
             for i, (x, y) in enumerate(coordinates):
                 coordinates[i] = (otRound(x + y * SLANT), y)
@@ -120,10 +126,10 @@ def slanted(upright):
     font = TTFont(io.BytesIO(saved(font)))
     for name in upright.getGlyphOrder():
         assert font["hmtx"][name] == upright["hmtx"][name], f"{name}'s metrics changed"
-        if upright["glyf"][name].isComposite():
-            continue
-        expected = [(otRound(x + y * SLANT), y) for x, y in points(upright, name)]
-        assert points(font, name) == expected, f"{name} isn't the upright's sheared"
+        before, after = points(upright, name), points(font, name)
+        # Within the rounding: a point's own and its component's place, half a unit each.
+        sheared = len(before) == len(after) and all(y1 == y0 and abs(x1 - (x0 + y0 * SLANT)) <= 1 for (x0, y0), (x1, y1) in zip(before, after))
+        assert sheared, f"{name} isn't the upright's sheared"
     return font
 
 

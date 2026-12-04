@@ -141,4 +141,59 @@ mod tests {
             }
         }
     }
+
+    /// A font's composite glyphs (TrueType's `glyf`): each one's ID, with its components' glyphs and offsets.
+    fn composites(font: &[u8]) -> Vec<(usize, Vec<(usize, i32, i32)>)> {
+        let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
+        let be32 = |at: usize| u32::from_be_bytes([font[at], font[at + 1], font[at + 2], font[at + 3]]) as usize;
+        let table = |tag: &str| tables(font).into_iter().find(|(t, _)| t == tag).expect(tag).1;
+        let (head, maxp, loca, glyf) = (table("head"), table("maxp"), table("loca"), table("glyf"));
+        let long = be16(head + 50) == 1;
+        let offset = |i: usize| if long { be32(loca + i * 4) } else { be16(loca + i * 2) * 2 };
+        (0..be16(maxp + 4))
+            // An empty glyph has no record, and a composite's count of contours is negative.
+            .filter(|&i| offset(i + 1) > offset(i) && (be16(glyf + offset(i)) as i16) < 0)
+            .map(|i| {
+                let (mut at, mut parts) = (glyf + offset(i) + 10, Vec::new());
+                loop {
+                    let flags = be16(at);
+                    assert_ne!(flags & 0x2, 0, "glyph {i} places a component by its points");
+                    let (dx, dy, args) = if flags & 0x1 != 0 {
+                        (be16(at + 4) as i16 as i32, be16(at + 6) as i16 as i32, 4)
+                    } else {
+                        (font[at + 4] as i8 as i32, font[at + 5] as i8 as i32, 2)
+                    };
+                    parts.push((be16(at + 2), dx, dy));
+                    // After the offsets, a scale, an x and a y scale, or a two by two matrix.
+                    at += 4 + args + [(0x8, 2), (0x40, 4), (0x80, 8)].iter().find(|(bit, _)| flags & bit != 0).map_or(0, |&(_, n)| n);
+                    if flags & 0x20 == 0 {
+                        return (i, parts);
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// #296: Roboto's slanted cuts shear a composite glyph whole, as the browser skews a glyph as it's drawn: each
+    /// component's place moves by a quarter of its height too, so the acute of Á leans over the A's top, and the colon's
+    /// upper dot sits to the right of its lower one, where they stood upright when only the components were sheared.
+    #[test]
+    fn a_slanted_composite_moves_its_parts_with_the_shear() {
+        for (upright, italic) in [
+            (include_bytes!("../assets/fonts/roboto-400.ttf").as_slice(), include_bytes!("../assets/fonts/roboto-400-italic.ttf").as_slice()),
+            (include_bytes!("../assets/fonts/roboto-500.ttf").as_slice(), include_bytes!("../assets/fonts/roboto-500-italic.ttf").as_slice()),
+            (include_bytes!("../assets/fonts/roboto-700.ttf").as_slice(), include_bytes!("../assets/fonts/roboto-700-italic.ttf").as_slice()),
+        ] {
+            let (upright, italic) = (composites(upright), composites(italic));
+            assert_eq!(upright.len(), italic.len());
+            let mut moved = 0;
+            for ((id, parts), slanted) in upright.iter().zip(&italic) {
+                // x + y / 4, rounded half up as tools/fonts.py rounds it.
+                let sheared = parts.iter().map(|&(glyph, dx, dy)| (glyph, dx + (dy + 2).div_euclid(4), dy)).collect();
+                assert_eq!(slanted, &(*id, sheared), "glyph {id}");
+                moved += parts.iter().filter(|p| p.2 != 0).count();
+            }
+            assert!(moved > 1000, "only {moved} components are placed above or below their glyph's origin");
+        }
+    }
 }
