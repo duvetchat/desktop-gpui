@@ -1256,4 +1256,16 @@ mod tests {
         }
         assert!(files >= 18);
     }
+
+    // TabBar's closeButton (#282): its ×, in the second ink, lights to the first under the pointer with the strong fill
+    // (hover:bg-duvet-hover-strong hover:text-duvet-ink), by the button's own Lit inside the tab's.
+    #[test]
+    fn a_tabs_close_button_lights_its_x_under_the_pointer() {
+        let panes = include_str!("panes.rs").replace("\r\n", "\n");
+        let tab = &panes[panes.find("fn strip_tab(").unwrap()..panes.find("fn paired_tab(").unwrap()];
+        let close = &tab[tab.find("let close = div()").unwrap()..tab.find("let drag = ").unwrap()];
+        assert!(close.contains(".lit_hover(move |s| s.bg(close_hover))"));
+        assert!(close.contains(".child(ui::lit_lucide(\"x\", 12., th.c.ink2, th.c.ink));"));
+        assert!(!close.contains("ui::lucide("), "the × keeps the second ink under the pointer");
+    }
 }

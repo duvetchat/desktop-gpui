@@ -324,13 +324,14 @@ impl AppView {
             .justify_center()
             .rounded(px(6.))
             .when(!is_active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
-            .hover(move |s| s.bg(close_hover))
+            .lit_hover(move |s| s.bg(close_hover))
             .tooltip(ui::tooltip::tip(t("shell_close_tab"), None))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.close_tabs(std::slice::from_ref(&close_id), cx);
             }))
-            .child(ui::lucide("x", 12., th.c.ink2));
+            // Its ×, in the second ink, lights to the first under the pointer (closeButton's hover:text-duvet-ink).
+            .child(ui::lit_lucide("x", 12., th.c.ink2, th.c.ink));
         // A tab drags along the strip, which moves it, to another pane, or to an edge of its own, which splits it
         // (TabBar's drag).
         let drag = crate::shell::room_drag::ChatDrag {
