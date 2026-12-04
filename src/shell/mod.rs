@@ -38,7 +38,7 @@ use gpui::{
 
 use crate::app::{Navigate, Route};
 
-gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings]);
+gpui::actions!(shell, [OpenSwitcher, NewTab, CloseTab, ClosePaneTab, NextTab, PreviousTab, ToggleSidebar, ToggleTabs, OpenCreate, OpenSettings, NextChat, PreviousChat, NextUnread]);
 
 /// A digit's tab, with ⌘ on macOS or Ctrl elsewhere (tabOf): `index` 0 to 7 for 1 to 8, -1 for 9, the last.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -56,7 +56,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// Ctrl T and Ctrl Shift S elsewhere. Ctrl W closes a tab on every system (PaneView's own key, which no dialog or menu
 /// holds back, unlike ⌘W). ⌃Tab and ⌃⇧Tab step through the tabs on both. ⌘N or Ctrl N opens the Create chooser (#771),
 /// ⌃⌘T or Ctrl Shift T shows or hides the tabs (#777), and ⌘, or Ctrl , opens Settings (isSettingsShortcut).
-/// KeyboardLayer's shortcutCommand: ⌘ or Ctrl with 1 to 9 opens the focused pane's tabs, 9 the last.
+/// KeyboardLayer's shortcutCommand: ⌘ or Ctrl with 1 to 9 opens the focused pane's tabs, 9 the last; Alt with ↓ or ↑ its
+/// next or previous one, and Alt Shift ↓ the next chat with unread messages, on every system.
 fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
     let (switcher, new_tab, sidebar, tabs, create, settings) = if mac {
@@ -74,6 +75,9 @@ fn shell_bindings(mac: bool) -> Vec<gpui::KeyBinding> {
         KeyBinding::new(tabs, ToggleTabs, None),
         KeyBinding::new(create, OpenCreate, None),
         KeyBinding::new(settings, OpenSettings, None),
+        KeyBinding::new("alt-down", NextChat, None),
+        KeyBinding::new("alt-up", PreviousChat, None),
+        KeyBinding::new("alt-shift-down", NextUnread, None),
     ];
     if mac {
         keys.push(KeyBinding::new("cmd-w", CloseTab, None));
@@ -997,6 +1001,26 @@ impl Render for AppView {
                 }
                 this.open_tab_at(a.index, cx);
             }))
+            // Alt ↓ and Alt ↑, the focused pane's next and previous tab going round, and Alt Shift ↓, the next chat with
+            // unread messages (KeyboardLayer's "chat" and "unread"): as the digits, not over a dialog or a menu.
+            .on_action(cx.listener(|this, _: &NextChat, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.step_tab(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousChat, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.step_tab(-1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextUnread, _, cx| {
+                if this.shell_key_waits(cx) {
+                    return;
+                }
+                this.open_next_unread(cx);
+            }))
             // The mute and deafen shortcuts, wherever the keyboard is in the window.
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 // Esc leaves a video's full screen.
@@ -1128,7 +1152,8 @@ impl AppView {
         Some(gpui::deferred(div().id("video-full-screen").occlude().absolute().inset_0().bg(gpui::black()).child(el)).with_priority(950).into_any_element())
     }
 
-    /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous of the focused pane's tabs, going round.
+    /// Ctrl+Tab and Ctrl+Shift+Tab, and Alt ↓ and Alt ↑: the next or previous of the focused pane's tabs, going round
+    /// (steppedTab, stepIndex).
     fn step_tab(&mut self, step: i32, cx: &mut Context<Self>) {
         let Some(leaf) = pane::find_leaf(&self.root, &self.focused) else { return };
         let ids: Vec<String> = leaf.tabs.iter().map(|t| t.channel_id.clone()).collect();
@@ -1146,7 +1171,7 @@ mod tests {
     fn written(b: &gpui::KeyBinding) -> (String, &'static str) {
         let k = b.keystrokes()[0].inner();
         let m = k.modifiers;
-        let keys = format!("{}{}{}{}", if m.control { "ctrl-" } else { "" }, if m.platform { "cmd-" } else { "" }, if m.shift { "shift-" } else { "" }, k.key);
+        let keys = format!("{}{}{}{}{}", if m.control { "ctrl-" } else { "" }, if m.alt { "alt-" } else { "" }, if m.platform { "cmd-" } else { "" }, if m.shift { "shift-" } else { "" }, k.key);
         (keys, b.action().name())
     }
 
@@ -1168,7 +1193,7 @@ mod tests {
             assert_eq!(at(keys), None, "{keys}");
         }
         let elsewhere: Vec<_> = shell_bindings(false).iter().map(written).collect();
-        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings")];
+        let want = [("ctrl-k", "shell::OpenSwitcher"), ("ctrl-t", "shell::NewTab"), ("ctrl-w", "shell::ClosePaneTab"), ("ctrl-tab", "shell::NextTab"), ("ctrl-shift-tab", "shell::PreviousTab"), ("ctrl-shift-s", "shell::ToggleSidebar"), ("ctrl-shift-t", "shell::ToggleTabs"), ("ctrl-n", "shell::OpenCreate"), ("ctrl-,", "shell::OpenSettings"), ("alt-down", "shell::NextChat"), ("alt-up", "shell::PreviousChat"), ("alt-shift-down", "shell::NextUnread")];
         let digits = (1..=9).map(|d| (format!("ctrl-{d}"), "shell::OpenTab"));
         assert_eq!(elsewhere, want.iter().map(|(k, a)| (k.to_string(), *a)).chain(digits).collect::<Vec<_>>());
     }
@@ -1197,6 +1222,30 @@ mod tests {
         let panes = include_str!("panes.rs").replace("\r\n", "\n");
         assert!(panes.contains("let keys = keyboard::tab_keys(i, shown, cfg!(target_os = \"macos\"));"));
         assert!(panes.contains("self.paired_tab(tab, &halves, marks, keys, &st, &th, cx)") && panes.contains("self.strip_tab(tab, is_active, marks, keys, &st, &th, cx)"));
+    }
+
+    // KeyboardLayer's shortcutCommand (#312): Alt with ↓ or ↑ opens the focused pane's next or previous tab, going round
+    // as Ctrl Tab does, and Alt Shift ↓ the next chat with unread messages, on every system; Alt Shift ↑ is nothing.
+    // None of them over a dialog or a menu.
+    #[test]
+    fn alt_and_the_arrows_step_through_the_tabs_and_with_shift_open_the_next_unread_chat() {
+        for mac in [true, false] {
+            let on = |keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
+            assert_eq!((on("alt-down"), on("alt-up"), on("alt-shift-down"), on("alt-shift-up")), (Some("shell::NextChat"), Some("shell::PreviousChat"), Some("shell::NextUnread"), None));
+        }
+        let shell = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        for (action, then) in [("NextChat", "this.step_tab(1, cx);"), ("PreviousChat", "this.step_tab(-1, cx);"), ("NextUnread", "this.open_next_unread(cx);")] {
+            let waits = format!("_: &{action}, _, cx| {{\n                if this.shell_key_waits(cx) {{\n                    return;\n                }}\n                {then}");
+            assert!(code.contains(&waits), "{action}");
+        }
+        // The next unread one opens as its row does, a room here with its Space, a conversation in the pane that has it;
+        // with none, a note says so for 2 s.
+        let keyboard = include_str!("keyboard.rs").replace("\r\n", "\n");
+        assert!(keyboard.contains("Some((id, None)) => self.open_conversation(&id, OpenHow::Here, cx),"));
+        assert!(keyboard.contains("Some((id, Some(space))) => self.open_room(&space, &id, OpenHow::Here, cx),"));
+        assert!(keyboard.contains("None => self.toast_with(t(\"shell_nothing_unread\"), Kind::Info, Duration::from_millis(2000), None, cx),"));
+        assert!(keyboard.contains("match next_unread(&order, &unread, self.active_channel().as_deref())"));
     }
 
     #[test]
