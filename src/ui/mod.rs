@@ -188,14 +188,31 @@ pub fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Lit {
+    icon_button_in(id, name, size, active, disabled, None, on_click, cx)
+}
+
+/// `icon_button` with its glyph in `ink`, when given, at rest and under the pointer: a caller's `text-…!`, which wins
+/// over the button's own ink and its hover's. The glyph is an `svg`, which paints in its own colour: a `.text_color`
+/// on the button never reaches it.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button_in(
+    id: impl Into<ElementId>,
+    name: &str,
+    size: Size,
+    active: bool,
+    disabled: bool,
+    ink: Option<Hsla>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Lit {
     let t = theme(cx);
     let (bx, r, glyph) = match size {
         Size::Md => (30., radius::TILE, 16.),
         Size::Sm => (26., px(8.), 14.),
     };
-    let ink = if active { t.c.accent_text } else { t.c.ink2 };
+    let hover_ink = ink.unwrap_or(t.c.ink);
+    let ink = ink.unwrap_or(if active { t.c.accent_text } else { t.c.ink2 });
     let hover = t.c.hover;
-    let hover_ink = t.c.ink;
     lit(div().id(id))
         .size(px(bx))
         .flex()
@@ -310,4 +327,38 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> g
                 .bg(gpui::white())
                 .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.22), offset: gpui::point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::menu::tests::{call_at, sources};
+    use std::path::Path;
+
+    /// An icon button's glyph is an `svg`, which paints in its own colour: no `.text_color` on an icon button, which
+    /// reaches no glyph, and a caller's ink goes in by `icon_button_in`, at rest and under the pointer (#279). A
+    /// webhook's rename, and an emoji's or a sticker's, save with the alive green, as the source's
+    /// `text-duvet-alive-text!`.
+    #[test]
+    fn a_callers_ink_reaches_an_icon_buttons_glyph() {
+        let mut files = vec![];
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut green = vec![];
+        for (path, text) in &files {
+            if path.ends_with(Path::new("ui").join("mod.rs")) {
+                continue;
+            }
+            for name in ["icon_button(", "icon_button_in("] {
+                for (at, _) in text.match_indices(name) {
+                    let call = call_at(text, at + name.len() - 1);
+                    let after = text[at + name.len() - 1 + call.len()..].trim_start();
+                    assert!(!after.starts_with(".text_color("), "{}: an icon button's .text_color never reaches its glyph: {call}", path.display());
+                    if call.contains("Some(th.c.alive_text)") && call.contains("\"check\"") {
+                        green.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        green.sort();
+        assert_eq!(green, ["emojis.rs", "webhooks.rs"]);
+    }
 }
