@@ -45,10 +45,20 @@ impl Movie {
 
 /// Reads a file by its first bytes: the EBML mark is Matroska or WebM, anything else is tried as MP4.
 pub fn demux(bytes: &[u8]) -> Result<Movie, String> {
-    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) { demux_webm(bytes) } else { demux_mp4(bytes) }
+    demux_with(bytes, true).map(|(movie, _)| movie)
 }
 
-fn demux_mp4(bytes: &[u8]) -> Result<Movie, String> {
+/// Its pictures alone, for a poster: the sound isn't decoded, only told of (whether the file has a track a play
+/// decodes).
+pub fn demux_pictures(bytes: &[u8]) -> Result<(Movie, bool), String> {
+    demux_with(bytes, false)
+}
+
+fn demux_with(bytes: &[u8], sound: bool) -> Result<(Movie, bool), String> {
+    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) { demux_webm(bytes, sound) } else { demux_mp4(bytes, sound) }
+}
+
+fn demux_mp4(bytes: &[u8], sound: bool) -> Result<(Movie, bool), String> {
     let mut reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), bytes.len() as u64).map_err(|e| e.to_string())?;
     let (id, timescale, width, height, sps, pps, length_size) = {
         let track = reader.tracks().values().find(|t| matches!(t.media_type(), Ok(mp4::MediaType::H264))).ok_or("no H.264 picture")?;
@@ -75,14 +85,14 @@ fn demux_mp4(bytes: &[u8]) -> Result<Movie, String> {
             s.time -= first;
         }
     }
-    let audio = if has_aac { std::panic::catch_unwind(|| crate::audio::decode::decode_any(bytes.to_vec())).ok().and_then(Result::ok) } else { None };
+    let audio = if has_aac && sound { std::panic::catch_unwind(|| crate::audio::decode::decode_any(bytes.to_vec())).ok().and_then(Result::ok) } else { None };
     if let Some(a) = &audio {
         duration = duration.max(a.duration());
     }
-    Ok(Movie { width, height, duration, codec: Codec::H264 { sps, pps, length_size }, samples, audio })
+    Ok((Movie { width, height, duration, codec: Codec::H264 { sps, pps, length_size }, samples, audio }, has_aac))
 }
 
-fn demux_webm(bytes: &[u8]) -> Result<Movie, String> {
+fn demux_webm(bytes: &[u8], sound: bool) -> Result<(Movie, bool), String> {
     use matroska_demuxer::{Frame, MatroskaFile, TrackType};
     let mut file = MatroskaFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let scale = file.info().timestamp_scale().get() as f64 / 1e9;
@@ -91,7 +101,7 @@ fn demux_webm(bytes: &[u8]) -> Result<Movie, String> {
     let opus = file.tracks().iter().find(|t| t.track_type() == TrackType::Audio && codec_is(t.codec_id(), "A_OPUS")).map(|t| t.track_number().get());
     let mut duration = file.info().duration().map(|d| d * scale).unwrap_or(0.);
     let mut samples = vec![];
-    let mut decoder = opus.and_then(|_| opus_pure::OpusDecoder::new(48_000, 1).ok());
+    let mut decoder = opus.filter(|_| sound).and_then(|_| opus_pure::OpusDecoder::new(48_000, 1).ok());
     let mut pcm = vec![0.0f32; opus_pure::MAX_PACKET_SAMPLES];
     let mut sound: Vec<f32> = vec![];
     let mut frame = Frame::default();
@@ -114,7 +124,7 @@ fn demux_webm(bytes: &[u8]) -> Result<Movie, String> {
     if let Some(a) = &audio {
         duration = duration.max(a.duration());
     }
-    Ok(Movie { width, height, duration, codec: Codec::Vp8, samples, audio })
+    Ok((Movie { width, height, duration, codec: Codec::Vp8, samples, audio }, opus.is_some()))
 }
 
 /// A track's codec ID, which some muxers (GStreamer's) end with a NUL.

@@ -400,12 +400,19 @@ impl AppView {
         )
     }
 
-    /// The file dialog's files go into the room's draft, after those it has.
+    /// The file dialog's files go into the room's draft, after those it has. Its box stays while the dialog is open
+    /// (`picking`), so a chat left meanwhile keeps them.
     pub(crate) fn attach_files(&mut self, room: &str, cx: &mut Context<Self>) {
+        if let Some(v) = self.room_views.get_mut(room) {
+            v.picking = true;
+        }
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         let room = room.to_string();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let paths = match paths.await {
+                Ok(Ok(Some(paths))) => paths,
+                _ => vec![],
+            };
             let files: Vec<crate::store::messages::DraftFile> = cx
                 .background_executor()
                 .spawn(async move {
@@ -421,6 +428,7 @@ impl AppView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(v) = this.room_views.get_mut(&room) {
+                    v.picking = false;
                     v.files.extend(files);
                     cx.notify();
                 }

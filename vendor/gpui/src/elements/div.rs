@@ -2894,8 +2894,18 @@ impl GroupHitboxes {
             .push(hitbox_id);
     }
 
+    /// duvet: a name whose last hitbox goes leaves the map, as `get` reads no hitbox for it either way. GPUI 0.2.2 kept
+    /// it with an empty stack, so every group name ever painted stayed (a message row's `row-<id>`: one entry and its
+    /// string for each message shown since the app started).
     pub fn pop(name: &SharedString, cx: &mut App) {
-        cx.default_global::<Self>().0.get_mut(name).unwrap().pop();
+        let groups = &mut cx.default_global::<Self>().0;
+        let Some(stack) = groups.get_mut(name) else {
+            return;
+        };
+        stack.pop();
+        if stack.is_empty() {
+            groups.remove(name);
+        }
     }
 }
 

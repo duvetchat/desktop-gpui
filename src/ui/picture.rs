@@ -115,6 +115,24 @@ pub fn keep_fetched(src: SharedString, bytes: Arc<Vec<u8>>) {
     keep_in_memory(key, bytes);
 }
 
+/// A file of the API's that never changes, as kept on disk (a video's, which media::player and `poster` read), read
+/// on the caller's thread.
+pub fn read_kept(src: &str) -> Option<Vec<u8>> {
+    let key = kept_by(src);
+    if !crate::ui::picture_disk::keeps(&key, api_host()) {
+        return None;
+    }
+    crate::ui::picture_disk::read(&key)
+}
+
+/// Keeps a video's file of the API's on disk, on the caller's thread.
+pub fn keep_on_disk(src: &str, bytes: &[u8]) {
+    let key = kept_by(src);
+    if crate::ui::picture_disk::keeps(&key, api_host()) {
+        crate::ui::picture_disk::write_video(&key, bytes);
+    }
+}
+
 /// Signing out: the bytes kept, in memory and on disk, go.
 pub fn forget_fetched() {
     if let Ok(mut f) = FETCHED.lock() {
@@ -443,6 +461,97 @@ pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: Obje
     img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
 }
 
+pub enum PosterLoader {}
+
+impl Asset for PosterLoader {
+    type Source = Sized;
+    type Output = Result<Arc<Frames>, ImageCacheError>;
+
+    fn load(source: Self::Source, cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let client = cx.http_client();
+        async move {
+            let res = load_poster(&source, client).await;
+            if let Err(e) = &res {
+                log::warn!("[video] {}'s first picture wasn't drawn: {e}", source.src.split('?').next().unwrap_or(""));
+            }
+            res
+        }
+    }
+}
+
+/// The largest video file a poster is read from, as media::player reads one to play it.
+const POSTER_FILE_MAX: u64 = 64 * 1024 * 1024;
+
+async fn load_poster(source: &Sized, client: std::sync::Arc<dyn gpui::http_client::HttpClient>) -> Result<Arc<Frames>, ImageCacheError> {
+    // A conversation's file as this device's core opened it, or a file of the API's kept on disk: both read off the
+    // window's and the loaders' threads.
+    let src = source.src.clone();
+    let local = smol::unblock(move || match crate::e2e::decrypted::bytes_of_src(&src) {
+        Some(bytes) => Some(bytes),
+        None => read_kept(&src).map(Ok),
+    })
+    .await;
+    let bytes = match local {
+        Some(Ok(bytes)) => bytes,
+        Some(Err(e)) => return Err(anyhow::anyhow!(e).into()),
+        None => {
+            let mut response = client.get(source.src.as_ref(), ().into(), true).await.map_err(ImageCacheError::from)?;
+            if !response.status().is_success() {
+                return Err(anyhow::anyhow!("{} answered {}", source.src.split('?').next().unwrap_or(""), response.status()).into());
+            }
+            // One byte past the most a play reads tells a longer file, cut there as a play cuts it, and not kept.
+            let mut body = Vec::new();
+            response.body_mut().take(POSTER_FILE_MAX + 1).read_to_end(&mut body).await?;
+            body
+        }
+    };
+    // The file kept on disk for its play (media::player reads it there) when whole, its first picture decoded and
+    // shrunk to the box, and the file let go of: a video only shown costs its poster.
+    let (src, width, height, cover) = (source.src.clone(), source.width, source.height, source.fit == Fit::Cover);
+    let read = smol::unblock(move || {
+        let mut bytes = bytes;
+        if bytes.len() as u64 > POSTER_FILE_MAX {
+            bytes.truncate(POSTER_FILE_MAX as usize);
+        } else {
+            keep_on_disk(&src, &bytes);
+        }
+        crate::media::player::poster_of(&bytes)
+    })
+    .await;
+    let (picture, facts) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            // A file no decoder here takes, whatever the box: its play hands it to the system's player. A file that
+            // didn't come (the network, an answer that isn't the file) tells nothing of it, and a play tries again.
+            crate::media::player::note_facts(&source.src, crate::media::player::Facts { duration: 0., has_audio: false, size: (0, 0), failed: true });
+            return Err(anyhow::anyhow!(e).into());
+        }
+    };
+    crate::media::player::note_facts(&source.src, facts);
+    let picture = picture.ok_or_else(|| anyhow::anyhow!("no picture of its first 60 decodes"))?;
+    let (w, h) = (picture.width, picture.height);
+    let buffer = RgbaImage::from_raw(w, h, picture.bgra).ok_or_else(|| anyhow::anyhow!("a picture of {w}x{h} with other pixels"))?;
+    let shrunk = smol::unblock(move || picture_shrink::shrink_pixels(buffer, width, height, cover)).await;
+    Ok(Arc::new(Frames::new(smallvec::smallvec![Frame::new(shrunk)])?))
+}
+
+/// A video's first picture as its poster, decoded at the box it's drawn in (logical pixels) from its file: a picture
+/// as any other here, kept, let go of and fetched again from the disk as `picture`'s are (media::player's facts
+/// keep what the controls show of it meanwhile).
+pub fn poster(url: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
+    let src: SharedString = url.into();
+    let id = gpui::ElementId::Name(format!("poster:{}", kept_by(&src)).into());
+    let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
+    let load = move |window: &mut Window, cx: &mut App| {
+        let scale = window.scale_factor();
+        let source = Sized { src: src.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
+        let out = window.use_asset::<PosterLoader>(&source, cx);
+        note_drawn::<PosterLoader>(window, &source, &out, cx);
+        out.map(|r| r.map(|frames| frames.now(window, cx)))
+    };
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
+}
+
 /// How many bytes of pictures not drawn lately are kept, decoded, for when they show again (a scroll back up, a room
 /// opened again); past it, those drawn longest ago go. GPUI 0.2.2 keeps every asset it loads, and every frame drawn in
 /// its window's atlas, until it's told to let go: kept so, every picture a session showed stayed in memory, each frame
@@ -479,6 +588,47 @@ struct Kept {
     renders: HashMap<gpui::EntityId, u64>,
     /// The cached views each window placed in its last frame.
     placed: HashMap<gpui::WindowId, Vec<gpui::EntityId>>,
+    /// What else is let go of once off screen (media::player's videos), by key: where and when each was drawn last.
+    shown: HashMap<String, Shown>,
+}
+
+/// Where and when something other than a picture was drawn last (`note_shown`), as `Drawn` says it of a picture.
+struct Shown {
+    window: gpui::WindowId,
+    frame: u64,
+    at: std::time::Instant,
+    views: HashMap<gpui::EntityId, u64>,
+}
+
+/// Notes `key` (a video's player) drawn in this frame of its window, by the view being drawn.
+pub(crate) fn note_shown(window: &Window, key: &str) {
+    let id = window.window_handle().window_id();
+    let view = window.current_view();
+    KEPT.with_borrow_mut(|kept| {
+        let frame = kept.frames.get(&id).copied().unwrap_or(0);
+        let shown = kept.shown.entry(key.to_string()).or_insert_with(|| Shown { window: id, frame, at: std::time::Instant::now(), views: HashMap::new() });
+        (shown.window, shown.frame, shown.at) = (id, frame, std::time::Instant::now());
+        shown.views.insert(view, frame);
+    });
+}
+
+/// What `note_shown` noted that its window no longer shows, as a picture is unseen (`forget_unseen`), each with when
+/// it was drawn last. Called after `forget_unseen`, which counts the frame and what the cached views show.
+pub(crate) fn unseen_shown(window: &Window) -> Vec<(String, std::time::Instant)> {
+    let id = window.window_handle().window_id();
+    KEPT.with_borrow(|kept| {
+        let now = kept.frames.get(&id).copied().unwrap_or(0);
+        kept.shown.iter().filter(|(_, s)| s.window == id && now > s.frame + 1 && s.at.elapsed() >= SEEN_LATELY).map(|(k, s)| (k.clone(), s.at)).collect()
+    })
+}
+
+/// What `note_shown` noted that's no longer followed (a player gone).
+pub(crate) fn forget_shown(keys: &[String]) {
+    KEPT.with_borrow_mut(|kept| {
+        for key in keys {
+            kept.shown.remove(key);
+        }
+    });
 }
 
 thread_local! {
@@ -489,7 +639,7 @@ thread_local! {
 
 /// Which of the pictures not drawn lately go, by when each was drawn last and its bytes: those drawn longest ago, until
 /// what stays fits in `budget`.
-fn over_budget(mut idle: Vec<(u64, std::time::Instant, usize)>, budget: usize) -> Vec<u64> {
+pub(crate) fn over_budget<K>(mut idle: Vec<(K, std::time::Instant, usize)>, budget: usize) -> Vec<K> {
     let mut total: usize = idle.iter().map(|(_, _, b)| b).sum();
     idle.sort_by_key(|(_, at, _)| *at);
     let mut gone = vec![];
@@ -603,6 +753,11 @@ pub fn forget_unseen(window: &mut Window, cx: &mut App) {
         for d in kept.drawn.values_mut().filter(|d| d.window == id) {
             if shown_by_views(&mut d.views, renders, &placed) {
                 (d.frame, d.at) = (now, std::time::Instant::now());
+            }
+        }
+        for s in kept.shown.values_mut().filter(|s| s.window == id) {
+            if shown_by_views(&mut s.views, renders, &placed) {
+                (s.frame, s.at) = (now, std::time::Instant::now());
             }
         }
         // The pictures still loading when last drawn, once they're in; one that failed stays as GPUI keeps it.

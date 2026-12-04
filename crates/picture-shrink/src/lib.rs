@@ -30,6 +30,13 @@ fn shrink(buffer: RgbaImage, w: u32, h: u32) -> RgbaImage {
     picture.resize_exact(w, h, FilterType::CatmullRom).into_rgba8()
 }
 
+/// A picture already decoded (a video's first picture) shrunk to the box as `shrink_frames` shrinks a frame, its
+/// channels in the order they came (the filter treats each alike); one already smaller is left as it is.
+pub fn shrink_pixels(buffer: RgbaImage, box_w: u32, box_h: u32, cover: bool) -> RgbaImage {
+    let (w, h) = shrunk_size(buffer.width(), buffer.height(), box_w, box_h, cover);
+    if (w, h) == buffer.dimensions() { buffer } else { shrink(buffer, w, h) }
+}
+
 /// Each frame shrunk to the box, in BGRA.
 pub fn shrink_frames(bytes: &[u8], box_w: u32, box_h: u32, cover: bool) -> anyhow::Result<Vec<Frame>> {
     let format = image::guess_format(bytes)?;
@@ -106,6 +113,17 @@ mod tests {
         let frames = shrink_frames(&gif, 50, 50, true).unwrap();
         assert_eq!(frames.len(), 3);
         assert!(frames.iter().all(|f| f.buffer().dimensions() == (50, 50)));
+    }
+    #[test]
+    fn a_decoded_picture_shrinks_to_its_box_with_its_channels_in_place() {
+        // A video's first picture, 1280×720 in BGRA, in a 400×300 box it's contained in.
+        let bgra = RgbaImage::from_pixel(1280, 720, image::Rgba([10, 20, 30, 255]));
+        let out = shrink_pixels(bgra, 400, 300, false);
+        assert_eq!(out.dimensions(), (400, 225));
+        assert_eq!(out.get_pixel(200, 100).0, [10, 20, 30, 255]);
+        // Smaller than its box, it stays as it is.
+        let small = RgbaImage::from_pixel(320, 180, image::Rgba([1, 2, 3, 255]));
+        assert_eq!(shrink_pixels(small, 640, 360, true).dimensions(), (320, 180));
     }
 }
 

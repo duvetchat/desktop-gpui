@@ -41,6 +41,8 @@ pub struct RoomView {
     pub command: Option<crate::chat::command_mode::CommandMode>,
     /// A thread's box (threadDraft, `thread:<root id>`): its room and its root. Its draft is the thread's own.
     pub thread: Option<(String, String)>,
+    /// The file dialog is open for it: its files come into this box (attach_files).
+    pub picking: bool,
 }
 
 /// What a row needs, read once a frame.
@@ -194,13 +196,27 @@ impl AppView {
         self.room_views.get_mut(room).expect("just made")
     }
 
+    /// The chats no pane shows any more let go of their box and their list's state, as the source unmounts a chat's
+    /// ChatInput when the chat goes (`{#key channelId}`) and places each visit of its MessageList anew (placeVisit: at
+    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files, reply or
+    /// command), as the draft is the box's own here, and so does one the file dialog is open for; a thread's box
+    /// stays while its thread is open, or while it holds a draft, which lasts while the app runs as the source's
+    /// threadDraft does. A chat shown again gets a new box, its list placed as a first visit's.
+    pub(crate) fn let_go_of_boxes(&mut self, held: &std::collections::HashSet<String>, cx: &App) {
+        let open_thread = self.thread.as_ref().map(|t| format!("thread:{}", t.root.id));
+        self.room_views.retain(|key, v| {
+            let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.command.is_some() || v.picking;
+            box_stays(key, held, open_thread.as_deref(), draft)
+        });
+    }
+
     /// The room a box sends to: a thread's box its thread's room, a room's box its own.
     pub(crate) fn box_room(&self, key: &str) -> String {
         self.room_views.get(key).and_then(|v| v.thread.as_ref().map(|(room, _)| room.clone())).unwrap_or_else(|| key.to_string())
     }
 
-    /// A thread's box (Chat's threadComposer): the chat's box with a draft of its own (`thread:<root id>`), kept
-    /// while the app runs, as the thread's draft is.
+    /// A thread's box (Chat's threadComposer): the chat's box with a draft of its own (`thread:<root id>`), kept while
+    /// its thread is open, and while it holds a draft for as long as the app runs, as the thread's draft is.
     pub(crate) fn thread_box(&mut self, room: &str, root: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<MessageBox> {
         let key = format!("thread:{root}");
         if !self.room_views.contains_key(&key) {
@@ -311,7 +327,7 @@ impl AppView {
             .detach();
             let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread });
+            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false });
         }
     }
 
@@ -1736,6 +1752,12 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
     });
 }
 
+/// Whether a chat's box stays once the panes change (AppView::let_go_of_boxes): one a pane shows, the open thread's,
+/// or one holding a draft.
+fn box_stays(key: &str, held: &std::collections::HashSet<String>, open_thread: Option<&str>, draft: bool) -> bool {
+    held.contains(key) || open_thread == Some(key) || draft
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FADE_MS, FADE_RISE, RowFades};
@@ -1913,5 +1935,19 @@ mod tests {
         assert!(code.contains("Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),"));
         assert!(code.contains("fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));"));
         assert!(code.contains("if fades.running(now) {\n            window.request_animation_frame();"));
+    }
+
+    #[test]
+    fn only_the_boxes_shown_with_a_draft_or_of_the_open_thread_stay() {
+        let held: HashSet<String> = ["room-a".to_string()].into();
+        let open = Some("thread:0193");
+        assert!(super::box_stays("room-a", &held, open, false));
+        assert!(super::box_stays("room-b", &held, open, true));
+        assert!(!super::box_stays("room-b", &held, open, false));
+        // A thread's box: while its thread is open, or with a draft.
+        assert!(super::box_stays("thread:0193", &held, open, false));
+        assert!(super::box_stays("thread:0194", &held, open, true));
+        assert!(!super::box_stays("thread:0194", &held, open, false));
+        assert!(!super::box_stays("thread:0193", &held, None, false));
     }
 }
