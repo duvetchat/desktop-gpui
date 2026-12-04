@@ -204,6 +204,11 @@ impl AppView {
                         .child(
                             div()
                                 .id(SharedString::from(format!("now-call-{id}")))
+                                .relative()
+                                .child(crate::shell::keyboard::jump_spot({
+                                    let open = id.clone();
+                                    move |this, _, cx| this.open_conversation(&open, OpenHow::Here, cx)
+                                }))
                                 .min_w_0()
                                 .flex_1()
                                 .flex()
@@ -354,6 +359,11 @@ impl AppView {
                     body = body.child(
                         div()
                             .id(SharedString::from(format!("now-room-{room_id}")))
+                            .relative()
+                            .child(crate::shell::keyboard::jump_spot({
+                                let (space, room) = (space_id.clone(), room_id.clone());
+                                move |this, _, cx| this.open_room(&space, &room, OpenHow::Here, cx)
+                            }))
                             .h(px(34.))
                             .w_full()
                             .flex()
@@ -432,6 +442,11 @@ impl AppView {
                         div()
                             .id(SharedString::from(format!("now-friend-{uid}")))
                             .relative()
+                            // OnlineFriendFaces' click: the direct conversation with the friend (onFriend, openFriendDM).
+                            .child(crate::shell::keyboard::jump_spot({
+                                let uid = uid.clone();
+                                move |this, _, cx| this.open_friend_dm(&uid, OpenHow::Here, cx)
+                            }))
                             .flex_none()
                             .when(i > 0, |d| d.ml(px(-8.)))
                             .rounded_full()
@@ -446,6 +461,8 @@ impl AppView {
                     row = row.child(
                         div()
                             .id("now-more-friends")
+                            .relative()
+                            .child(crate::shell::keyboard::jump_spot(|this, _, cx| this.show_friends_view(cx)))
                             .ml(px(6.))
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
