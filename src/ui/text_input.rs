@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
     UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
@@ -26,6 +26,26 @@ pub fn word_start_before(text: &str, at: usize) -> usize {
 /// The end of the word after `at` (the text's end when none): where Ctrl+→ goes.
 pub fn word_end_after(text: &str, at: usize) -> usize {
     text.unicode_word_indices().map(|(i, w)| i + w.len()).find(|e| *e > at).unwrap_or(text.len())
+}
+
+/// The caret's width, which the line's end leaves room for.
+const CARET_WIDTH: Pixels = px(1.5);
+
+/// How far the line is scrolled to the left, as an `<input>` scrolls its text: while focused, from where it was, just
+/// enough to bring the caret into view, and never past the line's end, so a text made shorter fills the field again;
+/// unfocused, back at its start, where a browser puts it on blur.
+fn line_scroll(offset: Pixels, caret_x: Pixels, line_width: Pixels, width: Pixels, focused: bool) -> Pixels {
+    if !focused {
+        return px(0.);
+    }
+    let offset = if caret_x < offset {
+        caret_x
+    } else if caret_x + CARET_WIDTH > offset + width {
+        caret_x + CARET_WIDTH - width
+    } else {
+        offset
+    };
+    offset.min(line_width + CARET_WIDTH - width).max(px(0.))
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -116,6 +136,8 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far the line is scrolled to the left, as last painted (line_scroll).
+    scroll_x: Pixels,
     is_selecting: bool,
     masked: bool,
     disabled: bool,
@@ -138,6 +160,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            scroll_x: px(0.),
             is_selecting: false,
             masked: false,
             disabled: false,
@@ -393,7 +416,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        self.content_offset(line.closest_index_for_x(position.x - bounds.left()))
+        self.content_offset(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -552,9 +575,10 @@ impl EntityInputHandler for TextInput {
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
+        let left = bounds.left() - self.scroll_x;
         Some(Bounds::from_corners(
-            point(bounds.left() + last_layout.x_for_index(self.display_offset(range.start)), bounds.top()),
-            point(bounds.left() + last_layout.x_for_index(self.display_offset(range.end)), bounds.bottom()),
+            point(left + last_layout.x_for_index(self.display_offset(range.start)), bounds.top()),
+            point(left + last_layout.x_for_index(self.display_offset(range.end)), bounds.bottom()),
         ))
     }
 
@@ -566,7 +590,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-        let utf8_index = last_layout.index_for_x(point.x - line_point.x)?;
+        let utf8_index = last_layout.index_for_x(line_point.x + self.scroll_x)?;
         Some(self.offset_to_utf16(self.content_offset(utf8_index)))
     }
 }
@@ -612,6 +636,7 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    scroll: Pixels,
 }
 
 impl IntoElement for TextElement {
@@ -703,11 +728,14 @@ impl Element for TextElement {
         let line = window.text_system().shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = if input.content.is_empty() { px(0.) } else { line.x_for_index(cursor) };
+        // The line scrolls sideways to keep the caret in view, and the caret and the selection go with it.
+        let scroll = line_scroll(input.scroll_x, cursor_pos, line.width, bounds.size.width, input.focus_handle.is_focused(window));
+        let left = bounds.left() - scroll;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
-                    Bounds::new(point(bounds.left() + cursor_pos, bounds.top()), size(px(1.5), bounds.bottom() - bounds.top())),
+                    Bounds::new(point(left + cursor_pos, bounds.top()), size(CARET_WIDTH, bounds.bottom() - bounds.top())),
                     palette.ink,
                 )),
             )
@@ -715,15 +743,15 @@ impl Element for TextElement {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(bounds.left() + line.x_for_index(selected_range.start), bounds.top()),
-                        point(bounds.left() + line.x_for_index(selected_range.end), bounds.bottom()),
+                        point(left + line.x_for_index(selected_range.start), bounds.top()),
+                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
                     mix_alpha(palette.accent, 0.35),
                 )),
                 None,
             )
         };
-        PrepaintState { line: Some(line), cursor, selection }
+        PrepaintState { line: Some(line), cursor, selection, scroll }
     }
 
     fn paint(
@@ -738,21 +766,26 @@ impl Element for TextElement {
     ) {
         let focus_handle = self.input.read(cx).focus_handle.clone();
         window.handle_input(&focus_handle, ElementInputHandler::new(bounds, self.input.clone()), cx);
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
         let Some(line) = prepaint.line.take() else { return };
-        if let Err(err) = line.paint(bounds.origin, window.line_height(), window, cx) {
-            eprintln!("text input: {err:#}");
-        }
-        if focus_handle.is_focused(window) {
-            if let Some(cursor) = prepaint.cursor.take() {
-                window.paint_quad(cursor);
+        // Nothing is drawn outside the field's box, as an `<input>` clips its text.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection)
             }
-        }
+            if let Err(err) = line.paint(point(bounds.left() - prepaint.scroll, bounds.top()), window.line_height(), window, cx) {
+                eprintln!("text input: {err:#}");
+            }
+            if focus_handle.is_focused(window) {
+                if let Some(cursor) = prepaint.cursor.take() {
+                    window.paint_quad(cursor);
+                }
+            }
+        });
+        let scroll = prepaint.scroll;
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = scroll;
         });
     }
 }
@@ -823,5 +856,24 @@ mod word_tests {
         assert_eq!(word_end_after(text, 15), 15);
         // Accented words are one word, in bytes.
         assert_eq!(word_end_after("árbol niño", 0), "árbol".len());
+    }
+
+    // An `<input>` keeps its caret in view, scrolling its line sideways (#301): typing at the end keeps the end at the
+    // field's right edge, Home and End take the view with the caret, an arrow within the view moves nothing and one
+    // past its edge brings the caret to that edge, a text made shorter fills the field again, and a field that loses
+    // the focus shows its start.
+    #[test]
+    fn a_field_scrolls_its_line_to_keep_the_caret_in_view() {
+        let (line, width) = (px(300.), px(100.));
+        let end = line + CARET_WIDTH - width;
+        assert_eq!(end, px(201.5));
+        assert_eq!(line_scroll(px(0.), line, line, width, true), end);
+        assert_eq!(line_scroll(end, px(0.), line, width, true), px(0.));
+        assert_eq!(line_scroll(px(120.), px(150.), line, width, true), px(120.));
+        assert_eq!(line_scroll(px(120.), px(110.), line, width, true), px(110.));
+        assert_eq!(line_scroll(px(0.), px(150.), line, width, true), px(51.5));
+        assert_eq!(line_scroll(end, px(60.), px(80.), width, true), px(0.));
+        assert_eq!(line_scroll(end, px(150.), px(150.), width, true), px(51.5));
+        assert_eq!(line_scroll(end, line, line, width, false), px(0.));
     }
 }

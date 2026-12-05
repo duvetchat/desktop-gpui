@@ -33,6 +33,9 @@ pub const CUSTOM: u16 = 2048;
 /// MessageText's note after a message's text: its text is the room it takes at the end of the last line (note_room),
 /// unseen, its data the note, drawn over that room (note_layer).
 pub const NOTE: u16 = 4096;
+/// A markdown link's text (`[text](url)`, msg-link), which LINK marks too: what app.css underlines at rest, where a bare
+/// link (msg-bare-link) isn't.
+pub const MD_LINK: u16 = 8192;
 
 /// The note's type, 11 px in the interface's face (`font-sans text-[11px]`), 4 px after the text (`ml-1`), at 60% of the
 /// text's ink (`opacity-60`).
@@ -55,15 +58,34 @@ pub struct Seg {
     pub atomic: bool,
     /// A link's URL, a mention's user ID, a room mention's room ID.
     pub data: Option<String>,
+    /// A known member's mention's name colour, where the text takes them (inline_named, renderMarkdown's
+    /// mentionStyles): an inline style, which wins over the tone's ink.
+    pub name_color: Option<gpui::Hsla>,
 }
 
 impl Seg {
     fn plain(text: impl Into<String>, style: u16) -> Self {
-        Seg { text: text.into(), style, atomic: false, data: None }
+        Seg { text: text.into(), style, atomic: false, data: None, name_color: None }
     }
     fn atom(text: impl Into<String>, style: u16, data: Option<String>) -> Self {
-        Seg { text: text.into(), style, atomic: true, data }
+        Seg { text: text.into(), style, atomic: true, data, name_color: None }
     }
+}
+
+/// What a message's text sits on, which some of its pieces take their look from (`messageTextClass`,
+/// lib/message-styles.ts, and the `--mention-ink` that lib/prism.ts sets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// The page, a card or someone else's bubble (MESSAGE_TEXT_PLAIN): previews, a bio, embeds and components too.
+    Page,
+    /// One's own bubble, on the azure (MESSAGE_TEXT_OWN): its pieces take the bubble's ink.
+    Own,
+    /// A lit bubble (PRISM_BUBBLE) or a flat row under its wash (PRISM_WASH): the page's, its mentions in the violet that
+    /// holds on that light (--duvet-mention-lit).
+    Lit,
+    /// A text drawn without the message text's classes (an interaction modal's, a notice's, a code theme's preview):
+    /// app.css's look alone, a mention its chip.
+    Bare,
 }
 
 /// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention. A
@@ -87,6 +109,9 @@ pub struct Names {
     pub users: HashMap<String, String>,
     pub rooms: HashMap<String, String>,
     pub emojis: HashMap<String, String>,
+    /// Each member's name colour by user ID (members::name_color, the source's nameColors), which their mentions take in
+    /// a message's text: MessageList passes them (mentionStyles), and nothing else does.
+    pub colors: HashMap<String, gpui::Hsla>,
     /// A search's words, folded, which a result's text marks where they start a word.
     pub hits: Vec<String>,
     /// Clicks on links and mentions; without it the text is inert (a preview's notification text, a bio's names).
@@ -94,6 +119,9 @@ pub struct Names {
     /// Right-clicks on what the text draws: its links (DefaultContextMenu's Open link and Copy link), its mentions, its
     /// custom emojis and its code blocks (their own menus, #445). The handler stops the right-click where it opens a menu.
     pub on_menu: Option<OnClick>,
+    /// A bio's mentions take no pointer (ProfileBio's `[&_.msg-mention]:pointer-events-none`): they read their names
+    /// but carry no ID, so no hand, hover or click lands on them, while the text's links keep theirs.
+    pub inert_mentions: bool,
 }
 
 fn is_word(c: char) -> bool {
@@ -208,7 +236,7 @@ fn mentions(segs: Vec<Seg>, names: &Names) -> Vec<Seg> {
                     let piece = if let Some(id) = inner.strip_prefix('@').filter(|t| hexish(t)) {
                         let known = names.users.get(id).filter(|_| crate::common::is_uuid(id));
                         let name = known.cloned().unwrap_or_else(|| id.chars().take(8).collect());
-                        Some(Seg::atom(format!("@{name}"), seg.style | MENTION | if known.is_some() { 0 } else { UNKNOWN }, known.map(|_| id.to_string())))
+                        Some(Seg::atom(format!("@{name}"), seg.style | MENTION | if known.is_some() { 0 } else { UNKNOWN }, known.filter(|_| !names.inert_mentions).map(|_| id.to_string())))
                     } else if let Some(id) = inner.strip_prefix('#').filter(|t| hexish(t)) {
                         match names.rooms.get(id) {
                             Some(n) => Some(Seg::atom(format!("#{n}"), seg.style | ROOM, Some(id.to_string()))),
@@ -266,6 +294,16 @@ fn bare_link_end(s: &str) -> usize {
 pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
     let segs = inline_raw(line, names);
     if names.hits.is_empty() { segs } else { mark_hits(segs, &names.hits) }
+}
+
+/// inline as renderMarkdown reads a message's text, with mentionStyles: each known member's mention in their name's
+/// colour, where the names have one. renderMarkdownLine (render_line, render_lines) takes none.
+fn inline_named(line: &str, names: &Names) -> Vec<Seg> {
+    let mut segs = inline(line, names);
+    for s in segs.iter_mut().filter(|s| s.style & MENTION != 0) {
+        s.name_color = s.data.as_ref().and_then(|id| names.colors.get(id)).copied();
+    }
+    segs
 }
 
 /// fold: a character lower-cased and stripped of its accents, one for one, as the API's search_fold.
@@ -386,7 +424,7 @@ fn inline_raw(line: &str, names: &Names) -> Vec<Seg> {
                         if !url.contains(char::is_whitespace) {
                             flush(&mut buf, &mut segs);
                             for mut s in emphasize(vec![Seg::plain(text, 0)]) {
-                                s.style |= LINK;
+                                s.style |= LINK | MD_LINK;
                                 s.atomic = true;
                                 s.data = Some(url.to_string());
                                 segs.push(s);
@@ -492,13 +530,80 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
     out
 }
 
-/// The runs of a line's segments, on the content font at `size`: the text, what its clicks land on, the pictures drawn
-/// over it, and where its custom emojis are (by their IDs), which only a right-click lands on.
+/// How a piece looks under the pointer, as MessageText's rules have it: a link, and a known member's mention, underlined
+/// in their ink (`[&_.msg-link:hover]:underline`, `[&_.msg-bare-link:hover]:underline`,
+/// `[&_.msg-mention[data-user-id]:hover]:underline`); a room's mention on the accent at 26% (`.msg-room-mention:hover`),
+/// as a mention's chip is without the message text's classes (app.css's `.msg-mention[data-user-id]:hover`); a spoiler
+/// as it shows its text (`.msg-spoiler:hover`, #371), its runs then.
+#[derive(Clone, Debug, PartialEq)]
+enum Hover {
+    Underline(gpui::Hsla),
+    Fill(gpui::Hsla),
+    Show(Vec<TextRun>),
+}
+
+/// A piece's hover, by its style, the tone it sits on and its ink at rest, which its line takes (currentColor): none
+/// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides; nor in
+/// one's own bubble for a link, always underlined there, or a room's mention, whose white wins over app.css's hover
+/// (MESSAGE_TEXT_OWN's utilities); nor, without the message text's classes, for a markdown link, always underlined there.
+fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
+    if style & (UNKNOWN | SPOILER) != 0 || tone == Tone::Own && style & (LINK | ROOM) != 0 || tone == Tone::Bare && style & MD_LINK != 0 {
+        None
+    } else if style & LINK != 0 || style & MENTION != 0 && tone != Tone::Bare {
+        Some(Hover::Underline(ink))
+    } else if style & (MENTION | ROOM) != 0 {
+        Some(Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)))
+    } else {
+        None
+    }
+}
+
+/// A spoiler's fill (#371): MESSAGE_TEXT's --spoiler-fill, hiding or showing its text (the field on the page and on
+/// Prism's light, white at 16% in one's own bubble), or without the message text's classes app.css's second ink, at 30%
+/// hiding it and 20% showing it. The specks that drift over it while hidden aren't drawn.
+fn spoiler_fill(tone: Tone, shown: bool, th: &Theme) -> gpui::Hsla {
+    match tone {
+        Tone::Page | Tone::Lit => th.c.field,
+        Tone::Own => crate::theme::mix_alpha(gpui::white(), 0.16),
+        Tone::Bare => crate::theme::mix_alpha(th.c.ink2, if shown { 0.2 } else { 0.3 }),
+    }
+}
+
+/// The runs with the piece at `range` lit: its line under what of it is text (a browser draws none under an emoji's
+/// picture), its deeper fill, or a spoiler's runs as it shows its text.
+fn lit_runs(runs: &[TextRun], range: &Range<usize>, hover: &Hover) -> Vec<TextRun> {
+    let mut at = 0;
+    let shown: &[TextRun] = match hover {
+        Hover::Show(shown) => shown.as_slice(),
+        _ => &[],
+    };
+    let mut shown = shown.iter();
+    runs.iter()
+        .map(|run| {
+            let mut lit = run.clone();
+            if range.contains(&at) {
+                match hover {
+                    Hover::Underline(color) if run.color.a > 0. => lit.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(*color), wavy: false }),
+                    Hover::Underline(_) => {}
+                    Hover::Fill(fill) => lit.background_color = Some(*fill),
+                    Hover::Show(_) => lit = shown.next().cloned().unwrap_or(lit),
+                }
+            }
+            at += run.len;
+            lit
+        })
+        .collect()
+}
+
+/// The runs of a line's segments, on the content font at `size`, on `tone`: the text, what its clicks land on, the
+/// pictures drawn over it, where its custom emojis are (by their IDs), which only a right-click lands on, and, when some
+/// of its pieces show a hover, its runs and those pieces.
 #[allow(clippy::type_complexity)]
-fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>) {
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, tone: Tone, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>, Option<(Vec<TextRun>, Vec<(Range<usize>, Hover)>)>) {
     let mut text = String::new();
     let mut runs = vec![];
     let mut targets = vec![];
+    let mut pieces: Vec<(Range<usize>, Hover)> = vec![];
     let mut customs = vec![];
     let mut emojis = vec![];
     for s in segs {
@@ -523,15 +628,42 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         }
         let start = text.len();
         let code = s.style & CODE != 0;
+        // In one's own bubble, on the azure, the fills are washes of white and links and chips take the bubble's ink
+        // (MESSAGE_TEXT_OWN).
+        let own = tone == Tone::Own;
+        // A member's mention is their name in bold with no fill (MESSAGE_TEXT's .msg-mention), whether or not anyone
+        // knows them; without the message text's classes it stays app.css's chip, at 500 as a room's mention is.
+        let mention = s.style & MENTION != 0 && tone != Tone::Bare;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
-        font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
+        font.weight = if s.style & BOLD != 0 || mention { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
         font.style = if s.style & ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal };
         let mut color = ink;
         let mut background = None;
         if code {
-            background = Some(th.c.field);
+            // A small filled box: the field, white at 18% in one's own bubble, or app.css's sunk fill in the first ink
+            // without the message text's classes, whose 1 px line, corners and padding a text run can't draw.
+            background = Some(match tone {
+                Tone::Page | Tone::Lit => th.c.field,
+                Tone::Own => crate::theme::mix_alpha(gpui::white(), 0.18),
+                Tone::Bare => th.c.sunk,
+            });
+            if tone == Tone::Bare {
+                color = th.c.ink;
+            }
         }
-        if s.style & (MENTION | ROOM) != 0 {
+        if mention {
+            // Their name's colour where the message list gives one, else the tone's --mention-ink: the violet on the
+            // page, the bubble's own ink in one's own (which the list gives no name colours), the lit violet on Prism's
+            // light.
+            color = match tone {
+                Tone::Own => ink,
+                Tone::Lit => s.name_color.unwrap_or(th.c.mention_lit),
+                Tone::Page | Tone::Bare => s.name_color.unwrap_or(th.c.chosen_ink),
+            };
+        } else if s.style & ROOM != 0 && own {
+            // A room's mention, known or not, on white at 20% in the bubble's ink.
+            background = Some(crate::theme::mix_alpha(gpui::white(), 0.2));
+        } else if s.style & (MENTION | ROOM) != 0 {
             if s.style & UNKNOWN != 0 && s.style & ROOM != 0 {
                 color = th.c.ink2;
                 background = Some(crate::theme::mix_alpha(th.c.ink2, 0.15));
@@ -540,24 +672,33 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
                 background = Some(th.c.accent_tint);
             }
         }
-        if s.style & LINK != 0 {
+        if s.style & LINK != 0 && !own {
             color = th.c.accent_text;
         }
+        // Its hover's line is in its ink at rest: a search's mark and a spoiler don't change what currentColor is.
+        let hover = hover_of(s.style, tone, color, th);
         if s.style & HIT != 0 {
             background = Some(th.c.mark);
             color = th.c.ink;
         }
+        // A spoiler hides its text on its fill, and under the pointer shows it in its pieces' own inks, on their own
+        // fills or else on its own (#371).
+        let shows = (s.style & SPOILER != 0).then(|| (color, background.unwrap_or(spoiler_fill(tone, true, th))));
         if s.style & SPOILER != 0 {
-            background = Some(crate::theme::mix_alpha(th.c.ink2, 0.3));
+            background = Some(spoiler_fill(tone, false, th));
             color = gpui::transparent_black();
         }
-        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN).
-        let underline = (s.style & UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN); in one's own bubble, the
+        // bubble's ink, always underlined; without the message text's classes a markdown link is underlined at rest
+        // (app.css's .msg-link), a bare one not.
+        let lined = own && s.style & LINK != 0 || tone == Tone::Bare && s.style & MD_LINK != 0;
+        let underline = (s.style & UNDERLINE != 0 || lined).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
         // Emojis are Twemoji's pictures (renderEmoji), over the room the text leaves them; in code, under a spoiler,
         // or when the picture didn't load, the Twemoji font's glyph, in a run of its own (GPUI's Linux text system
         // takes no fallback family per run).
         let pictures = !code && s.style & SPOILER == 0;
+        let mut shown = vec![];
         for (r, emoji) in crate::ui::twemoji::emoji_graphemes(&s.text) {
             let piece = &s.text[r];
             let url = crate::ui::twemoji::twemoji_url(piece, size >= 40.);
@@ -570,13 +711,39 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             }
             text.push_str(piece);
             let f = if emoji { gpui::font(faces::EMOJI) } else { font.clone() };
-            runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
+            let run = TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough };
+            if let Some((shown_ink, shown_fill)) = shows {
+                let lines = (underline.map(|u| UnderlineStyle { color: Some(shown_ink), ..u }), strikethrough.map(|t| StrikethroughStyle { color: Some(shown_ink), ..t }));
+                shown.push(TextRun { color: shown_ink, background_color: Some(shown_fill), underline: lines.0, strikethrough: lines.1, ..run.clone() });
+            }
+            runs.push(run);
+        }
+        if s.style & SPOILER != 0 {
+            // A spoiler's segments (its mentions, a search's word in it) are one piece, as its one span is.
+            // shortcut: a custom emoji in a spoiler splits it into two pieces; join them if that ever shows.
+            match pieces.last_mut() {
+                Some((r, Hover::Show(all))) if r.end == start => {
+                    r.end = text.len();
+                    all.extend(shown);
+                }
+                _ => pieces.push((start..text.len(), Hover::Show(shown))),
+            }
         }
         if let Some(target) = target_of(s) {
+            if let Some(hover) = hover {
+                // A link's segments (its emphasis, a search's word in it) are one piece, as its one <a> is.
+                // shortcut: two links to one URL that touch are one piece too; tell them apart if that ever shows.
+                let joins = targets.last().is_some_and(|(r, t): &(Range<usize>, Target)| r.end == start && *t == target);
+                match pieces.last_mut() {
+                    Some((r, _)) if joins && r.end == start => r.end = text.len(),
+                    _ => pieces.push((start..text.len(), hover)),
+                }
+            }
             targets.push((start..text.len(), target));
         }
     }
-    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs, emojis)
+    let lit = (!pieces.is_empty()).then(|| (runs.clone(), pieces));
+    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs, emojis, lit)
 }
 
 /// The emojis' pictures (Twemoji's, and custom ones from /emojis/{id}) over the room the text left them, where its
@@ -662,10 +829,11 @@ fn target_of(s: &Seg) -> Option<Target> {
     None
 }
 
-/// The drawn text, its links and mentions taking clicks when the view hands it a handler, and right-clicks with its
-/// custom emojis when it hands one for them.
-fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
-    let (text, targets, customs, emojis) = styled(segs, size, base_weight, ink, th);
+/// The drawn text, on `tone`, its links and mentions taking clicks when the view hands it a handler, and right-clicks
+/// with its custom emojis when it hands one for them; its spoilers show their text under the pointer.
+#[allow(clippy::too_many_arguments)]
+fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, tone: Tone, th: &Theme, names: &Names, key: usize) -> AnyElement {
+    let (text, targets, customs, emojis, lit) = styled(segs, size, base_weight, ink, tone, th);
     let layout = text.layout().clone();
     // A text with custom emojis draws their pictures over it, from its own layout, and one with a note at its end the
     // note over the room it left it.
@@ -676,17 +844,24 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
     if let Some((room, note)) = segs.last().filter(|s| s.style & NOTE != 0).and_then(|s| Some((s.text.len(), s.data.clone()?))) {
         layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());
     }
+    // The text's own ID, which its click's box and its hover's state go by.
+    let id = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        segs.iter().for_each(|s| s.text.hash(&mut h));
+        SharedString::from(format!("md-{key}-{:x}", h.finish()))
+    };
+    // The piece under the pointer shows its hover: a link's or a mention's where they take clicks, a spoiler's anywhere.
+    let lit = lit.map(|(runs, pieces)| (runs, pieces.into_iter().filter(|(_, hover)| names.on_click.is_some() || matches!(hover, Hover::Show(_))).collect::<Vec<_>>()));
+    let text = match lit.filter(|(_, pieces)| !pieces.is_empty()) {
+        Some((runs, pieces)) => HoverText { id: id.clone(), text, runs, pieces: Rc::new(pieces) }.into_any_element(),
+        None => text.into_any_element(),
+    };
     let text = if layers.is_empty() { text.into_any_element() } else { div().relative().child(text).children(layers).into_any_element() };
     let menus = names.on_menu.is_some() && !emojis.is_empty();
     match (&names.on_click, targets.is_empty() && !menus) {
         (Some(on_click), false) => {
             let on_click = on_click.clone();
-            let id = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                segs.iter().for_each(|s| s.text.hash(&mut h));
-                SharedString::from(format!("md-{key}-{:x}", h.finish()))
-            };
             // A div takes the click and the text's own layout says where it landed: GPUI's InteractiveText keeps the
             // press in element state that a message list's rows don't carry from one frame to the next.
             let (hover_layout, ranges): (gpui::TextLayout, Vec<Range<usize>>) = (layout.clone(), targets.iter().map(|(r, _)| r.clone()).collect());
@@ -730,6 +905,98 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
                 .into_any_element()
         }
         _ => text.into_any_element(),
+    }
+}
+
+/// A text whose piece under the pointer shows its hover (#302). GPUI lays text out, in its runs, before it knows where
+/// the pointer is, so the piece under it is kept from frame to frame, and a move onto another piece, or off one, draws
+/// the text's view again with that piece's runs lit, once per change. No text is shaped again: GPUI's line cache keys
+/// on the runs' fonts, not on their lines and fills.
+struct HoverText {
+    /// The text's own ID, which keeps its piece under the pointer apart from its siblings'.
+    id: SharedString,
+    text: StyledText,
+    /// The text's runs at rest, which the lit piece's are made from.
+    runs: Vec<TextRun>,
+    pieces: Rc<Vec<(Range<usize>, Hover)>>,
+}
+
+/// The piece of a HoverText under the pointer, kept across frames.
+#[derive(Default)]
+struct UnderPointer(Rc<std::cell::Cell<Option<usize>>>);
+
+fn under_pointer(id: &gpui::GlobalElementId, window: &mut Window) -> Rc<std::cell::Cell<Option<usize>>> {
+    window.with_element_state(id, |state: Option<UnderPointer>, _| {
+        let state = state.unwrap_or_default();
+        (state.0.clone(), state)
+    })
+}
+
+/// Which of the pieces the pointer is on, when it's on the text.
+fn piece_under(hitbox: &gpui::Hitbox, layout: &gpui::TextLayout, pieces: &[(Range<usize>, Hover)], window: &Window) -> Option<usize> {
+    if !hitbox.is_hovered(window) {
+        return None;
+    }
+    let ix = layout.index_for_position(window.mouse_position()).ok()?;
+    pieces.iter().position(|(r, _)| r.contains(&ix))
+}
+
+impl gpui::Element for HoverText {
+    type RequestLayoutState = ();
+    type PrepaintState = gpui::Hitbox;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone().into())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, id: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        if let Some((range, hover)) = id.and_then(|id| under_pointer(id, window).get()).and_then(|i| self.pieces.get(i)) {
+            let runs = lit_runs(&self.runs, range, hover);
+            self.text = std::mem::replace(&mut self.text, StyledText::new("")).with_runs(runs);
+        }
+        gpui::Element::request_layout(&mut self.text, None, inspector_id, window, cx)
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> gpui::Hitbox {
+        gpui::Element::prepaint(&mut self.text, None, inspector_id, bounds, &mut (), window, cx);
+        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+    }
+
+    fn paint(&mut self, id: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), hitbox: &mut gpui::Hitbox, window: &mut Window, cx: &mut App) {
+        if let Some(id) = id {
+            let lit = under_pointer(id, window);
+            let (hitbox, layout, pieces) = (hitbox.clone(), self.text.layout().clone(), self.pieces.clone());
+            // Laid out for a pointer that has moved since, or with the text moved under it: the next frame is right.
+            let now = piece_under(&hitbox, &layout, &pieces, window);
+            if now != lit.get() {
+                lit.set(now);
+                window.request_animation_frame();
+            }
+            let view = window.current_view();
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                let now = piece_under(&hitbox, &layout, &pieces, window);
+                if now != lit.get() {
+                    lit.set(now);
+                    cx.notify(view);
+                }
+            });
+        }
+        gpui::Element::paint(&mut self.text, None, inspector_id, bounds, &mut (), &mut (), window, cx);
+    }
+}
+
+impl IntoElement for HoverText {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
     }
 }
 
@@ -906,14 +1173,15 @@ fn strip_block_marker(line: &str) -> &str {
 }
 
 /// renderMarkdownLine: a text on one line (a reply's quote), its inline markdown, mentions, rooms and emojis drawn,
-/// cut with an ellipsis where it doesn't fit.
-pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize) -> AnyElement {
-    div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+/// cut with an ellipsis where it doesn't fit. It takes no name colours, as renderMarkdownLine takes no mentionStyles.
+pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, key: usize) -> AnyElement {
+    div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)).into_any_element()
 }
 
 /// The same text on `lines` lines at most (a notice's two, line-clamp-2), wrapping, then cut with an ellipsis.
-pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize, lines: usize) -> AnyElement {
-    div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+#[allow(clippy::too_many_arguments)]
+pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, key: usize, lines: usize) -> AnyElement {
+    div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)).into_any_element()
 }
 
 /// CustomStatus (desktop#694): a user's custom status, its emoji then its text, the text's own emojis drawn and nothing
@@ -965,7 +1233,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
             row = row.child(picture(face));
         }
         if let Some(text) = text {
-            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, th, &names, key);
+            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key);
             row = row.child(div().min_w_0().flex_1().overflow_hidden().line_clamp(1).text_ellipsis().child(line));
         }
         return Some(row.into_any_element());
@@ -983,7 +1251,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
         }
         segs.push(Seg::plain(text, 0));
     }
-    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, th, &names, key)).into_any_element())
+    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key)).into_any_element())
 }
 
 /// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
@@ -1109,20 +1377,38 @@ fn code_block(lang: Option<&str>, code: &str, on_menu: Option<OnClick>, th: &The
         .into_any_element()
 }
 
-/// A message's text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
-/// headings and subtext sized from it in em, as the source's CSS has them.
-pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
-    render_blocks(content, names, base, ink, th, None)
+/// A message's text at another base size and colour (an embed's 13 px description, a text display's 15 px), on `tone`,
+/// its headings and subtext sized from it in em, as the source's CSS has them.
+pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme) -> AnyElement {
+    render_blocks(content, names, base, ink, tone, th, None)
 }
 
 /// render_at with MessageText's bracketed note after the text (`media_edited_marker`): inline after its last line when
 /// that's a line of text, as the source's span after the text, else on a line of its own below.
-pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, note: Option<String>, cx: &App) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, note: Option<String>, cx: &App) -> AnyElement {
     let note = note.map(|note| {
         let room = note_room(&note, base, cx);
         (note, room)
     });
-    render_blocks(content, names, base, ink, th, note)
+    render_blocks(content, names, base, ink, tone, th, note)
+}
+
+/// `-#` subtext's ink and opacity (#366): app.css's second ink, or in one's own bubble the bubble's ink at 75%
+/// (MESSAGE_TEXT_OWN's text-inherit and opacity-75), which fades its emojis' pictures with it.
+fn subtext_look(tone: Tone, ink: gpui::Hsla, th: &Theme) -> (gpui::Hsla, f32) {
+    if tone == Tone::Own { (ink, 0.75) } else { (th.c.ink2, 1.) }
+}
+
+/// A quote's fill (#365): MESSAGE_TEXT's quote is a filled block with no bar, whose utilities win over app.css's, on the
+/// field (MESSAGE_TEXT_PLAIN) or on white at 16% in one's own bubble (MESSAGE_TEXT_OWN). Without the message text's
+/// classes it keeps app.css's bar (None).
+fn quote_fill(tone: Tone, th: &Theme) -> Option<gpui::Hsla> {
+    match tone {
+        Tone::Page | Tone::Lit => Some(th.c.field),
+        Tone::Own => Some(crate::theme::mix_alpha(gpui::white(), 0.16)),
+        Tone::Bare => None,
+    }
 }
 
 /// Whether the note goes inline after the text: when its last block is a line of text, which the source's span follows;
@@ -1131,8 +1417,9 @@ fn note_inline(all: &[Block]) -> bool {
     matches!(all.last(), Some(Block::Line(text)) if !text.is_empty())
 }
 
-/// The blocks, and the note with the room it takes (note_room), if any.
-fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, mut note: Option<(String, String)>) -> AnyElement {
+/// The blocks, on `tone`, their mentions in the names' colours (inline_named), and the note with the room it takes
+/// (note_room), if any.
+fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, mut note: Option<(String, String)>) -> AnyElement {
     let mut col: Div = div().flex().flex_col().max_w_full().min_w_0();
     let all = blocks(content);
     let last = all.len().saturating_sub(1);
@@ -1147,10 +1434,21 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                         2 => 1.25,
                         _ => 1.05,
                     };
-                div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline(&text, names), size, FontWeight::BOLD, ink, th, names, n)).into_any_element()
+                div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline_named(&text, names), size, FontWeight::BOLD, ink, tone, th, names, n)).into_any_element()
             }
-            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, th, names, n)).into_any_element(),
-            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(text_el(&inline(&text, names), base, FontWeight::NORMAL, ink, th, names, n)).into_any_element(),
+            Block::Subtext(text) => {
+                let (subtext_ink, opacity) = subtext_look(tone, ink, th);
+                div().text_size(px(base * 0.75)).opacity(opacity).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, subtext_ink, tone, th, names, n)).into_any_element()
+            }
+            Block::Quote(text) => {
+                let quoted = text_el(&inline_named(&text, names), base, FontWeight::NORMAL, ink, tone, th, names, n);
+                match quote_fill(tone, th) {
+                    // Radius 10, 10 px across and 6 px down inside, 2 px above and below, in the text's ink.
+                    Some(fill) => div().my(px(2.)).rounded(px(10.)).px(px(10.)).py(px(6.)).bg(fill).child(quoted).into_any_element(),
+                    // app.css's: 4 px of the second ink at 50% down its left, the text 0.65 of its size in.
+                    None => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(quoted).into_any_element(),
+                }
+            }
             Block::List(ordered, items) => {
                 let mut l = div().my(px(4.)).flex().flex_col();
                 for (i, (indent, item)) in items.iter().enumerate() {
@@ -1161,7 +1459,7 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                             .gap(px(8.))
                             .pl(px(8. + *indent as f32 * 8.))
                             .child(div().flex_none().min_w(px(14.)).child(mark))
-                            .child(div().min_w_0().flex_1().child(text_el(&inline(item, names), base, FontWeight::NORMAL, ink, th, names, n * 1000 + i))),
+                            .child(div().min_w_0().flex_1().child(text_el(&inline_named(item, names), base, FontWeight::NORMAL, ink, tone, th, names, n * 1000 + i))),
                     );
                 }
                 l.into_any_element()
@@ -1170,13 +1468,13 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                 if text.is_empty() {
                     div().h(px(base * 1.25)).into_any_element()
                 } else {
-                    let mut segs = inline(&text, names);
+                    let mut segs = inline_named(&text, names);
                     if n == last {
                         if let Some((note, room)) = inline_note.take() {
                             segs.push(Seg::atom(room, NOTE, Some(note)));
                         }
                     }
-                    div().child(text_el(&segs, base, FontWeight::NORMAL, ink, th, names, n)).into_any_element()
+                    div().child(text_el(&segs, base, FontWeight::NORMAL, ink, tone, th, names, n)).into_any_element()
                 }
             }
         });
@@ -1248,6 +1546,253 @@ mod tests {
         assert!(segs.iter().any(|s| s.text == "https://a.example/x" && s.style & LINK != 0));
         assert!(segs.iter().any(|s| s.text == "@alice" && s.style & MENTION != 0));
         assert!(!segs.iter().any(|s| s.style & ITALIC != 0));
+    }
+
+    /// The piece under the pointer shows its hover as MessageText's rules have it (#302): a link, and a known member's
+    /// mention, underlined in their ink; a room's mention on the accent at 26%; a mention nobody knows, a room the reader
+    /// can't view and what a spoiler hides, nothing. A markdown link is one piece whatever its emphasis, and lighting a
+    /// piece changes its own runs alone. A bio's mentions take no pointer at all, and its links keep theirs.
+    #[test]
+    fn the_piece_under_the_pointer_shows_its_hover() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let (line, deeper) = (Hover::Underline(th.c.accent_text), Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)));
+        assert_eq!(hover_of(LINK, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(LINK | BOLD, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(MENTION, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(ROOM, Tone::Page, th.c.accent_text, &th), Some(deeper.clone()));
+        for style in [MENTION | UNKNOWN, ROOM | UNKNOWN, LINK | SPOILER, BOLD, CODE] {
+            assert_eq!(hover_of(style, Tone::Page, th.c.ink, &th), None, "{style}");
+        }
+        let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("[**see** it](https://a.example) <@{ana}> <#{news}> <@01920000-0000-7000-8000-00000000b0b0> <#01920000-0000-7000-8000-0000000000bb>"), &names);
+        let text: String = segs.iter().map(|s| s.text.as_str()).collect();
+        let at = |piece: &str| text.find(piece).map(|i| i..i + piece.len()).unwrap();
+        let (_, _, _, _, lit) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th);
+        let (runs, pieces) = lit.expect("the text has pieces that take a click");
+        assert_eq!(pieces, [(at("see it"), line), (at("@ana"), Hover::Underline(th.c.chosen_ink)), (at("#news"), deeper)]);
+        let starts: Vec<usize> = runs
+            .iter()
+            .scan(0, |offset, r| {
+                let start = *offset;
+                *offset += r.len;
+                Some(start)
+            })
+            .collect();
+        for (range, hover) in &pieces {
+            let lit = lit_runs(&runs, range, hover);
+            for ((was, now), start) in runs.iter().zip(&lit).zip(&starts) {
+                match hover {
+                    _ if !range.contains(start) => assert_eq!(was, now),
+                    Hover::Underline(color) => assert_eq!(now, &TextRun { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(*color), wavy: false }), ..was.clone() }),
+                    Hover::Fill(fill) => assert_eq!(now, &TextRun { background_color: Some(*fill), ..was.clone() }),
+                    Hover::Show(_) => unreachable!("the text has no spoiler"),
+                }
+            }
+        }
+        assert!(styled(&inline("just **text**", &names), 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).4.is_none());
+        // text_el draws the text through HoverText where its pieces take clicks.
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("Some((runs, pieces)) => HoverText { id: id.clone(), text, runs, pieces: Rc::new(pieces) }.into_any_element(),"));
+        // A bio's mentions read their names with no ID (ProfileBio's [&_.msg-mention]:pointer-events-none): no click lands
+        // on them, and the hand and the hover go only where one does.
+        let bio = Names { users: names.users.clone(), inert_mentions: true, ..Default::default() };
+        let segs = inline(&format!("<@{ana}> https://a.example"), &bio);
+        assert!(segs.iter().any(|s| s.text == "@ana" && s.style == MENTION && s.data.is_none()));
+        assert_eq!(segs.iter().filter_map(target_of).collect::<Vec<_>>(), [Target::Link("https://a.example".into())]);
+        assert!(include_str!("profile.rs").replace("\r\n", "\n").contains("on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),\n                inert_mentions: true,"));
+    }
+
+    /// A member's mention is their name in bold with no fill (#364), in their name's colour where the message list gives
+    /// one, else in its tone's --mention-ink: the violet on the page, the bubble's own ink in one's own (which the list
+    /// gives no name colours), the lit violet in a lit bubble or under a flat row's wash. One nobody knows looks the same
+    /// and opens nothing. Under the pointer its line is in its ink. Without the message text's classes (an interaction
+    /// modal's text, a notice's) it stays app.css's chip, and a reply's quote (renderMarkdownLine) takes no name colours.
+    #[test]
+    fn a_members_mention_is_their_name_in_bold_in_its_tones_ink() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let (ana, bob) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-00000000b0b0");
+        let red: gpui::Hsla = gpui::rgb(0xe03131).into();
+        let names = Names { users: [(ana.to_string(), "ana".to_string()), (bob.to_string(), "bob".to_string())].into(), colors: [(ana.to_string(), red)].into(), ..Default::default() };
+        let line = format!("<@{ana}> <@{bob}> <@01920000-0000-7000-8000-00000000cafe>");
+        let named = inline_named(&line, &names);
+        assert_eq!(named.iter().filter(|s| s.style & MENTION != 0).map(|s| s.name_color).collect::<Vec<_>>(), [Some(red), None, None]);
+        assert!(inline(&line, &names).iter().all(|s| s.name_color.is_none()));
+        let text: String = named.iter().map(|s| s.text.as_str()).collect();
+        let at = |piece: &str| text.find(piece).map(|i| i..i + piece.len()).unwrap();
+        let white = gpui::white();
+        let deeper = Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26));
+        // Each tone: the three mentions' inks (Ana's, Bob's, the unknown one's), and Ana's and Bob's hovers.
+        for (tone, inks) in [(Tone::Page, [red, th.c.chosen_ink, th.c.chosen_ink]), (Tone::Lit, [red, th.c.mention_lit, th.c.mention_lit]), (Tone::Own, [white; 3])] {
+            let (runs, pieces) = styled(&named, 16., FontWeight::NORMAL, white, tone, &th).4.expect("known mentions show a hover");
+            let mentions = [&runs[0], &runs[2], &runs[4]];
+            assert_eq!(mentions.map(|r| r.color), inks, "{tone:?}");
+            assert!(mentions.iter().all(|r| r.font.weight == FontWeight::BOLD && r.background_color.is_none()), "{tone:?}");
+            assert_eq!(pieces, [(at("@ana"), Hover::Underline(inks[0])), (at("@bob"), Hover::Underline(inks[1]))], "{tone:?}");
+        }
+        let (runs, pieces) = styled(&named, 16., FontWeight::NORMAL, white, Tone::Bare, &th).4.expect("known mentions show a hover");
+        assert!([&runs[0], &runs[2], &runs[4]].iter().all(|r| r.color == th.c.accent_text && r.background_color == Some(th.c.accent_tint) && r.font.weight == FontWeight::MEDIUM));
+        assert_eq!(pieces, [(at("@ana"), deeper.clone()), (at("@bob"), deeper)]);
+        // The message list alone gives the name colours, and each text its tone; render_line and render_lines read none.
+        let code = |s: &str| {
+            let s = s.replace("\r\n", "\n");
+            s[..s.find("#[cfg(test)]").unwrap()].to_string()
+        };
+        assert_eq!(code(include_str!("markdown.rs")).matches("text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)").count(), 2);
+        let view = code(include_str!("view.rs"));
+        assert!(view.contains("colors: members.iter().filter_map(|m| Some((m.user_id.clone(), crate::chat::members::name_color(m)?))).collect(),"));
+        assert!(view.contains("let tone = if own { Tone::Own } else if lit { Tone::Lit } else { Tone::Page };"));
+        assert!(view.contains("render_noted(&content, names, 16., ink, tone, th, edited, cx)"));
+        assert!(view.contains(", flat_tone(row), th, edited, cx)"));
+        assert!(view.contains("reference_line(r, names, flat_tone(row), th)") && view.contains("reference_line(r, names, Tone::Page, th)"));
+        // A flat row's tone is lit where its wash is.
+        assert!(view.contains("if row.mention.is_some() && !row.failed && !row.highlighted { Tone::Lit } else { Tone::Page }"));
+        assert!(view.contains(".when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))"));
+        assert!(code(include_str!("interaction_modal.rs")).contains("&md, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, &th)"));
+        assert!(code(include_str!("../shell/notices.rs")).contains("render_lines(&notice.text, &names, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, th, i, 2)"));
+    }
+
+    /// A quote is MESSAGE_TEXT's filled block with no bar (#365): on the field on the page, in someone else's bubble and
+    /// on Prism's light, on white at 16% in one's own bubble, with radius 10, 10 px across and 6 px down inside and 2 px
+    /// above and below. Without the message text's classes (an interaction modal's text) it keeps app.css's bar.
+    #[test]
+    fn a_quote_is_a_filled_block_with_no_bar() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        assert_eq!(quote_fill(Tone::Page, &th), Some(th.c.field));
+        assert_eq!(quote_fill(Tone::Lit, &th), Some(th.c.field));
+        assert_eq!(quote_fill(Tone::Own, &th), Some(crate::theme::mix_alpha(gpui::white(), 0.16)));
+        assert_eq!(quote_fill(Tone::Bare, &th), None);
+        assert!(matches!(&blocks("> quoted")[..], [Block::Quote(t)] if t == "quoted"));
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("match quote_fill(tone, th) {"));
+        assert!(code.contains("Some(fill) => div().my(px(2.)).rounded(px(10.)).px(px(10.)).py(px(6.)).bg(fill).child(quoted).into_any_element(),"));
+        assert_eq!(code.matches(".border_l_4()").count(), 1, "the bar is app.css's alone");
+    }
+
+    /// In one's own bubble a message's pieces take its tone (#366, MESSAGE_TEXT_OWN): inline code on white at 18%, a link
+    /// in the bubble's ink and always underlined, a room's mention, known or not, on white at 20% in that ink, a spoiler
+    /// on white at 16%, `-#` subtext in the bubble's ink at 75%; under the pointer a link and a room change nothing more.
+    /// On the page they keep its look.
+    #[test]
+    fn in_ones_own_bubble_code_links_rooms_spoilers_and_subtext_take_its_ink() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let white = gpui::white();
+        let wash = |share: f32| crate::theme::mix_alpha(white, share);
+        let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("`code` https://a.example <#{news}> <#01920000-0000-7000-8000-0000000000bb> ||hidden|| <@{ana}>"), &names);
+        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let (code, link, room, unknown, spoiler, mention) = (at(CODE), at(LINK), at(ROOM), at(ROOM | UNKNOWN), at(SPOILER), at(MENTION));
+        let range = |i: usize| {
+            let start: usize = segs[..i].iter().map(|s| s.text.len()).sum();
+            start..start + segs[i].text.len()
+        };
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, white, Tone::Own, &th).4.expect("the mention shows a hover");
+        assert_eq!(runs.len(), segs.len());
+        assert_eq!((runs[code].color, runs[code].background_color), (white, Some(wash(0.18))));
+        assert_eq!((runs[link].color, runs[link].underline), (white, Some(UnderlineStyle { thickness: px(1.), color: Some(white), wavy: false })));
+        for i in [room, unknown] {
+            assert_eq!((runs[i].color, runs[i].background_color), (white, Some(wash(0.2))));
+        }
+        assert_eq!(runs[spoiler].background_color, Some(wash(0.16)));
+        assert_eq!(pieces[1..], [(range(mention), Hover::Underline(white))]);
+        assert!(matches!(&pieces[0], (r, Hover::Show(_)) if *r == range(spoiler)));
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).4.expect("pieces show a hover");
+        assert_eq!(runs[code].background_color, Some(th.c.field));
+        assert_eq!((runs[link].color, runs[link].underline), (th.c.accent_text, None));
+        assert_eq!((runs[room].color, runs[room].background_color), (th.c.accent_text, Some(th.c.accent_tint)));
+        assert_eq!(runs[spoiler].background_color, Some(th.c.field));
+        assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [range(link), range(room), range(spoiler), range(mention)]);
+        assert_eq!(subtext_look(Tone::Own, white, &th), (white, 0.75));
+        for tone in [Tone::Page, Tone::Lit, Tone::Bare] {
+            assert_eq!(subtext_look(tone, th.c.ink, &th), (th.c.ink2, 1.), "{tone:?}");
+        }
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains(".opacity(opacity).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, subtext_ink, tone, th, names, n))"));
+    }
+
+    /// A spoiler hides its text on its fill and shows it while the pointer is on it (#371), in a text whose links and
+    /// mentions take no clicks too. The whole spoiler is one piece, shown in its pieces' own inks; its fill is
+    /// MESSAGE_TEXT's --spoiler-fill hidden and shown (the field on the page and on Prism's light, white at 16% in one's
+    /// own bubble), or without the message text's classes app.css's second ink, 30% hidden and 20% shown. The specks that
+    /// drift over a hidden spoiler (animate-specks, lib/spoiler-specks.ts) are out of scope: its fill shows without them.
+    #[test]
+    fn a_spoiler_shows_its_text_on_its_fill_under_the_pointer() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let white = gpui::white();
+        let ana = "01920000-0000-7000-8000-00000000a11c";
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("look ||a <@{ana}> b|| now"), &names);
+        let text: String = segs.iter().map(|s| s.text.as_str()).collect();
+        let spoiler = text.find("a @ana b").map(|i| i..i + "a @ana b".len()).unwrap();
+        let mention = text.find("@ana").unwrap();
+        let (own_fill, ink2) = (crate::theme::mix_alpha(white, 0.16), |share| crate::theme::mix_alpha(th.c.ink2, share));
+        // Each tone: the text's ink, the spoiler's fill hidden and shown, and its mention's ink and fill shown.
+        for (tone, ink, hidden, shown, mention_look) in [
+            (Tone::Page, th.c.ink, th.c.field, th.c.field, (th.c.chosen_ink, th.c.field)),
+            (Tone::Lit, th.c.ink, th.c.field, th.c.field, (th.c.mention_lit, th.c.field)),
+            (Tone::Own, white, own_fill, own_fill, (white, own_fill)),
+            (Tone::Bare, th.c.ink, ink2(0.3), ink2(0.2), (th.c.accent_text, th.c.accent_tint)),
+        ] {
+            let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, ink, tone, &th).4.expect("the spoiler shows its text");
+            assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [spoiler.clone()], "{tone:?}");
+            let lit = lit_runs(&runs, &pieces[0].0, &pieces[0].1);
+            let mut start = 0;
+            for (was, now) in runs.iter().zip(&lit) {
+                if !spoiler.contains(&start) {
+                    assert_eq!(was, now, "{tone:?}");
+                } else {
+                    assert_eq!((was.color, was.background_color), (gpui::transparent_black(), Some(hidden)), "{tone:?}");
+                    let look = if start == mention { mention_look } else { (ink, shown) };
+                    assert_eq!((now.color, now.background_color), (look.0, Some(look.1)), "{tone:?}");
+                }
+                start += was.len;
+            }
+        }
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("names.on_click.is_some() || matches!(hover, Hover::Show(_))"));
+    }
+
+    /// A failed flat row's text is in the danger's ink, as MessageList's flat rows have it (`isFailed ?
+    /// 'text-duvet-danger'`) and a failed bubble already does (#372): a text's runs take the ink render_noted is handed,
+    /// which the colour of the box around them doesn't reach.
+    #[test]
+    fn a_failed_flat_rows_text_is_in_the_dangers_ink() {
+        let file = include_str!("view.rs").replace("\r\n", "\n");
+        let view = &file[..file.find("#[cfg(test)]").unwrap()];
+        let flat = &view[view.find("// The column's width, 760 px at most").unwrap()..];
+        let ink = "if row.failed { th.c.danger } else { th.c.ink }";
+        let flat = &flat[..flat.find("row,").unwrap()];
+        assert!(flat.contains(&format!(".text_color({ink})")));
+        assert!(flat.contains(&format!("render_noted(&content, names, 16., {ink}, flat_tone(row), th, edited, cx)")));
+    }
+
+    /// Without the message text's classes (an interaction modal's text, a mention notice's, the code theme's preview)
+    /// inline code and a markdown link take app.css's look (#373): the code on the sunk fill in the first ink, whose 1 px
+    /// line, 3 px corners, padding and 0.85em a text run can't draw, and a markdown link underlined at rest, with nothing
+    /// more under the pointer, where a bare one isn't. A message's text keeps MESSAGE_TEXT's look.
+    #[test]
+    fn without_the_message_texts_classes_code_and_markdown_links_take_app_css_look() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let segs = inline("`code` [docs](https://a.example/docs) https://a.example", &Names::default());
+        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let (code, marked) = (at(CODE), at(LINK | MD_LINK));
+        let bare = segs.iter().position(|s| s.style & LINK != 0 && s.style & MD_LINK == 0).unwrap();
+        let line = |color| Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        let (runs, pieces) = styled(&segs, 13.5, FontWeight::NORMAL, th.c.ink2, Tone::Bare, &th).4.expect("the bare link shows a hover");
+        assert_eq!(runs.len(), segs.len());
+        assert_eq!((runs[code].color, runs[code].background_color), (th.c.ink, Some(th.c.sunk)));
+        assert_eq!((runs[marked].color, runs[marked].underline), (th.c.accent_text, line(th.c.accent_text)));
+        assert_eq!(runs[bare].underline, None);
+        assert_eq!(pieces.iter().map(|(r, _)| r.start).collect::<Vec<_>>(), [segs[..bare].iter().map(|s| s.text.len()).sum::<usize>()]);
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink2, Tone::Page, &th).4.expect("the links show a hover");
+        assert_eq!((runs[code].color, runs[code].background_color), (th.c.ink2, Some(th.c.field)));
+        assert_eq!(runs[marked].underline, None);
+        assert_eq!(pieces.len(), 2);
     }
 
     #[test]

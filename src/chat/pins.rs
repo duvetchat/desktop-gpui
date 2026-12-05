@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::chat::embeds::Place;
-use crate::chat::markdown::Names;
+use crate::chat::markdown::{Names, Tone};
 use crate::chat::model::{GatewayMessage, flags, kind};
 use crate::i18n::t;
 use crate::model::Space;
@@ -81,7 +81,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                     .text_color(th.c.ink)
                     .when(long && !expanded, |d| d.max_h(px(14. * 1.43 * 6.)).overflow_hidden())
                     // A preview's note says it was edited, not when.
-                    .child(crate::chat::markdown::render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)),
+                    .child(crate::chat::markdown::render_noted(&text, names, 14., th.c.ink, Tone::Page, th, m.edited().then(edited_marker), cx)),
             );
             if long {
                 let (e, id, ink) = (entity.clone(), m.id.clone(), th.c.ink);
@@ -120,7 +120,7 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
     div()
         .flex()
         .flex_col()
-        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::with_reference_menu(crate::chat::view::reference_line(r, names, th), m, space.map(|s| s.id.as_str()).unwrap_or(""), room, entity)))
+        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::with_reference_menu(crate::chat::view::reference_line(r, names, Tone::Page, th), m, space.map(|s| s.id.as_str()).unwrap_or(""), room, entity)))
         .child(div().flex().items_start().gap(px(10.)).child(div().mt(px(2.)).flex_none().child(avatar(SharedString::from(format!("pv-av-{}", m.id)), av, &author, 32.))).child(body))
         .into_any_element()
 }
@@ -208,9 +208,11 @@ impl AppView {
             },
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            colors: Default::default(),
             hits: vec![],
             on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: None, conversation: conversation.as_ref().map(|c| c.id.clone()) })),
+            inert_mentions: false,
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);

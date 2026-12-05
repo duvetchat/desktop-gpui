@@ -333,6 +333,7 @@ impl AppView {
                 users: names.users,
                 rooms: Default::default(),
                 emojis: names.emojis,
+                colors: Default::default(),
                 hits: vec![],
                 on_click: Some(std::rc::Rc::new(|target: &crate::chat::markdown::Target, _: gpui::Point<gpui::Pixels>, _: &mut Window, cx: &mut gpui::App| {
                     if let crate::chat::markdown::Target::Link(url) = target {
@@ -340,11 +341,12 @@ impl AppView {
                     }
                 })),
                 on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+                inert_mentions: true,
             };
             sunk = sunk
                 .child(separator())
                 .child(overline(t("people_profile_about")))
-                .child(div().font_family(crate::theme::faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&p.bio, &md, 13.5, th.c.ink, &th)));
+                .child(div().font_family(crate::theme::faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&p.bio, &md, 13.5, th.c.ink, crate::chat::markdown::Tone::Page, &th)));
         }
         let now = crate::common::now_ms() as f64;
         let acts = crate::activity::shown_activities(st.activities.get(&p.id), now);

@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
+use crate::chat::markdown::Tone;
 use crate::chat::model::{GatewayMessage, MessageReaction, kind};
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -271,9 +272,10 @@ pub struct Drawn {
     /// as the list paints its rows, for paint_over_rows to paint once it painted them all. room_chat's take of the last
     /// frame's Drawn drops whatever a frame left, as an element lasts its frame alone.
     above: Vec<(AnyElement, gpui::ContentMask<gpui::Pixels>)>,
-    /// The row under the pointer as this frame lays the rows out, which its probe notes as it paints (hover_probe), for
-    /// read_hover once the list painted them all (#336): none while the pointer is on no row the frame drew.
-    under: Option<String>,
+    /// Each part of a row that takes the pointer as this frame paints it (hover_probe: a row's box, its bar), with its
+    /// hitbox, in the order they're painted, the front-most last: what read_hover says the row under the pointer from,
+    /// once the list painted them all (#336, #369).
+    probes: Vec<(String, gpui::HitboxId)>,
 }
 
 impl Drawn {
@@ -287,7 +289,8 @@ impl Drawn {
 
 /// What a row does with the keyboard's focus (#316): its list's part of the window, whose stop a press on the row moves
 /// to it; where its list's rows were drawn; and, on the stop, whether the keyboard put the focus there (its ring and its
-/// bar, :focus-visible) and on which button of its bar.
+/// bar, :focus-visible) and on which button of its bar. `more`: its message's More menu is open from this list
+/// (moreMenuFor, #368), which its bar's More shows picked and Esc gives the focus back to.
 #[derive(Clone)]
 pub struct RowFocus {
     pub region: gpui::EntityId,
@@ -295,6 +298,7 @@ pub struct RowFocus {
     pub stop: bool,
     pub keyed: bool,
     pub on: Option<usize>,
+    pub more: bool,
 }
 
 /// A list's keyboard focus (MessageList's lastFocusedId and focusedMessageId, #316), each pane's list its own.
@@ -888,6 +892,7 @@ impl AppView {
             .collect();
         keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);
         let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);
+        let more_on = crate::chat::actions::more_menu_for(self.message_menu.as_ref(), region);
         for row in rows.iter_mut() {
             let on_stop = stop.as_deref() == Some(row.message.id.as_str());
             row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);
@@ -895,7 +900,7 @@ impl AppView {
                 let n = row.bar.as_ref().map_or(0, Vec::len);
                 lf.bar_at = lf.bar_at.filter(|_| n > 0).map(|i| i.min(n - 1));
             }
-            row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None } });
+            row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None }, more: more_on == Some(row.message.id.as_str()) });
         }
         let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());
         // What its rows draw over the rows after them, painted after the list (#344).
@@ -983,10 +988,13 @@ impl AppView {
             users: members.iter().map(|m| (m.user_id.clone(), m.name.clone())).collect(),
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            // mentionStyles (#364): a mention of a member takes their name's colour, as their name above their messages.
+            colors: members.iter().filter_map(|m| Some((m.user_id.clone(), crate::chat::members::name_color(m)?))).collect(),
             hits: vec![],
             on_click: Some(text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             // Its parts' menus (#445): a member's Mention in this chat's own box.
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: Some(room_id.to_string()), conversation: conversation.as_ref().map(|c| c.id.clone()) })),
+            inert_mentions: false,
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
@@ -1207,29 +1215,18 @@ impl AppView {
     }
 }
 
-/// A conversation's call notice (callNoticeLine): its phone, red for a call the reader missed, its sentence and when it
-/// rang.
+/// A conversation's call notice (callNotice) in the notices' box (#370): its phone, red alone for a call the reader
+/// missed; its sentence in the second ink, the caller's name in the first at 500 (noticeName); and when it rang.
 fn call_notice_row(row: &Row, room: &str, th: &Theme, cx: &mut App) -> gpui::Div {
     let m = &row.message;
     let st = &store(cx).read(cx).state;
     let me = st.me();
     let joined = st.conversations.iter().find(|c| c.id == room).and_then(|c| c.members.iter().find(|x| Some(x.user_id.as_str()) == me)).map(|x| x.id.clone());
     let notice: Option<crate::chat::calls::Notice> = serde_json::to_value(m).ok().and_then(|v| serde_json::from_value(v).ok());
-    let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice_line(n, me, joined.as_deref())).unwrap_or_default();
-    let ink = if missed { th.c.danger } else { th.c.ink2 };
-    div()
-        .relative()
-        .my(px(12.))
-        .px(px(40.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .text_size(px(12.5))
-        .line_height(relative(1.3))
-        .text_color(th.c.ink2)
-        .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., ink))
-        .child(div().when(missed, |d| d.text_color(th.c.danger)).child(line))
+    let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice(n, me, joined.as_deref())).unwrap_or_default();
+    notice_shell(row, th)
+        .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., if missed { th.c.danger } else { th.c.ink2 }))
+        .child(div().min_w_0().text_center().child(crate::settings::recipes::rich_text(&line, FontWeight::MEDIUM, Some(th.c.ink))))
         .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&crate::chat::model::sent_at(m))))
         .children(keyboard_marks(row, Some(12.), th))
 }
@@ -1357,53 +1354,56 @@ fn paint_over_rows(drawn: Rc<RefCell<Drawn>>) -> impl IntoElement {
     .absolute()
 }
 
-/// hoverRow (#336): the row's box as a hitbox of its own, behind what the row holds, as the row's own is. As the frame
-/// paints, once every hitbox is in, whether the pointer is on it says which row of its list is under the pointer
-/// (Drawn::under), however the rows moved under a pointer at rest, as the browser's mouseover follows them; and as the
-/// pointer comes onto it or leaves it, it tells the app at once. Not GPUI's on_hover, whose record of the pointer, kept
-/// by the element, no longer matches once a frame moved the hover elsewhere.
-fn hover_probe(row: &Row, entity: &WeakEntity<AppView>) -> Option<gpui::Canvas<gpui::Hitbox>> {
-    let f = row.focus.as_ref()?;
-    let (drawn, region, view, id) = (f.drawn.clone(), f.region, entity.clone(), row.message.id.clone());
-    let probe = gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, cx| {
-            // As on_hover has it, nothing is hovered during a drag.
-            let on = hitbox.is_hovered(window) && !cx.has_active_drag();
-            if on {
-                drawn.borrow_mut().under = Some(id.clone());
-            }
-            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
-                let now = hitbox.is_hovered(window) && !cx.has_active_drag();
-                if phase != gpui::DispatchPhase::Bubble || now == on {
-                    return;
-                }
-                let _ = view.update(cx, |this, cx| {
-                    // Onto the row, whatever the list's hover was; off it, only while the hover is still this row's.
-                    let was = if now { this.hover_in(region).map(str::to_string) } else { Some(id.clone()) };
-                    this.hover_found(region, was.as_deref(), now.then_some(id.as_str()), cx);
-                });
-            });
-        },
-    );
+/// hoverRow (#336, #369): a part of the row `id` that takes the pointer, its box or its bar, as a hitbox of its own
+/// (`behavior`), which notes itself in its list's record as the frame paints (Drawn::probes), for read_hover to say from
+/// them all which row is under the pointer, as the browser's mouseover says it from the element the pointer is on,
+/// however the rows moved under a pointer at rest.
+pub(crate) fn hover_probe(focus: Option<&RowFocus>, id: &str, behavior: gpui::HitboxBehavior) -> Option<gpui::Canvas<gpui::Hitbox>> {
+    let (drawn, id) = (focus?.drawn.clone(), id.to_string());
+    let probe = gpui::canvas(move |bounds, window, _| window.insert_hitbox(bounds, behavior), move |_, hitbox, _, _| drawn.borrow_mut().probes.push((id, hitbox.id)));
     Some(probe.absolute().inset_0())
 }
 
-/// hoverRow as the frame lays the rows out (#336): once the list painted its rows, each saying whether it's under the
-/// pointer, the hover bar goes to the row under it, or away when the pointer is on none, a row the frame didn't draw
-/// included, as the hover fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits
-/// for the next one, which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing
-/// more. Which row has the bar lays no row out differently: the bar is drawn over the rows.
+/// The row under the pointer (#336, #369), from its list's parts that take the pointer (`probes`, in the order the frame
+/// painted them, the front-most last) and whether the pointer is on each (`on`): the front-most such part's row, as a
+/// bar is its row's where it hangs over another; none while the pointer is on no part.
+fn row_under<H: Copy>(probes: &[(String, H)], on: impl Fn(H) -> bool) -> Option<String> {
+    probes.iter().rev().find(|(_, h)| on(*h)).map(|(id, _)| id.clone())
+}
+
+/// hoverRow as the frame lays the rows out (#336, #369): once the list painted its rows and their bars, the hover bar goes
+/// to the row under the pointer, or away when the pointer is on none, a row the frame didn't draw included, as the hover
+/// fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits for the next one,
+/// which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing more. As the
+/// pointer moves over what the frame drew, the same reading says at once where it went, whatever the list's hover was.
 fn read_hover(drawn: Rc<RefCell<Drawn>>, region: gpui::EntityId, drawn_with: Option<String>, view: WeakEntity<AppView>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
-        move |_, _, window, _| {
-            let under = drawn.borrow().under.clone();
+        move |_, _, window, cx| {
+            let probes = std::mem::take(&mut drawn.borrow_mut().probes);
+            // As on_hover has it, nothing is hovered during a drag.
+            let under = row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag());
             if under != drawn_with {
+                let (view, under) = (view.clone(), under.clone());
                 window.on_next_frame(move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.hover_found(region, drawn_with.as_deref(), under.as_deref(), cx));
                 });
             }
+            let mut seen = under;
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble {
+                    return;
+                }
+                let now = row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag());
+                if now == seen {
+                    return;
+                }
+                seen = now.clone();
+                let _ = view.update(cx, |this, cx| {
+                    let was = this.hover_in(region).map(str::to_string);
+                    this.hover_found(region, was.as_deref(), now.as_deref(), cx);
+                });
+            });
         },
     )
     .absolute()
@@ -1687,12 +1687,11 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
 
 /// A notice's line as a row of its list (#333): the source's box over it, inside the list's padding as its ring has it
 /// (20 px over flat rows, 28 over bubbles), which says whether the pointer is on the row (#336) and holds its bar at its
-/// right while it shows, its Delete. The box's probe reaches 8 px past it above and below, as far as that bar's 32 px
-/// glass hangs past a one-line call notice: the source's button is part of its row wherever it hangs.
+/// right while it shows, its Delete, whose own probe holds the row where it hangs past the box (#369).
 fn notice_row(notice: gpui::Div, row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> gpui::Div {
     let inset = if row.bubbles { 28. } else { 20. };
     let bar = row.bar.as_ref().map(|buttons| crate::chat::actions::hover_bar(room, space_id, &row.message, row.mine, buttons, crate::chat::actions::BarPlace::Notice, row.focus.as_ref(), entity, th, cx));
-    let probe = hover_probe(row, entity).map(|probe| probe.top(px(-8.)).bottom(px(-8.)));
+    let probe = hover_probe(row.focus.as_ref(), &row.message.id, gpui::HitboxBehavior::Normal);
     notice.child(div().absolute().top_0().bottom_0().left(px(inset)).right(px(inset)).children(probe).children(bar))
 }
 
@@ -1719,7 +1718,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         );
     }
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
-        return col.child(notice_row(call_notice_row(row, room, th, cx).children(notice_ring(row, th)), row, room, space_id, entity, th, cx)).into_any_element();
+        return col.child(notice_row(call_notice_row(row, room, th, cx), row, room, space_id, entity, th, cx)).into_any_element();
     }
     // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
     if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
@@ -1824,7 +1823,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     };
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
-        body = body.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
+        body = body.child(with_reference_menu(reference_line(r, names, flat_tone(row), th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
         body = body.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
@@ -1839,9 +1838,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child({
-                    // At least its 16.8 px line, in whole pixels: taffy can round the box down to 16 px, where truncate's
-                    // clip cut the underline GPUI draws at the line's foot.
-                    let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().min_h(px(17.)).truncate().text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
+                    // At least its 16.8 px line, in whole pixels: taffy can round the box down to 16 px, where its clip
+                    // cut the underline GPUI draws at the line's foot. A long name ends in «…» before the time.
+                    let name = ui::ellipsis(row.author.clone()).id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().min_h(px(17.)).text_color(row.color.unwrap_or(th.c.ink)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity));
                     if row.member {
                         let (e, user, space) = (entity.clone(), m.author(), space_id.to_string());
                         name.cursor_pointer().lit_hover(|s| s.underline()).on_click(move |ev, _, cx| {
@@ -1898,7 +1897,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(pending, |d| d.opacity(0.5))
         // Whether the pointer is on it (#336), a mention's 3 px border included: an absolute child's insets start inside
         // its parent's border.
-        .children(hover_probe(row, entity).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
+        .children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
         // A row spans its list: the ring's sides are out of it, as the source's list clips them.
         .children(stop_ring(row, 0., 0., th))
         .child(div().w(px(52.)).flex_none().child(gutter))
@@ -1947,7 +1946,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     };
     let mut column = div().relative().max_w(relative(0.65)).min_w_0().flex().flex_col().gap(px(4.)).map(|d| if mine { d.items_end() } else { d.items_start() });
     if !mine && row.shape.first {
-        let name = div().id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity)).child(row.author.clone());
+        let name = ui::ellipsis(row.author.clone()).id(SharedString::from(format!("msg-name-{}", m.id))).min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(row.color.unwrap_or(th.c.ink2)).on_mouse_down(gpui::MouseButton::Right, author_menu(row, room, space_id, false, entity));
         let name = if row.member { name.cursor_pointer().lit_hover(|s| s.underline()).on_click(profile.clone()).into_any_element() } else { name.into_any_element() };
         column = column.child(
             div()
@@ -1965,7 +1964,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     if let Some(r) = &m.referenced_message {
-        column = column.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
+        column = column.child(with_reference_menu(reference_line(r, names, Tone::Page, th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
         column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
@@ -2000,8 +1999,8 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         .map(|d| if mine { d.items_end() } else { d.items_start() })
         .when(row.shape.first, |d| d.mt(px(10.)))
         .when(pending, |d| d.opacity(0.5))
-        // Whether the pointer is on it (#336).
-        .children(hover_probe(row, entity))
+        // Whether the pointer is on it (#336): the source's row, inside the list's 28 px padding, which no row takes (#369).
+        .children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| probe.left(px(28.)).right(px(28.))))
         // The source's row is the list's width inside its 28 px padding, its corners 16 px.
         .children(stop_ring(row, 16., 28., th))
         .child(line)
@@ -2102,6 +2101,12 @@ fn message_body(body: gpui::Div, row: &Row, room: &str, entity: &WeakEntity<AppV
     })
 }
 
+/// The tone a flat row's text and its reply's quote sit on (#364): the lit one under the row's wash (PRISM_WASH, whose
+/// --mention-ink is the lit violet), drawn as message_row_inner draws it, else the page's.
+fn flat_tone(row: &Row) -> Tone {
+    if row.mention.is_some() && !row.failed && !row.highlighted { Tone::Lit } else { Tone::Page }
+}
+
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
 fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
@@ -2149,8 +2154,8 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
             // MessageText's note after the text: that it was edited, and when.
             let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));
             if crate::chat::markdown::large_emojis(&content) {
-                // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
-                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)), row, room, entity).into_any_element());
+                // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble, nothing that takes a tone.
+                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, Tone::Page, th, edited, cx)), row, room, entity).into_any_element());
             } else if row.bubbles {
                 // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
                 let own = row.mine;
@@ -2166,6 +2171,8 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                 if lit {
                     shadow.extend(th.shadow.prism.clone());
                 }
+                // Its text's tone (messageTextClass(own), and PRISM_BUBBLE's --mention-ink).
+                let tone = if own { Tone::Own } else if lit { Tone::Lit } else { Tone::Page };
                 body.push(
                     message_body(
                         div()
@@ -2183,7 +2190,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                             .text_size(px(16.))
                             .line_height(relative(1.45))
                             .text_color(ink)
-                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx)),
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, tone, th, edited, cx)),
                         row,
                         room,
                         entity,
@@ -2201,7 +2208,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                             .text_size(px(16.))
                             .line_height(relative(1.25))
                             .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx)),
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., if row.failed { th.c.danger } else { th.c.ink }, flat_tone(row), th, edited, cx)),
                         row,
                         room,
                         entity,
@@ -2247,20 +2254,21 @@ pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &
 }
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
-/// Its text through renderMarkdownLine, in the content face; one without text says so (chat_quote_without_text).
+/// Its text through renderMarkdownLine, in the content face, on `tone` (messageTextClass(), under a flat row's wash);
+/// one without text says so (chat_quote_without_text).
 /// It lights, but its author's name, under the pointer on its click (hover:text-duvet-ink).
-pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme) -> AnyElement {
-    ui::lit_part(quote(r, names, th, th.c.ink2), quote(r, names, th, th.c.ink)).into_any_element()
+pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, tone: Tone, th: &Theme) -> AnyElement {
+    ui::lit_part(quote(r, names, tone, th, th.c.ink2), quote(r, names, tone, th, th.c.ink)).into_any_element()
 }
 
 /// The quote in `ink`.
-fn quote(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme, ink: gpui::Hsla) -> AnyElement {
+fn quote(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, tone: Tone, th: &Theme, ink: gpui::Hsla) -> AnyElement {
     let deleted = r.created_at.is_none();
     let content = r.content.clone().filter(|c| !c.trim().is_empty());
     let text: AnyElement = if deleted {
         div().min_w_0().truncate().italic().child(t("chat_quote_deleted")).into_any_element()
     } else if let Some(c) = content {
-        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, ink, th, 0)).into_any_element()
+        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, ink, tone, th, 0)).into_any_element()
     } else {
         div().min_w_0().truncate().italic().child(t("chat_quote_without_text")).into_any_element()
     };
@@ -3143,21 +3151,26 @@ mod tests {
     }
 
     // MessageList's authorName under the pointer (#278): a flat row's, 14 px on the 1.2 leading, lays out a 16.8 px line
-    // that taffy can round to a 16 px box, and truncate's clip cut the underline at the line's foot there. The box is at
+    // that taffy can round to a 16 px box, and the box's clip cut the underline at the line's foot there. The box is at
     // least the line, in whole pixels, and keeps the clip, which a long name's text needs; a bubble's, 12.5 px on the
-    // same leading, has a whole 15 px line.
+    // same leading, has a whole 15 px line. Both are `min-w-0 truncate`, a long name ending in «…» where the row leaves
+    // it no more room (#303), which GPUI's truncate never drew in a box sized by its text.
     #[test]
     fn a_flat_rows_author_name_box_holds_its_whole_line() {
         let view = source(include_str!("view.rs"));
         let flat = &view[view.find("fn message_row_inner(").unwrap()..view.find("fn bubble_row(").unwrap()];
-        let at = flat.find("let name = div()").unwrap();
+        let at = flat.find("let name = ui::ellipsis(row.author.clone())").unwrap();
         let head = &flat[flat[..at].rfind("div()\n").unwrap()..at];
         assert!(head.contains(".text_size(px(14.))") && head.contains(".line_height(relative(1.2))"), "{head}");
         let name = &flat[at..];
         let name = &name[..name.find(';').unwrap()];
         assert!(name.contains(&format!(".min_h(px({}.))", (14f32 * 1.2).ceil())), "the box can round below its line: {name}");
-        assert!(name.contains(".truncate()"));
+        assert!(name.contains(".min_w_0()") && !name.contains(".truncate()"));
         assert!(flat[at..].contains("name.cursor_pointer().lit_hover(|s| s.underline())"));
+        let bubble = &view[view.find("fn bubble_row(").unwrap()..];
+        let name = &bubble[bubble.find("let name = ").unwrap()..];
+        let name = &name[..name.find(';').unwrap()];
+        assert!(name.starts_with("let name = ui::ellipsis(row.author.clone())") && name.contains(".min_w_0()") && !name.contains(".truncate()"), "{name}");
     }
 
     // lib/message-focus.test.ts (#316): a focused message's keys, moving between messages, the list's tab stop.
@@ -3289,6 +3302,40 @@ mod tests {
         assert_eq!(menu.from, Some((list, None)));
     }
 
+    // #368: a message's More shows picked while its More menu is open (active={moreMenuFor === message.id}): the menu
+    // More opened, by the pointer or the keys, or the one the keys open on the row, under More (rowKeys sets moreMenuFor
+    // too); not a right-click's menu, nor the one the menu key opens on another button of the bar, and only in the list
+    // it was opened from.
+    #[test]
+    fn more_shows_picked_while_its_menu_is_open() {
+        use crate::chat::actions::{more_menu, more_menu_for};
+        use gpui::{bounds, point, px, size};
+        let (list, other) = (gpui::EntityId::from(7u64), gpui::EntityId::from(8u64));
+        let view = size(px(1440.), px(900.));
+        let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
+        let button = |x: f32| bounds(point(px(x), px(100.)), size(px(26.), px(26.)));
+        let drawn = super::Drawn { bar_of: "m1".into(), bar: (0..6).map(|i| button(800. + 27. * i as f32)).collect(), ..Default::default() };
+        let from_more = more_menu("r", "s", &message, false, button(935.), Some((list, 5)));
+        assert_eq!(more_menu_for(Some(&from_more), list), Some("m1"));
+        assert_eq!(more_menu_for(Some(&from_more), other), None, "another pane's list");
+        let keys = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view, list).unwrap();
+        assert_eq!(more_menu_for(Some(&keys), list), Some("m1"), "the row's keys open the More menu");
+        let on_button = super::key_menu(&row_of(message, false), "r", "s", Some(1), &drawn, view, list).unwrap();
+        assert_eq!(more_menu_for(Some(&on_button), list), None, "the menu key on Reply opens the context menu");
+        let mut right_click = from_more;
+        right_click.from = Some((list, None));
+        assert_eq!(more_menu_for(Some(&right_click), list), None);
+        assert_eq!(more_menu_for(None, list), None);
+        let actions = source(include_str!("actions.rs"));
+        let actions = &actions[..actions.find("mod tests {").unwrap()];
+        assert!(actions.contains("from: from.map(|r| (r, None)), reactions: None });"), "a right-click's menu has no place in the bar");
+        assert!(actions.contains("ui::icon_button(SharedString::from(format!(\"more-{}\", m.id)), \"ellipsis\", Size::Sm, more_open, false, |_, _, _| {}, cx)"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let more_on = crate::chat::actions::more_menu_for(self.message_menu.as_ref(), region);"));
+        assert!(code.contains("more: more_on == Some(row.message.id.as_str()) });"));
+    }
+
     // #316's wiring: the list is the tab stop, but under a dialog or while it's empty; it takes the keys while it has the
     // focus itself, and a press in it shows no ring; the keyboard's focus shows a row's bar as the pointer does; each row
     // says where it was drawn and becomes the stop when pressed; the bar's buttons are the ones Tab walks, pressed as one.
@@ -3406,12 +3453,39 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];
         // Every row says whether it's under the pointer, in place of GPUI's on_hover; the list reads it once it painted them.
-        assert_eq!(code.matches(".children(hover_probe(row, entity)").count(), 2, "flat rows and bubbles");
+        assert_eq!(code.matches(".children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal)").count(), 2, "flat rows and bubbles");
         assert!(!code.contains(".on_hover("));
         assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover)"));
         assert!(code.contains("hovered: hovered_here.as_deref() == Some(m.id.as_str()),"));
         assert!(code.contains("self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())"));
         assert!(code.contains("if self.hover_in(region) != was {\n            return;\n        }"));
+    }
+
+    // #369: a row's bar is its row's wherever it hangs, as the source's bar is its row's child: the pointer on a flat
+    // row's bar where it hangs over the row above stays on its row, and the row above, under the bar, takes nothing of it;
+    // and a bubble row's hover stops at the list's 28 px padding, which no row takes.
+    #[test]
+    fn the_pointer_on_a_rows_bar_is_on_that_row() {
+        use super::row_under;
+        // In the order a frame paints them: the row above's box, then the row's box and its bar, which hangs over it.
+        let probes = [("above".to_string(), 1), ("row".to_string(), 2), ("row".to_string(), 3)];
+        assert_eq!(row_under(&probes, |h| h == 3), Some("row".to_string()), "on the bar, where it hangs over the row above");
+        assert_eq!(row_under(&probes, |h| h == 1 || h == 3), Some("row".to_string()), "the bar before what it's drawn over");
+        assert_eq!(row_under(&probes, |h| h == 2 || h == 3), Some("row".to_string()));
+        assert_eq!(row_under(&probes, |h| h == 1), Some("above".to_string()));
+        assert_eq!(row_under(&probes, |_| false), None);
+        let actions = source(include_str!("actions.rs"));
+        let probe = &actions[actions.find("fn bar_probe(").unwrap()..actions.find("/// The hover bar, with its buttons").unwrap()];
+        assert!(probe.contains("BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.h(px(16.)),"));
+        assert!(actions.contains(".children(bar_probe(&place, focus, &m.id));"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains(".children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| probe.left(px(28.)).right(px(28.))))"));
+        // The parts don't listen each for itself: one reading of them all, as the frame paints and as the pointer moves.
+        let part = &code[code.find("pub(crate) fn hover_probe(").unwrap()..code.find("fn row_under<").unwrap()];
+        assert!(!part.contains("on_mouse_event"));
+        let read = &code[code.find("fn read_hover(").unwrap()..code.find("fn next_hover(").unwrap()];
+        assert_eq!(read.matches("row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag())").count(), 2);
     }
 
     // #331: a row's bar stays while its message's reaction picker is open (barShown's reactingMessageId), as it does while
@@ -3503,7 +3577,7 @@ mod tests {
         assert!(code.contains("None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),"));
         assert_eq!(code.matches("return col.child(notice_row(").count(), 3, "calls, shared histories and pins");
         let notice = &code[code.find("fn notice_row(").unwrap()..code.find("fn message_row_inner(").unwrap()];
-        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row, entity)"));
+        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row.focus.as_ref(), &row.message.id, gpui::HitboxBehavior::Normal)"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
         assert!(bar.contains("BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),"));
@@ -3563,7 +3637,7 @@ mod tests {
         assert!(chat.contains("if !self.list_clock {\n            self.list_clock = true;"));
         assert!(chat.contains("timer(std::time::Duration::from_secs(30)).await;\n                let _ = this.update(cx, |this, cx| {\n                    this.list_clock = false;\n                    cx.notify();"));
         let pins = source(include_str!("pins.rs"));
-        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)"));
+        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, Tone::Page, th, m.edited().then(edited_marker), cx)"));
         assert!(pins.contains("tv(\"media_edited_marker\", &[(\"edited\", t(\"chat_message_edited\").into())])"));
     }
 

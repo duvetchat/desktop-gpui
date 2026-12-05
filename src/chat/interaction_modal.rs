@@ -348,7 +348,7 @@ impl AppView {
         let open_select = self.component_select.as_ref().map(|s| (s.key.clone(), s.chosen.clone()));
         for (i, c) in m.modal["components"].as_array().cloned().unwrap_or_default().into_iter().enumerate() {
             if kind(&c) == TEXT_DISPLAY {
-                fields = fields.child(div().min_w_0().font_family(faces::CONTENT).text_size(px(13.5)).text_color(th.c.ink).child(crate::chat::markdown::render_at(c["content"].as_str().unwrap_or(""), &md, 13.5, th.c.ink, &th)));
+                fields = fields.child(div().min_w_0().font_family(faces::CONTENT).text_size(px(13.5)).text_color(th.c.ink).child(crate::chat::markdown::render_at(c["content"].as_str().unwrap_or(""), &md, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, &th)));
                 continue;
             }
             if kind(&c) != LABEL || !c["component"]["custom_id"].is_string() {

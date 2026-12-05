@@ -2,7 +2,7 @@
 use gpui::{AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Stateful, Styled, div, prelude::FluentBuilder, px, relative};
 
 use crate::theme::{radius, theme};
-use crate::ui;
+use crate::ui::{self, LitHover};
 
 /// navItemClass: a side panel's item, at rest, picked, or dangerous (the way out).
 pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) -> Stateful<gpui::Div> {
@@ -154,13 +154,13 @@ pub fn action_bar(cx: &App) -> gpui::Div {
         .shadow(th.shadow.lifted.clone())
 }
 
-/// iconButtonClass with `danger`: the ink at rest, the destructive colour on its hover.
-pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> Stateful<gpui::Div> {
+/// iconButtonClass with `danger`: the ink at rest, the destructive colour on its hover. The glyph is an `svg`, which
+/// paints in its own colour, so it lights as a `lit_part` of the button's Lit: a `.hover` reaches the fill alone.
+pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> ui::Lit {
     let th = theme(cx);
-    let tint = crate::theme::mix_alpha(th.c.danger, 0.15);
+    let (ink, tint, danger) = danger_icon_inks(&th.c);
     div()
         .id(id)
-        .group("danger-icon")
         .size(px(30.))
         .flex_none()
         .flex()
@@ -168,8 +168,14 @@ pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> Sta
         .justify_center()
         .rounded(radius::TILE)
         .cursor_pointer()
-        .hover(move |s| s.bg(tint))
-        .child(ui::lucide(icon, 16., th.c.ink))
+        .lit_hover(move |s| s.bg(tint))
+        .child(ui::lit_lucide(icon, 16., ink, danger))
+}
+
+/// A removal's icon button: its glyph at rest, then its fill and its glyph under the pointer
+/// (`hover:bg-duvet-danger/15! hover:text-duvet-danger!`).
+pub fn danger_icon_inks(c: &crate::theme::Palette) -> (Hsla, Hsla, Hsla) {
+    (c.ink, crate::theme::mix_alpha(c.danger, 0.15), c.danger)
 }
 
 /// A message's rich text (`<b>…</b>` and the like) as one run of text that wraps as a paragraph: its tagged pieces in
@@ -230,4 +236,20 @@ pub fn skeleton(id: impl Into<ElementId>, height: f32, cx: &App) -> AnyElement {
             d.opacity(wave)
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    /// A removal's icon button lights its glyph with its fill: under the pointer the destructive colour's tint, and the
+    /// glyph in that colour, the ink at rest (#304). The glyph is an `svg`, which a `.hover` never reaches: it lights
+    /// as a `lit_part` under the button's `lit_hover`.
+    #[test]
+    fn a_removals_icon_button_lights_its_glyph_under_the_pointer() {
+        let c = crate::theme::Theme::new(crate::theme::Mode::Dark).c;
+        assert_eq!(super::danger_icon_inks(&c), (c.ink, crate::theme::mix_alpha(c.danger, 0.15), c.danger));
+        let file = include_str!("recipes.rs").replace("\r\n", "\n");
+        let button = &file[file.find("pub fn danger_icon_button(").unwrap()..];
+        let button = &button[..button.find("\n}\n").unwrap()];
+        assert!(button.contains(".lit_hover(move |s| s.bg(tint))") && button.contains(".child(ui::lit_lucide(icon, 16., ink, danger))"), "{button}");
+    }
 }

@@ -944,6 +944,7 @@ impl AppView {
                 },
                 rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
                 emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+                colors: Default::default(),
                 hits: b.search.as_ref().map(|s| hit_words(&s.query)).unwrap_or_default(),
                 on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
                 // Everywhere, a part's menu goes by no Space or conversation, as its members are everyone's.
@@ -951,6 +952,7 @@ impl AppView {
                     cx.entity().downgrade(),
                     crate::chat::context_menus::PartsOf { space: if everywhere { None } else { space.as_ref().map(|s| s.id.clone()) }, mention_room: None, conversation: if everywhere { None } else { conv_here.as_ref().map(|c| c.id.clone()) } },
                 )),
+                inert_mentions: false,
             };
             let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
             if let Some(f) = &b.failure {

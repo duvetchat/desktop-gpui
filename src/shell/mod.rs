@@ -645,14 +645,29 @@ impl AppView {
         crate::storage::Storage::shared().set(OPEN_ROOMS_KEY, &v.to_string());
     }
 
+    /// syncSidebarToLeaf: the sidebar follows the focused pane's room, which becomes the one its Space's click goes
+    /// back to.
+    fn sync_sidebar_to_leaf(&mut self) {
+        if let Some((space, room)) = pane::leaf_room(&self.root, &self.focused) {
+            self.sidebar_space = Some(space.clone());
+            self.last_room_by_space.insert(space, room);
+        }
+    }
+
+    /// handleFocusChange: a click on a pane, or on its half of the joined tab, focuses it, and the sidebar follows its
+    /// room as after a change of the tree, saved as the source saves the Space it shows.
+    pub(crate) fn focus_pane(&mut self, leaf_id: &str, cx: &mut Context<Self>) {
+        self.focused = leaf_id.to_string();
+        self.sync_sidebar_to_leaf();
+        self.save_panes();
+        cx.notify();
+    }
+
     /// handlePaneUpdate: a new tree, saved, with the sidebar following the focused pane's room.
     pub(crate) fn set_panes(&mut self, root: PaneNode, focused: String, cx: &mut Context<Self>) {
         self.root = root;
         self.focused = focused;
-        if let Some(t) = self.active_tab().filter(|t| !t.is_conversation()).cloned() {
-            self.sidebar_space = Some(t.space_id.clone());
-            self.last_room_by_space.insert(t.space_id, t.channel_id);
-        }
+        self.sync_sidebar_to_leaf();
         self.save_panes();
         // A box that's gone takes its recording with it (cancelRecording in its onDestroy).
         let shown: Vec<String> = pane::leaves_of(&self.root).iter().filter_map(|l| l.active_channel_id.clone()).collect();

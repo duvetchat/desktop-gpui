@@ -153,6 +153,15 @@ pub fn first_leaf(node: &PaneNode) -> &PaneLeaf {
     leaves_of(node)[0]
 }
 
+/// syncSidebarToLeaf's room: the Space and the room of a pane's active tab, which the sidebar follows and a click on
+/// that Space goes back to (lastRoomBySpace). A conversation's tab has no Space, so it gives none, as a pane with no
+/// tab does.
+pub fn leaf_room(root: &PaneNode, leaf_id: &str) -> Option<(String, String)> {
+    let leaf = find_leaf(root, leaf_id)?;
+    let tab = leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref())?;
+    (!tab.is_conversation()).then(|| (tab.space_id.clone(), tab.channel_id.clone()))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpaceLanding {
     Tab { leaf_id: String, channel_id: String },
@@ -691,6 +700,25 @@ mod tests {
         assert_eq!(space_landing(&root, &id, "s", Some("b"), Some("z")), Some(SpaceLanding::Tab { leaf_id: id.clone(), channel_id: "b".into() }));
         assert_eq!(space_landing(&root, &id, "s", None, Some("z")), Some(SpaceLanding::Tab { leaf_id: id.clone(), channel_id: "a".into() }));
         assert_eq!(space_landing(&root, &id, "t", None, Some("z")), Some(SpaceLanding::Room("z".into())));
+    }
+
+    // handleFocusChange (#299): a pane focused by a click records the room it shows as its Space's last, which a click
+    // on that Space goes back to; a pane showing a conversation, or nothing, records nothing.
+    #[test]
+    fn a_focused_panes_room_is_the_one_its_space_goes_back_to() {
+        let dm = Tab { channel_type: "conversation".into(), space_id: String::new(), kind: Some("conversation".into()), ..tab("dm") };
+        let room = make_leaf(vec![tab("a"), tab("b")], Some("b".into()));
+        let chat = make_leaf(vec![tab("a"), dm], Some("dm".into()));
+        let empty = make_leaf(vec![], None);
+        let (room_id, chat_id, empty_id) = (room.id.clone(), chat.id.clone(), empty.id.clone());
+        let root = make_split(make_split(PaneNode::Leaf(room), PaneNode::Leaf(chat), "h", 0.5), PaneNode::Leaf(empty), "v", 0.5);
+        assert_eq!(leaf_room(&root, &room_id), Some(("s".into(), "b".into())));
+        assert_eq!(leaf_room(&root, &chat_id), None);
+        assert_eq!(leaf_room(&root, &empty_id), None);
+        assert_eq!(leaf_room(&root, "gone"), None);
+        // From the other pane, the Space's click goes back to that room where it is, before the focused pane's own tab
+        // of the Space.
+        assert_eq!(space_landing(&root, &chat_id, "s", Some("b"), None), Some(SpaceLanding::Tab { leaf_id: room_id, channel_id: "b".into() }));
     }
 
     #[test]

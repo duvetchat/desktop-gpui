@@ -166,13 +166,20 @@ pub fn call_duration(call: &CallNotice) -> String {
     }
 }
 
-/// callNoticeSentence: the notice's whole sentence for the reader, and whether they missed the call. A notice older than
-/// the reader's membership of its conversation (both UUIDv7s) is from before they joined.
-pub fn call_notice_line(n: &Notice, me: Option<&str>, joined: Option<&str>) -> Option<(String, bool)> {
+/// callNotice: what a call notice says to the reader, the caller's name in its `<b>` (which the list's noticeName sets
+/// apart), and whether they missed the call. A notice older than the reader's membership of its conversation (both
+/// UUIDv7s) is from before they joined.
+pub fn call_notice(n: &Notice, me: Option<&str>, joined: Option<&str>) -> Option<(String, bool)> {
     let call = n.call.as_ref().filter(|_| n.kind == MESSAGE_TYPE_CALL)?;
     let before = joined.is_some_and(|j| n.id.as_str() < j);
     let (key, missed) = call_notice_key(call, &n.author_id, me, before);
-    let text = tv(key, &[("name", n.caller_name().into()), ("duration", call_duration(call).into())]);
+    Some((tv(key, &[("name", n.caller_name().into()), ("duration", call_duration(call).into())]), missed))
+}
+
+/// callNoticeSentence: the notice's whole sentence for the reader as words, the caller's name as the rest, and whether
+/// they missed the call.
+pub fn call_notice_line(n: &Notice, me: Option<&str>, joined: Option<&str>) -> Option<(String, bool)> {
+    let (text, missed) = call_notice(n, me, joined)?;
     let words: String = rich(&text).into_iter().map(|p| match p {
         Piece::Plain(s) | Piece::Tag(_, s) => s,
     }).collect();
@@ -579,6 +586,29 @@ mod tests {
         assert_eq!(call_notice_line(&unanswered, Some("me"), None).unwrap().0, "You started a call. No one answered.");
         // Before the reader joined: no red phone.
         assert_eq!(call_notice_line(&missed, Some("me"), Some("c-later")).unwrap().1, false);
+    }
+
+    // #370: a call's notice says its sentence with the caller's name in its <b>, which the list draws in the first ink at
+    // 500 (noticeName); the call history's line keeps its words alone.
+    #[test]
+    fn a_notices_sentence_keeps_the_callers_name_apart() {
+        let n = notice("b", "c", "ana", &["ana", "me"]);
+        let (line, missed) = call_notice(&n, Some("me"), None).unwrap();
+        assert_eq!(rich(&line), vec![Piece::Tag("b".into(), "ana".into()), Piece::Plain(" started a call that lasted 5 minutes.".into())]);
+        assert!(!missed);
+        let (line, missed) = call_notice(&notice("b", "c", "ana", &["ana", "bo"]), Some("me"), None).unwrap();
+        assert_eq!(rich(&line)[1], Piece::Tag("b".into(), "ana".into()));
+        assert!(missed);
+        assert_eq!(call_notice_line(&n, Some("me"), None).unwrap().0, "ana started a call that lasted 5 minutes.");
+        // Its row: the notices' box (its ring and lit tint with it), the name apart, and only the phone red when missed.
+        let view = include_str!("view.rs").replace("\r\n", "\n");
+        let row = &view[view.find("fn call_notice_row(").unwrap()..view.find("/// What keyboard navigation draws").unwrap()];
+        assert!(row.contains("crate::chat::calls::call_notice(n, me, joined.as_deref())"));
+        assert!(row.contains("notice_shell(row, th)"));
+        assert!(row.contains("ui::lucide(if missed { \"phone-missed\" } else { \"phone\" }, 14., if missed { th.c.danger } else { th.c.ink2 })"));
+        assert!(row.contains("crate::settings::recipes::rich_text(&line, FontWeight::MEDIUM, Some(th.c.ink))"));
+        assert_eq!(row.matches("th.c.danger").count(), 1, "the phone alone");
+        assert!(view.contains("return col.child(notice_row(call_notice_row(row, room, th, cx), row, room, space_id, entity, th, cx)).into_any_element();"));
     }
 
     #[test]

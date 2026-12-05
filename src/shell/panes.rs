@@ -114,6 +114,12 @@ fn half_title(half: &pane::StripHalf, st: &State) -> String {
     half.tab.as_ref().map(|t| pane::tab_title(t, &st.conversations, st.me())).unwrap_or_else(|| t("shell_new_tab"))
 }
 
+/// pairTitles.join(" · "): the joined tab's tooltip, its halves' chats in the tree's order, whether the focused pane
+/// has a chat or not.
+fn pair_title(halves: &[pane::StripHalf], st: &State) -> String {
+    halves.iter().map(|h| half_title(h, st)).collect::<Vec<_>>().join(" · ")
+}
+
 /// The tab of a focused pane with no chat open, after its own tabs.
 #[derive(Debug, PartialEq)]
 enum EmptyPaneTab {
@@ -230,7 +236,7 @@ impl AppView {
         // only its halves take a press.
         match empty {
             Some(EmptyPaneTab::Pair) => {
-                let tip = halves.iter().map(|h| half_title(h, &st)).collect::<Vec<_>>().join(" · ");
+                let tip = pair_title(&halves, &st);
                 let d = tab_active(tab_base("strip-empty-pair".into(), &th), &th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));
                 bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));
             }
@@ -378,7 +384,7 @@ impl AppView {
     fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("tab-{}", tab.channel_id));
         let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone());
-        let d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
+        let d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(pair_title(halves, st), None)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
         let d = self.with_marks(d, &tab.channel_id, marks, th);
         self.pair_halves(d, halves, st, th, cx).when_some(keys, |d, keys| d.child(close_slot(None, Some(keys), group, th).ml(px(2.)))).into_any_element()
     }
@@ -408,9 +414,8 @@ impl AppView {
                     .when(!half.focused, |d| d.text_color(th.c.ink2))
                     .lit_hover(move |s| if half.focused { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.focused = leaf_id.clone();
                         this.show_friends = false;
-                        cx.notify();
+                        this.focus_pane(&leaf_id, cx);
                     }))
                     .child(
                         div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
@@ -698,8 +703,7 @@ impl AppView {
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     if this.focused != leaf_id {
-                        this.focused = leaf_id.clone();
-                        cx.notify();
+                        this.focus_pane(&leaf_id, cx);
                     }
                 }),
             )
@@ -952,8 +956,10 @@ fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmptyPaneTab, empty_pane_tab};
+    use super::{EmptyPaneTab, empty_pane_tab, pair_title};
+    use crate::i18n::t;
     use crate::shell::pane::{PaneNode, Tab, find_leaf, make_leaf, make_split, strip_halves};
+    use crate::store::state::State;
 
     fn tab(id: &str) -> Tab {
         Tab { channel_id: id.into(), channel_name: id.into(), channel_type: "text".into(), space_id: "s".into(), kind: None }
@@ -994,7 +1000,7 @@ mod tests {
         assert!(tabs < empty && empty < after);
         let drawn = &strip[empty..after];
         assert!(drawn.contains(".w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));"));
-        assert!(drawn.contains("halves.iter().map(|h| half_title(h, &st)).collect::<Vec<_>>().join(\" · \")"));
+        assert!(drawn.contains("let tip = pair_title(&halves, &st);"));
         assert!(drawn.contains("bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));"));
         assert!(drawn.contains(".w(px(144.))\n                        .px(px(10.))"));
         assert!(drawn.contains("ui::lucide(\"search\", 14., th.c.ink)") && drawn.contains("t(\"shell_new_tab\")"));
@@ -1002,6 +1008,27 @@ mod tests {
             assert!(!drawn.contains(handler), "{handler}");
         }
         assert!(code.contains("ui::lit_lucide(\"search\", 14., if half.focused { th.c.ink } else { th.c.ink2 }, hover_ink)"));
+    }
+
+    // TabBar.svelte's joined tab (#300): its title is its halves' chats joined by « · », in the tree's order, the same
+    // whether the focused pane shows a chat (paired_tab) or none (the empty pane's joined tab), and both draw it as
+    // their tooltip.
+    #[test]
+    fn the_joined_tab_has_its_halves_chats_as_its_tooltip() {
+        let left = make_leaf(vec![tab("general"), tab("news")], Some("news".into()));
+        let right = make_leaf(vec![tab("random")], Some("random".into()));
+        let fresh = make_leaf(vec![], None);
+        let (left_id, fresh_id) = (left.id.clone(), fresh.id.clone());
+        let split = make_split(make_split(PaneNode::Leaf(left), PaneNode::Leaf(right), "h", 0.5), PaneNode::Leaf(fresh), "v", 0.5);
+        let st = State::default();
+        let three = format!("news · random · {}", t("shell_new_tab"));
+        assert_eq!(pair_title(&strip_halves(&split, &left_id), &st), three);
+        assert_eq!(pair_title(&strip_halves(&split, &fresh_id), &st), three);
+        let src = include_str!("panes.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        let paired = &code[code.find("fn paired_tab(").unwrap()..code.find("fn pair_halves(").unwrap()];
+        assert!(paired.contains(".tooltip(ui::tooltip::tip(pair_title(halves, st), None))"));
+        assert!(code.contains("let tip = pair_title(&halves, &st);"));
     }
 
     // TabBar's closeSlot (#420): on macOS a tab's ⌘ digit stands where its Close button is, the open tab's too, and gives

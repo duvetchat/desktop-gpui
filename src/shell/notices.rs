@@ -66,9 +66,11 @@ fn notice_names(notice: &MentionNotice, st: &crate::store::state::State) -> crat
         users: space.map(|s| crate::chat::members::space_members(s, st).into_iter().map(|m| (m.user_id, m.name)).collect()).unwrap_or_default(),
         rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
         emojis: crate::chat::emoji_data::custom_emojis(st).into_iter().map(|e| (e.id, e.name)).collect(),
+        colors: Default::default(),
         hits: vec![],
         on_click: None,
         on_menu: None,
+        inert_mentions: false,
     }
 }
 
@@ -534,7 +536,7 @@ impl AppView {
         let text: AnyElement = if notice.text.is_empty() {
             div().text_size(px(13.5)).line_height(relative(1.35)).italic().text_color(th.c.ink2).child(t("chat_quote_without_text")).into_any_element()
         } else {
-            div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.35)).text_color(th.c.ink).child(crate::chat::markdown::render_lines(&notice.text, &names, 13.5, th.c.ink, th, i, 2)).into_any_element()
+            div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.35)).text_color(th.c.ink).child(crate::chat::markdown::render_lines(&notice.text, &names, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, th, i, 2)).into_any_element()
         };
         let open = notice.clone();
         let close = notice.id.clone();

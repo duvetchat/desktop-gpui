@@ -199,9 +199,9 @@ fn voice_note(a: &Attachment, m: &GatewayMessage, place: &Place, th: &Theme, cx:
     player.into_any_element()
 }
 
-/// AudioFilePlayer: the file's mark, its name (a click opens it) and size; then play or pause, its 80 bars (lit up to
-/// where it is, a press on them seeks), how far it is of how long, its speed and the volume. It plays in the app, as a
-/// voice note does, its name in the playback bar.
+/// AudioFilePlayer: the file's mark, its name (a click opens it, or saves a decrypted one: `name_click`) and size; then
+/// play or pause, its 80 bars (lit up to where it is, a press on them seeks), how far it is of how long, its speed and
+/// the volume. It plays in the app, as a voice note does, its name in the playback bar.
 fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> AnyElement {
     use crate::chat::voice_notes as vn;
     const BARS: usize = 80;
@@ -352,9 +352,9 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(th.c.ink)
                                 .cursor_pointer()
-                                .on_click({
-                                    let src = src.clone();
-                                    move |_, _, cx| cx.open_url(&src)
+                                .map(|d| match name_click(a) {
+                                    NameClick::Save(sealed) => d.on_click(save_sealed(sealed, place)),
+                                    NameClick::Open(src) => d.on_click(move |_, _, cx| cx.open_url(&src)),
                                 })
                                 .child(name.to_string());
                             // An <a>: the base layer underlines it. A decrypted file's is a button, underlined under the
@@ -376,6 +376,21 @@ fn audio_file(a: &Attachment, name: &str, m: &GatewayMessage, place: &Place, th:
                 .child(volume),
         )
         .into_any_element()
+}
+
+/// What a click on an audio file's name does, as AudioFilePlayer's name: a decrypted file's is a button that saves its
+/// bytes (saveFile), as nothing can open its `sealed:` source; any other's is an <a> that opens the file at its URL.
+#[derive(Debug, PartialEq)]
+enum NameClick<'a> {
+    Save(&'a crate::chat::model::SealedAttachment),
+    Open(String),
+}
+
+fn name_click(a: &Attachment) -> NameClick<'_> {
+    match a.sealed.as_deref() {
+        Some(sealed) => NameClick::Save(sealed),
+        None => NameClick::Open(src_of(a)),
+    }
 }
 
 /// A Space's sticker's picture, as the API serves its attachment.
@@ -816,5 +831,16 @@ mod tests {
         let file = include_str!("attachments.rs").replace("\r\n", "\n");
         let player = &file[file.find("fn audio_file(").unwrap()..file.find("/// A Space's sticker's picture").unwrap()];
         assert!(player.contains("if a.sealed.is_some() { name_el.lit_hover(|s| s.underline()).into_any_element() } else { name_el.underline().into_any_element() }"));
+    }
+
+    /// #308: a decrypted audio file's name saves its bytes, as AudioFilePlayer's button does (saveFile): its `sealed:`
+    /// source is nothing a click could open. Any other's opens the file at its URL, as its <a> does.
+    #[test]
+    fn a_decrypted_audio_files_name_saves_it() {
+        let file = crate::e2e::files::ShownFile { id: "f".into(), key: "k".into(), sha256: "h".into(), name: "song.ogg".into(), said: "audio/ogg".into(), size: 3, width: None, height: None, duration_ms: None, waveform: None, thumbnail: None, thumbnail_ref: None };
+        let sealed = Attachment { id: "f".into(), content_type: "audio/ogg".into(), sealed: Some(Box::new(crate::chat::model::SealedAttachment { file, url: None, thumbnail_url: None })), ..Default::default() };
+        assert!(matches!(name_click(&sealed), NameClick::Save(s) if s.file.name == "song.ogg"));
+        let plain = Attachment { id: "f".into(), content_type: "audio/ogg".into(), url: Some("/attachments/f".into()), ..Default::default() };
+        assert_eq!(name_click(&plain), NameClick::Open(format!("{}/attachments/f", crate::common::host_url())));
     }
 }

@@ -605,7 +605,7 @@ impl AppView {
                 div()
                     .min_w_0()
                     .flex_1()
-                    .child(div().truncate().font_family(faces::SERIF).text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
+                    .child(div().truncate().font_family(faces::SERIF_SM).text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
                     .child(div().truncate().text_size(px(11.5)).text_color(th.c.ink2).child(tv("room_settings_title", &[("kind", kind.into())]))),
             )
             .into_any_element();
@@ -794,5 +794,14 @@ mod tests {
         assert_eq!(gone, vec!["c".to_string()]);
         assert_eq!(changed.iter().map(|o| o.target_id.as_str()).collect::<Vec<_>>(), vec!["b", "d"]);
         assert!(!has_changes(&saved, &saved));
+    }
+
+    #[test]
+    fn the_settings_name_the_room_in_the_small_titles_cut() {
+        // ChannelSettings' head names the room in font-serif-sm, Fraunces at opsz 24 (a Windows checkout has CRLF).
+        let src = include_str!("room.rs").replace("\r\n", "\n");
+        let head = &src[src.find("let head = div()").unwrap()..];
+        let head = &head[..head.find(".into_any_element();").unwrap()];
+        assert!(head.contains(".font_family(faces::SERIF_SM).text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone())"));
     }
 }

@@ -9,7 +9,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::chat::markdown::{Names, render_at};
+use crate::chat::markdown::{Names, Tone, render_at};
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::{Theme, faces, radius};
@@ -363,7 +363,7 @@ fn node(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme, cx: &App
             .text_size(px(15.))
             .line_height(relative(1.4))
             .text_color(th.c.ink)
-            .child(render_at(c["content"].as_str().unwrap_or(""), &Names::default(), 15., th.c.ink, th))
+            .child(render_at(c["content"].as_str().unwrap_or(""), &Names::default(), 15., th.c.ink, Tone::Page, th))
             .into_any_element(),
         component::THUMBNAIL => thumbnail(c, key, place, th, cx),
         component::MEDIA_GALLERY => gallery(c["items"].as_array().map(Vec::as_slice).unwrap_or(&[]), key, place, th, cx),
@@ -781,7 +781,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
             text = text.child(title_el(t));
         }
         if let Some(d) = description {
-            text = text.child(div().line_clamp(3).font_family(faces::CONTENT).text_size(px(13.)).line_height(relative(1.45)).text_color(th.c.ink2).child(render_at(&d, &Names::default(), 13., th.c.ink2, th)));
+            text = text.child(div().line_clamp(3).font_family(faces::CONTENT).text_size(px(13.)).line_height(relative(1.45)).text_color(th.c.ink2).child(render_at(&d, &Names::default(), 13., th.c.ink2, Tone::Page, th)));
         }
         if !fields.is_empty() {
             let mut wrap = div().mt(px(2.)).flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.));
@@ -793,7 +793,7 @@ pub fn embed_card(raw: &Value, key: &str, place: &Place, th: &Theme, cx: &App) -
                         .min_w_0()
                         .when(f["inline"].as_bool() != Some(true), |d| d.w_full())
                         .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(f["name"].as_str().unwrap_or("").to_uppercase()))
-                        .child(div().font_family(faces::CONTENT).text_size(px(13.)).child(render_at(f["value"].as_str().unwrap_or(""), &Names::default(), 13., th.c.ink, th))),
+                        .child(div().font_family(faces::CONTENT).text_size(px(13.)).child(render_at(f["value"].as_str().unwrap_or(""), &Names::default(), 13., th.c.ink, Tone::Page, th))),
                 );
             }
             text = text.child(wrap);
