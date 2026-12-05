@@ -607,8 +607,13 @@ impl AppView {
                 .w(px(w))
                 .occlude()
                 .rounded(radius::CARD)
-                .bg(th.c.bg)
-                .child(div().absolute().inset_0().rounded(radius::CARD).bg(th.c.glass))
+                .bg(ui::glass_fill(th.c.glass, &th.c))
+                // GLASS's edge, the card's outer pixel, under the banner, which covers it on three sides as the source's
+                // banner covers the card's border (#800): GPUI paints an element's border over its children, so the edge
+                // is a line of its own, drawn before them where the border would lie, its corners the card's (a ring
+                // rounds its width more than the radius it's given). The card's paddings stay as they are: with the
+                // source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
+                .child(ui::ring(1., th.c.glass_edge, radius::CARD - px(1.)).inset_0())
                 .shadow(th.shadow.float.clone())
                 .text_color(th.c.ink)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

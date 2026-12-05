@@ -397,8 +397,10 @@ impl AppView {
             Size::Call => el.w(px(180.)).h(px(136.)).flex_none().rounded(px(18.)),
             _ => el.size_full().flex_1().rounded(px(20.)),
         };
+        // A call's tile: its edge a border inside its box, which frames the video where a ring lay over it; its badges sit
+        // 1 px further in (#800).
         el = if call {
-            el.bg(gpui::hsla(0., 0., 1., 0.08)).child(ui::ring(1., gpui::hsla(0., 0., 1., 0.08), px(if size == Size::Call { 18. } else { 20. })).top_0().left_0().right_0().bottom_0())
+            el.bg(gpui::hsla(0., 0., 1., 0.08)).border_1().border_color(gpui::hsla(0., 0., 1., 0.08))
         } else {
             el.bg(th.c.card).shadow(if tile_speaking { glow(&th) } else { th.shadow.raised.clone() })
         };

@@ -89,19 +89,28 @@ fn tab_base(id: SharedString, th: &Theme) -> gpui::Stateful<Div> {
     div().id(id).relative().h(px(34.)).min_w(px(112.)).flex_shrink().flex().items_center().gap(px(4.)).rounded(px(10.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2)
 }
 
-/// A line inside a tab's edge (a ring-inset).
+/// A line inside a tab's edge (a ring-inset): the joined tab's 1.5 px, which stays a ring.
 fn inset_ring(width: f32, color: gpui::Hsla) -> Div {
     div().absolute().inset_0().rounded(px(10.)).border(px(width)).border_color(color)
 }
 
-// Every tab is a thing of its own on the strip: a faint fill within a hairline at rest, and the open one a raised card
-// within a firmer line.
+// Every tab is a thing of its own on the strip, 34 px tall: a faint fill within a hairline border at rest (its padding
+// 0.5 px less, inside it), and the open one a raised card within a firmer line, a border 1 px outside its 34 px (36,
+// pulled back by -m-px, its fill inside the border; its width 2 px more where it's set) (#800).
 fn tab_active(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
-    d.bg(th.c.card).text_color(th.c.ink).shadow(th.shadow.raised.clone()).child(ui::ring(1., th.c.line, px(10.)))
+    d.m(px(-1.))
+        .h(px(36.))
+        .min_w(px(114.))
+        .rounded(px(11.))
+        .border_1()
+        .border_color(th.c.line)
+        .child(ui::padding_fill(th.c.card, px(10.)))
+        .text_color(th.c.ink)
+        .shadow(th.shadow.raised.clone())
 }
 
 fn tab_idle(d: gpui::Stateful<Div>, th: &Theme) -> gpui::Stateful<Div> {
-    d.bg(th.c.hover_soft).child(inset_ring(0.5, th.c.line))
+    d.bg(th.c.hover_soft).border(px(0.5)).border_color(th.c.line)
 }
 
 /// The tab something would join, dropped on it: the accent's tint and line, in place of its own look.
@@ -204,7 +213,7 @@ impl AppView {
         if self.show_friends {
             bar = bar.child(
                 tab_active(tab_base("tab-friends".into(), &th), &th)
-                    .w(px(144.))
+                    .w(px(146.))
                     .px(px(10.))
                     .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("users", 14., th.c.ink)))
                     .child(div().min_w_0().flex_1().truncate().child(t("shell_friends"))),
@@ -237,13 +246,13 @@ impl AppView {
         match empty {
             Some(EmptyPaneTab::Pair) => {
                 let tip = pair_title(&halves, &st);
-                let d = tab_active(tab_base("strip-empty-pair".into(), &th), &th).w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));
+                let d = tab_active(tab_base("strip-empty-pair".into(), &th), &th).w(px(342.)).min_w(px(202.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));
                 bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));
             }
             Some(EmptyPaneTab::New) => {
                 bar = bar.child(
                     tab_active(tab_base("strip-new-tab".into(), &th), &th)
-                        .w(px(144.))
+                        .w(px(146.))
                         .px(px(10.))
                         .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("search", 14., th.c.ink)))
                         .child(div().min_w_0().flex_1().truncate().child(t("shell_new_tab"))),
@@ -303,15 +312,18 @@ impl AppView {
         let close_id = tab.channel_id.clone();
         let middle_id = tab.channel_id.clone();
         let group = SharedString::from(format!("tab-{}", tab.channel_id));
-        let mut d = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone()).w(px(200.)).pr(px(4.)).pl(px(10.)).cursor_pointer();
+        let mut d = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone()).cursor_pointer();
+        // Each look's own width and padding round its line: the open tab's 2 px wider round its border outside the 200,
+        // an idle one's 0.5 px less padding inside its half-pixel border (#800).
+        let edge = if marks.join { 0. } else if is_active { 1. } else { 0.5 };
         d = if marks.join {
-            tab_join(d, th)
+            tab_join(d, th).w(px(200.)).pr(px(4.)).pl(px(10.))
         } else if is_active {
-            tab_active(d, th)
+            tab_active(d, th).w(px(202.)).pr(px(4.)).pl(px(10.))
         } else {
-            tab_idle(d, th)
+            tab_idle(d, th).w(px(200.)).pr(px(3.5)).pl(px(9.5))
         };
-        d = self.with_marks(d, &tab.channel_id, marks, th);
+        d = self.with_marks(d, &tab.channel_id, marks, edge, th);
         // An idle tab lights its fill and its words under the pointer.
         let idle = !marks.join && !is_active;
         let (hover, hover_ink) = (th.c.hover, th.c.ink);
@@ -384,8 +396,8 @@ impl AppView {
     fn paired_tab(&mut self, tab: &Tab, halves: &[pane::StripHalf], marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("tab-{}", tab.channel_id));
         let base = tab_base(SharedString::from(format!("strip-{}", tab.channel_id)), th).group(group.clone());
-        let d = if marks.join { tab_join(base, th) } else { tab_active(base, th) }.w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(pair_title(halves, st), None)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
-        let d = self.with_marks(d, &tab.channel_id, marks, th);
+        let d = if marks.join { tab_join(base, th).w(px(340.)).min_w(px(200.)) } else { tab_active(base, th).w(px(342.)).min_w(px(202.)) }.gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(pair_title(halves, st), None)).on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()));
+        let d = self.with_marks(d, &tab.channel_id, marks, if marks.join { 0. } else { 1. }, th);
         self.pair_halves(d, halves, st, th, cx).when_some(keys, |d, keys| d.child(close_slot(None, Some(keys), group, th).ml(px(2.)))).into_any_element()
     }
 
@@ -441,12 +453,14 @@ impl AppView {
     }
 
     /// A tab's drag marks, and its place noted for the strip's drop: dragged it fades to 40%, and the gap a drop lands
-    /// in its bar at the tab's left. A join's target has its own look (tab_join).
-    fn with_marks(&self, d: gpui::Stateful<Div>, id: &str, marks: TabMarks, th: &Theme) -> gpui::Stateful<Div> {
+    /// in its bar at the tab's left. A join's target has its own look (tab_join). `edge` is the width of the tab's
+    /// border, inside which its absolute children are placed.
+    fn with_marks(&self, d: gpui::Stateful<Div>, id: &str, marks: TabMarks, edge: f32, th: &Theme) -> gpui::Stateful<Div> {
         let rects = self.strip_rects.clone();
         let id = id.to_string();
-        // At the tab's own corner: left to itself, an absolute child stands after the tab's left padding.
-        let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
+        // Its border box, as the source reads a tab's place (getBoundingClientRect): left to itself, an absolute child
+        // stands after the tab's left padding, inside its border.
+        let place = gpui::canvas(move |b, _, _| rects.borrow_mut().push((id, f32::from(b.left()), f32::from(b.right()))), |_, _, _, _| {}).absolute().inset(px(-edge));
         d.child(place)
             .when(marks.dragged, |d| d.opacity(0.4))
             .when(marks.bar_before, |d| d.child(div().absolute().top(px(6.)).bottom(px(6.)).left(px(-3.)).w(px(2.)).rounded_full().bg(th.c.accent)))
@@ -991,18 +1005,18 @@ mod tests {
         assert_eq!(empty_pane_tab(find_leaf(&idle, idle.id()), &[], false), None);
 
         // Drawn after the pane's tabs, as the source's: the joined tab 340 wide, its halves' chats its tooltip; New tab 144
-        // wide with the search icon in the ink; neither with a Close, a menu or a press of its own. The focused empty
-        // half's icon takes the half's ink.
+        // wide with the search icon in the ink, each 2 px more round its border outside it (#800); neither with a Close,
+        // a menu or a press of its own. The focused empty half's icon takes the half's ink.
         let src = include_str!("panes.rs").replace("\r\n", "\n");
         let code = &src[..src.find("mod tests {").unwrap()];
         let strip = &code[code.find("fn title_strip(").unwrap()..code.find("fn strip_tab(").unwrap()];
         let (tabs, empty, after) = (strip.find("self.paired_tab(tab, &halves").unwrap(), strip.find("match empty {").unwrap(), strip.find("// The after-last-tab drop indicator").unwrap());
         assert!(tabs < empty && empty < after);
         let drawn = &strip[empty..after];
-        assert!(drawn.contains(".w(px(340.)).min_w(px(200.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));"));
+        assert!(drawn.contains(".w(px(342.)).min_w(px(202.)).gap(px(0.)).px(px(4.)).tooltip(ui::tooltip::tip(tip, None));"));
         assert!(drawn.contains("let tip = pair_title(&halves, &st);"));
         assert!(drawn.contains("bar = bar.child(self.pair_halves(d, &halves, &st, &th, cx));"));
-        assert!(drawn.contains(".w(px(144.))\n                        .px(px(10.))"));
+        assert!(drawn.contains(".w(px(146.))\n                        .px(px(10.))"));
         assert!(drawn.contains("ui::lucide(\"search\", 14., th.c.ink)") && drawn.contains("t(\"shell_new_tab\")"));
         for handler in ["on_click", "on_mouse", "close"] {
             assert!(!drawn.contains(handler), "{handler}");

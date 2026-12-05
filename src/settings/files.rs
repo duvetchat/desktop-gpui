@@ -1177,22 +1177,30 @@ impl AppView {
                             .into_any_element(),
                     );
                     let h = (f32::from(window.viewport_size().height) * 0.6).min(520.);
+                    // fieldClass("area"): its hairline a border inside its box, its fill within it, and the text scrolling
+                    // inside the border, its padding 1 px less (#800). The fill is the box's, not the text's, which would
+                    // scroll it away.
                     body.push(
                         div()
-                            .id("text-preview")
                             .relative()
                             .h(px(h))
-                            .overflow_y_scroll()
                             .rounded(radius::CONTROL)
-                            .bg(th.c.card)
-                            .child(ui::ring(1., th.c.line, radius::CONTROL).top_0().left_0().right_0().bottom_0())
-                            .px(px(12.))
-                            .py(px(8.))
-                            .font_family(faces::MONO)
-                            .text_size(px(13.5))
-                            .line_height(relative(1.4))
-                            .text_color(th.c.ink)
-                            .child(text.clone())
+                            .border_1()
+                            .border_color(th.c.line)
+                            .child(ui::padding_fill(th.c.card, radius::CONTROL - px(1.)))
+                            .child(
+                                div()
+                                    .id("text-preview")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .px(px(11.))
+                                    .py(px(7.))
+                                    .font_family(faces::MONO)
+                                    .text_size(px(13.5))
+                                    .line_height(relative(1.4))
+                                    .text_color(th.c.ink)
+                                    .child(text.clone()),
+                            )
                             .into_any_element(),
                     );
                     if *truncated {

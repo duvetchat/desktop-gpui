@@ -704,6 +704,8 @@ impl AppView {
         let n = self.current_suggestions(leaf, cx).len();
         let (k1, k2) = (leaf.to_string(), leaf.to_string());
         let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        // Its border is transparent, the field's fill under it, until the focus turns it to the accent inside a 2 px tint:
+        // what's inside is placed 1 px closer than it shows, from inside the border (#800).
         div()
             .id(SharedString::from(format!("search-{leaf}")))
             .relative()
@@ -716,8 +718,11 @@ impl AppView {
             .overflow_hidden()
             .rounded(radius::TILE)
             .bg(if focused { th.c.card } else { th.c.field })
-            .when(focused, |d| d.child(ui::ring(1., th.c.accent, radius::TILE)).child(ui::ring(4., th.c.accent_tint, radius::TILE).top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.))))
-            .child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            .border_1()
+            .border_color(if focused { th.c.accent } else { gpui::transparent_black() })
+            .when(focused, |d| d.child(ui::ring(2., th.c.accent_tint, radius::TILE).inset(px(-3.))))
+            // The box's whole place, its border too, which its panel goes by.
+            .child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset(px(-1.)))
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                 window.focus(&handle);
                 cx.stop_propagation();
@@ -754,14 +759,14 @@ impl AppView {
                 }
                 cx.notify();
             }))
-            .child(div().absolute().left(px(8.)).child(ui::lucide("search", 14., th.c.ink2)))
-            .child(div().pl(px(32.)).pr(px(28.)).w_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(input))
+            .child(div().absolute().left(px(7.)).child(ui::lucide("search", 14., th.c.ink2)))
+            .child(div().pl(px(31.)).pr(px(27.)).w_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(input))
             .when(has_text, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("search-clear-{k2}")))
                         .absolute()
-                        .right(px(6.))
+                        .right(px(5.))
                         .size(px(20.))
                         .flex()
                         .items_center()
@@ -835,11 +840,13 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(18.))
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(px(18.)).bg(th.c.glass))
-            .shadow(th.shadow.float.clone());
+            // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
+            .bg(ui::glass_fill(th.c.glass, &th.c))
+            .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.glass_edge);
         if !suggestions.is_empty() {
-            let mut list = div().flex_none().flex().flex_col().gap(px(2.)).p(px(6.)).when(showing, |d| d.border_b_1().border_color(th.c.line));
+            let mut list = div().flex_none().flex().flex_col().gap(px(2.)).px(px(5.)).pt(px(5.)).when(showing, |d| d.border_b_1().border_color(th.c.line).pb(px(6.))).when(!showing, |d| d.pb(px(5.)));
             for (i, s) in suggestions.iter().enumerate() {
                 let lit = b.selected == Some(i);
                 let hover = th.c.hover;
@@ -897,10 +904,11 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .pt(px(10.))
-                    .pr(px(8.))
+                    // Under the suggestions' line, as before; at the panel's top, 1 px less inside its border.
+                    .pt(px(if suggestions.is_empty() { 9. } else { 10. }))
+                    .pr(px(7.))
                     .pb(px(4.))
-                    .pl(px(14.))
+                    .pl(px(13.))
                     .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(head))
                     .child(ui::icon_button(SharedString::from(format!("search-close-{leaf}")), "x", ui::Size::Sm, false, false, {
                         let e = entity.clone();
@@ -954,7 +962,7 @@ impl AppView {
                 )),
                 inert_mentions: false,
             };
-            let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
+            let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(5.)).pb(px(7.));
             if let Some(f) = &b.failure {
                 results = results.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
             } else if !b.loading && b.results.is_empty() {

@@ -65,7 +65,7 @@ pub fn popover_panel(
     deferred(placed).with_priority(1000)
 }
 
-/// The glass panel, 224 to 320 wide, of its items.
+/// The glass panel, 224 to 320 wide, of its items: its edge a border inside its box, its padding 1 px less (#800).
 fn panel(items: Vec<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
     let th = theme(cx);
     div()
@@ -74,13 +74,12 @@ fn panel(items: Vec<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
         .relative()
         .min_w(px(224.))
         .max_w(px(320.))
-        .p(px(6.))
+        .p(px(5.))
         .rounded(radius::PANEL)
-        // No backdrop blur in GPUI: the glass lies over the page's colour, as blurred content reads.
-        .bg(th.c.bg)
-        .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
+        .bg(super::glass_fill(th.c.glass_strong, &th.c))
         .shadow(th.shadow.float.clone())
-        .child(super::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
+        .border_1()
+        .border_color(th.c.glass_edge)
         .flex()
         .flex_col()
         .children(items)
@@ -264,12 +263,12 @@ pub fn sub_trigger(
             .relative()
             .min_w(px(224.))
             .max_w(px(320.))
-            .p(px(6.))
+            .p(px(5.))
             .rounded(radius::PANEL)
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
+            .bg(super::glass_fill(th.c.glass_strong, &th.c))
             .shadow(th.shadow.float.clone())
-            .child(super::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
+            .border_1()
+            .border_color(th.c.glass_edge)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())

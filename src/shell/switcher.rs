@@ -272,7 +272,7 @@ impl AppView {
         let list = results(&all_items(&st), &query);
         let active = s.active.min(list.len().saturating_sub(1));
         let input = s.input.clone();
-        let mut rows = div().id("switcher-list").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pt(px(4.)).pb(px(8.)).flex().flex_col();
+        let mut rows = div().id("switcher-list").min_h_0().flex_1().overflow_y_scroll().px(px(7.)).pt(px(4.)).pb(px(8.)).flex().flex_col();
         if list.is_empty() {
             rows = rows.child(div().px(px(12.)).py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(if query.trim().is_empty() {
                 t("shell_switcher_empty")
@@ -358,8 +358,11 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(20.))
+            // GLASS_STRONG, its edge a border inside its box: each padding along that edge is 1 px less (#800).
             .bg(th.c.glass_strong)
             .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.glass_edge)
             .text_color(th.c.ink)
             .font_family(crate::theme::faces::SANS)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -394,8 +397,9 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .px(px(16.))
-                    .py(px(14.))
+                    .px(px(15.))
+                    .pt(px(13.))
+                    .pb(px(14.))
                     .border_b_1()
                     .border_color(th.c.line)
                     .child(ui::lucide("search", 18., th.c.ink2))
@@ -403,7 +407,7 @@ impl AppView {
                     .child(kbd(&t("keys_esc"), &th)),
             )
             .child(rows)
-            .child(div().flex_none().px(px(16.)).py(px(9.)).border_t_1().border_color(th.c.line).text_size(px(11.5)).text_color(th.c.ink2).child(t("shell_switcher_help")));
+            .child(div().flex_none().px(px(15.)).pt(px(9.)).pb(px(8.)).border_t_1().border_color(th.c.line).text_size(px(11.5)).text_color(th.c.ink2).child(t("shell_switcher_help")));
         Some(
             deferred(
                 div()

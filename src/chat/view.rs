@@ -1204,7 +1204,9 @@ impl AppView {
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
-                    .child(div().relative().children(suggest_menu).children(command_menu).map(|d| match command_row {
+                    // A flex column, as the source's box is a flex item: the field's -1 px margins (#800) pull it out over
+                    // its place instead of collapsing through this block, whose top the menus over the box go by.
+                    .child(div().relative().flex().flex_col().children(suggest_menu).children(command_menu).map(|d| match command_row {
                         Some(row) => d.child(row),
                         None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, false, &th, cx)),
                     }))
@@ -1272,14 +1274,13 @@ fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(8.))
-        .py(px(2.))
+        // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+        .px(px(7.))
+        .py(px(1.))
         .rounded(px(8.))
-        // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
-        // its edge (shadow-duvet-glass).
-        .bg(th.c.bg)
-        .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
-        .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
+        .bg(ui::glass_fill(th.c.glass, &th.c))
+        .border_1()
+        .border_color(th.c.glass_edge)
         .shadow(th.shadow.float.clone())
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
@@ -2886,10 +2887,11 @@ mod tests {
         assert!(chat.contains("None => div().h(px(14.)).into_any_element(),"));
         // The sidebar's foot keeps the strip's height under the profile row.
         assert!(source(include_str!("../shell/sidebar.rs")).contains(".pt(px(8.))\n            .pb(px(crate::chat::view::TYPING_STRIP))"));
-        // One line round the field, focused or not.
+        // One line round the field, focused or not: its border round the 48 px, pulled back by as much (#800).
         let composer = source(include_str!("composer.rs"));
         let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
-        assert!(field.contains(".child(ui::ring(1., th.c.line, px(16.)))"));
+        assert!(field.contains(".m(px(-1.))\n        .min_h(px(50.))"));
+        assert!(field.contains(".border_1()\n        .border_color(th.c.line)\n        .child(ui::padding_fill(th.c.card, px(16.)))"));
         assert!(!field.contains("focused") && !field.contains("th.c.accent_tint, px(16.)"));
     }
 
@@ -3476,7 +3478,7 @@ mod tests {
         assert_eq!(row_under(&probes, |_| false), None);
         let actions = source(include_str!("actions.rs"));
         let probe = &actions[actions.find("fn bar_probe(").unwrap()..actions.find("/// The hover bar, with its buttons").unwrap()];
-        assert!(probe.contains("BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.h(px(16.)),"));
+        assert!(probe.contains("BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.inset(px(-1.)).h(px(16.)),"));
         assert!(actions.contains(".children(bar_probe(&place, focus, &m.id));"));
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];

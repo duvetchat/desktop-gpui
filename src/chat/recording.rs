@@ -192,16 +192,20 @@ impl AppView {
             .on_click(cx.listener(move |this, _, _, cx| this.send_recording(&r3, cx)))
             .child(ui::lucide("arrow-up", 18., th.c.on_accent));
         Some(
+            // The message box's field while it records: its hairline a border round its 48 px, 1 px out on each side
+            // and pulled back by as much, its fill inside the line (#800).
             div()
                 .relative()
-                .min_h(px(48.))
+                .m(px(-1.))
+                .min_h(px(50.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(16.))
+                .rounded(px(17.))
                 .px(px(4.))
-                .bg(th.c.card)
-                .child(ui::ring(1., th.c.line, px(16.)))
+                .border_1()
+                .border_color(th.c.line)
+                .child(ui::padding_fill(th.c.card, px(16.)))
                 .child(discard)
                 .child(dot)
                 .child(time)

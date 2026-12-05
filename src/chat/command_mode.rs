@@ -376,19 +376,23 @@ impl AppView {
                     .into_any_element()
             } else if let Some(input) = mode.inputs.get(&o.name) {
                 let focused = input.read(cx).is_focused(window);
+                // Its line is a border always there, clear until the focus turns it to the accent inside a 2 px tint,
+                // and its padding is 1 px less inside it (#800).
                 div()
                     .relative()
                     .h(px(32.))
                     .w(px(176.))
                     .flex()
                     .items_center()
-                    .px(px(10.))
+                    .px(px(9.))
                     .rounded(radius::TILE)
                     .bg(th.c.field)
+                    .border_1()
+                    .border_color(if focused { th.c.accent } else { gpui::transparent_black() })
                     .text_size(px(13.))
                     .text_color(th.c.ink)
                     .when(mode.sending, |d| d.opacity(0.45))
-                    .when(focused, |d| d.child(ui::ring(1., th.c.accent, radius::TILE)).child(ui::ring(3., th.c.accent_tint, radius::TILE).top(px(-3.)).left(px(-3.)).right(px(-3.)).bottom(px(-3.))))
+                    .when(focused, |d| d.child(ui::ring(2., th.c.accent_tint, radius::TILE).inset(px(-3.))))
                     .child(input.clone())
                     .into_any_element()
             } else {

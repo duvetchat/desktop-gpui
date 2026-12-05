@@ -253,11 +253,12 @@ fn overline(text: String, th: &Theme) -> AnyElement {
     div().px(px(4.)).pt(px(12.)).pb(px(6.)).truncate().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.to_uppercase()).into_any_element()
 }
 
-/// PickerSearch: the sunk field at the panel's top.
+/// PickerSearch: the sunk field at the panel's top. Its margins are the picker's 12 px less the glass's 1 px border
+/// (#800).
 fn search_field(input: &Entity<TextInput>, th: &Theme) -> AnyElement {
     div()
-        .mx(px(12.))
-        .mt(px(12.))
+        .mx(px(11.))
+        .mt(px(11.))
         .mb(px(8.))
         .h(px(34.))
         .flex_none()
@@ -283,10 +284,11 @@ fn panel(th: &Theme) -> gpui::Stateful<gpui::Div> {
         .flex_col()
         .overflow_hidden()
         .rounded(px(20.))
-        // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads.
-        .bg(th.c.bg)
-        .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+        // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
+        .bg(ui::glass_fill(th.c.glass, &th.c))
         .shadow(th.shadow.float.clone())
+        .border_1()
+        .border_color(th.c.glass_edge)
         .text_color(th.c.ink)
 }
 
@@ -582,7 +584,7 @@ impl AppView {
             }
         } else {
             // The tabs: Recently used, each Space's, then the dataset's categories.
-            let mut tabs = div().flex_none().flex().items_center().gap(px(2.)).px(px(10.)).pb(px(6.)).border_b_1().border_color(th.c.line).overflow_hidden();
+            let mut tabs = div().flex_none().flex().items_center().gap(px(2.)).px(px(9.)).pb(px(6.)).border_b_1().border_color(th.c.line).overflow_hidden();
             let tab = |id: String, i: usize, glyph: AnyElement, title: String, cx: &mut Context<Self>| {
                 let chosen = active == i;
                 let hover = th.c.hover;
@@ -645,7 +647,7 @@ impl AppView {
                 }
             }
         }
-        let mut body = div().id("picker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
+        let mut body = div().id("picker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(7.)).pt(px(2.)).pb(px(7.));
         if !query.is_empty() && sections.is_empty() {
             body = body.child(div().py(px(32.)).text_center().text_size(px(13.)).text_color(th.c.ink2).child(tv("media_picker_no_results", &[("query", query.clone().into())])));
         } else {
@@ -659,7 +661,7 @@ impl AppView {
     fn gif_panel(&mut self, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let p = self.picker.as_ref().expect("open");
         let gifs = p.gifs.clone();
-        let mut body = div().id("gif-grid").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pt(px(2.)).pb(px(10.));
+        let mut body = div().id("gif-grid").flex_1().min_h_0().overflow_y_scroll().px(px(9.)).pt(px(2.)).pb(px(9.));
         if gifs.loading && gifs.list.is_empty() {
             body = body.child(div().size_full().flex().items_center().justify_center().child(ui::spinner("gif-spin", 24., th.c.line, th.c.ink2)));
         } else if let Some(err) = gifs.error {
@@ -725,7 +727,9 @@ impl AppView {
                 .child(div().pt(px(10.)).pb(px(2.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(t("media_gif_attribution")));
         }
         panel(th)
-            .child(div().flex_none().px(px(16.)).pt(px(14.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("media_gif_picker")))
+            // 1 px less padding above, inside the glass's border, and 1 px more under it for the search field's 11 px
+            // margin (#800).
+            .child(div().flex_none().px(px(15.)).pt(px(13.)).pb(px(1.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("media_gif_picker")))
             .child(search_field(&p.search, th))
             .child(body)
             .into_any_element()
@@ -739,7 +743,7 @@ impl AppView {
         let packs = defaults::manifest().map(|m| m.packs).unwrap_or_default();
         let p = self.picker.as_ref().expect("open");
         let query = p.search.read(cx).text().trim().to_lowercase();
-        let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pt(px(2.)).pb(px(8.));
+        let mut body = div().id("sticker-grid").flex_1().min_h_0().overflow_y_scroll().px(px(7.)).pt(px(2.)).pb(px(7.));
         let filtered: Vec<(crate::model::Space, Vec<Sticker>)> = sticker_groups
             .iter()
             .map(|g| (g.space.clone(), g.items.iter().filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query)).cloned().collect::<Vec<_>>()))

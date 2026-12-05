@@ -386,23 +386,27 @@ impl AppView {
                     Some(TextField::Area(b)) => {
                         let focused = b.read(cx).is_focused(window);
                         let handle = gpui::Focusable::focus_handle(b.read(cx), cx);
-                        let rings = if focused {
-                            vec![ui::ring(4., th.c.accent_tint, radius::CONTROL), ui::ring(1., th.c.accent, radius::CONTROL)]
+                        // fieldClass("area"): its hairline a border inside its box, its fill within it and its padding 1 px
+                        // less; focused, the accent's border inside a 3 px tint; with a problem, the danger's (#800).
+                        let line = if focused {
+                            th.c.accent
                         } else if problem.is_some() {
-                            vec![ui::ring(1., th.c.danger, radius::CONTROL)]
+                            th.c.danger
                         } else {
-                            vec![ui::ring(1., th.c.line, radius::CONTROL)]
+                            th.c.line
                         };
                         field = field.child(
                             div()
                                 .relative()
                                 .w_full()
                                 .min_h(px(96.))
-                                .px(px(12.))
-                                .py(px(8.))
+                                .px(px(11.))
+                                .py(px(7.))
                                 .rounded(radius::CONTROL)
-                                .bg(th.c.card)
-                                .children(rings)
+                                .border_1()
+                                .border_color(line)
+                                .child(ui::padding_fill(th.c.card, radius::CONTROL - px(1.)))
+                                .when(focused, |d| d.child(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.))))
                                 .text_size(px(14.))
                                 .line_height(relative(1.45))
                                 .when(sending, |d| d.opacity(0.6))
