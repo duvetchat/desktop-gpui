@@ -515,6 +515,15 @@ impl HitboxId {
         window.mouse_hit_test.ids.contains(&self)
     }
 
+    /// duvet: whether the hitbox with this ID would be hovered with the mouse at `position`, as `is_hovered` says of
+    /// the mouse's own: the point is inside it, and no hitbox in front of it there blocks the mouse. For painting, when
+    /// the frame's hitboxes are all in, those of what's drawn over it included (deferred draws, overlays).
+    pub fn is_hovered_at(self, position: Point<Pixels>, window: &Window) -> bool {
+        window.invalidator.debug_assert_paint();
+        let hit_test = window.next_frame.hit_test(position);
+        hit_test.ids.iter().take(hit_test.hover_hitbox_count).any(|id| *id == self)
+    }
+
     fn next(mut self) -> HitboxId {
         HitboxId(self.0.wrapping_add(1))
     }
