@@ -297,6 +297,7 @@ impl AppView {
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room)).cloned();
         let bot_name = mode.app.bot.alias.clone().unwrap_or(mode.app.bot.username.clone());
         let r_exit = room.to_string();
+        // The command's row, in the message box's field's place, and flush with the bar as the field is (desktop#803).
         let mut row = div()
             .id(SharedString::from(format!("command-{room}")))
             .track_focus(&self.command_focus)
@@ -306,9 +307,6 @@ impl AppView {
             .gap(px(8.))
             .px(px(12.))
             .py(px(8.))
-            .rounded(px(16.))
-            .bg(th.c.card)
-            .shadow(th.shadow.raised.clone())
             .on_key_down(cx.listener({
                 let r = room.to_string();
                 move |this, ev: &gpui::KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
