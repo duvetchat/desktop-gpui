@@ -442,6 +442,22 @@ fn newly_replied(was_lit: Option<&str>, reply: Option<&str>) -> bool {
     reply.is_some() && reply != was_lit
 }
 
+/// PaneView's activeMessages: the ephemeral messages bots sent this user in the room show among its messages, though no
+/// history has them, each in its time's place (UUIDv7 IDs order by time), above the sends still going, which the source
+/// sorts last.
+fn with_ephemeral(messages: &mut Vec<GatewayMessage>, ephemeral: &[GatewayMessage]) {
+    for e in ephemeral {
+        let at = messages.iter().position(|m| m.is_pending() || m.id > e.id).unwrap_or(messages.len());
+        messages.insert(at, e.clone());
+    }
+}
+
+/// newestConfirmedId: what the room is acked at, its newest message the API took: not one still being sent, nor an
+/// ephemeral one, which isn't the room's and which its read state isn't about.
+fn newest_confirmed<'a>(messages: impl DoubleEndedIterator<Item = &'a GatewayMessage>) -> Option<String> {
+    messages.rev().find(|m| !m.is_pending() && !m.is_ephemeral()).map(|m| m.id.clone())
+}
+
 /// scrollIntoView({ block: "center" }) of the list's item `ix`: its middle at the list's, as far as the list's ends let it
 /// go (a list put past its newest messages follows them again). GPUI's list scrolls to an item's top alone, so the item
 /// goes to the top, then the list scrolls back by half its height less the item's, over the rows it measured as it drew
@@ -716,7 +732,8 @@ impl AppView {
             (None, Some(c)) => crate::chat::members::conversation_members(c, &st),
             _ => vec![],
         };
-        let mut messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
+        let mut messages: Vec<GatewayMessage> = room_list.messages.clone();
+        with_ephemeral(&mut messages, st.ephemeral.get(room_id).map(Vec::as_slice).unwrap_or_default());
         // Ruling 15: rows from before the user joined that this device doesn't hold go, and the notice at the chat's
         // start says why; the oldest numbered row loaded is where the pages go on from while the device holds older.
         let oldest_seq = room_list.messages.iter().filter_map(|m| m.seq).min().map(|s| s as i64);
@@ -961,7 +978,7 @@ impl AppView {
         });
         let entity = cx.entity().downgrade();
         let room = room_id.to_string();
-        let newest = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
+        let newest = newest_confirmed(rows.iter().map(|r| &r.message));
         {
             let entity = entity.clone();
             let room = room.clone();
@@ -1211,9 +1228,9 @@ fn keyboard_marks(row: &Row, radius: Option<f32>, th: &Theme) -> Vec<AnyElement>
 
 /// cursorHint: what the keys do here while the cursor is on this message, in a glass chip over the row's bottom right
 /// (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply, and e to edit the
-/// user's own.
+/// user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
 fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
-    if !row.cursor || row.message.is_pending() {
+    if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {
         return None;
     }
     let (ink, key_font) = (th.c.ink, faces::MONO);
@@ -1707,6 +1724,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
         body = body.child(reactions_row(reactions, &m.id, room, true, entity, th, cx));
     }
+    if m.is_ephemeral() {
+        body = body.child(ephemeral_note(room, &m.id, th));
+    }
     let mut r = div()
         .id(SharedString::from(format!("msg-{}", m.id)))
         .group(group)
@@ -1869,7 +1889,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         .children(keyboard_marks(row, None, th))
         .children(cursor_hint(row, 40., th));
     let reactions = m.reactions.as_ref().filter(|r| !r.is_empty());
-    if row.shape.last || reactions.is_some() {
+    if row.shape.last || m.is_ephemeral() || reactions.is_some() {
         r = r.child(
             div()
                 .mt(px(4.))
@@ -1879,6 +1899,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                 .gap(px(4.))
                 .map(|d| if mine { d.items_end() } else { d.items_start().ml(px(36.)) })
                 .children(reactions.map(|rs| reactions_row(rs, &m.id, room, true, entity, th, cx)))
+                .when(m.is_ephemeral(), |d| d.child(ephemeral_note(room, &m.id, th)))
                 .when(row.shape.last, |d| d.child(div().px(px(4.)).text_size(px(11.)).line_height(relative(1.3)).text_color(th.c.ink2).child(crate::chat::groups::clock_time(&m.created_at)))),
         );
     }
@@ -1900,6 +1921,34 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     r.into_any_element()
+}
+
+/// ephemeralNote: under a bot's message to this user alone, that only they see it, and its Dismiss: it lasts until
+/// dismissed or the app closes. Nothing of the room's (reactions, replies, pins, links) applies to it, so its row has no
+/// hover bar.
+fn ephemeral_note(room: &str, id: &str, th: &Theme) -> AnyElement {
+    let (room, message) = (room.to_string(), id.to_string());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(4.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(th.c.ink2)
+        .child(ui::lucide("eye", 14., th.c.ink2))
+        .child(t("chat_ephemeral_note"))
+        .child("·")
+        .child(
+            div()
+                .id(SharedString::from(format!("ephemeral-dismiss-{id}")))
+                .text_color(th.c.ink)
+                .cursor_pointer()
+                .lit_hover(|s| s.underline())
+                .on_click(move |_, _, cx| store(cx).update(cx, |s, cx| s.dismiss_ephemeral(&room, &message, cx)))
+                .child(t("chat_ephemeral_dismiss")),
+        )
+        .into_any_element()
 }
 
 /// MessageText's note in the list (`media_edited_marker`): that the message was edited, and when, as formatTimestamp
@@ -2587,8 +2636,9 @@ impl AppView {
                 return true;
             }
             // With no bar it has no menu of its own: Enter does nothing, and the menu key's system event opens its
-            // right-click menu, which a message still sending has none of, nor a notice with nothing to offer.
-            let menu = (!m.is_pending() || row.failed) && !m.is_ephemeral() && (!m.is_notice() || crate::chat::actions::notice_menu_of(&l.room, &l.space, m, &store(cx).read(cx).state).is_some());
+            // right-click menu (an ephemeral message's Dismiss), which a message still sending has none of, nor a notice
+            // with nothing to offer.
+            let menu = (!m.is_pending() || row.failed) && (!m.is_notice() || crate::chat::actions::notice_menu_of(&l.room, &l.space, m, &store(cx).read(cx).state).is_some());
             if k.key == "enter" || !menu {
                 return false;
             }
@@ -3305,5 +3355,25 @@ mod tests {
         let keys = &code[code.find("    fn list_key(").unwrap()..];
         let text = keys.find("if lf.text && !lf.keyboard {\n            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {\n                TextKey::Edit => {\n                    self.start_edit(&l.room, m, window, cx);\n                    return true;").unwrap();
         assert!(text < keys.find("let key = row_key(k);").unwrap());
+    }
+
+    // desktop#342: a bot's ephemeral messages show among the room's, each in its time's place, above the sends still
+    // going, whose nonces are older; the room is acked at its newest message the API took, never at an ephemeral one,
+    // which isn't the room's. Their rows note that only the user sees them, with Dismiss, and have no keys' hint.
+    #[test]
+    fn ephemeral_messages_show_in_their_place_and_the_room_isnt_acked_at_one() {
+        use crate::chat::model::{GatewayMessage, flags::EPHEMERAL};
+        let message = |id: &str| GatewayMessage { id: id.into(), ..Default::default() };
+        let ephemeral = |id: &str| GatewayMessage { id: id.into(), flags: Some(EPHEMERAL), ..Default::default() };
+        let sending = GatewayMessage { id: "0193-c5".into(), nonce: Some("0193-c5".into()), ..Default::default() };
+        let mut messages = vec![message("0193-a"), message("0193-c"), sending];
+        super::with_ephemeral(&mut messages, &[ephemeral("0193-d"), ephemeral("0193-b")]);
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["0193-a", "0193-b", "0193-c", "0193-d", "0193-c5"]);
+        assert_eq!(super::newest_confirmed(messages.iter()).as_deref(), Some("0193-c"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert_eq!(code.matches("ephemeral_note(room, &m.id, th)").count(), 2, "flat rows and bubbles");
+        assert!(code.contains("if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {"));
     }
 }

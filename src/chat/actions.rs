@@ -191,10 +191,10 @@ pub fn notice_menu_of(room: &str, space: &str, m: &GatewayMessage, st: &crate::s
 }
 
 /// pickMenu: a right-click on a message opens its menu at the pointer (a link's, a picture's or a video's takes the
-/// default menu first). A message being sent has none; one that failed has Retry, Copy text and Dismiss, and a notice
-/// what its row offers (#445). The port shows no bot's ephemeral message.
+/// default menu first). A message being sent has none; one that failed has Retry, Copy text and Dismiss, a bot's
+/// ephemeral one Dismiss, and a notice what its row offers (#445).
 pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, from: Option<gpui::EntityId>, view: &WeakEntity<AppView>) -> Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static> {
-    if (m.is_pending() && !failed) || m.is_ephemeral() {
+    if m.is_pending() && !failed {
         return None;
     }
     let (view, room, space, msg) = (view.clone(), room.to_string(), space.to_string(), m.clone());
@@ -735,6 +735,15 @@ impl AppView {
                 let (r, id) = (room.clone(), m.id.clone());
                 items.push(menu::menu_item("msg-delete", Some("trash-2"), t("chat_delete_message"), None, true, false, cx.listener(move |this, _, _, cx| this.ask_delete(&r, &id, cx)), cx));
             }
+        } else if m.is_ephemeral() {
+            // A bot's message to this user alone: nothing of the room's applies to it, only its note's Dismiss.
+            let (r, id) = (room.clone(), m.id.clone());
+            items.push(menu::menu_item("msg-dismiss", Some("x"), t("chat_ephemeral_dismiss"), None, false, false, cx.listener(move |this, _, _, cx| {
+                this.message_menu = None;
+                let (r, id) = (r.clone(), id.clone());
+                store(cx).update(cx, |s, cx| s.dismiss_ephemeral(&r, &id, cx));
+                cx.notify();
+            }), cx));
         } else if m.is_pending() {
             // One that didn't send: its bar's Retry and Dismiss, with Copy text. The port's rows carry no unsent note
             // (whose Dismiss alone takes them on), so Retry is always there, as their bar has it.

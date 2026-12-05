@@ -241,6 +241,15 @@ impl Store {
     /// jumpToMessage: the message, the page before it and the page after it in place of the room's list, the message
     /// lit for 3 s; newer pages load as the list reaches its end.
     pub fn jump_to(&mut self, room: &str, message: &str, cx: &mut Context<Self>) {
+        // An ephemeral message has no history around it to load: it's only in its room's list, where it's lit.
+        if self.state.ephemeral.get(room).is_some_and(|l| l.iter().any(|m| m.id == message)) {
+            if let Some(list) = self.state_mut().room_messages.get_mut(room) {
+                list.highlighted = Some(message.to_string());
+                cx.notify();
+                self.unlight_later(room, message, cx);
+            }
+            return;
+        }
         if let Some(list) = self.state_mut().room_messages.get_mut(room) {
             // A message the list already has, with nothing left below, is only lit.
             if !list.has_more_below && list.messages.iter().any(|m| m.id == message) {
@@ -531,6 +540,12 @@ impl Store {
         }
         self.failed_nonces.remove(nonce);
         self.retry_data.remove(nonce);
+        cx.notify();
+    }
+
+    /// dropEphemeral from its note's or its menu's Dismiss: a bot's ephemeral message goes, until the app closes.
+    pub fn dismiss_ephemeral(&mut self, room: &str, id: &str, cx: &mut Context<Self>) {
+        self.state_mut().drop_ephemeral(room, id);
         cx.notify();
     }
 
