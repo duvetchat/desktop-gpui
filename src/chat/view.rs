@@ -272,9 +272,10 @@ pub struct Drawn {
     /// as the list paints its rows, for paint_over_rows to paint once it painted them all. room_chat's take of the last
     /// frame's Drawn drops whatever a frame left, as an element lasts its frame alone.
     above: Vec<(AnyElement, gpui::ContentMask<gpui::Pixels>)>,
-    /// The row under the pointer as this frame lays the rows out, which its probe notes as it paints (hover_probe), for
-    /// read_hover once the list painted them all (#336): none while the pointer is on no row the frame drew.
-    under: Option<String>,
+    /// Each part of a row that takes the pointer as this frame paints it (hover_probe: a row's box, its bar), with its
+    /// hitbox, in the order they're painted, the front-most last: what read_hover says the row under the pointer from,
+    /// once the list painted them all (#336, #369).
+    probes: Vec<(String, gpui::HitboxId)>,
 }
 
 impl Drawn {
@@ -1364,53 +1365,56 @@ fn paint_over_rows(drawn: Rc<RefCell<Drawn>>) -> impl IntoElement {
     .absolute()
 }
 
-/// hoverRow (#336): the row's box as a hitbox of its own, behind what the row holds, as the row's own is. As the frame
-/// paints, once every hitbox is in, whether the pointer is on it says which row of its list is under the pointer
-/// (Drawn::under), however the rows moved under a pointer at rest, as the browser's mouseover follows them; and as the
-/// pointer comes onto it or leaves it, it tells the app at once. Not GPUI's on_hover, whose record of the pointer, kept
-/// by the element, no longer matches once a frame moved the hover elsewhere.
-fn hover_probe(row: &Row, entity: &WeakEntity<AppView>) -> Option<gpui::Canvas<gpui::Hitbox>> {
-    let f = row.focus.as_ref()?;
-    let (drawn, region, view, id) = (f.drawn.clone(), f.region, entity.clone(), row.message.id.clone());
-    let probe = gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, cx| {
-            // As on_hover has it, nothing is hovered during a drag.
-            let on = hitbox.is_hovered(window) && !cx.has_active_drag();
-            if on {
-                drawn.borrow_mut().under = Some(id.clone());
-            }
-            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
-                let now = hitbox.is_hovered(window) && !cx.has_active_drag();
-                if phase != gpui::DispatchPhase::Bubble || now == on {
-                    return;
-                }
-                let _ = view.update(cx, |this, cx| {
-                    // Onto the row, whatever the list's hover was; off it, only while the hover is still this row's.
-                    let was = if now { this.hover_in(region).map(str::to_string) } else { Some(id.clone()) };
-                    this.hover_found(region, was.as_deref(), now.then_some(id.as_str()), cx);
-                });
-            });
-        },
-    );
+/// hoverRow (#336, #369): a part of the row `id` that takes the pointer, its box or its bar, as a hitbox of its own
+/// (`behavior`), which notes itself in its list's record as the frame paints (Drawn::probes), for read_hover to say from
+/// them all which row is under the pointer, as the browser's mouseover says it from the element the pointer is on,
+/// however the rows moved under a pointer at rest.
+pub(crate) fn hover_probe(focus: Option<&RowFocus>, id: &str, behavior: gpui::HitboxBehavior) -> Option<gpui::Canvas<gpui::Hitbox>> {
+    let (drawn, id) = (focus?.drawn.clone(), id.to_string());
+    let probe = gpui::canvas(move |bounds, window, _| window.insert_hitbox(bounds, behavior), move |_, hitbox, _, _| drawn.borrow_mut().probes.push((id, hitbox.id)));
     Some(probe.absolute().inset_0())
 }
 
-/// hoverRow as the frame lays the rows out (#336): once the list painted its rows, each saying whether it's under the
-/// pointer, the hover bar goes to the row under it, or away when the pointer is on none, a row the frame didn't draw
-/// included, as the hover fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits
-/// for the next one, which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing
-/// more. Which row has the bar lays no row out differently: the bar is drawn over the rows.
+/// The row under the pointer (#336, #369), from its list's parts that take the pointer (`probes`, in the order the frame
+/// painted them, the front-most last) and whether the pointer is on each (`on`): the front-most such part's row, as a
+/// bar is its row's where it hangs over another; none while the pointer is on no part.
+fn row_under<H: Copy>(probes: &[(String, H)], on: impl Fn(H) -> bool) -> Option<String> {
+    probes.iter().rev().find(|(_, h)| on(*h)).map(|(id, _)| id.clone())
+}
+
+/// hoverRow as the frame lays the rows out (#336, #369): once the list painted its rows and their bars, the hover bar goes
+/// to the row under the pointer, or away when the pointer is on none, a row the frame didn't draw included, as the hover
+/// fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits for the next one,
+/// which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing more. As the
+/// pointer moves over what the frame drew, the same reading says at once where it went, whatever the list's hover was.
 fn read_hover(drawn: Rc<RefCell<Drawn>>, region: gpui::EntityId, drawn_with: Option<String>, view: WeakEntity<AppView>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
-        move |_, _, window, _| {
-            let under = drawn.borrow().under.clone();
+        move |_, _, window, cx| {
+            let probes = std::mem::take(&mut drawn.borrow_mut().probes);
+            // As on_hover has it, nothing is hovered during a drag.
+            let under = row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag());
             if under != drawn_with {
+                let (view, under) = (view.clone(), under.clone());
                 window.on_next_frame(move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.hover_found(region, drawn_with.as_deref(), under.as_deref(), cx));
                 });
             }
+            let mut seen = under;
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble {
+                    return;
+                }
+                let now = row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag());
+                if now == seen {
+                    return;
+                }
+                seen = now.clone();
+                let _ = view.update(cx, |this, cx| {
+                    let was = this.hover_in(region).map(str::to_string);
+                    this.hover_found(region, was.as_deref(), now.as_deref(), cx);
+                });
+            });
         },
     )
     .absolute()
@@ -1694,12 +1698,11 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
 
 /// A notice's line as a row of its list (#333): the source's box over it, inside the list's padding as its ring has it
 /// (20 px over flat rows, 28 over bubbles), which says whether the pointer is on the row (#336) and holds its bar at its
-/// right while it shows, its Delete. The box's probe reaches 8 px past it above and below, as far as that bar's 32 px
-/// glass hangs past a one-line call notice: the source's button is part of its row wherever it hangs.
+/// right while it shows, its Delete, whose own probe holds the row where it hangs past the box (#369).
 fn notice_row(notice: gpui::Div, row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> gpui::Div {
     let inset = if row.bubbles { 28. } else { 20. };
     let bar = row.bar.as_ref().map(|buttons| crate::chat::actions::hover_bar(room, space_id, &row.message, row.mine, buttons, crate::chat::actions::BarPlace::Notice, row.focus.as_ref(), entity, th, cx));
-    let probe = hover_probe(row, entity).map(|probe| probe.top(px(-8.)).bottom(px(-8.)));
+    let probe = hover_probe(row.focus.as_ref(), &row.message.id, gpui::HitboxBehavior::Normal);
     notice.child(div().absolute().top_0().bottom_0().left(px(inset)).right(px(inset)).children(probe).children(bar))
 }
 
@@ -1905,7 +1908,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(pending, |d| d.opacity(0.5))
         // Whether the pointer is on it (#336), a mention's 3 px border included: an absolute child's insets start inside
         // its parent's border.
-        .children(hover_probe(row, entity).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
+        .children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
         // A row spans its list: the ring's sides are out of it, as the source's list clips them.
         .children(stop_ring(row, 0., 0., th))
         .child(div().w(px(52.)).flex_none().child(gutter))
@@ -2007,8 +2010,8 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         .map(|d| if mine { d.items_end() } else { d.items_start() })
         .when(row.shape.first, |d| d.mt(px(10.)))
         .when(pending, |d| d.opacity(0.5))
-        // Whether the pointer is on it (#336).
-        .children(hover_probe(row, entity))
+        // Whether the pointer is on it (#336): the source's row, inside the list's 28 px padding, which no row takes (#369).
+        .children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| probe.left(px(28.)).right(px(28.))))
         // The source's row is the list's width inside its 28 px padding, its corners 16 px.
         .children(stop_ring(row, 16., 28., th))
         .child(line)
@@ -3461,12 +3464,39 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];
         // Every row says whether it's under the pointer, in place of GPUI's on_hover; the list reads it once it painted them.
-        assert_eq!(code.matches(".children(hover_probe(row, entity)").count(), 2, "flat rows and bubbles");
+        assert_eq!(code.matches(".children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal)").count(), 2, "flat rows and bubbles");
         assert!(!code.contains(".on_hover("));
         assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover)"));
         assert!(code.contains("hovered: hovered_here.as_deref() == Some(m.id.as_str()),"));
         assert!(code.contains("self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())"));
         assert!(code.contains("if self.hover_in(region) != was {\n            return;\n        }"));
+    }
+
+    // #369: a row's bar is its row's wherever it hangs, as the source's bar is its row's child: the pointer on a flat
+    // row's bar where it hangs over the row above stays on its row, and the row above, under the bar, takes nothing of it;
+    // and a bubble row's hover stops at the list's 28 px padding, which no row takes.
+    #[test]
+    fn the_pointer_on_a_rows_bar_is_on_that_row() {
+        use super::row_under;
+        // In the order a frame paints them: the row above's box, then the row's box and its bar, which hangs over it.
+        let probes = [("above".to_string(), 1), ("row".to_string(), 2), ("row".to_string(), 3)];
+        assert_eq!(row_under(&probes, |h| h == 3), Some("row".to_string()), "on the bar, where it hangs over the row above");
+        assert_eq!(row_under(&probes, |h| h == 1 || h == 3), Some("row".to_string()), "the bar before what it's drawn over");
+        assert_eq!(row_under(&probes, |h| h == 2 || h == 3), Some("row".to_string()));
+        assert_eq!(row_under(&probes, |h| h == 1), Some("above".to_string()));
+        assert_eq!(row_under(&probes, |_| false), None);
+        let actions = source(include_str!("actions.rs"));
+        let probe = &actions[actions.find("fn bar_probe(").unwrap()..actions.find("/// The hover bar, with its buttons").unwrap()];
+        assert!(probe.contains("BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.h(px(16.)),"));
+        assert!(actions.contains(".children(bar_probe(&place, focus, &m.id));"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains(".children(hover_probe(row.focus.as_ref(), &m.id, gpui::HitboxBehavior::Normal).map(|probe| probe.left(px(28.)).right(px(28.))))"));
+        // The parts don't listen each for itself: one reading of them all, as the frame paints and as the pointer moves.
+        let part = &code[code.find("pub(crate) fn hover_probe(").unwrap()..code.find("fn row_under<").unwrap()];
+        assert!(!part.contains("on_mouse_event"));
+        let read = &code[code.find("fn read_hover(").unwrap()..code.find("fn next_hover(").unwrap()];
+        assert_eq!(read.matches("row_under(&probes, |h| h.is_hovered(window) && !cx.has_active_drag())").count(), 2);
     }
 
     // #331: a row's bar stays while its message's reaction picker is open (barShown's reactingMessageId), as it does while
@@ -3558,7 +3588,7 @@ mod tests {
         assert!(code.contains("None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),"));
         assert_eq!(code.matches("return col.child(notice_row(").count(), 3, "calls, shared histories and pins");
         let notice = &code[code.find("fn notice_row(").unwrap()..code.find("fn message_row_inner(").unwrap()];
-        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row, entity)"));
+        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row.focus.as_ref(), &row.message.id, gpui::HitboxBehavior::Normal)"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
         assert!(bar.contains("BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),"));

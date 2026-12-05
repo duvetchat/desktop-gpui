@@ -273,6 +273,18 @@ pub fn more_menu_for(menu: Option<&MessageMenu>, region: gpui::EntityId) -> Opti
     menu.filter(|mm| matches!(mm.from, Some((r, Some(_))) if r == region)).map(|mm| mm.message.id.as_str())
 }
 
+/// The bar's own probe (#369), behind its buttons: the pointer on the bar is on its row wherever the bar hangs, as the
+/// source's bar is its row's child. A flat row's bar hangs 16 px over the row above, which takes nothing of the pointer
+/// there (BlockMouseExceptScroll: its hover, presses and tooltips; the list still scrolls); below them its own row's probe
+/// says it, and the row keeps its hover fill and its presses. A bubble's bar and a notice's lie over their own row.
+fn bar_probe(place: &BarPlace, focus: Option<&crate::chat::view::RowFocus>, id: &str) -> Option<gpui::Canvas<gpui::Hitbox>> {
+    use crate::chat::view::hover_probe;
+    Some(match place {
+        BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.h(px(16.)),
+        _ => hover_probe(focus, id, gpui::HitboxBehavior::Normal)?,
+    })
+}
+
 /// The hover bar, with its buttons as its row has them (`buttons`: its quick reactions in the order they took as it
 /// showed, #332; a notice's Delete, #333). Its row's place in its list (`focus`, #316) is where what a button opens gives
 /// the focus back; on the list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the
@@ -300,7 +312,8 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
         .rounded(px(12.))
         .bg(th.c.glass_strong)
         .shadow(th.shadow.float.clone())
-        .child(ui::ring(1., th.c.glass_edge, px(12.)).top_0().left_0().right_0().bottom_0());
+        .child(ui::ring(1., th.c.glass_edge, px(12.)).top_0().left_0().right_0().bottom_0())
+        .children(bar_probe(&place, focus, &m.id));
     // Where each button was drawn: the stop's into its list's record, any other bar's its own, for More's menu.
     let keys = focus.filter(|f| f.stop);
     let drawn = keys.map(|k| k.drawn.clone()).unwrap_or_default();
