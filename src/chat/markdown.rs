@@ -94,6 +94,9 @@ pub struct Names {
     /// Right-clicks on what the text draws: its links (DefaultContextMenu's Open link and Copy link), its mentions, its
     /// custom emojis and its code blocks (their own menus, #445). The handler stops the right-click where it opens a menu.
     pub on_menu: Option<OnClick>,
+    /// A bio's mentions take no pointer (ProfileBio's `[&_.msg-mention]:pointer-events-none`): they read their names
+    /// but carry no ID, so no hand, hover or click lands on them, while the text's links keep theirs.
+    pub inert_mentions: bool,
 }
 
 fn is_word(c: char) -> bool {
@@ -208,7 +211,7 @@ fn mentions(segs: Vec<Seg>, names: &Names) -> Vec<Seg> {
                     let piece = if let Some(id) = inner.strip_prefix('@').filter(|t| hexish(t)) {
                         let known = names.users.get(id).filter(|_| crate::common::is_uuid(id));
                         let name = known.cloned().unwrap_or_else(|| id.chars().take(8).collect());
-                        Some(Seg::atom(format!("@{name}"), seg.style | MENTION | if known.is_some() { 0 } else { UNKNOWN }, known.map(|_| id.to_string())))
+                        Some(Seg::atom(format!("@{name}"), seg.style | MENTION | if known.is_some() { 0 } else { UNKNOWN }, known.filter(|_| !names.inert_mentions).map(|_| id.to_string())))
                     } else if let Some(id) = inner.strip_prefix('#').filter(|t| hexish(t)) {
                         match names.rooms.get(id) {
                             Some(n) => Some(Seg::atom(format!("#{n}"), seg.style | ROOM, Some(id.to_string()))),
@@ -492,13 +495,58 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
     out
 }
 
+/// How a piece that takes a click looks under the pointer, as MessageText's rules have it: a link, and a known member's
+/// mention, underlined in their ink (`[&_.msg-link:hover]:underline`, `[&_.msg-bare-link:hover]:underline`,
+/// `[&_.msg-mention[data-user-id]:hover]:underline`); a room's mention on the accent at 26% (`.msg-room-mention:hover`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hover {
+    Underline(gpui::Hsla),
+    Fill(gpui::Hsla),
+}
+
+/// A piece's hover, by its style: none for a mention nobody knows or a room the reader can't view, which open nothing,
+/// nor for what a spoiler hides.
+fn hover_of(style: u16, th: &Theme) -> Option<Hover> {
+    if style & (UNKNOWN | SPOILER) != 0 {
+        None
+    } else if style & (LINK | MENTION) != 0 {
+        Some(Hover::Underline(th.c.accent_text))
+    } else if style & ROOM != 0 {
+        Some(Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)))
+    } else {
+        None
+    }
+}
+
+/// The runs with the piece at `range` lit: its line under what of it is text (a browser draws none under an emoji's
+/// picture), or its deeper fill.
+fn lit_runs(runs: &[TextRun], range: &Range<usize>, hover: Hover) -> Vec<TextRun> {
+    let mut at = 0;
+    runs.iter()
+        .map(|run| {
+            let mut lit = run.clone();
+            if range.contains(&at) {
+                match hover {
+                    Hover::Underline(color) if run.color.a > 0. => lit.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false }),
+                    Hover::Underline(_) => {}
+                    Hover::Fill(fill) => lit.background_color = Some(fill),
+                }
+            }
+            at += run.len;
+            lit
+        })
+        .collect()
+}
+
 /// The runs of a line's segments, on the content font at `size`: the text, what its clicks land on, the pictures drawn
-/// over it, and where its custom emojis are (by their IDs), which only a right-click lands on.
+/// over it, where its custom emojis are (by their IDs), which only a right-click lands on, and, when some of its pieces
+/// show a hover, its runs and those pieces.
 #[allow(clippy::type_complexity)]
-fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>) {
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>, Option<(Vec<TextRun>, Vec<(Range<usize>, Hover)>)>) {
     let mut text = String::new();
     let mut runs = vec![];
     let mut targets = vec![];
+    let mut pieces: Vec<(Range<usize>, Hover)> = vec![];
     let mut customs = vec![];
     let mut emojis = vec![];
     for s in segs {
@@ -573,10 +621,20 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
         }
         if let Some(target) = target_of(s) {
+            if let Some(hover) = hover_of(s.style, th) {
+                // A link's segments (its emphasis, a search's word in it) are one piece, as its one <a> is.
+                // shortcut: two links to one URL that touch are one piece too; tell them apart if that ever shows.
+                let joins = targets.last().is_some_and(|(r, t): &(Range<usize>, Target)| r.end == start && *t == target);
+                match pieces.last_mut() {
+                    Some((r, _)) if joins && r.end == start => r.end = text.len(),
+                    _ => pieces.push((start..text.len(), hover)),
+                }
+            }
             targets.push((start..text.len(), target));
         }
     }
-    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs, emojis)
+    let lit = (!pieces.is_empty()).then(|| (runs.clone(), pieces));
+    (StyledText::new(SharedString::from(text)).with_runs(runs), targets, customs, emojis, lit)
 }
 
 /// The emojis' pictures (Twemoji's, and custom ones from /emojis/{id}) over the room the text left them, where its
@@ -665,7 +723,7 @@ fn target_of(s: &Seg) -> Option<Target> {
 /// The drawn text, its links and mentions taking clicks when the view hands it a handler, and right-clicks with its
 /// custom emojis when it hands one for them.
 fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
-    let (text, targets, customs, emojis) = styled(segs, size, base_weight, ink, th);
+    let (text, targets, customs, emojis, lit) = styled(segs, size, base_weight, ink, th);
     let layout = text.layout().clone();
     // A text with custom emojis draws their pictures over it, from its own layout, and one with a note at its end the
     // note over the room it left it.
@@ -676,6 +734,11 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
     if let Some((room, note)) = segs.last().filter(|s| s.style & NOTE != 0).and_then(|s| Some((s.text.len(), s.data.clone()?))) {
         layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());
     }
+    // Where its pieces take clicks, the one under the pointer shows its hover.
+    let text = match lit.filter(|_| names.on_click.is_some()) {
+        Some((runs, pieces)) => HoverText { text, runs, pieces: Rc::new(pieces) }.into_any_element(),
+        None => text.into_any_element(),
+    };
     let text = if layers.is_empty() { text.into_any_element() } else { div().relative().child(text).children(layers).into_any_element() };
     let menus = names.on_menu.is_some() && !emojis.is_empty();
     match (&names.on_click, targets.is_empty() && !menus) {
@@ -730,6 +793,96 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th
                 .into_any_element()
         }
         _ => text.into_any_element(),
+    }
+}
+
+/// A text whose piece under the pointer shows its hover (#302). GPUI lays text out, in its runs, before it knows where
+/// the pointer is, so the piece under it is kept from frame to frame, and a move onto another piece, or off one, draws
+/// the text's view again with that piece's runs lit, once per change. No text is shaped again: GPUI's line cache keys
+/// on the runs' fonts, not on their lines and fills.
+struct HoverText {
+    text: StyledText,
+    /// The text's runs at rest, which the lit piece's are made from.
+    runs: Vec<TextRun>,
+    pieces: Rc<Vec<(Range<usize>, Hover)>>,
+}
+
+/// The piece of a HoverText under the pointer, kept across frames.
+#[derive(Default)]
+struct UnderPointer(Rc<std::cell::Cell<Option<usize>>>);
+
+fn under_pointer(id: &gpui::GlobalElementId, window: &mut Window) -> Rc<std::cell::Cell<Option<usize>>> {
+    window.with_element_state(id, |state: Option<UnderPointer>, _| {
+        let state = state.unwrap_or_default();
+        (state.0.clone(), state)
+    })
+}
+
+/// Which of the pieces the pointer is on, when it's on the text.
+fn piece_under(hitbox: &gpui::Hitbox, layout: &gpui::TextLayout, pieces: &[(Range<usize>, Hover)], window: &Window) -> Option<usize> {
+    if !hitbox.is_hovered(window) {
+        return None;
+    }
+    let ix = layout.index_for_position(window.mouse_position()).ok()?;
+    pieces.iter().position(|(r, _)| r.contains(&ix))
+}
+
+impl gpui::Element for HoverText {
+    type RequestLayoutState = ();
+    type PrepaintState = gpui::Hitbox;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some("md-hover".into())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, id: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        if let Some((range, hover)) = id.and_then(|id| under_pointer(id, window).get()).and_then(|i| self.pieces.get(i)) {
+            let runs = lit_runs(&self.runs, range, *hover);
+            self.text = std::mem::replace(&mut self.text, StyledText::new("")).with_runs(runs);
+        }
+        gpui::Element::request_layout(&mut self.text, None, inspector_id, window, cx)
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> gpui::Hitbox {
+        gpui::Element::prepaint(&mut self.text, None, inspector_id, bounds, &mut (), window, cx);
+        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+    }
+
+    fn paint(&mut self, id: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<Pixels>, _: &mut (), hitbox: &mut gpui::Hitbox, window: &mut Window, cx: &mut App) {
+        if let Some(id) = id {
+            let lit = under_pointer(id, window);
+            let (hitbox, layout, pieces) = (hitbox.clone(), self.text.layout().clone(), self.pieces.clone());
+            // Laid out for a pointer that has moved since, or with the text moved under it: the next frame is right.
+            let now = piece_under(&hitbox, &layout, &pieces, window);
+            if now != lit.get() {
+                lit.set(now);
+                window.request_animation_frame();
+            }
+            let view = window.current_view();
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                let now = piece_under(&hitbox, &layout, &pieces, window);
+                if now != lit.get() {
+                    lit.set(now);
+                    cx.notify(view);
+                }
+            });
+        }
+        gpui::Element::paint(&mut self.text, None, inspector_id, bounds, &mut (), &mut (), window, cx);
+    }
+}
+
+impl IntoElement for HoverText {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
     }
 }
 
@@ -1248,6 +1401,61 @@ mod tests {
         assert!(segs.iter().any(|s| s.text == "https://a.example/x" && s.style & LINK != 0));
         assert!(segs.iter().any(|s| s.text == "@alice" && s.style & MENTION != 0));
         assert!(!segs.iter().any(|s| s.style & ITALIC != 0));
+    }
+
+    /// The piece under the pointer shows its hover as MessageText's rules have it (#302): a link, and a known member's
+    /// mention, underlined in their ink; a room's mention on the accent at 26%; a mention nobody knows, a room the reader
+    /// can't view and what a spoiler hides, nothing. A markdown link is one piece whatever its emphasis, and lighting a
+    /// piece changes its own runs alone. A bio's mentions take no pointer at all, and its links keep theirs.
+    #[test]
+    fn the_piece_under_the_pointer_shows_its_hover() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let (line, deeper) = (Hover::Underline(th.c.accent_text), Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)));
+        assert_eq!(hover_of(LINK, &th), Some(line));
+        assert_eq!(hover_of(LINK | BOLD, &th), Some(line));
+        assert_eq!(hover_of(MENTION, &th), Some(line));
+        assert_eq!(hover_of(ROOM, &th), Some(deeper));
+        for style in [MENTION | UNKNOWN, ROOM | UNKNOWN, LINK | SPOILER, BOLD, CODE] {
+            assert_eq!(hover_of(style, &th), None, "{style}");
+        }
+        let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("[**see** it](https://a.example) <@{ana}> <#{news}> <@01920000-0000-7000-8000-00000000b0b0> <#01920000-0000-7000-8000-0000000000bb>"), &names);
+        let text: String = segs.iter().map(|s| s.text.as_str()).collect();
+        let at = |piece: &str| text.find(piece).map(|i| i..i + piece.len()).unwrap();
+        let (_, _, _, _, lit) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, &th);
+        let (runs, pieces) = lit.expect("the text has pieces that take a click");
+        assert_eq!(pieces, [(at("see it"), line), (at("@ana"), line), (at("#news"), deeper)]);
+        let starts: Vec<usize> = runs
+            .iter()
+            .scan(0, |offset, r| {
+                let start = *offset;
+                *offset += r.len;
+                Some(start)
+            })
+            .collect();
+        for (range, hover) in &pieces {
+            let lit = lit_runs(&runs, range, *hover);
+            for ((was, now), start) in runs.iter().zip(&lit).zip(&starts) {
+                match hover {
+                    _ if !range.contains(start) => assert_eq!(was, now),
+                    Hover::Underline(color) => assert_eq!(now, &TextRun { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(*color), wavy: false }), ..was.clone() }),
+                    Hover::Fill(fill) => assert_eq!(now, &TextRun { background_color: Some(*fill), ..was.clone() }),
+                }
+            }
+        }
+        assert!(styled(&inline("just **text**", &names), 16., FontWeight::NORMAL, th.c.ink, &th).4.is_none());
+        // text_el draws the text through HoverText where its pieces take clicks.
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("Some((runs, pieces)) => HoverText { text, runs, pieces: Rc::new(pieces) }.into_any_element(),"));
+        // A bio's mentions read their names with no ID (ProfileBio's [&_.msg-mention]:pointer-events-none): no click lands
+        // on them, and the hand and the hover go only where one does.
+        let bio = Names { users: names.users.clone(), inert_mentions: true, ..Default::default() };
+        let segs = inline(&format!("<@{ana}> https://a.example"), &bio);
+        assert!(segs.iter().any(|s| s.text == "@ana" && s.style == MENTION && s.data.is_none()));
+        assert_eq!(segs.iter().filter_map(target_of).collect::<Vec<_>>(), [Target::Link("https://a.example".into())]);
+        assert!(include_str!("profile.rs").replace("\r\n", "\n").contains("on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),\n                inert_mentions: true,"));
     }
 
     #[test]

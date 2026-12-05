@@ -340,6 +340,7 @@ impl AppView {
                     }
                 })),
                 on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
+                inert_mentions: true,
             };
             sunk = sunk
                 .child(separator())

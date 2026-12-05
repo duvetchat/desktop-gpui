@@ -69,6 +69,7 @@ fn notice_names(notice: &MentionNotice, st: &crate::store::state::State) -> crat
         hits: vec![],
         on_click: None,
         on_menu: None,
+        inert_mentions: false,
     }
 }
 

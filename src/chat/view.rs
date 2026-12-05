@@ -987,6 +987,7 @@ impl AppView {
             on_click: Some(text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             // Its parts' menus (#445): a member's Mention in this chat's own box.
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: Some(room_id.to_string()), conversation: conversation.as_ref().map(|c| c.id.clone()) })),
+            inert_mentions: false,
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
