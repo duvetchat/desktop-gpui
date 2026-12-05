@@ -264,6 +264,18 @@ pub fn icon_button_inks(active: bool, ink: Option<Hsla>, c: &crate::theme::Palet
     if active { (rest, c.accent_tint, rest) } else { (rest, c.hover, ink.unwrap_or(c.ink)) }
 }
 
+/// MediaButton's held mute or deafen (its `pressedTone` danger, desktop#807): its fill, its glyph, then its fill under
+/// the pointer. A tint of the destructive colour under that colour, deeper under the pointer. The call stage is dark in
+/// either theme, where the destructive colour, dark in the light theme, would be dim: there it's the call red's tint
+/// behind its light ink, and the call red at 35 % under the pointer.
+pub fn held_red(stage: bool, c: &crate::theme::Palette) -> (Hsla, Hsla, Hsla) {
+    if stage {
+        (c.call_red_tint, c.call_red_ink, crate::theme::mix_alpha(c.call_red, 0.35))
+    } else {
+        (crate::theme::mix_alpha(c.danger, 0.15), c.danger, crate::theme::mix_alpha(c.danger, 0.25))
+    }
+}
+
 /// A Lucide icon at `size`, in `color`.
 pub fn lucide(name: &str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(icon(name)).size(px(size)).flex_none().text_color(color)
@@ -555,5 +567,54 @@ mod tests {
         assert_eq!(super::icon_button_inks(false, None, &c), (c.ink2, c.hover, c.ink));
         assert_eq!(super::icon_button_inks(true, Some(c.alive_text), &c), (c.alive_text, c.accent_tint, c.alive_text));
         assert_eq!(super::icon_button_inks(false, Some(c.alive_text), &c), (c.alive_text, c.hover, c.alive_text));
+    }
+
+    /// A held mute or deafen is no longer the solid call red under white (desktop#807): on the app's surfaces it's the
+    /// destructive colour at 15 % under that colour, at 25 % under the pointer, in either theme, as that colour turns
+    /// over with the theme; on the call stage, dark in both, the call red's tint behind its light ink, the red at 35 %
+    /// under the pointer.
+    #[test]
+    fn a_held_mute_or_deafen_is_a_tint_of_the_red_under_its_red_glyph() {
+        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
+            let c = crate::theme::Theme::new(mode).c;
+            let danger = |a: f32| gpui::Hsla { a, ..c.danger };
+            assert_eq!(super::held_red(false, &c), (danger(0.15), c.danger, danger(0.25)));
+            assert_eq!(super::held_red(true, &c), (c.call_red_tint, c.call_red_ink, gpui::Hsla { a: 0.35, ..c.call_red }));
+        }
+    }
+
+    /// MediaButton's four places (the sidebar's foot, the call panel, a voice room's bar, the call stage) take their
+    /// held mute and deafen from `held_red`, the stage its own, and deepen it under the pointer only while they aren't
+    /// disabled, as a moderator's mute or deafen holds them, faded. Only the stage's Leave keeps the solid call red.
+    #[test]
+    fn every_media_button_holds_its_mute_and_deafen_the_same_way() {
+        let body = |text: &str, name: &str| {
+            let text = text.replace("\r\n", "\n");
+            let at = text.find(&format!("fn {name}(")).unwrap();
+            let end = at + text[at..].find("\n}\n").unwrap();
+            text[at..end].to_string()
+        };
+        let quiet = body(include_str!("../shell/sidebar.rs"), "quiet_square");
+        let panel = body(include_str!("../shell/voice_panel.rs"), "panel_button");
+        let bar = body(include_str!("../chat/voice_room.rs"), "media_button");
+        let stage = body(include_str!("../chat/voice_room.rs"), "stage_button");
+        assert!(quiet.contains("ui::held_red(false, &th.c)"));
+        assert!(quiet.contains(".when(!disabled, |d| d.hover(move |s| s.bg(hover)))"));
+        assert!(panel.contains("ui::held_red(false, &th.c)"));
+        assert!(panel.contains(".when(!disabled && pressed && danger, |d| d.hover(move |s| s.bg(deeper)))"));
+        assert!(bar.contains("ui::held_red(false, &th.c)"));
+        assert!(stage.contains("ui::held_red(true, &th.c)"));
+        for held in [&bar, &stage] {
+            assert!(held.contains("let held = pressed && danger && !leave;"));
+            assert!(held.contains(".when(!disabled && held, |d| d.hover(move |s| s.bg(deeper)))"));
+        }
+        for drawn in [&quiet, &panel, &bar, &stage] {
+            assert!(drawn.contains(".when(disabled, |d| d.opacity(0.45).cursor_not_allowed())"));
+        }
+        for held in [&quiet, &panel, &bar] {
+            assert!(!held.contains("call_red"));
+        }
+        assert_eq!(stage.matches("(th.c.call_red, gpui::white())").count(), 1);
+        assert!(stage.contains("if leave {\n        (th.c.call_red, gpui::white())"));
     }
 }

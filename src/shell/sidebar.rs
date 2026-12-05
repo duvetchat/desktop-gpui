@@ -1347,11 +1347,16 @@ pub(crate) struct OutputMenu {
     keyboard: bool,
 }
 
-/// MediaButton, tone quiet, shape square, 32 px (`rounded-tile! size-8!`): no fill until hovered; pressed, the call
-/// red; disabled, faded, as a moderator's hold or a room without Speak leaves it.
+/// MediaButton, tone quiet, shape square, 32 px (`rounded-tile! size-8!`): no fill until hovered; held, the red's tint
+/// under its red glyph, deeper under the pointer (`ui::held_red`, desktop#807); disabled, faded, and nothing under the
+/// pointer, as a moderator's hold or a room without Speak leaves it.
 fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, disabled: bool, tip: String, th: &Theme) -> gpui::Stateful<Div> {
-    let (bg, ink) = if pressed { (Some(th.c.call_red), gpui::white()) } else { (None, th.c.ink2) };
-    let hover = th.c.sb_hover;
+    let (bg, ink, hover) = if pressed {
+        let (fill, red, deeper) = ui::held_red(false, &th.c);
+        (Some(fill), red, deeper)
+    } else {
+        (None, th.c.ink2, th.c.sb_hover)
+    };
     div()
         .id(id)
         .relative()
@@ -1364,7 +1369,7 @@ fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, disabled: 
         .when_some(bg, |d, bg| d.bg(bg))
         .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
         .when(!disabled, |d| d.cursor_pointer())
-        .when(!pressed && !disabled, |d| d.hover(move |s| s.bg(hover)))
+        .when(!disabled, |d| d.hover(move |s| s.bg(hover)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(svg().path(icon(glyph)).size(px(16.)).text_color(ink))
 }
