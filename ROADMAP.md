@@ -141,6 +141,8 @@ The source's commits from `4844d6f` to `d2e5e73` (version 1.2.23), each checked 
 - ✅ The status menu switches between the accounts saved on this device, or adds one (desktop#809) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
 - ✅ What floats over the page is the opaque card, with no glass (desktop#808) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
 - ✅ Version 1.2.23 in `X-Duvet-Client` and the identify, and the port's own 0.2.21 ([#392](https://github.com/duvetchat/desktop-gpui/pull/392))
+- ✅ The reply bar draws the message it replies to as its quote does, its emojis, mentions, rooms and markdown (desktop#819) ([#395](https://github.com/duvetchat/desktop-gpui/pull/395))
+- ✅ A message of only a link shows the link above its preview, unless the preview is a picture, an image or a GIF (desktop#820) ([#395](https://github.com/duvetchat/desktop-gpui/pull/395))
 
 ## Found by using it
 
