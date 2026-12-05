@@ -2,7 +2,7 @@
 use gpui::{AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Stateful, Styled, div, prelude::FluentBuilder, px, relative};
 
 use crate::theme::{radius, theme};
-use crate::ui::{self, LitHover};
+use crate::ui::{self, LitHover, focus::FocusStop};
 
 /// navItemClass: a side panel's item, at rest, picked, or dangerous (the way out).
 pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) -> Stateful<gpui::Div> {
@@ -156,7 +156,7 @@ pub fn action_bar(cx: &App) -> gpui::Div {
 
 /// iconButtonClass with `danger`: the ink at rest, the destructive colour on its hover. The glyph is an `svg`, which
 /// paints in its own colour, so it lights as a `lit_part` of the button's Lit: a `.hover` reaches the fill alone.
-pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> ui::Lit {
+pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> ui::focus::Stop<ui::Lit> {
     let th = theme(cx);
     let (ink, tint, danger) = danger_icon_inks(&th.c);
     div()
@@ -170,6 +170,7 @@ pub fn danger_icon_button(id: impl Into<ElementId>, icon: &str, cx: &App) -> ui:
         .cursor_pointer()
         .lit_hover(move |s| s.bg(tint))
         .child(ui::lit_lucide(icon, 16., ink, danger))
+        .focus_stop(radius::TILE, None)
 }
 
 /// A removal's icon button: its glyph at rest, then its fill and its glyph under the pointer

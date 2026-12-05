@@ -17,7 +17,7 @@ use crate::shell::AppView;
 use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, LitHover, Size, avatar::avatar, svg_image::svg_icon};
+use crate::ui::{self, LitHover, Size, avatar::avatar, focus::FocusStop, svg_image::svg_icon};
 
 /// A count badge (countBadgeClass): 18 px round, bold figures.
 pub fn chip(text: String, bg: gpui::Hsla, ink: gpui::Hsla) -> Div {
@@ -308,7 +308,9 @@ impl AppView {
                 .on_click(cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Here, window, cx)))
                 .child(ui::lit_lucide("search", 15., th.c.ink2, ink))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_search_or_jump")))
-                .child(kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)),
+                .child(kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th))
+                .focus_stop(px(10.), None)
+                .ring_inside(px(0.5)),
         );
         let mut rows = div().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(12.));
         // With the open chats set to a vertical list, the focused pane's lead the rows, whatever the filter (#341).
@@ -383,11 +385,13 @@ impl AppView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_friends_view(cx);
                 }))
-                // Friends' menu (FriendsMenuItems, #753).
-                .on_mouse_down(MouseButton::Right, crate::shell::friends::friends_menu(cx.entity().downgrade()))
                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                 .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
-                .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink))),
+                .when(requests > 0, |d| d.child(chip(chip_count(requests), th.c.secondary_fill, th.c.ink)))
+                .focus_stop(px(10.), None)
+                .ring_inside(px(0.))
+                // Friends' menu (FriendsMenuItems, #753).
+                .menu(crate::shell::friends::friends_menu(cx.entity().downgrade())),
         );
         sec = sec.child(self.call_history_row(cx));
         sec.child(self.dm_list(st, filter == Filter::All, cx))
@@ -395,7 +399,7 @@ impl AppView {
 
     /// Call history: the user's calls, in a panel beside the column (side right, align start). A row under Friends, where
     /// the title line had its icon; the Spaces filter leaves it out with the rest of the Chats (rows_of).
-    fn call_history_row(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn call_history_row(&mut self, cx: &mut Context<Self>) -> ui::focus::Stop<gpui::Stateful<Div>> {
         let th = theme(cx).clone();
         let hover = th.c.sb_hover;
         let calls_open = self.calls_popover.is_some();
@@ -424,6 +428,8 @@ impl AppView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_calls(cx)))
             .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).child(ui::lucide("history", 16., th.c.accent_text)))
             .child(div().min_w_0().flex_1().truncate().child(t("shell_call_history")))
+            .focus_stop(px(10.), None)
+            .ring_inside(px(0.))
     }
 
     /// DMSidebar: the chats, the pinned first, then the others, the latest first; under All, the six latest.
@@ -499,13 +505,6 @@ impl AppView {
                         let m = ev.modifiers();
                         this.open_conversation(&id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx);
                     }))
-                    .on_mouse_down(MouseButton::Right, {
-                        let id = conv.id.clone();
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Conversation(id.clone()), ui::floating::Anchor::pointer(ev.position), cx);
-                        })
-                    })
                     .child(with_presence(face, 32., status, mobile, th.c.sb_ring, &th))
                     .child(
                         div()
@@ -533,7 +532,16 @@ impl AppView {
                             }),
                     )
                     .when(mentions > 0, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
-                    .when(mentions == 0 && unread, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(th.c.accent))),
+                    .when(mentions == 0 && unread, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(th.c.accent)))
+                    .focus_stop(px(12.), None)
+                    .ring_inside(px(0.))
+                    .menu({
+                        let id = conv.id.clone();
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Conversation(id.clone()), ui::floating::Anchor::pointer(ev.position), cx);
+                        })
+                    }),
             );
         }
         if st.conversations.is_empty() {
@@ -564,7 +572,9 @@ impl AppView {
                         cx.notify();
                     }))
                     .child(ui::lucide(if expanded { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2))
-                    .child(if expanded { t("shell_show_fewer") } else { tv("shell_more_chats", &[("count", more.into())]) }),
+                    .child(if expanded { t("shell_show_fewer") } else { tv("shell_more_chats", &[("count", more.into())]) })
+                    .focus_stop(px(8.), None)
+                    .ring_inside(px(0.)),
             );
         }
         list
@@ -586,6 +596,7 @@ impl AppView {
         let open_space = self.selected_space_id();
         let rows = space_list_rows(&groups, self.space_tree.quiet_open, open_space.as_deref());
         let mut list = div().flex().flex_col();
+        self.tree_rows.clear();
         for row in rows {
             match row {
                 SpaceRow::Space(id) => {
@@ -596,6 +607,7 @@ impl AppView {
                 SpaceRow::Quiet(n) => {
                     let open = self.space_tree.quiet_open;
                     let ink = th.c.ink;
+                    let stop = self.tree_stop("quiet".into());
                     list = list.child(
                         div()
                             .id("quiet-spaces")
@@ -618,12 +630,16 @@ impl AppView {
                             .cursor_pointer()
                             .lit_hover(move |s| s.text_color(ink))
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.tree_focus = Some("quiet".into());
                                 this.space_tree.quiet_open = !open;
                                 this.save_tree(cx);
                                 cx.notify();
                             }))
                             .child(div().truncate().child(tv("shell_quiet_spaces", &[("count", n.into())])))
-                            .child(ui::lit_part(chevron(open, &th), chevron_in(open, ink))),
+                            .child(ui::lit_part(chevron(open, &th), chevron_in(open, ink)))
+                            .focus_stop(px(10.), None)
+                            .ring_inside(px(0.))
+                            .tab_stop(stop),
                     );
                 }
             }
@@ -646,8 +662,19 @@ impl AppView {
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(|this, _, window, cx| this.open_add_space(window, cx)))
                     .child(div().size(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).border_1().border_dashed().border_color(th.c.line).child(ui::lucide("plus", 16., th.c.ink2)))
-                    .child(t("shell_join_or_create_space")),
+                    .child(t("shell_join_or_create_space"))
+                    .focus_stop(px(10.), None)
+                    .ring_inside(px(0.)),
             );
+        }
+        // The tree's stop on a row that's gone (folded away, left): the first row drawn takes it, from the next frame.
+        let focus = tree_focus_on(self.tree_focus.as_deref(), &self.tree_rows);
+        if focus != self.tree_focus {
+            self.tree_focus = focus;
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |_, cx| cx.notify());
+            });
         }
         div()
             .flex()
@@ -694,6 +721,8 @@ impl AppView {
         // The … button, where it's drawn: its menu opens under it.
         let button = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
         let noted = button.clone();
+        let key = format!("space:{}", sp.id);
+        let stop = self.tree_stop(key.clone());
         let row = div()
             .id(SharedString::from(format!("space-{}", sp.id)))
             .group(group.clone())
@@ -715,6 +744,7 @@ impl AppView {
             .hover(move |s| s.bg(hover))
             // The row itself is the fold's button; a double click also takes the user to the Space (openSpaceHere).
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                this.tree_focus = Some(key.clone());
                 this.toggle_space(&id, cx);
                 if ev.click_count() >= 2 {
                     this.open_space_here(&id, cx);
@@ -728,11 +758,6 @@ impl AppView {
             .when(news.mentions > 0 && !open, |d| d.child(chip(chip_count(news.mentions), th.c.accent, th.c.on_accent)))
             .when(news.mentions == 0 && news.unread && !open, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.ink)))
             .child(chevron(open, &th))
-            // A Space's menu, the same from a right click on its row and from its … button.
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ui::floating::Anchor::pointer(ev.position), cx);
-            }))
             .child(
                 // Always shown, as the arrow is: at the row's end, 4 px in, under the Spaces' head's Join or create.
                 div()
@@ -753,7 +778,15 @@ impl AppView {
                         .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
                         .tooltip(ui::tooltip::tip(t("shell_space_menu"), None)),
                     ),
-            );
+            )
+            .focus_stop(px(10.), None)
+            .ring_inside(px(0.))
+            .tab_stop(stop)
+            // A Space's menu, the same from a right click on its row and from its … button.
+            .menu(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ui::floating::Anchor::pointer(ev.position), cx);
+            }));
         let mut col = div().flex().flex_col().child(row);
         if open {
             col = col.child(self.room_tree(sp, st, cx));
@@ -793,6 +826,8 @@ impl AppView {
             let ink = th.c.ink;
             let manage = can_move(c);
             let hovered = manage && self.tree_hover.as_deref() == Some(c.id.as_str());
+            let key = format!("category:{}", c.id);
+            let stop = self.tree_stop(key.clone());
             let header = div()
                     .id(SharedString::from(format!("cat-{}", c.id)))
                     .h(px(36.))
@@ -809,14 +844,8 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .lit_hover(move |s| s.text_color(ink))
-                    .on_mouse_down(MouseButton::Right, {
-                        let (s, r) = (sp.id.clone(), c.id.clone());
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
-                        })
-                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tree_focus = Some(key.clone());
                         let now = this.space_tree.is_category_open(&cid);
                         this.space_tree.set_category_open(&cid, !now);
                         this.save_tree(cx);
@@ -825,7 +854,17 @@ impl AppView {
                     .child(ui::lit_part(chevron(open, &th), chevron_in(open, ink)))
                     .child(div().min_w_0().flex_1().truncate().child(c.name.to_uppercase()))
                     .when(mentions > 0 && !open && !hovered, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent)))
-                    .when(mentions == 0 && unread && !open && !hovered, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)));
+                    .when(mentions == 0 && unread && !open && !hovered, |d| d.child(div().ml(px(4.)).size(px(6.)).rounded_full().bg(th.c.ink)))
+                    .focus_stop(px(6.), None)
+                    .ring_inside(px(0.))
+                    .tab_stop(stop)
+                    .menu({
+                        let (s, r) = (sp.id.clone(), c.id.clone());
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
+                        })
+                    });
             // For who may manage the category, under the pointer: its edit, as a room's settings, and a new room in it,
             // the create room dialog with the category already picked.
             let header = div()
@@ -890,6 +929,8 @@ impl AppView {
         let mark_ink = if lit_voice { th.c.alive_text } else { ink };
         // The mark lights with the name, but a voice room's with people in it, which keeps its green.
         let mark_lit = if lit_voice || active { mark_ink } else { lit_ink };
+        let key = format!("room:{}", r.id);
+        let stop = self.tree_stop(key.clone());
         let mut row = div()
             .id(SharedString::from(format!("room-{}", r.id)))
             .relative()
@@ -944,19 +985,20 @@ impl AppView {
         } else if !voice.is_empty() {
             row = row.child(div().ml(px(4.)).flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(tv("shell_in_voice", &[("count", voice.len().into())])));
         }
-        row = row.on_mouse_down(MouseButton::Right, {
+        if can_join {
+            row = row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                this.tree_focus = Some(key.clone());
+                let m = ev.modifiers();
+                this.open_room(&space_id, &room_id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx)
+            }));
+        }
+        let row = row.focus_stop(radius::TILE, None).ring_inside(px(0.)).tab_stop(stop).menu({
             let (s, r) = (sp.id.clone(), r.id.clone());
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
             })
         });
-        if can_join {
-            row = row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                let m = ev.modifiers();
-                this.open_room(&space_id, &room_id, open_how(false, if cfg!(target_os = "macos") { m.platform } else { m.control }, m.alt), cx)
-            }));
-        }
         let head = div().id(SharedString::from(format!("room-head-{}", r.id))).relative().when(manage, |d| d.on_hover(self.tree_hover_listener(&r.id, cx))).child(row).when(hovered, |d| {
             let (s, rm) = (sp.id.clone(), r.id.clone());
             d.child(
@@ -1045,6 +1087,14 @@ impl AppView {
         })
     }
 
+    /// A row of the Spaces tree, noted in the order it's drawn: whether it's the tree's one tab stop (treeFocus). The
+    /// other rows take the focus on a press, as tabindex -1 does.
+    fn tree_stop(&mut self, key: String) -> bool {
+        let stop = self.tree_focus.as_ref() == Some(&key);
+        self.tree_rows.push(key);
+        stop
+    }
+
     /// collapseEverything: the active room's Space alone open, every category folded but the active room's.
     fn collapse_everything(&mut self, cx: &mut Context<Self>) {
         let st = crate::store::store(cx).read(cx).state.clone();
@@ -1094,11 +1144,6 @@ impl AppView {
                         let trigger = this.status_trigger.clone();
                         this.toggle_status_menu(&trigger, cx);
                     }))
-                    // The user's own menu (StatusMenu's right-click, #753).
-                    .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ui::floating::Anchor::pointer(ev.position), cx);
-                    }))
                     // Speaking, the face gets the live ring.
                     .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))
                     .child(
@@ -1117,7 +1162,13 @@ impl AppView {
                                 },
                             ),
                     )
-                    .child(ui::lucide("chevrons-up-down", 14., th.c.ink2)),
+                    .child(ui::lucide("chevrons-up-down", 14., th.c.ink2))
+                    .focus_stop(px(12.), None)
+                    // The user's own menu (StatusMenu's right-click, #753).
+                    .menu(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ui::floating::Anchor::pointer(ev.position), cx);
+                    })),
             )
             .child(self.profile_controls(cx))
             .into_any_element()
@@ -1164,9 +1215,11 @@ impl AppView {
                 this.output_menu = Some(OutputMenu { at: e.position, focus, back: window.focused(cx), keyboard: false });
                 cx.notify();
             }));
-        let settings = quiet_square("settings", "settings", false, false, t("shell_settings"), &th).on_click(cx.listener(|this, _, _, cx| {
-            this.open_settings(cx);
-        }));
+        let settings = quiet_square("settings", "settings", false, false, t("shell_settings"), &th)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_settings(cx);
+            }))
+            .focus_stop(radius::TILE, None);
         div().flex_none().flex().items_center().gap(px(2.)).child(mute).child(deafen).child(settings)
     }
 
@@ -1285,7 +1338,11 @@ impl AppView {
                     }))
                     .child(ui::lit_lucide(glyph, 15., ink, hover_ink))
                     .when_some(words, |d, words| d.child(div().min_w_0().truncate().child(words)))
-                    .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent))),
+                    .when(dot, |d| d.child(div().absolute().top(px(4.)).right(px(4.)).size(px(5.)).rounded_full().bg(accent)))
+                    .focus_stop(px(8.), None)
+                    .ring_inside(px(0.))
+                    // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.
+                    .tab_stop(chosen),
             );
         }
         track
@@ -1310,6 +1367,15 @@ fn row_action(id: SharedString, glyph: &'static str, size: f32, tip: String, cx:
         .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lit_lucide(glyph, size, th.c.ink2, hover_ink))
+}
+
+/// The Spaces tree's tab stop once its rows are drawn (`rows`, in their order): the row it was on while that one's
+/// drawn, else the first, as treeFocus falls back to the first visible row.
+fn tree_focus_on(focus: Option<&str>, rows: &[String]) -> Option<String> {
+    match focus {
+        Some(row) if rows.iter().any(|r| r == row) => Some(row.to_string()),
+        _ => rows.first().cloned(),
+    }
 }
 
 /// A room row's name: its colour, its colour under the pointer, and its weight. The voice room the user is in
@@ -1400,7 +1466,7 @@ fn quiet_square(id: &'static str, glyph: &'static str, pressed: bool, disabled: 
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, Rows, filter_dot, rows_of, switch_words_room, unread_sides, words_fit};
+    use super::{Filter, Rows, filter_dot, rows_of, switch_words_room, tree_focus_on, unread_sides, words_fit};
 
     // SpaceNav's unreadChats and unreadRooms: the switch's dots went by every unread chat and room, a quiet one's and a
     // silenced Space's too, and not by a friend request.
@@ -1442,6 +1508,30 @@ mod tests {
         assert_eq!(rows_of(Filter::All), [Rows::Chats, Rows::Spaces]);
         assert_eq!(rows_of(Filter::Chats), [Rows::Chats]);
         assert_eq!(rows_of(Filter::Spaces), [Rows::Spaces]);
+    }
+
+    // #338's step 2 (#267): the column's rows and buttons are tab stops, each row's right-click its menu for the menu
+    // key too. The Spaces tree is one stop, as a tree is (treeFocus): the row pressed or opened last while it's drawn,
+    // else the first drawn, the others taking the focus on a press alone (tabindex -1). The All · Chats · Spaces switch,
+    // a radio group, is one stop too: its picked option. Of the foot's buttons Settings alone is one: mute and deafen are
+    // step 5's.
+    #[test]
+    fn the_spaces_tree_is_one_tab_stop_among_the_columns_stops() {
+        let rows = ["space:a", "category:c", "room:r", "quiet", "space:b"].map(String::from);
+        assert_eq!(tree_focus_on(Some("room:r"), &rows).as_deref(), Some("room:r"));
+        assert_eq!(tree_focus_on(Some("room:gone"), &rows).as_deref(), Some("space:a"), "a row folded away or left");
+        assert_eq!(tree_focus_on(None, &rows).as_deref(), Some("space:a"));
+        assert_eq!(tree_focus_on(Some("space:a"), &[]), None);
+        let src = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        assert!(code.contains("self.tree_rows.clear();\n        for row in rows {"));
+        for (what, count) in [(".tab_stop(stop)", 4), ("self.tree_stop(", 4), ("this.tree_focus = Some(", 4), (".menu(", 6), (".focus_stop(", 13)] {
+            assert_eq!(code.matches(what).count(), count, "{what}");
+        }
+        let controls = &code[code.find("fn profile_controls(").unwrap()..code.find("pub(crate) fn output_menu_view(").unwrap()];
+        assert_eq!(controls.matches(".focus_stop(").count(), 1, "Settings");
+        let switch = &code[code.find("fn filter_switch(").unwrap()..code.find("/// A room's or a category's control").unwrap()];
+        assert!(switch.contains(".ring_inside(px(0.))\n                    // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.\n                    .tab_stop(chosen),"));
     }
 
     // recipes.test.ts (#791): at the sidebar's default 288 px the title line leaves the switch's picked option 63 px of

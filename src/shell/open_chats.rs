@@ -4,8 +4,8 @@
 //! onto another row, whose place it takes, and has its tab's menu (OpenChatMenuItems, sidebar_menus.rs:
 //! MenuOf::OpenChat).
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, prelude::*, px, relative,
+    Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    prelude::*, px, relative,
 };
 
 use crate::i18n::t;
@@ -17,7 +17,7 @@ use crate::shell::room_drag::{ChatDrag, RoomDragView};
 use crate::shell::sidebar::{chip, section_head};
 use crate::store::state::State;
 use crate::theme::theme;
-use crate::ui::{self, Size};
+use crate::ui::{self, Size, focus::FocusStop};
 
 /// dropTabOn: the tabs once `from` is dropped on `on`, whose place it takes (after it from above, before it from
 /// below); none when it's dropped on itself, or either went meanwhile.
@@ -105,10 +105,6 @@ impl AppView {
                         }
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&open, cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::OpenChat(menu.clone()), crate::ui::floating::Anchor::pointer(ev.position), cx);
-                    }))
                     .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, if tab.is_conversation() { 22. } else { 15. }, false, st, &th)))
                     .child(
                         div()
@@ -131,20 +127,32 @@ impl AppView {
                     // the layout, so the chip goes unseen where the source takes it out (hidden).
                     .when(mentions > 0 && !active, |d| d.child(chip(chip_count(mentions), th.c.accent, th.c.on_accent).group_hover(group.clone(), |s| s.invisible())))
                     .child(
-                        div().absolute().top_0().bottom_0().right(px(6.)).flex().items_center().invisible().group_hover(group, |s| s.visible()).child(ui::icon_button(
-                            SharedString::from(format!("open-close-{id}")),
-                            "x",
-                            Size::Sm,
-                            false,
-                            false,
-                            cx.listener(move |this, _, _, cx| {
-                                // Not the row's click too, which would show the chat it closes.
-                                cx.stop_propagation();
-                                this.close_tabs(std::slice::from_ref(&close), cx);
-                            }),
-                            cx,
-                        )),
-                    ),
+                        div().absolute().top_0().bottom_0().right(px(6.)).flex().items_center().child(
+                            ui::icon_button(
+                                SharedString::from(format!("open-close-{id}")),
+                                "x",
+                                Size::Sm,
+                                false,
+                                false,
+                                cx.listener(move |this, _, _, cx| {
+                                    // Not the row's click too, which would show the chat it closes.
+                                    cx.stop_propagation();
+                                    this.close_tabs(std::slice::from_ref(&close), cx);
+                                }),
+                                cx,
+                            )
+                            // Unseen, not hidden, so that Tab reaches it, and shown while it has the focus.
+                            .opacity(0.)
+                            .group_hover(group, |s| s.opacity(1.))
+                            .focus(|s| s.opacity(1.)),
+                        ),
+                    )
+                    .focus_stop(px(12.), None)
+                    .ring_inside(px(0.))
+                    .menu(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::OpenChat(menu.clone()), crate::ui::floating::Anchor::pointer(ev.position), cx);
+                    })),
             );
         }
         Some(

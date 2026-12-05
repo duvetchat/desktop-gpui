@@ -232,6 +232,10 @@ pub struct AppView {
     /// The Spaces tree's room or category under the pointer, whose controls show in place of its marks. GPUI applies a
     /// hover's style after the layout, so a hover can't take the marks out: the row is drawn again without them.
     pub(crate) tree_hover: Option<String>,
+    /// The Spaces tree's one tab stop (treeFocus): the row pressed or opened last, while it's drawn, else the first drawn.
+    pub(crate) tree_focus: Option<String>,
+    /// The tree's rows as last drawn, in order (`space:…`, `quiet`, `category:…`, `room:…`).
+    pub(crate) tree_rows: Vec<String>,
     /// A call's stage folded to its bar alone.
     pub(crate) call_folded: bool,
     /// When the redraw for the next typing notice to end is due.
@@ -460,6 +464,8 @@ impl AppView {
             mics_loaded: false,
             output_menu: None,
             tree_hover: None,
+            tree_focus: None,
+            tree_rows: vec![],
             call_folded: false,
             typing_redraw_at: None,
             media_window: None,
@@ -1456,7 +1462,7 @@ mod tests {
         let tab = &panes[panes.find("fn strip_tab(").unwrap()..panes.find("fn paired_tab(").unwrap()];
         let close = &tab[tab.find("let close = div()").unwrap()..tab.find("let drag = ").unwrap()];
         assert!(close.contains(".lit_hover(move |s| s.bg(close_hover))"));
-        assert!(close.contains(".child(ui::lit_lucide(\"x\", 12., th.c.ink2, th.c.ink));"));
+        assert!(close.contains(".child(ui::lit_lucide(\"x\", 12., th.c.ink2, th.c.ink))\n            .focus_stop(px(6.), None);"));
         assert!(!close.contains("ui::lucide("), "the × keeps the second ink under the pointer");
     }
 }

@@ -10,14 +10,16 @@
 //! `focus_stop` makes an element one of the stops, as a button is one in a browser: its focus handle is kept by the
 //! window from frame to frame, in the element's state under its whole id (an element's own id repeats across the panes,
 //! which its whole id tells apart), and goes with it; its ring shows for the keyboard's focus; Enter and Space run its
-//! click; and the menu key opens its right-click menu at it.
+//! click; and the menu key opens its right-click menu at it. The stop is still the element for its maker's callers,
+//! who style it and add to it as before. `skip` leaves out a disabled one, `tab_stop(false)` keeps one out of Tab's
+//! order as tabindex -1 does (a tree's or a tab list's other rows), and `ring_inside` draws a row's ring within it.
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, DispatchPhase, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement,
-    IntoElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, ParentElement, Pixels, Size, StatefulInteractiveElement,
-    Styled, Window, canvas,
+    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
+    InteractiveElement, Interactivity, IntoElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    Size, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
 };
 
 use crate::theme::theme;
@@ -119,6 +121,12 @@ pub struct Stop<E> {
     radius: Pixels,
     menu: Option<OpenMenu>,
     at: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Left out (`skip`): the element alone, which nothing focuses.
+    skipped: bool,
+    /// Whether Tab reaches it (`tab_stop`).
+    tab: bool,
+    /// Its border, while its ring goes inside its edge (`ring_inside`).
+    inside: Option<Pixels>,
 }
 
 /// One small way to make an interactive element, one with an id, a tab stop.
@@ -129,11 +137,42 @@ pub trait FocusStop: Element + StatefulInteractiveElement + ParentElement {
     /// menu, at its bottom left (`menu_press`); and :focus-visible's ring goes round its corners of `radius` while the
     /// keyboard put the focus there. An element that clips what overflows it clips its ring.
     fn focus_stop(self, radius: Pixels, menu: Option<OpenMenu>) -> Stop<Self> {
-        Stop { element: Some(self), radius, menu, at: None }
+        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None }
     }
 }
 
 impl<E: Element + StatefulInteractiveElement + ParentElement> FocusStop for E {}
+
+impl<E: InteractiveElement> Stop<E> {
+    /// No stop while `skip`: neither Tab nor a press gives it the focus, as none gives it to a disabled button, nor to
+    /// what a list walks with keys of its own (a message's bar, #316).
+    pub fn skip(mut self, skip: bool) -> Self {
+        self.skipped = skip;
+        self
+    }
+
+    /// FOCUS_RING_INSET (recipes.ts): its ring inside its edge, a row's or a tab's, whose neighbours would cover one
+    /// outside it. `border` is the width of its border, inside which an absolute child is placed.
+    pub fn ring_inside(mut self, border: Pixels) -> Self {
+        self.inside = Some(border);
+        self
+    }
+
+    /// Its ring round corners of `radius`, for a caller that rounds the element otherwise than its maker did
+    /// (AuthSubmit's 12 px).
+    pub fn ring_radius(mut self, radius: Pixels) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// Its right-click menu: `open`, its right-click's handler, which the menu key and Shift+F10 also run while it has
+    /// the focus, at its bottom left (`menu_press`).
+    pub fn menu(mut self, open: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Self {
+        let open: OpenMenu = Rc::new(open);
+        self.menu = Some(open.clone());
+        self.on_mouse_down(MouseButton::Right, move |ev, window, cx| open(ev, window, cx))
+    }
+}
 
 impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E> {
     type RequestLayoutState = E::RequestLayoutState;
@@ -149,14 +188,19 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E
 
     fn request_layout(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
         let mut element = self.element.take().expect("an element is laid out once a frame");
-        if let Some(id) = id {
+        if let Some(id) = id.filter(|_| !self.skipped) {
             let kept = window.with_element_state(id, |kept: Option<Kept>, _| {
                 let kept = kept.unwrap_or_else(|| Kept { handle: cx.focus_handle().tab_stop(true), at: Rc::default() });
                 (kept.clone(), kept)
             });
-            element = element.track_focus(&kept.handle);
+            element = element.track_focus(&kept.handle.clone().tab_stop(self.tab));
             if kept.handle.is_focused(window) && keyed() {
-                element.extend([super::focus_ring(self.radius, theme(cx).c.accent).into_any_element()]);
+                let accent = theme(cx).c.accent;
+                element.extend([match self.inside {
+                    Some(border) => super::focus_ring_inside(self.radius, border, accent),
+                    None => super::focus_ring(self.radius, accent),
+                }
+                .into_any_element()]);
             }
             if let Some(open) = self.menu.clone() {
                 let (handle, at) = (kept.handle.clone(), kept.at.clone());
@@ -193,6 +237,34 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> IntoElement for St
 
     fn into_element(self) -> Self::Element {
         self
+    }
+}
+
+// The element's own styles, listeners and children, as its maker's callers give them, before it's laid out.
+impl<E: Styled> Styled for Stop<E> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        Styled::style(self.element.as_mut().expect("styled before it's laid out"))
+    }
+}
+
+impl<E: InteractiveElement> InteractiveElement for Stop<E> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.element.as_mut().expect("built before it's laid out").interactivity()
+    }
+
+    /// tabindex -1 while not `tab_stop`: Tab passes it by, and a press still gives it the focus, as one of a tree's
+    /// rows or a tab list's tabs, which are one stop between them.
+    fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab = tab_stop;
+        self
+    }
+}
+
+impl<E: StatefulInteractiveElement> StatefulInteractiveElement for Stop<E> {}
+
+impl<E: ParentElement> ParentElement for Stop<E> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        ParentElement::extend(self.element.as_mut().expect("built before it's laid out"), elements);
     }
 }
 
@@ -279,8 +351,29 @@ mod tests {
         let me = source(include_str!("focus.rs"));
         let code = &me[..me.find("#[cfg(test)]").unwrap()];
         assert!(code.contains("let kept = window.with_element_state(id, |kept: Option<Kept>, _| {"));
-        assert!(code.contains("element = element.track_focus(&kept.handle);"));
-        assert!(code.contains("if kept.handle.is_focused(window) && keyed() {\n                element.extend([super::focus_ring(self.radius, theme(cx).c.accent).into_any_element()]);"));
+        assert!(code.contains("element = element.track_focus(&kept.handle.clone().tab_stop(self.tab));"));
+        assert!(code.contains("if kept.handle.is_focused(window) && keyed() {\n                let accent = theme(cx).c.accent;"));
         assert!(code.contains("if !handle.is_focused(window) {\n                        return;"));
+    }
+
+    // Step 2 (#267): a stop is still its element, which its maker's callers style, fill and listen on as before. `skip`
+    // leaves out a disabled button and what a list walks with its own keys, `tab_stop(false)` keeps a tree's or a tab
+    // list's other rows out of Tab's order (tabindex -1), `menu` is its right-click and the menu key's, and a row's ring
+    // goes inside its edge (FOCUS_RING_INSET: 2 px over its border, round its corners).
+    #[test]
+    fn a_stop_is_its_element_with_its_kind_of_stop() {
+        use gpui::{Length, div, px};
+        let mut row = div().id("row").focus_stop(px(10.), None);
+        assert!(!row.skipped && row.tab && row.inside.is_none() && row.menu.is_none() && row.radius == px(10.));
+        row = row.skip(true).tab_stop(false).ring_inside(px(1.)).ring_radius(px(12.)).w(px(40.)).child(div());
+        assert!(row.skipped && !row.tab && row.inside == Some(px(1.)) && row.radius == px(12.));
+        assert_eq!(Styled::style(&mut row).size.width, Some(px(40.).into()));
+        assert!(row.menu(|_, _, _| {}).menu.is_some());
+        let mut ring = crate::ui::focus_ring_inside(px(10.), px(1.), gpui::black());
+        let style = Styled::style(&mut ring);
+        let over: Option<Length> = Some(px(-1.).into());
+        assert_eq!([style.inset.top, style.inset.right, style.inset.bottom, style.inset.left], [over; 4]);
+        assert_eq!(style.corner_radii.top_left, Some(px(10.).into()));
+        assert_eq!(style.border_widths.top, Some(px(2.).into()));
     }
 }
