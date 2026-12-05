@@ -1215,29 +1215,18 @@ impl AppView {
     }
 }
 
-/// A conversation's call notice (callNoticeLine): its phone, red for a call the reader missed, its sentence and when it
-/// rang.
+/// A conversation's call notice (callNotice) in the notices' box (#370): its phone, red alone for a call the reader
+/// missed; its sentence in the second ink, the caller's name in the first at 500 (noticeName); and when it rang.
 fn call_notice_row(row: &Row, room: &str, th: &Theme, cx: &mut App) -> gpui::Div {
     let m = &row.message;
     let st = &store(cx).read(cx).state;
     let me = st.me();
     let joined = st.conversations.iter().find(|c| c.id == room).and_then(|c| c.members.iter().find(|x| Some(x.user_id.as_str()) == me)).map(|x| x.id.clone());
     let notice: Option<crate::chat::calls::Notice> = serde_json::to_value(m).ok().and_then(|v| serde_json::from_value(v).ok());
-    let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice_line(n, me, joined.as_deref())).unwrap_or_default();
-    let ink = if missed { th.c.danger } else { th.c.ink2 };
-    div()
-        .relative()
-        .my(px(12.))
-        .px(px(40.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .text_size(px(12.5))
-        .line_height(relative(1.3))
-        .text_color(th.c.ink2)
-        .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., ink))
-        .child(div().when(missed, |d| d.text_color(th.c.danger)).child(line))
+    let (line, missed) = notice.as_ref().and_then(|n| crate::chat::calls::call_notice(n, me, joined.as_deref())).unwrap_or_default();
+    notice_shell(row, th)
+        .child(ui::lucide(if missed { "phone-missed" } else { "phone" }, 14., if missed { th.c.danger } else { th.c.ink2 }))
+        .child(div().min_w_0().text_center().child(crate::settings::recipes::rich_text(&line, FontWeight::MEDIUM, Some(th.c.ink))))
         .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&crate::chat::model::sent_at(m))))
         .children(keyboard_marks(row, Some(12.), th))
 }
@@ -1729,7 +1718,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         );
     }
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
-        return col.child(notice_row(call_notice_row(row, room, th, cx).children(notice_ring(row, th)), row, room, space_id, entity, th, cx)).into_any_element();
+        return col.child(notice_row(call_notice_row(row, room, th, cx), row, room, space_id, entity, th, cx)).into_any_element();
     }
     // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
     if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
