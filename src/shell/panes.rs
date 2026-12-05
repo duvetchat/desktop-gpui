@@ -408,9 +408,8 @@ impl AppView {
                     .when(!half.focused, |d| d.text_color(th.c.ink2))
                     .lit_hover(move |s| if half.focused { s } else { s.text_color(hover_ink) })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.focused = leaf_id.clone();
                         this.show_friends = false;
-                        cx.notify();
+                        this.focus_pane(&leaf_id, cx);
                     }))
                     .child(
                         div().size(px(18.)).flex_none().flex().items_center().justify_center().child(match &half.tab {
@@ -698,8 +697,7 @@ impl AppView {
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     if this.focused != leaf_id {
-                        this.focused = leaf_id.clone();
-                        cx.notify();
+                        this.focus_pane(&leaf_id, cx);
                     }
                 }),
             )
