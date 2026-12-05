@@ -1109,15 +1109,7 @@ fn code_block(lang: Option<&str>, code: &str, on_menu: Option<OnClick>, th: &The
         .into_any_element()
 }
 
-pub fn render(content: &str, th: &Theme) -> AnyElement {
-    render_with(content, &Names::default(), th)
-}
-
-pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
-    render_at(content, names, 16., th.c.ink, th)
-}
-
-/// The same text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
+/// A message's text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
 /// headings and subtext sized from it in em, as the source's CSS has them.
 pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
     render_blocks(content, names, base, ink, th, None)
