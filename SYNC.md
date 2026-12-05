@@ -245,3 +245,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 202 | 9b4deb4 | merge #832 | merge | cf54ddf | ➖ with #201 |
 | 203 | 00a75cd | #829 | version | 1.2.25 | ✅ #404 (`APP_VERSION` 1.2.25) |
 | 204 | 72b67b6 | merge #830 | merge | 00a75cd | ✅ #404, with the version |
+| 205 | 81de1fe | #773 | app, tests | an offline dot is hollow wherever a dot is drawn: inside its ring, a line of the second ink a quarter of its colour across round a hole of what's behind it (`PRESENCE_HOLLOW`, `PRESENCE_HOLLOW_ALONE`); the members list leaves an offline member's dot out (`PersonButton`'s `offlineDot`), and the Friends page keeps its own; the chats list's dot is the members list's 14 px; a profile's dot, in its popover and in Settings' preview, is ringed in its card's colour (`text-duvet-pop-ring`) | ✅ #407 |
+| 206 | 7f5aa3f | merge #835 | merge | 81de1fe | ✅ #407 |
