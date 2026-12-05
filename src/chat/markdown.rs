@@ -527,14 +527,16 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
     out
 }
 
-/// How a piece that takes a click looks under the pointer, as MessageText's rules have it: a link, and a known member's
-/// mention, underlined in their ink (`[&_.msg-link:hover]:underline`, `[&_.msg-bare-link:hover]:underline`,
+/// How a piece looks under the pointer, as MessageText's rules have it: a link, and a known member's mention, underlined
+/// in their ink (`[&_.msg-link:hover]:underline`, `[&_.msg-bare-link:hover]:underline`,
 /// `[&_.msg-mention[data-user-id]:hover]:underline`); a room's mention on the accent at 26% (`.msg-room-mention:hover`),
-/// as a mention's chip is without the message text's classes (app.css's `.msg-mention[data-user-id]:hover`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// as a mention's chip is without the message text's classes (app.css's `.msg-mention[data-user-id]:hover`); a spoiler
+/// as it shows its text (`.msg-spoiler:hover`, #371), its runs then.
+#[derive(Clone, Debug, PartialEq)]
 enum Hover {
     Underline(gpui::Hsla),
     Fill(gpui::Hsla),
+    Show(Vec<TextRun>),
 }
 
 /// A piece's hover, by its style, the tone it sits on and its ink at rest, which its line takes (currentColor): none
@@ -553,18 +555,35 @@ fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover
     }
 }
 
+/// A spoiler's fill (#371): MESSAGE_TEXT's --spoiler-fill, hiding or showing its text (the field on the page and on
+/// Prism's light, white at 16% in one's own bubble), or without the message text's classes app.css's second ink, at 30%
+/// hiding it and 20% showing it. The specks that drift over it while hidden aren't drawn.
+fn spoiler_fill(tone: Tone, shown: bool, th: &Theme) -> gpui::Hsla {
+    match tone {
+        Tone::Page | Tone::Lit => th.c.field,
+        Tone::Own => crate::theme::mix_alpha(gpui::white(), 0.16),
+        Tone::Bare => crate::theme::mix_alpha(th.c.ink2, if shown { 0.2 } else { 0.3 }),
+    }
+}
+
 /// The runs with the piece at `range` lit: its line under what of it is text (a browser draws none under an emoji's
-/// picture), or its deeper fill.
-fn lit_runs(runs: &[TextRun], range: &Range<usize>, hover: Hover) -> Vec<TextRun> {
+/// picture), its deeper fill, or a spoiler's runs as it shows its text.
+fn lit_runs(runs: &[TextRun], range: &Range<usize>, hover: &Hover) -> Vec<TextRun> {
     let mut at = 0;
+    let shown: &[TextRun] = match hover {
+        Hover::Show(shown) => shown.as_slice(),
+        _ => &[],
+    };
+    let mut shown = shown.iter();
     runs.iter()
         .map(|run| {
             let mut lit = run.clone();
             if range.contains(&at) {
                 match hover {
-                    Hover::Underline(color) if run.color.a > 0. => lit.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false }),
+                    Hover::Underline(color) if run.color.a > 0. => lit.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(*color), wavy: false }),
                     Hover::Underline(_) => {}
-                    Hover::Fill(fill) => lit.background_color = Some(fill),
+                    Hover::Fill(fill) => lit.background_color = Some(*fill),
+                    Hover::Show(_) => lit = shown.next().cloned().unwrap_or(lit),
                 }
             }
             at += run.len;
@@ -650,8 +669,11 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
             background = Some(th.c.mark);
             color = th.c.ink;
         }
+        // A spoiler hides its text on its fill, and under the pointer shows it in its pieces' own inks, on their own
+        // fills or else on its own (#371).
+        let shows = (s.style & SPOILER != 0).then(|| (color, background.unwrap_or(spoiler_fill(tone, true, th))));
         if s.style & SPOILER != 0 {
-            background = Some(if own { crate::theme::mix_alpha(gpui::white(), 0.16) } else { crate::theme::mix_alpha(th.c.ink2, 0.3) });
+            background = Some(spoiler_fill(tone, false, th));
             color = gpui::transparent_black();
         }
         // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN); in one's own bubble, the
@@ -662,6 +684,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
         // or when the picture didn't load, the Twemoji font's glyph, in a run of its own (GPUI's Linux text system
         // takes no fallback family per run).
         let pictures = !code && s.style & SPOILER == 0;
+        let mut shown = vec![];
         for (r, emoji) in crate::ui::twemoji::emoji_graphemes(&s.text) {
             let piece = &s.text[r];
             let url = crate::ui::twemoji::twemoji_url(piece, size >= 40.);
@@ -674,7 +697,23 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
             }
             text.push_str(piece);
             let f = if emoji { gpui::font(faces::EMOJI) } else { font.clone() };
-            runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
+            let run = TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough };
+            if let Some((shown_ink, shown_fill)) = shows {
+                let lines = (underline.map(|u| UnderlineStyle { color: Some(shown_ink), ..u }), strikethrough.map(|t| StrikethroughStyle { color: Some(shown_ink), ..t }));
+                shown.push(TextRun { color: shown_ink, background_color: Some(shown_fill), underline: lines.0, strikethrough: lines.1, ..run.clone() });
+            }
+            runs.push(run);
+        }
+        if s.style & SPOILER != 0 {
+            // A spoiler's segments (its mentions, a search's word in it) are one piece, as its one span is.
+            // shortcut: a custom emoji in a spoiler splits it into two pieces; join them if that ever shows.
+            match pieces.last_mut() {
+                Some((r, Hover::Show(all))) if r.end == start => {
+                    r.end = text.len();
+                    all.extend(shown);
+                }
+                _ => pieces.push((start..text.len(), Hover::Show(shown))),
+            }
         }
         if let Some(target) = target_of(s) {
             if let Some(hover) = hover {
@@ -777,7 +816,7 @@ fn target_of(s: &Seg) -> Option<Target> {
 }
 
 /// The drawn text, on `tone`, its links and mentions taking clicks when the view hands it a handler, and right-clicks
-/// with its custom emojis when it hands one for them.
+/// with its custom emojis when it hands one for them; its spoilers show their text under the pointer.
 #[allow(clippy::too_many_arguments)]
 fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, tone: Tone, th: &Theme, names: &Names, key: usize) -> AnyElement {
     let (text, targets, customs, emojis, lit) = styled(segs, size, base_weight, ink, tone, th);
@@ -791,9 +830,17 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, to
     if let Some((room, note)) = segs.last().filter(|s| s.style & NOTE != 0).and_then(|s| Some((s.text.len(), s.data.clone()?))) {
         layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());
     }
-    // Where its pieces take clicks, the one under the pointer shows its hover.
-    let text = match lit.filter(|_| names.on_click.is_some()) {
-        Some((runs, pieces)) => HoverText { text, runs, pieces: Rc::new(pieces) }.into_any_element(),
+    // The text's own ID, which its click's box and its hover's state go by.
+    let id = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        segs.iter().for_each(|s| s.text.hash(&mut h));
+        SharedString::from(format!("md-{key}-{:x}", h.finish()))
+    };
+    // The piece under the pointer shows its hover: a link's or a mention's where they take clicks, a spoiler's anywhere.
+    let lit = lit.map(|(runs, pieces)| (runs, pieces.into_iter().filter(|(_, hover)| names.on_click.is_some() || matches!(hover, Hover::Show(_))).collect::<Vec<_>>()));
+    let text = match lit.filter(|(_, pieces)| !pieces.is_empty()) {
+        Some((runs, pieces)) => HoverText { id: id.clone(), text, runs, pieces: Rc::new(pieces) }.into_any_element(),
         None => text.into_any_element(),
     };
     let text = if layers.is_empty() { text.into_any_element() } else { div().relative().child(text).children(layers).into_any_element() };
@@ -801,12 +848,6 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, to
     match (&names.on_click, targets.is_empty() && !menus) {
         (Some(on_click), false) => {
             let on_click = on_click.clone();
-            let id = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                segs.iter().for_each(|s| s.text.hash(&mut h));
-                SharedString::from(format!("md-{key}-{:x}", h.finish()))
-            };
             // A div takes the click and the text's own layout says where it landed: GPUI's InteractiveText keeps the
             // press in element state that a message list's rows don't carry from one frame to the next.
             let (hover_layout, ranges): (gpui::TextLayout, Vec<Range<usize>>) = (layout.clone(), targets.iter().map(|(r, _)| r.clone()).collect());
@@ -858,6 +899,8 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, to
 /// the text's view again with that piece's runs lit, once per change. No text is shaped again: GPUI's line cache keys
 /// on the runs' fonts, not on their lines and fills.
 struct HoverText {
+    /// The text's own ID, which keeps its piece under the pointer apart from its siblings'.
+    id: SharedString,
     text: StyledText,
     /// The text's runs at rest, which the lit piece's are made from.
     runs: Vec<TextRun>,
@@ -889,7 +932,7 @@ impl gpui::Element for HoverText {
     type PrepaintState = gpui::Hitbox;
 
     fn id(&self) -> Option<gpui::ElementId> {
-        Some("md-hover".into())
+        Some(self.id.clone().into())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -898,7 +941,7 @@ impl gpui::Element for HoverText {
 
     fn request_layout(&mut self, id: Option<&gpui::GlobalElementId>, inspector_id: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
         if let Some((range, hover)) = id.and_then(|id| under_pointer(id, window).get()).and_then(|i| self.pieces.get(i)) {
-            let runs = lit_runs(&self.runs, range, *hover);
+            let runs = lit_runs(&self.runs, range, hover);
             self.text = std::mem::replace(&mut self.text, StyledText::new("")).with_runs(runs);
         }
         gpui::Element::request_layout(&mut self.text, None, inspector_id, window, cx)
@@ -1499,10 +1542,10 @@ mod tests {
     fn the_piece_under_the_pointer_shows_its_hover() {
         let th = Theme::new(crate::theme::Mode::Dark);
         let (line, deeper) = (Hover::Underline(th.c.accent_text), Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)));
-        assert_eq!(hover_of(LINK, Tone::Page, th.c.accent_text, &th), Some(line));
-        assert_eq!(hover_of(LINK | BOLD, Tone::Page, th.c.accent_text, &th), Some(line));
-        assert_eq!(hover_of(MENTION, Tone::Page, th.c.accent_text, &th), Some(line));
-        assert_eq!(hover_of(ROOM, Tone::Page, th.c.accent_text, &th), Some(deeper));
+        assert_eq!(hover_of(LINK, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(LINK | BOLD, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(MENTION, Tone::Page, th.c.accent_text, &th), Some(line.clone()));
+        assert_eq!(hover_of(ROOM, Tone::Page, th.c.accent_text, &th), Some(deeper.clone()));
         for style in [MENTION | UNKNOWN, ROOM | UNKNOWN, LINK | SPOILER, BOLD, CODE] {
             assert_eq!(hover_of(style, Tone::Page, th.c.ink, &th), None, "{style}");
         }
@@ -1523,12 +1566,13 @@ mod tests {
             })
             .collect();
         for (range, hover) in &pieces {
-            let lit = lit_runs(&runs, range, *hover);
+            let lit = lit_runs(&runs, range, hover);
             for ((was, now), start) in runs.iter().zip(&lit).zip(&starts) {
                 match hover {
                     _ if !range.contains(start) => assert_eq!(was, now),
                     Hover::Underline(color) => assert_eq!(now, &TextRun { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(*color), wavy: false }), ..was.clone() }),
                     Hover::Fill(fill) => assert_eq!(now, &TextRun { background_color: Some(*fill), ..was.clone() }),
+                    Hover::Show(_) => unreachable!("the text has no spoiler"),
                 }
             }
         }
@@ -1536,7 +1580,7 @@ mod tests {
         // text_el draws the text through HoverText where its pieces take clicks.
         let file = include_str!("markdown.rs").replace("\r\n", "\n");
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
-        assert!(code.contains("Some((runs, pieces)) => HoverText { text, runs, pieces: Rc::new(pieces) }.into_any_element(),"));
+        assert!(code.contains("Some((runs, pieces)) => HoverText { id: id.clone(), text, runs, pieces: Rc::new(pieces) }.into_any_element(),"));
         // A bio's mentions read their names with no ID (ProfileBio's [&_.msg-mention]:pointer-events-none): no click lands
         // on them, and the hand and the hover go only where one does.
         let bio = Names { users: names.users.clone(), inert_mentions: true, ..Default::default() };
@@ -1575,7 +1619,7 @@ mod tests {
         }
         let (runs, pieces) = styled(&named, 16., FontWeight::NORMAL, white, Tone::Bare, &th).4.expect("known mentions show a hover");
         assert!([&runs[0], &runs[2], &runs[4]].iter().all(|r| r.color == th.c.accent_text && r.background_color == Some(th.c.accent_tint) && r.font.weight == FontWeight::MEDIUM));
-        assert_eq!(pieces, [(at("@ana"), deeper), (at("@bob"), deeper)]);
+        assert_eq!(pieces, [(at("@ana"), deeper.clone()), (at("@bob"), deeper)]);
         // The message list alone gives the name colours, and each text its tone; render_line and render_lines read none.
         let code = |s: &str| {
             let s = s.replace("\r\n", "\n");
@@ -1639,13 +1683,14 @@ mod tests {
             assert_eq!((runs[i].color, runs[i].background_color), (white, Some(wash(0.2))));
         }
         assert_eq!(runs[spoiler].background_color, Some(wash(0.16)));
-        assert_eq!(pieces, [(range(mention), Hover::Underline(white))]);
+        assert_eq!(pieces[1..], [(range(mention), Hover::Underline(white))]);
+        assert!(matches!(&pieces[0], (r, Hover::Show(_)) if *r == range(spoiler)));
         let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).4.expect("pieces show a hover");
         assert_eq!(runs[code].background_color, Some(th.c.field));
         assert_eq!((runs[link].color, runs[link].underline), (th.c.accent_text, None));
         assert_eq!((runs[room].color, runs[room].background_color), (th.c.accent_text, Some(th.c.accent_tint)));
-        assert_eq!(runs[spoiler].background_color, Some(crate::theme::mix_alpha(th.c.ink2, 0.3)));
-        assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [range(link), range(room), range(mention)]);
+        assert_eq!(runs[spoiler].background_color, Some(th.c.field));
+        assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [range(link), range(room), range(spoiler), range(mention)]);
         assert_eq!(subtext_look(Tone::Own, white, &th), (white, 0.75));
         for tone in [Tone::Page, Tone::Lit, Tone::Bare] {
             assert_eq!(subtext_look(tone, th.c.ink, &th), (th.c.ink2, 1.), "{tone:?}");
@@ -1653,6 +1698,49 @@ mod tests {
         let file = include_str!("markdown.rs").replace("\r\n", "\n");
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
         assert!(code.contains(".opacity(opacity).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, subtext_ink, tone, th, names, n))"));
+    }
+
+    /// A spoiler hides its text on its fill and shows it while the pointer is on it (#371), in a text whose links and
+    /// mentions take no clicks too. The whole spoiler is one piece, shown in its pieces' own inks; its fill is
+    /// MESSAGE_TEXT's --spoiler-fill hidden and shown (the field on the page and on Prism's light, white at 16% in one's
+    /// own bubble), or without the message text's classes app.css's second ink, 30% hidden and 20% shown. The specks that
+    /// drift over a hidden spoiler (animate-specks, lib/spoiler-specks.ts) are out of scope: its fill shows without them.
+    #[test]
+    fn a_spoiler_shows_its_text_on_its_fill_under_the_pointer() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let white = gpui::white();
+        let ana = "01920000-0000-7000-8000-00000000a11c";
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("look ||a <@{ana}> b|| now"), &names);
+        let text: String = segs.iter().map(|s| s.text.as_str()).collect();
+        let spoiler = text.find("a @ana b").map(|i| i..i + "a @ana b".len()).unwrap();
+        let mention = text.find("@ana").unwrap();
+        let (own_fill, ink2) = (crate::theme::mix_alpha(white, 0.16), |share| crate::theme::mix_alpha(th.c.ink2, share));
+        // Each tone: the text's ink, the spoiler's fill hidden and shown, and its mention's ink and fill shown.
+        for (tone, ink, hidden, shown, mention_look) in [
+            (Tone::Page, th.c.ink, th.c.field, th.c.field, (th.c.chosen_ink, th.c.field)),
+            (Tone::Lit, th.c.ink, th.c.field, th.c.field, (th.c.mention_lit, th.c.field)),
+            (Tone::Own, white, own_fill, own_fill, (white, own_fill)),
+            (Tone::Bare, th.c.ink, ink2(0.3), ink2(0.2), (th.c.accent_text, th.c.accent_tint)),
+        ] {
+            let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, ink, tone, &th).4.expect("the spoiler shows its text");
+            assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [spoiler.clone()], "{tone:?}");
+            let lit = lit_runs(&runs, &pieces[0].0, &pieces[0].1);
+            let mut start = 0;
+            for (was, now) in runs.iter().zip(&lit) {
+                if !spoiler.contains(&start) {
+                    assert_eq!(was, now, "{tone:?}");
+                } else {
+                    assert_eq!((was.color, was.background_color), (gpui::transparent_black(), Some(hidden)), "{tone:?}");
+                    let look = if start == mention { mention_look } else { (ink, shown) };
+                    assert_eq!((now.color, now.background_color), (look.0, Some(look.1)), "{tone:?}");
+                }
+                start += was.len;
+            }
+        }
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("names.on_click.is_some() || matches!(hover, Hover::Show(_))"));
     }
 
     #[test]
