@@ -1,11 +1,12 @@
 //! How the system names and shows the app: its window titled Duvet (#349), and on Windows a windowed program, with no
 //! console beside it (#347), whose exe carries the app's icon (#348) and version information naming it Duvet (#350).
 
-/// The window is titled Duvet, as the source's is: the name the system shows it by (#349).
+/// The window is titled Duvet, as the source's is: the name the system shows it by (#349). Through the window, as
+/// GPUI gives Wayland and macOS no title from the window's options.
 #[test]
 fn the_window_is_titled_duvet() {
     let main = include_str!("../src/main.rs");
-    assert!(main.contains(r#"titlebar: Some(TitlebarOptions { title: Some("Duvet".into()), ..Default::default() }),"#));
+    assert!(main.contains(r#"window.set_window_title("Duvet");"#));
 }
 
 /// A release build is a windowed program, which Windows opens no console beside; a debug build keeps its console for
