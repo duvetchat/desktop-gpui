@@ -135,6 +135,11 @@ The source's commits from `4844d6f` to `c16c0a9` (version 1.2.22), each checked 
 - ✅ Add a Space: create one, or join one with an invite's code or link, from Create's Space row, the Spaces heading's «+» and Join or create (desktop#785's Space, desktop#746's Join or create) ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
 - ✅ A 1 px line round an element, or along one of its sides, is its border inside its box, as the source draws it, where it was a ring over its edge: glass, fields, outset rings, 0.5 px hairlines, lines along one side and media (desktop#801) ([#378](https://github.com/duvetchat/desktop-gpui/pull/378))
 - ✅ Version 1.2.22 in `X-Duvet-Client` and the identify, and the port's own 0.2.20 ([#389](https://github.com/duvetchat/desktop-gpui/pull/389))
+- ✅ The message box's field flush with the bar, with no card, a command's row and a recording in its place too; a press round its text goes into it (desktop#803) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
+- ✅ A held mute or deafen is a tint of the red under its red glyph, deeper under the pointer (desktop#807) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
+- ✅ The status dots' sizes from a table: 16 px on the profile row, 14 px in the members list and the status menu (desktop#773) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
+- ✅ The status menu switches between the accounts saved on this device, or adds one (desktop#809) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
+- ✅ What floats over the page is the opaque card, with no glass (desktop#808) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
 
 ## Found by using it
 
@@ -177,3 +182,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ A pane focused by a click becomes its Space's last room, the joined tab names its halves, a one-line field scrolls to its caret, and a long author's name ends in «…» ([#374](https://github.com/duvetchat/desktop-gpui/pull/374))
 - ✅ More shows picked while its menu is open, the pointer on a row's bar stays on its row, and a call's notice has the notices' box ([#374](https://github.com/duvetchat/desktop-gpui/pull/374))
 - ✅ Tab and Shift+Tab walk the window's stops, its fields, the message box and list and the recording's buttons among them, with the accent's ring for the keyboard's focus; Tab out of the list reaches what stands in the box's place, and PgUp, PgDn and the arrows on a bar button scroll the list ([#379](https://github.com/duvetchat/desktop-gpui/pull/379))
+- ✅ A profile popover's status dot ringed in the page's colour, as the source's ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
