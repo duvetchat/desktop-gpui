@@ -160,3 +160,5 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ The sheet of the keyboard shortcuts (Ctrl / or ⌘/), and keyboard navigation's single keys once Esc leaves the message box: j, k, r, e, J, K, 1 to 9, u, and f's jump marks ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
 - ✅ One message of a list is a Tab stop: the arrows, Home and End move between messages, the focused one shows its bar, and Enter, the menu key or Shift F10 opens its menu ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
 - ✅ ⌘, or Ctrl , opens Settings; Ctrl Enter (⌘Enter on macOS) saves a message's edit ([#320](https://github.com/duvetchat/desktop-gpui/pull/320))
+- ✅ On Windows the app opens no console beside it, its exe carries the app's icon, which Explorer, the taskbar and Alt+Tab show, and Task Manager names it Duvet; on every system its window is titled Duvet ([#352](https://github.com/duvetchat/desktop-gpui/pull/352))
+- ⬜ One download per system named Duvet, with its encryption library: a `.zip` on Windows, `Duvet.app` on macOS, a `.tar.gz` on Linux ([#351](https://github.com/duvetchat/desktop-gpui/issues/351))
