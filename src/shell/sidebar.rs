@@ -1545,6 +1545,17 @@ mod tests {
         assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100.), Some(90.));
     }
 
+    // #387: a profile's 80 px avatar rings its dot in the page's colour, in the popover as in Settings' preview, as the
+    // source's MemberProfilePopover and MemberProfileCard give it `text-duvet-bg`; the frame round the avatar keeps the
+    // card's colour, the pop ring's.
+    #[test]
+    fn a_profiles_dot_is_ringed_in_the_pages_colour() {
+        let profile = include_str!("../chat/profile.rs").replace("\r\n", "\n");
+        assert!(profile.contains(".bg(th.c.pop_ring)\n                .child(avatar("));
+        assert!(profile.contains("Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))"));
+        assert!(!profile.contains("Dot::Avatar(80.), th.c.pop_ring"));
+    }
+
     // desktop#773: a presence dot's width, its ring included, and its ring, by the avatar it sits on (PRESENCE_DOTS):
     // the profile row's 36 px avatar has a 16 px dot and the members list's 35 px one a 14 px dot, both ringed 2 px; the
     // rest keep the sizes they had (12 px in the chats list and the Now section, 13 on the Friends page, 27 on a
@@ -1568,7 +1579,7 @@ mod tests {
         let places = [
             (src(include_str!("friends.rs")), "status_dot(st, mobile, Dot::Avatar(40.), th.c.bg, th)"),
             (src(include_str!("../chat/members.rs")), "status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th)"),
-            (src(include_str!("../chat/profile.rs")), "status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"),
+            (src(include_str!("../chat/profile.rs")), "status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))"),
             (src(include_str!("../settings/account.rs")), "crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))"),
             (src(include_str!("../chat/conversation.rs")), "status_dot(1, *mobile_only, crate::shell::sidebar::Dot::Line, th.c.bg, th)"),
             (src(include_str!("status_menu.rs")), "status_dot(status, false, crate::shell::sidebar::Dot::Menu, th.c.pop_ring, th)"),
