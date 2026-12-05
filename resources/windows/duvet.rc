@@ -1,0 +1,28 @@
+// The Windows exe's resources, which build.rs compiles into duvet-desktop.exe.
+
+// The app's icon, the source's (icon.iconset/icon.ico): the exe's icon resource 1, which GPUI gives its windows (#348).
+1 ICON "resources/windows/icon.ico"
+
+// Its version information, which names it Duvet: what Task Manager shows it as (#350). VERSION and VERSION_TEXT are the
+// port's version, from build.rs.
+1 VERSIONINFO
+FILEVERSION VERSION
+PRODUCTVERSION VERSION
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Duvet"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "ProductName", "Duvet"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

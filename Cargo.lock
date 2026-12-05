@@ -1801,6 +1801,7 @@ dependencies = [
  "bytes",
  "cpal",
  "dirs 5.0.1",
+ "embed-resource",
  "env_logger",
  "fastrand 2.5.0",
  "futures",

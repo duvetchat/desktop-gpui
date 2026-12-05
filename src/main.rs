@@ -1,4 +1,6 @@
 //! Duvet's desktop client in GPUI: a port of duvetchat/desktop-electrobun (see PLAN.md for the pinned commit).
+// A release build is a windowed program, which Windows opens no console beside (#347); a debug build keeps its console.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod account_deletion;
 mod accounts;
 mod activity;
@@ -107,6 +109,9 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
+                // The name the system shows the window by, as the source titles it (#349). Through the window, which
+                // every system takes: GPUI gives the titlebar options' title to Windows and X11 alone.
+                window.set_window_title("Duvet");
                 theme::apply(window, cx);
                 window
                     .observe_window_appearance(|window, cx| {
