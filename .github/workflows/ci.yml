@@ -48,3 +48,9 @@ jobs:
           overwrite: true
       - name: Test
         run: cargo test --locked --workspace
+      # The download a release publishes (scripts/package.sh, #351), made from this build and checked as it's made: the
+      # archive's files, and on macOS Duvet.app's Info.plist, signature and executable. After the tests, so a download
+      # that fails doesn't hide them.
+      - name: The download
+        shell: bash
+        run: scripts/package.sh "target/debug/duvet-desktop${{ runner.os == 'Windows' && '.exe' || '' }}" "$RUNNER_TEMP/download"

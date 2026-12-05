@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Duvet.app's Info.plist, which scripts/package.sh writes with the port's version (Cargo.toml's) and the oldest macOS
+     its binaries run on. The usage descriptions are the app's English os_microphone_usage and os_camera_usage
+     (assets/messages/en.json), which macOS shows under its question the first time the app uses the microphone or
+     the camera: without them, it ends the app there. Screen sharing needs none, as macOS asks for Screen Recording
+     itself. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Duvet</string>
+	<key>CFBundleExecutable</key>
+	<string>Duvet</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.duvet.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Duvet</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@MINIMUM@</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Duvet uses your camera when you turn on video in a voice room or a call.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Duvet uses your microphone for voice rooms, calls and voice messages.</string>
+</dict>
+</plist>

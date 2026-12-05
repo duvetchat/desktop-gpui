@@ -2,7 +2,8 @@
 # system's app with DUVET_CHANNEL=stable, signs the manifest of its files with DESKTOP_GPUI_UPDATE_SIGNING_KEY (the
 # private half of the public key src/updates.rs ships), checks that manifest under that public key, and publishes the
 # files to the rolling desktop-gpui-stable release of duvetchat/releases, the manifest last. Installed apps check that
-# release every 6 hours (src/updates.rs).
+# release every 6 hours (src/updates.rs). Beside them goes each system's download, named Duvet (scripts/package.sh, #351),
+# which the manifest doesn't name.
 #
 # The build job holds neither the signing key nor RELEASES_TOKEN, a token that can write duvetchat/releases (#203, the
 # source's desktop-electrobun#458): its cargo build runs every dependency's build scripts and procedural macros, and a
@@ -81,6 +82,10 @@ jobs:
           mkdir out
           cp "target/release/${{ matrix.exe }}" "out/${{ matrix.platform }}-${{ matrix.exe }}"
           cp "${{ matrix.core }}" "out/${{ matrix.platform }}-$core"
+      # The same executable and library as one download, named Duvet, which the script checks as it makes it.
+      - name: The download
+        shell: bash
+        run: scripts/package.sh "target/release/${{ matrix.exe }}" out
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.3
@@ -123,17 +128,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The build job's systems.
+        # The build job's systems, with the download scripts/package.sh makes on each.
         include:
           - platform: stable-win-x64
             exe: duvet-desktop.exe
             core: native/core/win-x64/duvet_e2e_ffi.dll
+            download: Duvet-windows-x64.zip
           - platform: stable-linux-x64
             exe: duvet-desktop
             core: native/core/linux-x64/libduvet_e2e_ffi.so
+            download: Duvet-linux-x64.tar.gz
           - platform: stable-macos-arm64
             exe: duvet-desktop
             core: native/core/macos-arm64/libduvet_e2e_ffi.dylib
+            download: Duvet-macos-arm64.zip
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -185,7 +193,7 @@ jobs:
               || gh release view "$tag" -R "$repo" >/dev/null
           fi
           core=$(basename "${{ matrix.core }}")
-          gh release upload "$tag" -R "$repo" --clobber "out/${{ matrix.platform }}-${{ matrix.exe }}" "out/${{ matrix.platform }}-$core"
+          gh release upload "$tag" -R "$repo" --clobber "out/${{ matrix.platform }}-${{ matrix.exe }}" "out/${{ matrix.platform }}-$core" "out/${{ matrix.download }}"
           # The manifest last: an app that reads it finds its files there.
           gh release upload "$tag" -R "$repo" --clobber "out/${{ matrix.platform }}-update.json"
           gh release edit "$tag" -R "$repo" --title "Duvet desktop (GPUI) $VERSION"
