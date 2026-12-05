@@ -33,6 +33,8 @@ pub struct MessageMenu {
     /// The list it was opened from, and the button of the row's bar when that was More (#316): what Esc gives the focus
     /// back to, as bits-ui's menu gives it to its trigger.
     pub from: Option<(gpui::EntityId, Option<usize>)>,
+    /// Its row of reactions, ranked as it opens and kept while it's open (#332).
+    pub reactions: Option<Vec<String>>,
 }
 
 /// The message being edited, in its box.
@@ -210,7 +212,7 @@ pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, from:
             this.member_menu = None;
             this.default_menu = None;
             this.sidebar_menu = None;
-            this.message_menu = Some(MessageMenu { room, space, message, at, anchor: ui::floating::Anchor::pointer(at), author: None, from: from.map(|r| (r, None)) });
+            this.message_menu = Some(MessageMenu { room, space, message, at, anchor: ui::floating::Anchor::pointer(at), author: None, from: from.map(|r| (r, None)), reactions: None });
             cx.notify();
         });
     })
@@ -232,10 +234,10 @@ pub enum BarButton {
     More,
 }
 
-/// The bar's buttons in their order, which Tab follows (#316): the quick reactions, Add reaction, Reply, Edit for the
-/// user's own text, and More.
-pub fn bar_buttons(m: &GatewayMessage, mine: bool) -> Vec<BarButton> {
-    let mut buttons: Vec<BarButton> = quick_reactions(&QUICK_REACTIONS, &recent_emoji()).into_iter().map(BarButton::React).collect();
+/// The bar's buttons in their order, which Tab follows (#316): its quick reactions (`quick`, in the order the bar took as
+/// it showed), Add reaction, Reply, Edit for the user's own text, and More.
+pub fn bar_buttons(m: &GatewayMessage, mine: bool, quick: &[String]) -> Vec<BarButton> {
+    let mut buttons: Vec<BarButton> = quick.iter().cloned().map(BarButton::React).collect();
     buttons.extend([BarButton::Add, BarButton::Reply]);
     if editable(m, mine) {
         buttons.push(BarButton::Edit);
@@ -244,19 +246,26 @@ pub fn bar_buttons(m: &GatewayMessage, mine: bool) -> Vec<BarButton> {
     buttons
 }
 
+/// quickReactions(QUICK_REACTIONS, recentEmoji()): a bar's quick reactions, the recent emoji first, as a bar that shows
+/// now ranks them (#332).
+pub fn bar_reactions() -> Vec<String> {
+    quick_reactions(&QUICK_REACTIONS, &recent_emoji())
+}
+
 /// The More menu under its button: its start under the button's for one's own message, its end under the button's for
 /// anyone else's, 6 px below, or above it where there's no room below. `from` is the list and the button's place in the
 /// bar, which Esc gives the focus back to.
 pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button: Bounds<Pixels>, from: Option<(gpui::EntityId, usize)>) -> MessageMenu {
     let (at, align) = if mine { (button.bottom_left(), ui::floating::Align::Start) } else { (button.bottom_right(), ui::floating::Align::End) };
     let anchor = ui::floating::Anchor::new(button, ui::floating::Side::Bottom, align, px(6.));
-    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), anchor, author: None, from: from.map(|(r, i)| (r, Some(i))) }
+    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), anchor, author: None, from: from.map(|(r, i)| (r, Some(i))), reactions: None }
 }
 
-/// The hover bar. Its row's place in its list (`focus`, #316) is where what a button opens gives the focus back; on the
+/// The hover bar, with its buttons as its row has them (`buttons`: its quick reactions in the order they took as it
+/// showed, #332). Its row's place in its list (`focus`, #316) is where what a button opens gives the focus back; on the
 /// list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the keyboard is on.
 #[allow(clippy::too_many_arguments)]
-pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place: BarPlace, focus: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
+pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, buttons: &[BarButton], place: BarPlace, focus: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
     bar = match &place {
         BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
@@ -282,7 +291,7 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place:
     let drawn = keys.map(|k| k.drawn.clone()).unwrap_or_default();
     let ring_on = keys.filter(|k| k.keyed).and_then(|k| k.on);
     let region = focus.map(|f| f.region);
-    for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {
+    for (i, button) in buttons.iter().cloned().enumerate() {
         let press = {
             let (view, room, space, msg, button, from) = (view.clone(), room.to_string(), space.to_string(), m.clone(), button.clone(), region.map(|r| (r, i)));
             move |at: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -768,8 +777,10 @@ impl AppView {
                 cx.notify();
             }), cx));
         } else {
+            // Its row of reactions, ranked as the menu opens and kept while it's open (#332).
+            let reactions = self.message_menu.as_mut().map(|mm| mm.reactions.get_or_insert_with(|| quick_reactions(&MENU_REACTIONS, &recent_emoji())).clone()).unwrap_or_default();
             let mut row = div().mb(px(6.)).pb(px(6.)).px(px(2.)).pt(px(2.)).flex().items_center().gap(px(2.)).border_b_1().border_color(th.c.line);
-            for emoji in quick_reactions(&MENU_REACTIONS, &recent_emoji()) {
+            for emoji in reactions {
                 let (r, msg, e) = (room.clone(), m.clone(), emoji.clone());
                 let hover = th.c.hover;
                 row = row.child(
