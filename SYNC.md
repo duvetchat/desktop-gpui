@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `30fcbfc` (dev,
-2026-12-04, version 1.2.21): 171 in all, the 53 merges into `dev`, the 24 merges inside a pull request, and the 94
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `c16c0a9` (dev,
+2026-12-05, version 1.2.22): 175 in all, the 55 merges into `dev`, the 24 merges inside a pull request, and the 96
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -214,3 +214,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 171 | 30fcbfc | merge #798 | merge | d22ab60 | ✅ #290, with the version |
 | 172 | 8c0cfb6 | #801 | app | every 1 px line round an element, or along one of its sides, is its border, of the same colour and width, inside its box, where it was a box-shadow or a ring over what's next to it: the glass's edge, each glass surface with padding taking 1 px less of it; the fields' hairline, the accent inside a 3 px tint while focused, the danger's while wrong, the fill stopping at it; the lines that came with the focus, always there and clear until then; the outset rings (the message box, the edit box, the open tab, the choice cards, the swatch, the danger cards, the checkbox), each box 2 px bigger and pulled back by as much, its corners 1 px rounder; the 0.5 px hairlines; the lines along one side (the message box's bar, read under its border, the sidebar's foot, Now, a key cap); and the media's edges, which now frame them; the focused pane keeps its ring | ✅ #378 (a fill that stops at its border is the element's first child, as GPUI paints a background under the whole box; a profile card's edge is a line of its own under its banner, as GPUI paints an element's border over its children; the glass's fill is the glass over the page as one colour, under its border; the glass surfaces that had no edge in the port have it now; a 0.5 px line is drawn at half a device pixel's strength at 100%, where Chromium draws a whole pixel; ➖ the message box bar's line and its height under it, the jump button's badge, a failed message's glass bar, the notifications' permission bar, the online friends' tooltip and the invite link's focus line, which the port doesn't draw, and the picker search's focus line, which its field doesn't show) |
 | 173 | 846c12e | merge #801 | merge | 8c0cfb6 | ✅ #378 |
+| 174 | 55ab03e | #804 | version | 1.2.22 | ✅ #389 (`APP_VERSION` 1.2.22) |
+| 175 | c16c0a9 | merge #805 | merge | 55ab03e | ✅ #389, with the version |
