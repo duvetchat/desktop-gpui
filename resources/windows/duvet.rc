@@ -1,0 +1,4 @@
+// The Windows exe's resources, which build.rs compiles into duvet-desktop.exe.
+
+// The app's icon, the source's (icon.iconset/icon.ico): the exe's icon resource 1, which GPUI gives its windows (#348).
+1 ICON "resources/windows/icon.ico"
