@@ -155,7 +155,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 112 | 77a800c | merge #759 | merge | 5395638 | ➖ with #111 |
 | 113 | 020a72e | #760 | version | 1.2.18 | ✅ #225 (`APP_VERSION` 1.2.18) |
 | 114 | 683ce03 | merge #761 | merge | 020a72e | ✅ #225, with the version |
-| 115 | d6ddd49 | #753 | app | right-click menus for the sidebar, the folded edge, a pane's title, an empty pane, the Now section and the emoji picker | ✅ #248, the open chats' list's with #367 (➖ Shift+F10 and the context-menu key, as none of these takes the keyboard focus here) |
+| 115 | d6ddd49 | #753 | app | right-click menus for the sidebar, the folded edge, a pane's title, an empty pane, the Now section and the emoji picker | ✅ #248, the open chats' list's with #367, and Shift+F10 and the context-menu key on Friends, the user's row and an open chat with #396 (➖ the keys on a pane's title, an empty pane's recent chats, the Now section and the emoji picker, which don't take the keyboard focus here yet, #267) |
 | 116 | ac63b82 | merge #763 | merge | d6ddd49 | ✅ #248 |
 | 117 | f434a68 | #764 | version | 1.2.19 | ✅ #253 (`APP_VERSION` 1.2.19) |
 | 118 | f948686 | merge #765 | merge | f434a68 | ✅ #253, with the version |
