@@ -147,6 +147,7 @@ The source's commits from `4844d6f` to `72b67b6` (version 1.2.25), each checked 
 - ✅ Appearance can reduce motion, as the system asks or on or off whatever it asks; with it reduced nothing moves, and a picture that moves keeps its first frame until the pointer is on it (desktop#821) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
 - ✅ What opens with an animation closes with one: menus, popovers, dialogs, sheets, the quick switcher, the image viewer, tooltips, toasts and notices come in as the source's do and leave as the mirror of their arrival, the page under them free at once (desktop#822) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
 - ✅ Version 1.2.25 in `X-Duvet-Client` and the identify, and the port's own 0.2.23 ([#404](https://github.com/duvetchat/desktop-gpui/pull/404))
+- ✅ An offline dot is hollow wherever a dot is drawn, the members list leaves an offline member's dot out, the chats list's dot is the members list's 14 px, and a profile's dot is ringed in its card's colour (desktop#773) ([#407](https://github.com/duvetchat/desktop-gpui/pull/407))
 
 ## Found by using it
 

@@ -359,9 +359,9 @@ impl AppView {
                                 .flex_none()
                                 .when(offline, |d| d.opacity(0.6))
                                 .child(avatar(SharedString::from(format!("col-av-{}", m.user_id)), m.avatar.clone(), &m.name, MEMBER_AVATAR))
-                                .child(match typing {
+                                .children(match typing {
                                     // The typing bubble: three dots, or a microphone while recording, ringed in the ground.
-                                    Some(tp) => div()
+                                    Some(tp) => Some(div()
                                         .absolute()
                                         .right(px(-2.))
                                         .bottom(px(-2.))
@@ -377,8 +377,11 @@ impl AppView {
                                         .gap(px(2.))
                                         .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
                                         .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
-                                        .into_any_element(),
-                                    None => status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                        .into_any_element()),
+                                    // An offline member has no dot, as the Offline heading says it (PersonButton's
+                                    // offlineDot, desktop#773).
+                                    None if offline => None,
+                                    None => Some(status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element()),
                                 })
                         })
                         .child({
