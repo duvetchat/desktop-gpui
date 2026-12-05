@@ -138,10 +138,12 @@ impl AppView {
             let at = self.room_views.get(room).and_then(|v| v.edit_step).filter(|_| editing.is_some());
             match go(step_from(at, &ids, editing.as_deref()), step.older) {
                 Go::To(i) => self.edit_at(room, &own, i, window, cx),
+                // editMessage(null): an edit whose save waits stays, and its step with it (#326).
                 Go::Back => {
-                    self.editing.remove(room);
-                    if let Some(v) = self.room_views.get_mut(room) {
-                        v.edit_step = None;
+                    if self.close_edit(room, cx) {
+                        if let Some(v) = self.room_views.get_mut(room) {
+                            v.edit_step = None;
+                        }
                     }
                     cx.notify();
                 }
@@ -180,9 +182,13 @@ impl AppView {
     }
 
     /// tryEditAtIndex: the edit of the `index`-th of the user's own messages here, newest first, unless it's the one
-    /// edited already. Its box takes the focus, which brings its row into view (InlineMessageEditor's focus()).
+    /// edited already. Its box takes the focus, which brings its row into view (InlineMessageEditor's focus()). None
+    /// while the open edit's save waits, whose step stays (#326).
     fn edit_at(&mut self, room: &str, own: &[GatewayMessage], index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = own.get(index) else { return };
+        if !self.edit_gives_way(room, Some(m.id.as_str())) {
+            return;
+        }
         if self.editing.get(room).is_none_or(|e| e.id != m.id) {
             self.start_edit(room, m, window, cx);
             if let Some(v) = self.room_views.get_mut(room) {

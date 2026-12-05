@@ -206,7 +206,8 @@ pub struct AppView {
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
     /// The message edited in each chat, by its box's key (Chat's editingMessageId, one per chat view): an edit elsewhere
-    /// leaves it be, and it ends as no pane shows its chat any more, unless its save waits (#325).
+    /// leaves it be, and it ends as no pane shows its chat any more, unless the chat keeps it from its first save (#325,
+    /// #326).
     pub(crate) editing: HashMap<String, crate::chat::actions::Editing>,
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     /// sentNotices: when the user's typing notice last went to each chat.

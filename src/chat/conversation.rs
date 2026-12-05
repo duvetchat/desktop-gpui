@@ -1168,8 +1168,8 @@ impl AppView {
 
     /// askBeforeSend: a verified contact's changed key asks before what goes to the conversation next, naming them;
     /// their yes, to the changes they were shown, lets it go (and what waited with it), then `go` runs. Nothing to ask,
-    /// `go` runs at once. A no keeps everything as it was.
-    pub(crate) fn ask_before_send(&mut self, conversation: &str, go: Box<dyn FnOnce(&mut AppView, &mut Context<AppView>)>, cx: &mut Context<Self>) {
+    /// `go` runs at once. A no keeps everything as it was, then `no` runs, when there's one: what waited for the answer.
+    pub(crate) fn ask_before_send(&mut self, conversation: &str, go: Box<dyn FnOnce(&mut AppView, &mut Context<AppView>)>, no: Option<crate::chat::actions::ConfirmNo>, cx: &mut Context<Self>) {
         // Most sends: no change waits for anyone's yes, and nothing need be asked of the engine.
         let pending = crate::e2e::app::shown().contacts.changes.values().any(|c| c.verified && !c.confirmed);
         if !pending {
@@ -1203,6 +1203,7 @@ impl AppView {
                 this.confirm_action(message, t("e2e_send_anyway"), t("e2e_send_anyway"), run, cx);
                 if let Some(c) = this.confirm.as_mut() {
                     c.then = Some(then);
+                    c.no = no;
                 }
             });
         })

@@ -590,6 +590,9 @@ pub struct MessageBox {
     pub formatting: bool,
     /// A message's edit box's own undo history (lib/edit-history.ts), in place of `undo` and `redo`: keep_own_history.
     edits: Option<EditHistory>,
+    /// The box takes nothing typed, deleted, formatted, undone or redone (contenteditable false): a message's edit box
+    /// while its save waits for its answer (#326). Its text can still be selected and copied.
+    pub read_only: bool,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBox {}
@@ -618,6 +621,7 @@ impl MessageBox {
             area: false,
             formatting: false,
             edits: None,
+            read_only: false,
         }
     }
 
@@ -862,6 +866,9 @@ impl MessageBox {
     }
 
     fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             let at = self.cursor_offset();
             let to = self.content.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0);
@@ -928,6 +935,9 @@ impl MessageBox {
 
     /// Ctrl+Delete (Option+Delete on macOS): the selection, or up to the end of the word after the caret.
     fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
         }
@@ -984,6 +994,9 @@ impl MessageBox {
     /// applyFormat: a formatting's Markdown marks around the selection, or off it (toggle_format): text the person sees
     /// and the message keeps. A step of its own to undo, with what was selected still selected.
     fn apply_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let next = toggle_format(&self.content, self.selected_range.start, self.selected_range.end, format);
         self.own_change(|this| {
             this.content = next.raw;
@@ -1001,6 +1014,9 @@ impl MessageBox {
     }
 
     fn undo_step(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if let Some(edits) = self.edits.as_mut() {
             let step = edits.undo();
             self.travel(step, cx);
@@ -1016,6 +1032,9 @@ impl MessageBox {
     }
 
     fn redo_step(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if let Some(edits) = self.edits.as_mut() {
             let step = edits.redo();
             self.travel(step, cx);
@@ -1044,6 +1063,9 @@ impl MessageBox {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.previous_boundary(self.cursor_offset()), cx)
         }
@@ -1051,6 +1073,9 @@ impl MessageBox {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.next_boundary(self.cursor_offset()), cx)
         }
@@ -1239,6 +1264,9 @@ impl EntityInputHandler for MessageBox {
     }
 
     fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16.as_ref().map(|r| self.range_from_utf16(r)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone());
         let range = self.whole_chips(range);
         // Typing one character more joins the step before; anything else (a paste, a deletion of a selection, a line
@@ -1271,6 +1299,9 @@ impl EntityInputHandler for MessageBox {
     }
 
     fn replace_and_mark_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, new_sel: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16.as_ref().map(|r| self.range_from_utf16(r)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone());
         self.content.replace_range(range.clone(), new_text);
         self.marked_range = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
@@ -1499,7 +1530,7 @@ impl Element for BoxElement {
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), prepaint: &mut Prepaint, window: &mut Window, cx: &mut App) {
-        let focus_handle = self.input.read(cx).focus_handle.clone();
+        let (focus_handle, read_only) = (self.input.read(cx).focus_handle.clone(), self.input.read(cx).read_only);
         window.handle_input(&focus_handle, ElementInputHandler::new(bounds, self.input.clone()), cx);
         let scroll = self.input.read(cx).scroll_y;
         let Some(layout) = prepaint.layout.take() else { return };
@@ -1523,7 +1554,8 @@ impl Element for BoxElement {
                 let origin = point(bounds.left() + at.x + (width - side) / 2., bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
                 crate::ui::twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
             }
-            if focus_handle.is_focused(window) {
+            // A box that takes no typing shows no caret, as a text the page can't edit has none.
+            if focus_handle.is_focused(window) && !read_only {
                 if let Some(c) = prepaint.cursor.take() {
                     window.paint_quad(c);
                 }

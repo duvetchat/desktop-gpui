@@ -457,8 +457,8 @@ impl AppView {
             v.reveal_edit = None;
             v.rows = Rc::default();
         }
-        // And its edit, but one whose save waits (#325).
-        self.editing.retain(|chat, e| edit_stays(chat, held, e.saving));
+        // And its edit, but one the chat keeps from its first save (#325, #326).
+        self.editing.retain(|chat, e| edit_stays(chat, held, e.hold.kept));
     }
 
     /// The room a box sends to: a thread's box its thread's room, a room's box its own.
@@ -2075,7 +2075,7 @@ impl AppView {
             return self.ask_before_send(&to, Box::new(move |this, cx| {
                 this.send_asked.insert(key.clone());
                 this.send_from_box(&key, cx);
-            }), cx);
+            }), None, cx);
         }
         let Some(view) = self.room_views.get_mut(room) else { return };
         let input = view.input.clone();
@@ -2233,7 +2233,7 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
     }
     let (r, n) = (room.to_string(), nonce.to_string());
     let _ = view.update(cx, |this, cx| {
-        this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), cx);
+        this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), None, cx);
     });
 }
 
@@ -2638,7 +2638,8 @@ mod tests {
     }
 
     // #325: an edit is its chat's (Chat's editingMessageId, one per chat view), under its chat's key, so an edit opened
-    // in another pane's chat leaves it be; and it ends as no pane shows its chat any more, but one whose save waits.
+    // in another pane's chat leaves it be; and it ends as no pane shows its chat any more, but one the chat keeps from
+    // its first save (keptIn, #326).
     #[test]
     fn an_edit_is_its_chats_and_ends_as_no_pane_shows_the_chat() {
         let held: HashSet<String> = ["room-a".to_string(), "conv-b".to_string()].into();
@@ -2650,7 +2651,7 @@ mod tests {
         let code = &view[..view.find("mod tests {").unwrap()];
         let let_go = &code[code.find("pub(crate) fn let_go_of_boxes(").unwrap()..];
         let let_go = &let_go[..let_go.find("\n    }\n").unwrap()];
-        assert!(let_go.contains("self.editing.retain(|chat, e| edit_stays(chat, held, e.saving));"));
+        assert!(let_go.contains("self.editing.retain(|chat, e| edit_stays(chat, held, e.hold.kept));"));
         // A row shows its own chat's edit, and the chat's steps go by it.
         assert!(code.contains("editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),"));
         assert!(code.contains("let editing_here = self.editing.contains_key(room_id);"));
