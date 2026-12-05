@@ -39,11 +39,73 @@ pub struct Editing {
     pub room: String,
     pub id: String,
     pub input: Entity<crate::ui::message_box::MessageBox>,
-    pub saving: bool,
-    /// Why the API refused the edit, under the box.
-    pub refused: Option<String>,
+    /// What its saves hold of it: one waiting, the words the last one was refused with, whether the chat keeps it.
+    pub hold: EditHold,
     /// What the box suggests for the text before its caret, listed under it.
     pub suggest: Option<crate::chat::composer::Suggest>,
+}
+
+/// A save's hold on its edit (lib/edit-box.svelte.ts's EditBox, #326): one save at a time, the box taking nothing more
+/// until its answer; and from its first save on, the chat keeps the edit, through a refusal or the person's no, until a
+/// change is taken or the person closes it.
+#[derive(Debug, Default, PartialEq)]
+pub struct EditHold {
+    /// A save waits for its answer: the person's yes asked first, then the engine's word.
+    pub saving: bool,
+    /// The words the last save was refused with, said at the message.
+    pub refused: Option<String>,
+    /// The chat keeps the edit from its first save (keptIn): leaving the chat doesn't end it.
+    pub kept: bool,
+}
+
+/// What a save's answer said (Saved): the change taken, refused with its words, or the person's no to what was asked
+/// first.
+#[derive(Debug, PartialEq)]
+pub enum Said {
+    Taken,
+    Refused(String),
+    No,
+}
+
+impl EditHold {
+    /// save: whether a save goes, which none does while another waits; the chat keeps the edit from then on.
+    pub fn save(&mut self) -> bool {
+        if self.saving {
+            return false;
+        }
+        self.saving = true;
+        self.kept = true;
+        true
+    }
+
+    /// The save's answer: whether it ends the edit, which only a change taken does. A refusal says why, the person's no
+    /// says nothing, and either lets the box take typing again.
+    pub fn answer(&mut self, said: Said) -> bool {
+        self.saving = false;
+        match said {
+            Said::Taken => true,
+            Said::Refused(words) => {
+                self.refused = Some(words);
+                false
+            }
+            Said::No => {
+                self.refused = None;
+                false
+            }
+        }
+    }
+}
+
+/// editMessage's refusal: the chat's open edit (its message, and whether its save waits) gives way to the edit of `to`,
+/// or to none, unless its save waits and `to` is another message.
+pub fn gives_way(open: Option<(&str, bool)>, to: Option<&str>) -> bool {
+    open.is_none_or(|(id, saving)| !saving || to == Some(id))
+}
+
+/// editRefusal: what an edit the engine didn't make says at its message, the view's words when its group differs. The
+/// engine's refusal comes as its words (unsent_words), which name the members' change with these same ones.
+fn edit_refusal(words: String) -> String {
+    if words == t("e2e_members_changed") { words } else { t("e2e_edit_failed") }
 }
 
 /// What a confirmed action does, off the UI thread: Ok closes the dialog (with a toast to show, when it says one), Err
@@ -62,9 +124,12 @@ pub struct Confirm {
     pub error: Option<String>,
     /// What follows on the main thread once the action ran, whether it worked: what its answers change in the view.
     pub then: Option<ConfirmThen>,
+    /// What follows the person's no: the dialog closed without its action, or put away for another question.
+    pub no: Option<ConfirmNo>,
 }
 
 pub type ConfirmThen = std::rc::Rc<dyn Fn(&mut AppView, bool, &mut Context<AppView>)>;
+pub type ConfirmNo = Box<dyn FnOnce(&mut AppView, &mut Context<AppView>)>;
 
 /// editable: the user's own message with text, which isn't a voice note, a sticker, a deferred answer or components.
 pub fn editable(m: &GatewayMessage, mine: bool) -> bool {
@@ -292,12 +357,13 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, place:
 /// The inline editor in the message's place: its box on the card, the keys' hint, Discard and Save.
 pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let (v2, v3) = (view.clone(), view.clone());
+    let (discard_room, save_room) = (e.room.clone(), e.room.clone());
     // The edit's suggestions, under its box (InlineMessageEditor's list), each pick in place of its query.
     let suggestions = e.suggest.as_ref().filter(|s| !s.items.is_empty()).map(|s| {
         let mut list = div().id("edit-suggest").max_h(px(224.)).overflow_y_scroll().p(px(6.)).rounded(radius::PANEL).bg(th.c.bg).border_1().border_color(th.c.line);
         for (i, item) in s.items.iter().enumerate() {
             let lit = i == s.selected;
-            let v = view.clone();
+            let (v, room) = (view.clone(), e.room.clone());
             let mut row = div()
                 .id(SharedString::from(format!("edit-sug-{i}")))
                 .min_h(px(32.))
@@ -313,7 +379,7 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
                 .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    let _ = v.update(cx, |this, cx| this.pick_edit_suggestion(Some(i), cx));
+                    let _ = v.update(cx, |this, cx| this.pick_edit_suggestion(&room, Some(i), cx));
                 });
             row = match item {
                 crate::chat::composer::Item::Member { name, username, avatar: a, .. } => row
@@ -347,26 +413,25 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
         .shadow(th.shadow.raised.clone())
         .child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.35), px(16.)).top_0().left_0().right_0().bottom_0())
         .child(div().min_h(px(56.)).px(px(4.)).py(px(4.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(e.input.clone()))
-        .children(e.refused.clone().map(|r| div().px(px(4.)).text_size(px(12.)).text_color(th.c.danger).child(r)))
+        .children(e.hold.refused.clone().map(|r| div().px(px(4.)).text_size(px(12.)).text_color(th.c.danger).child(r)))
         .children(suggestions)
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(div().min_w_0().flex_1().truncate().px(px(4.)).text_size(px(11.)).text_color(th.c.ink2).child(if e.saving { t("chat_edit_saving") } else { t("chat_edit_keys") }))
-                .child(ui::icon_button("edit-discard", "x", Size::Sm, false, e.saving, move |_, _, cx| {
+                .child(div().min_w_0().flex_1().truncate().px(px(4.)).text_size(px(11.)).text_color(th.c.ink2).child(if e.hold.saving { t("chat_edit_saving") } else { t("chat_edit_keys") }))
+                .child(ui::icon_button("edit-discard", "x", Size::Sm, false, e.hold.saving, move |_, _, cx| {
                     let _ = v2.update(cx, |this, cx| {
-                        this.editing = None;
-                        cx.notify();
+                        this.close_edit(&discard_room, cx);
                     });
                 }, cx).tooltip(ui::tooltip::tip(t("chat_edit_discard"), None)))
                 .child(
-                    ui::button("edit-save", t("chat_edit_save"), Variant::Primary, Size::Sm, e.saving, cx)
+                    ui::button("edit-save", t("chat_edit_save"), Variant::Primary, Size::Sm, e.hold.saving, cx)
                         .flex_row_reverse()
                         .child(ui::lucide("check", 14., th.c.on_accent))
                         .on_click(move |_, _, cx| {
-                            let _ = v3.update(cx, |this, cx| this.save_edit(cx));
+                            let _ = v3.update(cx, |this, cx| this.save_edit(&save_room, cx));
                         }),
                 ),
         )
@@ -394,8 +459,10 @@ impl AppView {
         }
     }
 
-    /// onReply: the box replies to the message, mentioning its author, and takes the focus.
+    /// onReply: the box replies to the message, mentioning its author, and takes the focus. The box holds one thing at a
+    /// time: the edit open in the chat ends first, unless its save waits (handleReply, #327).
     pub(crate) fn start_reply(&mut self, room: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_edit(room, cx);
         if let Some(v) = self.room_views.get_mut(room) {
             v.reply = Some((id.to_string(), true));
             gpui::Focusable::focus_handle(v.input.read(cx), cx).focus(window);
@@ -404,9 +471,15 @@ impl AppView {
         cx.notify();
     }
 
-    /// startEdit: the message's text in the editor, its caret at the end.
+    /// startEdit: the message's text in the editor, its caret at the end. The message edited already keeps its box, and
+    /// an edit whose save waits keeps its place until its answer (editMessage, #326).
     pub(crate) fn start_edit(&mut self, room: &str, m: &GatewayMessage, window: &mut Window, cx: &mut Context<Self>) {
         use crate::ui::message_box::{MenuKey, MessageBox, MessageBoxEvent};
+        if self.editing.get(room).is_some_and(|e| e.id == m.id) || !self.edit_gives_way(room, Some(m.id.as_str())) {
+            self.message_menu = None;
+            cx.notify();
+            return;
+        }
         // Its formatting keys write Markdown, as the message box's do (#731).
         let input = cx.new(|cx| {
             let mut b = MessageBox::new(cx, t("chat_edit_placeholder"));
@@ -420,18 +493,19 @@ impl AppView {
             // What Ctrl+Z goes back through, from the text the box opens with, its caret at the end (#731).
             i.keep_own_history();
         });
-        cx.subscribe_in(&input, window, |this, input, ev: &MessageBoxEvent, _, cx| match ev {
-            MessageBoxEvent::Submitted => this.save_edit(cx),
-            // Escape discards the edit; with its suggestions open, it closes them first.
+        // Its keys act on its own chat's edit, whatever edits other chats have open (#325).
+        let chat = room.to_string();
+        cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, _, cx| match ev {
+            MessageBoxEvent::Submitted => this.save_edit(&chat, cx),
+            // Escape discards the edit, but not while its save waits; with its suggestions open, it closes them first.
             MessageBoxEvent::Escape => {
-                this.editing = None;
-                cx.notify();
+                this.close_edit(&chat, cx);
             }
             // Typing looks for suggestions at the caret; a formatting key, a suggestion picked, an undo or a redo closes
             // them (#731).
-            MessageBoxEvent::Changed if input.read(cx).typed_last() => this.refresh_edit_suggestion(cx),
+            MessageBoxEvent::Changed if input.read(cx).typed_last() => this.refresh_edit_suggestion(&chat, cx),
             MessageBoxEvent::Changed => {
-                if let Some(e) = this.editing.as_mut() {
+                if let Some(e) = this.editing.get_mut(&chat) {
                     e.suggest = None;
                     e.input.update(cx, |i, _| i.menu_open = false);
                 }
@@ -439,15 +513,15 @@ impl AppView {
             }
             MessageBoxEvent::MenuKey(key) => match key {
                 MenuKey::Up | MenuKey::Down => {
-                    if let Some(s) = this.editing.as_mut().and_then(|e| e.suggest.as_mut()) {
+                    if let Some(s) = this.editing.get_mut(&chat).and_then(|e| e.suggest.as_mut()) {
                         let n = s.items.len().max(1);
                         s.selected = if *key == MenuKey::Up { (s.selected + n - 1) % n } else { (s.selected + 1) % n };
                         cx.notify();
                     }
                 }
-                MenuKey::Pick => this.pick_edit_suggestion(None, cx),
+                MenuKey::Pick => this.pick_edit_suggestion(&chat, None, cx),
                 MenuKey::Close => {
-                    if let Some(e) = this.editing.as_mut() {
+                    if let Some(e) = this.editing.get_mut(&chat) {
                         e.suggest = None;
                         e.input.update(cx, |i, _| i.menu_open = false);
                     }
@@ -458,13 +532,13 @@ impl AppView {
         })
         .detach();
         gpui::Focusable::focus_handle(input.read(cx), cx).focus(window);
-        self.editing = Some(Editing { room: room.to_string(), id: m.id.clone(), input, saving: false, refused: None, suggest: None });
+        self.editing.insert(room.to_string(), Editing { room: room.to_string(), id: m.id.clone(), input, hold: EditHold::default(), suggest: None });
         self.message_menu = None;
         cx.notify();
     }
 
-    fn refresh_edit_suggestion(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.editing.as_ref() else { return };
+    fn refresh_edit_suggestion(&mut self, chat: &str, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.get(chat) else { return };
         let before = e.input.read(cx).before_caret().to_string();
         let st = &store(cx).read(cx).state;
         let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == e.room)).cloned();
@@ -475,14 +549,14 @@ impl AppView {
         let emojis = crate::chat::emoji_data::custom_emojis(st);
         let next = crate::chat::composer::compute(&before, &members, &rooms, &emojis, space.as_ref().map(|s| s.id.as_str()));
         let open = next.as_ref().is_some_and(|s| !s.items.is_empty());
-        let e = self.editing.as_mut().expect("read above");
+        let e = self.editing.get_mut(chat).expect("read above");
         e.suggest = next;
         e.input.update(cx, |i, _| i.menu_open = open);
         cx.notify();
     }
 
-    fn pick_edit_suggestion(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        let Some(e) = self.editing.as_mut() else { return };
+    fn pick_edit_suggestion(&mut self, chat: &str, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.get_mut(chat) else { return };
         let Some(s) = e.suggest.take() else { return };
         let Some(item) = s.items.get(index.unwrap_or(s.selected)).cloned() else { return };
         if let crate::chat::composer::Item::Emoji { text, .. } = &item {
@@ -497,37 +571,51 @@ impl AppView {
         cx.notify();
     }
 
-    /// saveEdit: the text changed goes; an unchanged or emptied one closes the editor.
-    pub(crate) fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.editing.as_mut() else { return };
+    /// saveEdit: the chat's edit goes when its text changed; an unchanged or emptied one closes the editor. A save
+    /// waiting for its answer takes no second one (#326).
+    pub(crate) fn save_edit(&mut self, chat: &str, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.get_mut(chat) else { return };
+        if !e.hold.save() {
+            return;
+        }
         let text = e.input.read(cx).text().trim().to_string();
         let (room, id) = (e.room.clone(), e.id.clone());
         let before = store(cx).read(cx).state.room_messages.get(&room).and_then(|l| l.messages.iter().find(|m| m.id == id)).and_then(|m| m.content.clone()).unwrap_or_default();
         if text.is_empty() || text == before.trim() {
-            self.editing = None;
+            self.editing.remove(&room);
             cx.notify();
             return;
         }
         // A conversation's edit: this device's database shows it at once and the engine sends it, after the person's yes
-        // where a verified contact's key changed; a no or a refusal keeps the edit box and what was typed in it.
+        // where a verified contact's key changed. Until its answer the box holds (#326): its text read-only, Save and
+        // Discard off, nothing but the answer closing it. A no or a refusal keeps the edit box and what was typed in it,
+        // the refusal's words under it.
         if store(cx).read(cx).is_conversation(&room) {
-            let (conv, message) = (room.clone(), id.clone());
+            e.suggest = None;
+            let input = e.input.clone();
+            input.update(cx, |i, _| {
+                i.read_only = true;
+                i.menu_open = false;
+            });
+            let (conv, message, edited, held) = (room.clone(), id.clone(), room.clone(), input.clone());
+            let no: ConfirmNo = Box::new(move |this, cx| this.edit_answered(&edited, &held, Said::No, cx));
+            let (edited, held) = (room.clone(), input);
             return self.ask_before_send(&room, Box::new(move |_, cx| {
                 cx.spawn(async move |this, cx| {
                     let res = cx.background_spawn(async move { crate::e2e::app::change_message(&conv, &message, Some(text)) }).await;
                     let _ = this.update(cx, |this, cx| {
-                        match res {
-                            Ok(()) => this.editing = None,
-                            Err(words) => this.toast(words, crate::ui::toast::Kind::Error, cx),
-                        }
-                        cx.notify();
+                        let said = match res {
+                            Ok(()) => Said::Taken,
+                            Err(words) => Said::Refused(edit_refusal(words)),
+                        };
+                        this.edit_answered(&edited, &held, said, cx);
                     });
                 })
                 .detach();
-            }), cx);
+            }), Some(no), cx);
         }
         // A room's edit goes and the box closes at once (updateMessage, not awaited); its MESSAGE_UPDATE brings it.
-        self.editing = None;
+        self.editing.remove(&room);
         cx.notify();
         cx.background_spawn(async move {
             let path = format!("/api/rooms/{room}/messages/{id}");
@@ -537,6 +625,34 @@ impl AppView {
             }
         })
         .detach();
+    }
+
+    /// Whether the chat's open edit gives way to the edit of `to` (none: no edit), as editMessage asks (#326).
+    pub(crate) fn edit_gives_way(&self, room: &str, to: Option<&str>) -> bool {
+        gives_way(self.editing.get(room).map(|e| (e.id.as_str(), e.hold.saving)), to)
+    }
+
+    /// cancelEdit: the chat's open edit ends, unless its save waits for its answer (#326). Whether it could.
+    pub(crate) fn close_edit(&mut self, room: &str, cx: &mut Context<Self>) -> bool {
+        if !self.edit_gives_way(room, None) {
+            return false;
+        }
+        if self.editing.remove(room).is_some() {
+            cx.notify();
+        }
+        true
+    }
+
+    /// A save's answer, to its own edit alone (by its box), whichever edit its chat has open by now (#326): a change
+    /// taken ends it; a refusal or the person's no keeps it with what was typed, its box taking typing again.
+    fn edit_answered(&mut self, room: &str, input: &Entity<crate::ui::message_box::MessageBox>, said: Said, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.get_mut(room).filter(|e| e.input == *input) else { return };
+        if e.hold.answer(said) {
+            self.editing.remove(room);
+        } else {
+            e.input.update(cx, |i, _| i.read_only = false);
+        }
+        cx.notify();
     }
 
     /// copyText: the message's whole text, as it is written: its content, or its text displays' when components are
@@ -795,10 +911,23 @@ impl AppView {
         self.confirm_action(t("chat_delete_confirm"), t("chat_delete_confirm_button"), t("chat_delete_busy"), run, cx);
     }
 
-    /// confirmAction: asks, then runs `run` on the confirm button.
+    /// confirmAction: asks, then runs `run` on the confirm button. A question still waiting for its answer, put away for
+    /// this one, is answered no.
     pub(crate) fn confirm_action(&mut self, message: String, button: String, busy_label: String, run: ConfirmRun, cx: &mut Context<Self>) {
-        self.confirm = Some(Confirm { message, button, busy_label, run, title: None, busy: false, error: None, then: None });
+        self.dismiss_confirm(cx);
+        self.confirm = Some(Confirm { message, button, busy_label, run, title: None, busy: false, error: None, then: None, no: None });
         cx.notify();
+    }
+
+    /// The dialog goes without its action (Cancel, its ×, a press outside it, another question), and its no follows; not
+    /// while its action runs.
+    fn dismiss_confirm(&mut self, cx: &mut Context<Self>) {
+        if self.confirm.as_ref().is_some_and(|c| !c.busy) {
+            if let Some(no) = self.confirm.take().and_then(|c| c.no) {
+                no(self, cx);
+            }
+            cx.notify();
+        }
     }
 
     fn run_confirmed(&mut self, cx: &mut Context<Self>) {
@@ -846,29 +975,126 @@ impl AppView {
         if let Some(err) = c.error.clone() {
             body.push(div().text_size(px(13.)).text_color(th.c.danger).child(err).into_any_element());
         }
-        let cancel = ui::button("confirm-cancel", t("dialog_cancel"), Variant::Quiet, Size::Md, busy, cx).on_click(cx.listener(|this, _, _, cx| {
-            if this.confirm.as_ref().is_some_and(|c| !c.busy) {
-                this.confirm = None;
-                cx.notify();
-            }
-        }));
+        let cancel = ui::button("confirm-cancel", t("dialog_cancel"), Variant::Quiet, Size::Md, busy, cx).on_click(cx.listener(|this, _, _, cx| this.dismiss_confirm(cx)));
         let go = ui::button("confirm-go", if busy { c.busy_label.clone() } else { c.button.clone() }, Variant::Danger, Size::Md, busy, cx).min_w(px(80.)).on_click(cx.listener(|this, _, _, cx| this.run_confirmed(cx)));
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(
                 ui::sheet::SheetParts { title: c.title.clone().unwrap_or_else(|| t("dialog_confirm_title")).into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400., lead: None, close_outside: true },
                 move |_, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if this.confirm.as_ref().is_some_and(|c| !c.busy) {
-                            this.confirm = None;
-                            cx.notify();
-                        }
-                    });
+                    let _ = view.update(cx, |this, cx| this.dismiss_confirm(cx));
                 },
                 window,
                 cx,
             )
             .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EditHold, Said, edit_refusal, gives_way};
+    use crate::i18n::t;
+
+    // The file as committed: a Windows checkout has CRLF.
+    fn source(s: &str) -> String {
+        s.replace("\r\n", "\n")
+    }
+
+    // #326, EditBox.save: one save at a time, and the chat keeps the edit from the first; a change taken ends it, a
+    // refusal keeps it with its words, which stay while the next save waits, and the person's no keeps it as it was.
+    #[test]
+    fn a_save_holds_its_edit_until_its_answer() {
+        let mut hold = EditHold::default();
+        assert!(hold.save());
+        assert_eq!(hold, EditHold { saving: true, refused: None, kept: true });
+        assert!(!hold.save(), "a second save while the first waits");
+        assert!(!hold.answer(Said::Refused("refused".into())));
+        assert_eq!(hold, EditHold { saving: false, refused: Some("refused".into()), kept: true });
+        assert!(hold.save());
+        assert_eq!(hold.refused.as_deref(), Some("refused"));
+        assert!(!hold.answer(Said::No));
+        assert_eq!(hold, EditHold { saving: false, refused: None, kept: true });
+        assert!(hold.save());
+        assert!(hold.answer(Said::Taken));
+    }
+
+    // editMessage: the chat's open edit gives way to another edit, or to none, unless its save waits; while it waits,
+    // only an edit of its own message (which keeps its box) passes.
+    #[test]
+    fn an_edit_whose_save_waits_gives_way_to_nothing_else() {
+        assert!(gives_way(None, Some("m2")));
+        assert!(gives_way(None, None));
+        assert!(gives_way(Some(("m1", false)), Some("m2")));
+        assert!(gives_way(Some(("m1", false)), None));
+        assert!(gives_way(Some(("m1", true)), Some("m1")));
+        assert!(!gives_way(Some(("m1", true)), Some("m2")));
+        assert!(!gives_way(Some(("m1", true)), None));
+    }
+
+    // editRefusal: the members' change in its own words, any other refusal as the edit not saved.
+    #[test]
+    fn a_refused_edit_says_why_at_its_message() {
+        assert_eq!(edit_refusal(t("e2e_members_changed")), t("e2e_members_changed"));
+        assert_eq!(edit_refusal(t("e2e_not_ready")), t("e2e_edit_failed"));
+        assert_eq!(edit_refusal("Couldn't reach the server".into()), t("e2e_edit_failed"));
+    }
+
+    // #326: while a save waits, its box takes nothing (read-only, no caret), Save and Discard are off and «Saving…»
+    // shows; Esc, Discard, another edit and Ctrl+Shift+↓ past the newest go through what refuses then; and its answer,
+    // or the person's no to what was asked first, reaches its own edit alone, a refusal staying under the box.
+    #[test]
+    fn a_waiting_save_holds_its_box_and_only_its_answer_closes_it() {
+        let actions = source(include_str!("actions.rs"));
+        let code = &actions[..actions.find("mod tests {").unwrap()];
+        assert!(code.contains(".child(if e.hold.saving { t(\"chat_edit_saving\") } else { t(\"chat_edit_keys\") }))"));
+        assert!(code.contains("ui::icon_button(\"edit-discard\", \"x\", Size::Sm, false, e.hold.saving,"));
+        assert!(code.contains("ui::button(\"edit-save\", t(\"chat_edit_save\"), Variant::Primary, Size::Sm, e.hold.saving, cx)"));
+        assert!(code.contains(".children(e.hold.refused.clone().map("));
+        assert!(code.contains("this.close_edit(&discard_room, cx);") && code.contains("MessageBoxEvent::Escape => {\n                this.close_edit(&chat, cx);"));
+        assert!(code.contains("if self.editing.get(room).is_some_and(|e| e.id == m.id) || !self.edit_gives_way(room, Some(m.id.as_str())) {"));
+        let save = &code[code.find("pub(crate) fn save_edit(").unwrap()..code.find("pub(crate) fn edit_gives_way(").unwrap()];
+        assert!(save.find("if !e.hold.save() {").unwrap() < save.find("let text = ").unwrap());
+        assert!(save.contains("i.read_only = true;") && save.contains("}), Some(no), cx);"));
+        assert!(save.contains("this.edit_answered(&edited, &held, Said::No, cx)") && save.contains("Err(words) => Said::Refused(edit_refusal(words)),"));
+        assert!(!save.contains("this.toast("), "a refusal shows at its message");
+        assert!(code.contains("let Some(e) = self.editing.get_mut(room).filter(|e| e.input == *input) else { return };"));
+        assert!(code.contains("e.input.update(cx, |i, _| i.read_only = false);"));
+        // A question put away without its yes is a no: Cancel, its ×, a press outside it or another question.
+        assert_eq!(code.matches("this.dismiss_confirm(cx)").count(), 2);
+        assert!(code.find("self.dismiss_confirm(cx);").unwrap() < code.find("self.confirm = Some(Confirm {").unwrap());
+        assert!(source(include_str!("conversation.rs")).contains("c.then = Some(then);\n                    c.no = no;"));
+        let shortcuts = source(include_str!("shortcuts.rs"));
+        assert!(shortcuts.contains("Go::Back => {\n                    if self.close_edit(room, cx) {"));
+        assert!(shortcuts.contains("if !self.edit_gives_way(room, Some(m.id.as_str())) {\n            return;\n        }"));
+        let boxes = source(include_str!("../ui/message_box.rs"));
+        let guard = "if self.read_only {\n            return;\n        }";
+        for f in ["fn backspace(", "fn delete(", "fn backspace_word(", "fn delete_word(", "fn apply_format(", "fn undo_step(", "fn redo_step(", "fn replace_text_in_range(", "fn replace_and_mark_text_in_range("] {
+            let at = boxes.find(f).unwrap_or_else(|| panic!("{f}"));
+            assert!(boxes[at..].split_once("\n    }\n").unwrap().0.contains(guard), "{f}");
+        }
+        assert!(boxes.contains("if focus_handle.is_focused(window) && !read_only {"));
+    }
+
+    // #327, handleReply and mention: the chat's box holds one thing at a time, so a reply picked (the bar's Reply, the
+    // menu's, keyboard navigation's r) and a member menu's Mention end the chat's open edit first, through cancelEdit,
+    // which keeps one whose save waits; Ctrl+↑'s reply step leaves the edit alone.
+    #[test]
+    fn a_reply_or_a_mention_ends_the_chats_edit_first() {
+        let actions = source(include_str!("actions.rs"));
+        let code = &actions[..actions.find("mod tests {").unwrap()];
+        let reply = &code[code.find("pub(crate) fn start_reply(").unwrap()..];
+        assert!(reply.starts_with("pub(crate) fn start_reply(&mut self, room: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {\n        self.close_edit(room, cx);\n"));
+        assert!(code.contains("BarButton::Reply => self.start_reply(room, &m.id, window, cx),"));
+        assert!(code.contains("cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx))"));
+        assert!(source(include_str!("../shell/keyboard.rs")).contains("(Command::Reply, Some((m, _))) => self.start_reply(&chat, &m.id, window, cx),"));
+        let menus = source(include_str!("member_menu.rs"));
+        let mention = &menus[menus.find("fn mention_in_room(").unwrap()..];
+        assert!(mention.starts_with("fn mention_in_room(&mut self, room: &str, user: &str, window: &mut Window, cx: &mut Context<Self>) {\n        self.close_edit(room, cx);\n"));
+        let shortcuts = source(include_str!("shortcuts.rs"));
+        let step = &shortcuts[shortcuts.find("pub(crate) fn chat_step(").unwrap()..shortcuts.find("pub(crate) fn edit_last(").unwrap()];
+        let reply_step = &step[step.find("let targets: Vec<String>").unwrap()..];
+        assert!(!reply_step.contains("close_edit") && !reply_step.contains("self.editing"));
     }
 }

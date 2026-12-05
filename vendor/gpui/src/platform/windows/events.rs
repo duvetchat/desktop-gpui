@@ -1412,13 +1412,17 @@ fn parse_normal_key(
     let mut key_char = None;
     let key = parse_immutable(vkey).or_else(|| {
         let scan_code = lparam.hiword() & 0xFF;
-        key_char = generate_key_char(
+        let (typed, dead) = translate_key(
             vkey,
             scan_code as u32,
             modifiers.control,
             modifiers.shift,
             modifiers.alt,
         );
+        // duvet: a dead key types nothing by itself, which an empty key_char says: Windows makes one character of it
+        // with the next key, once TranslateMessage has had it. GPUI 0.2.2 gave its accent, which an app that types a
+        // keystroke's key_char typed, and then took the key, so Windows composed nothing.
+        key_char = if dead { Some(String::new()) } else { typed };
         get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
     })?;
     Some(Keystroke {

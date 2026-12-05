@@ -98,7 +98,8 @@ struct Row {
     failed: bool,
     is_bot: bool,
     hovered: bool,
-    /// The message a jump went to, lit for 3 s.
+    /// MessageList's highlighted message: the one the box replies to, while the reply lasts, else the one a jump went
+    /// to, for 3 s.
     highlighted: bool,
     /// Whether the author is a member the Space has loaded (a click on them opens their profile), and their name's colour.
     member: bool,
@@ -221,6 +222,12 @@ pub struct ListFocus {
     last: Option<String>,
     /// Whether the keyboard put the focus there: a press's focus shows no ring and no bar.
     keyboard: bool,
+    /// Whether the press that put the focus there was on the message's text (MESSAGE_BODY, its own tabindex of -1,
+    /// #337), whose keys are its own until the keyboard moves the focus: a press anywhere else in the list puts it on the
+    /// message's row.
+    text: bool,
+    /// A press on a message's text, noted by the text's own handler for the list's handler of the same press (on_press).
+    pressed_text: bool,
     /// The button of the stop's bar that has the focus.
     bar_at: Option<usize>,
     /// A menu the keys opened before its row, or its bar, was drawn: the message, the bar's button it was opened on, and
@@ -231,7 +238,7 @@ pub struct ListFocus {
 
 impl ListFocus {
     fn new(handle: gpui::FocusHandle) -> Self {
-        ListFocus { chat: None, handle, last: None, keyboard: true, bar_at: None, menu_soon: None, drawn: Rc::default() }
+        ListFocus { chat: None, handle, last: None, keyboard: true, text: false, pressed_text: false, bar_at: None, menu_soon: None, drawn: Rc::default() }
     }
 }
 
@@ -265,6 +272,27 @@ pub fn row_key(k: &gpui::Keystroke) -> Option<RowKey> {
         "end" => Some(RowKey::Newest),
         "enter" | "menu" => Some(RowKey::Menu),
         _ => None,
+    }
+}
+
+/// What a key does where a press put the list's focus on a message's text (#337).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextKey {
+    Edit,
+    Nothing,
+    List,
+}
+
+/// MESSAGE_BODY's onkeydown, and rowKeys leaving alone what isn't the row's: Enter, whatever is held with it as its
+/// `e.key` is, edits one's own message that can be edited and does nothing else there; ↑ ↓ Home End don't move between
+/// messages from its text; any other key (Tab, the menu key, Shift+F10) is the list's, as from the message's row.
+fn text_key(k: &gpui::Keystroke, editable: bool) -> TextKey {
+    if k.key == "enter" {
+        return if editable { TextKey::Edit } else { TextKey::Nothing };
+    }
+    match row_key(k) {
+        Some(RowKey::Older | RowKey::Newer | RowKey::Oldest | RowKey::Newest) => TextKey::Nothing,
+        _ => TextKey::List,
     }
 }
 
@@ -321,6 +349,35 @@ fn reveal(list: &ListState, ix: usize, at: Option<gpui::Bounds<gpui::Pixels>>, n
         // Above the first item in view it goes to the top, below it to the bottom. A list that follows its end has every
         // message above its bottom, so one not wholly in view is cut at the top.
         list.scroll_to_reveal_item(ix);
+    }
+}
+
+/// Whether the row of `id` is MessageList's highlighted message as Chat hands it (`replyTo?.id ?? highlightedMessageId`):
+/// while the box replies to a message, that message's row alone, else the one a jump went to (`jumped`).
+fn lit_row(reply: Option<&str>, jumped: bool, id: &str) -> bool {
+    reply.map_or(jumped, |r| r == id)
+}
+
+/// Whether the message the box replies to has just come to be lit, which the list then scrolls to: a reply to another
+/// message than the one the list drew lit last, so each new reply target goes to the list's middle once.
+fn newly_replied(was_lit: Option<&str>, reply: Option<&str>) -> bool {
+    reply.is_some() && reply != was_lit
+}
+
+/// scrollIntoView({ block: "center" }) of the list's item `ix`: its middle at the list's, as far as the list's ends let it
+/// go (a list put past its newest messages follows them again). GPUI's list scrolls to an item's top alone, so the item
+/// goes to the top, then the list scrolls back by half its height less the item's, over the rows it measured as it drew
+/// round the item. An item it didn't draw last (`on_screen`), whose neighbours it may not have measured, comes in at the
+/// nearer edge instead, as focus() brings a row in.
+fn scroll_to_middle(list: &ListState, ix: usize, on_screen: bool, newest: bool) {
+    if !on_screen {
+        reveal(list, ix, None, newest);
+        return;
+    }
+    list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+    // A list laid out anew this frame knows none of its heights: the item stays at the top.
+    if let Some(b) = list.bounds_for_item(ix) {
+        list.scroll_by((b.size.height - list.viewport_bounds().size.height) / 2.);
     }
 }
 
@@ -410,23 +467,27 @@ impl AppView {
 
     /// The chats no pane shows any more let go of their box and their list's state, as the source unmounts a chat's
     /// ChatInput when the chat goes (`{#key channelId}`) and places each visit of its MessageList anew (placeVisit: at
-    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files, reply or
-    /// command), as the draft is the box's own here, and so does one the file dialog is open for; a thread's box
-    /// stays while its thread is open, or while it holds a draft, which lasts while the app runs as the source's
-    /// threadDraft does. A chat shown again gets a new box, its list placed as a first visit's.
+    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files or reply), as the
+    /// draft is the box's own here, and so does one the file dialog is open for; a thread's box stays while its thread
+    /// is open, or while it holds a draft, which lasts while the app runs as the source's threadDraft does. A command
+    /// being filled in is no draft, and ends with the chat it started in (#328). A chat shown again gets a new box, its
+    /// list placed as a first visit's.
     pub(crate) fn let_go_of_boxes(&mut self, held: &std::collections::HashSet<String>, cx: &App) {
         let open_thread = self.thread.as_ref().map(|t| format!("thread:{}", t.root.id));
         self.room_views.retain(|key, v| {
-            let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.command.is_some() || v.picking;
+            let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;
             box_stays(key, held, open_thread.as_deref(), draft)
         });
-        // shownChat's effect: a chat left forgets where its steps were, and its rows.
+        // shownChat's effect: a chat left forgets where its steps were, its rows and its command.
         for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
             v.reply_step = None;
             v.edit_step = None;
             v.reveal_edit = None;
             v.rows = Rc::default();
+            v.command = None;
         }
+        // And its edit, but one the chat keeps from its first save (#325, #326).
+        self.editing.retain(|chat, e| edit_stays(chat, held, e.hold.kept));
     }
 
     /// The room a box sends to: a thread's box its thread's room, a room's box its own.
@@ -601,7 +662,7 @@ impl AppView {
                     is_bot,
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
-                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
+                    editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                     mention: runs[i],
@@ -614,6 +675,12 @@ impl AppView {
                 }
             })
             .collect();
+        // Chat hands MessageList `replyTo?.id ?? highlightedMessageId` (#321): the message the box replies to is lit for
+        // as long as the reply lasts, over the one a jump went to.
+        let replying = self.room_views.get(room_id).and_then(|v| v.reply.as_ref()).map(|(id, _)| id.clone());
+        for row in rows.iter_mut() {
+            row.highlighted = lit_row(replying.as_deref(), row.highlighted, &row.message.id);
+        }
         // The fade of what comes (#781): this list's rows of messages that just came, new to it, fade up into their place
         // as it draws them, each pane's list its own (the region it's drawn in), and the frames go on while one does.
         let now = crate::common::now_ms();
@@ -625,6 +692,19 @@ impl AppView {
         }
         if fades.running(now) {
             window.request_animation_frame();
+        }
+        // MessageList's clock, on every 30 s: the list draws again then, so what it says of when (an edit's "5 minutes
+        // ago") keeps up while nothing else draws it.
+        if !self.list_clock {
+            self.list_clock = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.list_clock = false;
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         // The list's one tab stop (lib/message-focus.ts, #316): the message focused last, else the newest. The keys move
         // the focus between messages, and the one the keyboard put it on shows its ring and its bar, which Tab enters; a
@@ -646,8 +726,11 @@ impl AppView {
         let held = lf.handle.is_focused(window);
         if !held {
             lf.keyboard = true;
+            lf.text = false;
             lf.bar_at = None;
         }
+        // A press's note on its text lasts that press alone.
+        lf.pressed_text = false;
         // What the last frame drew: this one draws it again.
         let drawn = std::mem::take(&mut *lf.drawn.borrow_mut());
         let stop = {
@@ -694,7 +777,7 @@ impl AppView {
         // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
         // field (#769), so it needs no room here.
         let count = rows.len() + usize::from(with_intro) + 1;
-        let editing_here = self.editing.as_ref().is_some_and(|e| e.room == room_id);
+        let editing_here = self.editing.contains_key(room_id);
         let view = self.room_view(room_id, window, cx);
         // Chat's effects on replyTo and editing: with no reply, or no edit here, the steps start over.
         if view.reply.is_none() {
@@ -731,6 +814,16 @@ impl AppView {
                     view.list.scroll_to_reveal_item(i + usize::from(with_intro));
                     view.scrolled_to = Some(h);
                 }
+            }
+        }
+        // MessageList's scrollIntoView({ block: "center" }) as its highlighted message changes (#321): each message the
+        // box comes to reply to, however it was picked, goes to the list's middle. The rows the list drew last say which
+        // one was lit then.
+        let was_lit = view.rows.iter().find(|r| r.highlighted).map(|r| r.message.id.clone());
+        if newly_replied(was_lit.as_deref(), replying.as_deref()) {
+            if let Some(i) = rows.iter().position(|r| Some(r.message.id.as_str()) == replying.as_deref()) {
+                let on_screen = drawn.rows.iter().any(|(id, _)| Some(id.as_str()) == replying.as_deref());
+                scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());
             }
         }
         // The edit a step opened, as its box takes the focus (InlineMessageEditor's focus() scrolls it into view).
@@ -847,8 +940,13 @@ impl AppView {
             let entity = entity.clone();
             move |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
                 let _ = entity.update(cx, |this, cx| {
-                    if let Some(lf) = this.list_focus.get_mut(&region).filter(|lf| lf.keyboard || lf.bar_at.is_some()) {
+                    let Some(lf) = this.list_focus.get_mut(&region) else { return };
+                    // A press on a message's text, which the text's handler noted before this one, puts the focus on the
+                    // text (#337); one anywhere else in the list, on the row.
+                    let text = std::mem::take(&mut lf.pressed_text);
+                    if lf.keyboard || lf.bar_at.is_some() || lf.text != text {
                         lf.keyboard = false;
+                        lf.text = text;
                         lf.bar_at = None;
                         cx.notify();
                     }
@@ -901,7 +999,7 @@ impl AppView {
             let menu = crate::chat::context_menus::reply_menu(cx.entity().downgrade(), crate::chat::context_menus::BoxOf::Chat(room_id.to_string()), link, name.clone(), mentions);
             let at = crate::chat::context_menus::reply_toggle(row, st.me(), mention);
             let line = crate::chat::context_menus::reply_line(row, st.me(), &name);
-            Some(reply_bar(room_id, &line, at, menu, &th, cx))
+            Some(reply_bar(room_id, &line, &crate::chat::context_menus::reply_text(row), at, menu, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus), unless keyboard navigation opened the room
         // and goes on (keepNavigating).
@@ -1645,6 +1743,38 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     r.into_any_element()
 }
 
+/// MessageText's note in the list (`media_edited_marker`): that the message was edited, and when, as formatTimestamp
+/// says it at `now_ms` ("edited 5 minutes ago", "edited just now").
+fn edited_note(updated_at: &str, now_ms: u128) -> String {
+    let ago = crate::i18n::parse_rfc3339(updated_at).and_then(|then| crate::i18n_units::time_ago(&crate::i18n::locale(), now_ms as f64 / 1000. - then as f64));
+    let time = ago.unwrap_or_else(|| t("chat_time_just_now"));
+    tv("media_edited_marker", &[("edited", tv("chat_message_edited_ago", &[("time", time.into())]).into())])
+}
+
+/// MESSAGE_BODY's own handlers on a message's text (#337): a press there puts the list's focus on the text, not on its
+/// row (on_press, list_key), and a double click on one's own message that can be edited edits it, as its onclick's
+/// `detail === 2` does.
+fn message_body(body: gpui::Div, row: &Row, room: &str, entity: &WeakEntity<AppView>) -> gpui::Div {
+    let Some(region) = row.focus.as_ref().map(|f| f.region) else { return body };
+    let view = entity.clone();
+    let body = body.on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+        let _ = view.update(cx, |this, _| {
+            if let Some(lf) = this.list_focus.get_mut(&region) {
+                lf.pressed_text = true;
+            }
+        });
+    });
+    if !crate::chat::actions::editable(&row.message, row.mine) {
+        return body;
+    }
+    let (view, room, m) = (entity.clone(), room.to_string(), row.message.clone());
+    body.on_mouse_up(gpui::MouseButton::Left, move |ev, window, cx| {
+        if ev.click_count == 2 {
+            let _ = view.update(cx, |this, cx| this.start_edit(&room, &m, window, cx));
+        }
+    })
+}
+
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
 fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
@@ -1657,7 +1787,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
     if row.editing.is_some() {
         if let Some(e) = entity.upgrade() {
             let e = e.read(cx);
-            if let Some(ed) = e.editing.as_ref() {
+            if let Some(ed) = e.editing.get(room) {
                 body.push(crate::chat::actions::editor(ed, entity, th, cx));
             }
         }
@@ -1689,10 +1819,11 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
         body.push(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
     } else {
         if !content.is_empty() && !m.preview_replaces_text() {
-            let edited = m.edited().then(|| div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))));
+            // MessageText's note after the text: that it was edited, and when.
+            let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));
             if crate::chat::markdown::large_emojis(&content) {
                 // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
-                body.push(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_at(&content, names, 40., th.c.ink, th)).children(edited).into_any_element());
+                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)), row, room, entity).into_any_element());
             } else if row.bubbles {
                 // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
                 let own = row.mine;
@@ -1709,38 +1840,46 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                     shadow.extend(th.shadow.prism.clone());
                 }
                 body.push(
-                    div()
-                        .relative()
-                        .max_w_full()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded(crate::theme::radius::CARD)
-                        .bg(bg)
-                        .when(!row.highlighted, |d| d.shadow(shadow))
-                        .when(row.highlighted, |d| d.shadow(th.shadow.raised.clone()).child(ui::ring(3., th.c.accent, crate::theme::radius::CARD)))
-                        // PRISM_RIM: the lit bubble's 1 px edge, from violet to blue (one colour here: GPUI draws no gradient border).
-                        .when(lit && !row.highlighted, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD).top_0().left_0().right_0().bottom_0()))
-                        .font_family(faces::CONTENT)
-                        .text_size(px(16.))
-                        .line_height(relative(1.45))
-                        .text_color(ink)
-                        .child(crate::chat::markdown::render_at(&content, names, 16., ink, th))
-                        .children(edited.map(|e| e.text_color(if own { crate::theme::mix_alpha(gpui::white(), 0.7) } else { th.c.ink2 })))
-                        .into_any_element(),
+                    message_body(
+                        div()
+                            .relative()
+                            .max_w_full()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(crate::theme::radius::CARD)
+                            .bg(bg)
+                            .when(!row.highlighted, |d| d.shadow(shadow))
+                            .when(row.highlighted, |d| d.shadow(th.shadow.raised.clone()).child(ui::ring(3., th.c.accent, crate::theme::radius::CARD)))
+                            // PRISM_RIM: the lit bubble's 1 px edge, from violet to blue (one colour here: GPUI draws no gradient border).
+                            .when(lit && !row.highlighted, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD).top_0().left_0().right_0().bottom_0()))
+                            .font_family(faces::CONTENT)
+                            .text_size(px(16.))
+                            .line_height(relative(1.45))
+                            .text_color(ink)
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx)),
+                        row,
+                        room,
+                        entity,
+                    )
+                    .into_any_element(),
                 );
             } else {
                 body.push(
                     // The column's width, 760 px at most: in a narrow pane a code block scrolls inside it.
-                    div()
-                        .w_full()
-                        .max_w(px(760.))
-                        .font_family(faces::CONTENT)
-                        .text_size(px(16.))
-                        .line_height(relative(1.25))
-                        .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                        .child(crate::chat::markdown::render_with(&content, names, th))
-                        .children(edited)
-                        .into_any_element(),
+                    message_body(
+                        div()
+                            .w_full()
+                            .max_w(px(760.))
+                            .font_family(faces::CONTENT)
+                            .text_size(px(16.))
+                            .line_height(relative(1.25))
+                            .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx)),
+                        row,
+                        room,
+                        entity,
+                    )
+                    .into_any_element(),
                 );
             }
         }
@@ -1967,9 +2106,9 @@ pub fn encode(s: &str) -> String {
 }
 
 /// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
-/// The chat's reply bar: whom it replies to (`line`: reply_line), its @ where the reply may mention them (`at`:
-/// reply_toggle), and Cancel.
-fn reply_bar(room: &str, line: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+/// The chat's reply bar: the reply icon, whom it replies to (`line`: reply_line, the name in bold), the message's text cut
+/// to the line (`text`: reply_text), its @ where the reply may mention them (`at`: reply_toggle), and Cancel.
+fn reply_bar(room: &str, line: &str, text: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
     div()
         .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -1983,7 +2122,9 @@ fn reply_bar(room: &str, line: &str, at: Option<bool>, menu: impl Fn(&gpui::Mous
         .bg(th.c.card)
         .text_size(px(12.5))
         .text_color(th.c.ink2)
-        .child(div().flex_1().min_w_0().truncate().child(line.to_string()))
+        .child(ui::lucide("reply", 14., th.c.ink2))
+        .child(div().flex_none().child(crate::settings::recipes::rich_text(line, FontWeight::SEMIBOLD, Some(th.c.ink))))
+        .child(div().min_w_0().flex_1().truncate().font_family(faces::CONTENT).child(text.to_string()))
         .children(at.map(|mention| {
             div()
                 .id("reply-mention")
@@ -2025,7 +2166,7 @@ impl AppView {
             return self.ask_before_send(&to, Box::new(move |this, cx| {
                 this.send_asked.insert(key.clone());
                 this.send_from_box(&key, cx);
-            }), cx);
+            }), None, cx);
         }
         let Some(view) = self.room_views.get_mut(room) else { return };
         let input = view.input.clone();
@@ -2183,7 +2324,7 @@ pub(crate) fn retry_message(room: &str, nonce: &str, view: &WeakEntity<AppView>,
     }
     let (r, n) = (room.to_string(), nonce.to_string());
     let _ = view.update(cx, |this, cx| {
-        this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), cx);
+        this.ask_before_send(&r.clone(), Box::new(move |_, cx| store(cx).update(cx, |s, cx| s.retry_failed(&r, &n, cx))), None, cx);
     });
 }
 
@@ -2229,6 +2370,17 @@ impl AppView {
                 None => return false,
             }
             return true;
+        }
+        // A press put the focus on the message's text (#337): its Enter edits, and the row's arrows aren't its.
+        if lf.text && !lf.keyboard {
+            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {
+                TextKey::Edit => {
+                    self.start_edit(&l.room, m, window, cx);
+                    return true;
+                }
+                TextKey::Nothing => return false,
+                TextKey::List => {}
+            }
         }
         let key = row_key(k);
         if let Some(i) = on {
@@ -2361,6 +2513,12 @@ fn box_stays(key: &str, held: &std::collections::HashSet<String>, open_thread: O
     held.contains(key) || open_thread == Some(key) || draft
 }
 
+/// Whether a chat's edit stays once the panes change (shownChat's effect, which ends it): while a pane shows its chat,
+/// or while the chat keeps it for its save (keptIn).
+fn edit_stays(chat: &str, held: &std::collections::HashSet<String>, kept: bool) -> bool {
+    held.contains(chat) || kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FADE_MS, FADE_RISE, RowFades};
@@ -2408,6 +2566,33 @@ mod tests {
         let view = source(include_str!("view.rs"));
         assert!(view.contains("\n        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))\n"));
         assert!(!view.contains(&["let reach", " = if row.mention"].concat()));
+    }
+
+    // #321: Chat hands MessageList `replyTo?.id ?? highlightedMessageId`, so while the box replies to a message its row is
+    // the lit one, over a jump's, and each new reply target goes to the list's middle once, however the reply was picked.
+    #[test]
+    fn the_message_replied_to_is_lit_over_a_jumps_and_goes_to_the_lists_middle_each_time_the_reply_changes() {
+        use super::{lit_row, newly_replied};
+        // The reply's row alone is lit, a jump's going dark while the reply lasts; with no reply, the jump's is.
+        assert!(lit_row(Some("a"), false, "a"));
+        assert!(!lit_row(Some("a"), true, "b"));
+        assert!(lit_row(None, true, "b"));
+        assert!(!lit_row(None, false, "b"));
+        // A reply to a message the list didn't draw lit scrolls to it: a first reply, the next one Ctrl+↑ steps to, one
+        // over a jump's. The same message again, which a jump may have lit already, or no reply, doesn't.
+        assert!(newly_replied(None, Some("a")));
+        assert!(newly_replied(Some("a"), Some("b")));
+        assert!(!newly_replied(Some("a"), Some("a")));
+        assert!(!newly_replied(Some("a"), None));
+        assert!(!newly_replied(None, None));
+        // Every way the reply changes goes through the list's frame: the rows lit, then the scroll, which compares with
+        // the rows the list drew last before they're replaced; a jump still scrolls to its message as before.
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        let lights = chat.find("row.highlighted = lit_row(replying.as_deref(), row.highlighted, &row.message.id);").unwrap();
+        let jump = chat.find("// scrollIntoView of a jump's message, once per jump.").unwrap();
+        let middle = chat.find("scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());").unwrap();
+        assert!(lights < jump && jump < middle && middle < chat.find("v.rows = rows.clone();").unwrap());
     }
 
     // desktop#781 (lib/arrivals.ts's rowFades): the rows of a list that fade up as it draws them, each once: those of
@@ -2552,6 +2737,51 @@ mod tests {
         assert!(super::box_stays("thread:0194", &held, open, true));
         assert!(!super::box_stays("thread:0194", &held, open, false));
         assert!(!super::box_stays("thread:0193", &held, None, false));
+    }
+
+    // #325: an edit is its chat's (Chat's editingMessageId, one per chat view), under its chat's key, so an edit opened
+    // in another pane's chat leaves it be; and it ends as no pane shows its chat any more, but one the chat keeps from
+    // its first save (keptIn, #326).
+    #[test]
+    fn an_edit_is_its_chats_and_ends_as_no_pane_shows_the_chat() {
+        let held: HashSet<String> = ["room-a".to_string(), "conv-b".to_string()].into();
+        assert!(super::edit_stays("room-a", &held, false));
+        assert!(super::edit_stays("conv-b", &held, false));
+        assert!(!super::edit_stays("room-c", &held, false));
+        assert!(super::edit_stays("room-c", &held, true));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let let_go = &code[code.find("pub(crate) fn let_go_of_boxes(").unwrap()..];
+        let let_go = &let_go[..let_go.find("\n    }\n").unwrap()];
+        assert!(let_go.contains("self.editing.retain(|chat, e| edit_stays(chat, held, e.hold.kept));"));
+        // A row shows its own chat's edit, and the chat's steps go by it.
+        assert!(code.contains("editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),"));
+        assert!(code.contains("let editing_here = self.editing.contains_key(room_id);"));
+        // An edit opened takes its own chat's place, never every chat's.
+        let actions = source(include_str!("actions.rs"));
+        assert!(actions.contains("self.editing.insert(room.to_string(), Editing {"));
+        assert!(!actions.contains("self.editing = ") && !actions.contains("this.editing = "));
+    }
+
+    // #328, shownChat's effect: a command being filled in is the chat's it started in, no draft that keeps the chat's
+    // box, and leaving the chat ends it; the answer to its send, come after, touches no command picked since
+    // (CommandOptions' `gone`).
+    #[test]
+    fn leaving_a_chat_ends_its_command() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let let_go = &code[code.find("pub(crate) fn let_go_of_boxes(").unwrap()..];
+        let let_go = &let_go[..let_go.find("\n    }\n").unwrap()];
+        assert!(let_go.contains("let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;"));
+        assert!(!let_go.contains("v.command.is_some()"));
+        let left = &let_go[let_go.find("for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {").unwrap()..];
+        assert!(left.contains("v.command = None;"));
+        let commands = source(include_str!("command_mode.rs"));
+        assert!(commands.contains("choosing: None, mark: std::rc::Rc::new(()) });"));
+        let send = &commands[commands.find("pub(crate) fn send_command(").unwrap()..commands.find("/// The \"/\" menu over the box: what matches").unwrap()];
+        assert!(send.contains("let mark = std::rc::Rc::downgrade(&mode.mark);"));
+        let gone = send.find("if mark.upgrade().is_none() {\n                    return;\n                }").unwrap();
+        assert!(send.find("this.modal_answer(").unwrap() < gone && gone < send.find("Ok(_) => view.command = None,").unwrap());
     }
 
     // MessageList's authorName under the pointer (#278): a flat row's, 14 px on the 1.2 leading, lays out a 16.8 px line
@@ -2795,5 +3025,64 @@ mod tests {
         drawn.place("b".into(), at(140.));
         drawn.place("a".into(), at(300.));
         assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
+    }
+
+    // MessageText's note (#335): in the list, that the message was edited and when, as formatTimestamp says it, in
+    // media_edited_marker's brackets, drawn after the text (render_noted) in every row's shape, and again as the list's
+    // clock goes on; a preview's says it was edited.
+    #[test]
+    fn an_edited_messages_note_says_when_after_its_text() {
+        let at = crate::i18n::parse_rfc3339("2026-12-04T10:00:00Z").unwrap() as u128 * 1000;
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 20_000), "(edited just now)");
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 5 * 60_000), "(edited 5 minutes ago)");
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 26 * 3_600_000), "(edited yesterday)");
+        let view = source(include_str!("view.rs"));
+        let content = &view[view.find("fn message_content(").unwrap()..view.find("/// A reply's quote, or a command's line").unwrap()];
+        assert_eq!(content.matches("render_noted(&content, names, ").count(), 3, "{content}");
+        assert_eq!(content.matches(", edited, cx))").count(), 3, "{content}");
+        assert!(content.contains("let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("fn message_row(").unwrap()];
+        assert!(chat.contains("if !self.list_clock {\n            self.list_clock = true;"));
+        assert!(chat.contains("timer(std::time::Duration::from_secs(30)).await;\n                let _ = this.update(cx, |this, cx| {\n                    this.list_clock = false;\n                    cx.notify();"));
+        let pins = source(include_str!("pins.rs"));
+        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)"));
+        assert!(pins.contains("tv(\"media_edited_marker\", &[(\"edited\", t(\"chat_message_edited\").into())])"));
+    }
+
+    // MESSAGE_BODY (#337): a press on a message's text puts the list's focus on the text, not on its row. There Enter,
+    // whatever is held with it, edits one's own message that can be edited and is nothing else, ↑ ↓ Home End don't move
+    // between messages, and the list's other keys stay. A press anywhere else in the list, or the keyboard, puts it on
+    // the row, whose Enter opens its menu. A double click on the text of one's own message that can be edited edits it.
+    #[test]
+    fn a_press_on_a_messages_text_focuses_the_text_where_enter_edits_as_a_double_click_does() {
+        use super::{RowKey, TextKey, row_key, text_key};
+        let key = |k: &str| gpui::Keystroke::parse(k).expect("a keystroke");
+        assert_eq!(text_key(&key("enter"), true), TextKey::Edit);
+        assert_eq!(text_key(&key("shift-enter"), true), TextKey::Edit);
+        assert_eq!(text_key(&key("enter"), false), TextKey::Nothing);
+        for k in ["up", "down", "home", "end"] {
+            assert_eq!(text_key(&key(k), true), TextKey::Nothing, "{k}");
+        }
+        for k in ["tab", "shift-tab", "menu", "shift-f10", "a", "space"] {
+            assert_eq!(text_key(&key(k), true), TextKey::List, "{k}");
+        }
+        assert_eq!(row_key(&key("enter")), Some(RowKey::Menu));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        // The text notes its press for the list's handler of the same press, which runs after it; the text's double click
+        // edits what can be edited.
+        let body = &code[code.find("fn message_body(").unwrap()..code.find("/// What a message holds").unwrap()];
+        assert!(body.contains("lf.pressed_text = true;"));
+        assert!(body.contains("if !crate::chat::actions::editable(&row.message, row.mine) {\n        return body;\n    }"));
+        assert!(body.contains("if ev.click_count == 2 {\n            let _ = view.update(cx, |this, cx| this.start_edit(&room, &m, window, cx));"));
+        let content = &code[code.find("fn message_content(").unwrap()..code.find("/// A reply's quote, or a command's line").unwrap()];
+        assert_eq!(content.matches("message_body(").count(), 3);
+        // The list's press puts the focus on the text or on the row; a focus the list lost, or the keyboard's, isn't the
+        // text's.
+        assert!(code.contains("let text = std::mem::take(&mut lf.pressed_text);\n                    if lf.keyboard || lf.bar_at.is_some() || lf.text != text {\n                        lf.keyboard = false;\n                        lf.text = text;"));
+        assert!(code.contains("if !held {\n            lf.keyboard = true;\n            lf.text = false;"));
+        let keys = &code[code.find("    fn list_key(").unwrap()..];
+        let text = keys.find("if lf.text && !lf.keyboard {\n            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {\n                TextKey::Edit => {\n                    self.start_edit(&l.room, m, window, cx);\n                    return true;").unwrap();
+        assert!(text < keys.find("let key = row_key(k);").unwrap());
     }
 }

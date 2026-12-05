@@ -43,6 +43,14 @@ pub(crate) fn typed_char(k: &Keystroke) -> Option<String> {
     (chars.next().is_none() && c.len_utf16() == 1 && !c.is_control()).then(|| typed.to_string())
 }
 
+/// A dead key, the source's `event.key` of "Dead", with neither Ctrl, Alt nor ⌘ held: one that types nothing by itself,
+/// which the system makes one character of with the next key («´» then «e» is «é»). GPUI's Windows platform gives it
+/// an empty `key_char` (vendor/gpui.patch); Linux's composes it itself, giving the next key the character made.
+pub(crate) fn dead_key(k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    !(m.control || m.alt || m.platform) && k.key_char.as_deref() == Some("")
+}
+
 /// stepFrom (lib/keyboard.ts): where a step goes on from, its message's place in the list now, wherever the messages
 /// that came since moved it (#656), else the place it was at; none before the first step.
 pub(crate) fn step_from(step: Option<usize>, ids: &[&str], id: Option<&str>) -> Option<usize> {
@@ -99,7 +107,8 @@ impl AppView {
 
     /// handleGlobalKeyDown for a key no chat took, the focus in none: Ctrl+arrows are the focused pane's chat's, and a
     /// character typed while no field has the focus goes into its box (focusAndInsert): at the end of its text, the box
-    /// taking the focus, its caret after it. Keys pressed in a dialog or a menu are theirs.
+    /// taking the focus, its caret after it. A dead key types nothing there: the box takes the focus for the character
+    /// the system makes of it with the next key (#323). Keys pressed in a dialog or a menu are theirs.
     pub(crate) fn window_chat_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_or_menu_open(cx) {
             return;
@@ -114,16 +123,26 @@ impl AppView {
         if window.context_stack().iter().any(|c| c.contains("TextInput") || c.contains("MessageBox")) {
             return;
         }
-        let Some(typed) = typed_char(&ev.keystroke) else { return };
+        let typed = typed_char(&ev.keystroke);
+        if typed.is_none() && !dead_key(&ev.keystroke) {
+            return;
+        }
         // A command's row has no message box, nor a recording's, which takes its place.
         let Some(input) = self.room_views.get(&chat).filter(|v| v.command.is_none() && !self.recordings.contains_key(&chat)).map(|v| v.input.clone()) else { return };
-        // focusAndInsert writes the character without looking for suggestions: an @, a # or a / opens none until the
-        // box's next key.
-        if let Some(v) = self.room_views.get_mut(&chat) {
-            v.quiet_change = true;
+        if let Some(typed) = typed {
+            // focusAndInsert writes the character without looking for suggestions: an @, a # or a / opens none until
+            // the box's next key.
+            if let Some(v) = self.room_views.get_mut(&chat) {
+                v.quiet_change = true;
+            }
+            cx.stop_propagation();
+            input.update(cx, |b, cx| b.insert_at_end(&typed, cx));
+        } else {
+            // A dead key goes on to the system (Windows' TranslateMessage), which holds it for the next key: the
+            // character it makes of the two comes through the platform's text input, as a key typed in the box does.
+            // So the box takes the focus now, its caret at the end, where focusAndInsert writes that character.
+            input.update(cx, |b, cx| b.caret_to_end(cx));
         }
-        cx.stop_propagation();
-        input.update(cx, |b, cx| b.insert_at_end(&typed, cx));
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));
     }
 
@@ -133,15 +152,17 @@ impl AppView {
         if step.edit {
             let own = self.own_messages_in(room, cx);
             let ids: Vec<&str> = own.iter().map(|m| m.id.as_str()).collect();
-            let editing = self.editing.as_ref().filter(|e| e.room == room).map(|e| e.id.clone());
+            let editing = self.editing.get(room).map(|e| e.id.clone());
             // editMessageIndex is none while nothing is edited here.
             let at = self.room_views.get(room).and_then(|v| v.edit_step).filter(|_| editing.is_some());
             match go(step_from(at, &ids, editing.as_deref()), step.older) {
                 Go::To(i) => self.edit_at(room, &own, i, window, cx),
+                // editMessage(null): an edit whose save waits stays, and its step with it (#326).
                 Go::Back => {
-                    self.editing = None;
-                    if let Some(v) = self.room_views.get_mut(room) {
-                        v.edit_step = None;
+                    if self.close_edit(room, cx) {
+                        if let Some(v) = self.room_views.get_mut(room) {
+                            v.edit_step = None;
+                        }
                     }
                     cx.notify();
                 }
@@ -180,10 +201,14 @@ impl AppView {
     }
 
     /// tryEditAtIndex: the edit of the `index`-th of the user's own messages here, newest first, unless it's the one
-    /// edited already. Its box takes the focus, which brings its row into view (InlineMessageEditor's focus()).
+    /// edited already. Its box takes the focus, which brings its row into view (InlineMessageEditor's focus()). None
+    /// while the open edit's save waits, whose step stays (#326).
     fn edit_at(&mut self, room: &str, own: &[GatewayMessage], index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = own.get(index) else { return };
-        if self.editing.as_ref().is_none_or(|e| e.room != room || e.id != m.id) {
+        if !self.edit_gives_way(room, Some(m.id.as_str())) {
+            return;
+        }
+        if self.editing.get(room).is_none_or(|e| e.id != m.id) {
             self.start_edit(room, m, window, cx);
             if let Some(v) = self.room_views.get_mut(room) {
                 v.reveal_edit = Some(m.id.clone());
@@ -316,6 +341,38 @@ mod tests {
         assert_eq!(typed("x", Some("ab")), None);
     }
 
+    // A dead key (#323): an empty key_char, which GPUI's Windows platform gives one (vendor/gpui.patch), with neither
+    // Ctrl, Alt nor ⌘. It types nothing: outside the fields the box takes the focus, its caret at the end, and the key
+    // isn't stopped, so the system holds it and the character it makes of it with the next key comes through the box's
+    // own text input.
+    #[test]
+    fn a_dead_key_types_nothing_and_goes_on_to_the_system() {
+        let key = |keys: &str, ch: Option<&str>| {
+            let mut k = Keystroke::parse(keys).expect("a keystroke");
+            k.key_char = ch.map(str::to_string);
+            k
+        };
+        for keys in ["´", "¨", "`", "^"] {
+            let k = key(keys, Some(""));
+            assert!(dead_key(&k), "{keys}");
+            assert_eq!(typed_char(&k), None, "{keys}");
+        }
+        for (keys, ch) in [("alt-´", Some("")), ("ctrl-alt-´", Some("")), ("cmd-´", Some("")), ("´", Some("´")), ("e", Some("é")), ("´", None), ("up", None), ("space", None)] {
+            assert!(!dead_key(&key(keys, ch)), "{keys}");
+        }
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let own = src(include_str!("shortcuts.rs"));
+        let window_key = &own[own.find("pub(crate) fn window_chat_key(").unwrap()..];
+        let window_key = &window_key[..window_key.find("\n    }\n").unwrap()];
+        assert!(window_key.contains("if typed.is_none() && !dead_key(&ev.keystroke) {\n            return;\n        }"));
+        let dead = &window_key[window_key.find("} else {").unwrap()..];
+        assert!(dead.contains("input.update(cx, |b, cx| b.caret_to_end(cx));"));
+        assert!(!dead.contains("stop_propagation") && !dead.contains("insert_at_end") && !dead.contains("quiet_change"));
+        assert!(dead.contains("window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));"));
+        let patch = src(include_str!("../../vendor/gpui/src/platform/windows/events.rs"));
+        assert!(patch.contains("key_char = if dead { Some(String::new()) } else { typed };"));
+    }
+
     // Where a typed key goes (#310): only with no dialog or menu open, no field focused, and the focused pane showing a
     // chat; then into that chat's box, which takes the focus, but for a command's row or a recording, which have none.
     // The fields are the two kinds of box the app has.
@@ -330,7 +387,7 @@ mod tests {
         assert!(at("self.chat_step(&chat, step, window, cx);\n            return;") < at("window.context_stack().iter().any(|c| c.contains(\"TextInput\") || c.contains(\"MessageBox\"))"));
         assert!(at("c.contains(\"MessageBox\")") < at("typed_char(&ev.keystroke)"));
         assert!(key.contains(".filter(|v| v.command.is_none() && !self.recordings.contains_key(&chat))"));
-        assert!(at("cx.stop_propagation();\n        input.update(cx, |b, cx| b.insert_at_end(&typed, cx));") < at("window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));"));
+        assert!(at("cx.stop_propagation();\n            input.update(cx, |b, cx| b.insert_at_end(&typed, cx));") < at("window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx));"));
         assert!(src(include_str!("../ui/text_input.rs")).contains(".key_context(\"TextInput\")"));
         assert!(src(include_str!("../ui/message_box.rs")).contains(".key_context(if self.edits.is_some() { \"MessageBox EditBox\" } else { \"MessageBox\" })"));
     }

@@ -31,7 +31,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   still in use); and blade gives a texture of 4 MiB or more (an atlas page) Vulkan memory of its own, which goes back to
   the system with it. A group name (`div().group(…)`) leaves GPUI's map of group hitboxes once its last hitbox is
   popped: 0.2.2 kept every name ever painted, so each message row's `row-<id>` stayed, about 11 MB per 100 rooms of
-  1000 messages.
+  1000 messages. On Windows a dead key's keystroke has an empty `key_char` (`translate_key`): 0.2.2 gave it the
+  accent's spacing form, which a key typed outside the fields put in the message box, taking the key from
+  TranslateMessage, so Windows made nothing of it with the next key (#323).
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

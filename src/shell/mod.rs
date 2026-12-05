@@ -205,7 +205,10 @@ pub struct AppView {
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
-    pub(crate) editing: Option<crate::chat::actions::Editing>,
+    /// The message edited in each chat, by its box's key (Chat's editingMessageId, one per chat view): an edit elsewhere
+    /// leaves it be, and it ends as no pane shows its chat any more, unless the chat keeps it from its first save (#325,
+    /// #326).
+    pub(crate) editing: HashMap<String, crate::chat::actions::Editing>,
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     /// sentNotices: when the user's typing notice last went to each chat.
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
@@ -213,6 +216,8 @@ pub struct AppView {
     pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
     /// A redraw a second on, while a profile shows activity times.
     pub(crate) activity_tick: bool,
+    /// A redraw 30 s on, while a message list shows (its clock).
+    pub(crate) list_clock: bool,
     /// The microphone picker open, from the call panel or the profile row's mute: where, and the corner it hangs from.
     pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
     /// The microphones as the last look found them, and whether one was made.
@@ -440,11 +445,12 @@ impl AppView {
             list_focus: HashMap::new(),
             hovered_message: None,
             message_menu: None,
-            editing: None,
+            editing: HashMap::new(),
             confirm: None,
             sent_notices: HashMap::new(),
             recordings: HashMap::new(),
             activity_tick: false,
+            list_clock: false,
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,

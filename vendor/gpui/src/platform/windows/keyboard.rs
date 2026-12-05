@@ -247,6 +247,18 @@ pub(crate) fn generate_key_char(
     shift: bool,
     alt: bool,
 ) -> Option<String> {
+    translate_key(vkey, scan_code, control, shift, alt).0
+}
+
+/// duvet: what a key types with these modifiers, and whether it's a dead key, one that types nothing by itself (a
+/// negative length from ToUnicode, whose text is then the accent's spacing form).
+pub(crate) fn translate_key(
+    vkey: VIRTUAL_KEY,
+    scan_code: u32,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> (Option<String>, bool) {
     let mut state = [0; 256];
     if control {
         state[VK_CONTROL.0 as usize] = 0x80;
@@ -262,13 +274,16 @@ pub(crate) fn generate_key_char(
     let len = unsafe { ToUnicode(vkey.0 as u32, scan_code, Some(&state), &mut buffer, 1 << 2) };
 
     match len {
-        len if len > 0 => String::from_utf16(&buffer[..len as usize])
-            .ok()
-            .filter(|candidate| {
-                !candidate.is_empty() && !candidate.chars().next().unwrap().is_control()
-            }),
-        len if len < 0 => String::from_utf16(&buffer[..(-len as usize)]).ok(),
-        _ => None,
+        len if len > 0 => (
+            String::from_utf16(&buffer[..len as usize])
+                .ok()
+                .filter(|candidate| {
+                    !candidate.is_empty() && !candidate.chars().next().unwrap().is_control()
+                }),
+            false,
+        ),
+        len if len < 0 => (String::from_utf16(&buffer[..(-len as usize)]).ok(), true),
+        _ => (None, false),
     }
 }
 
