@@ -413,8 +413,8 @@ enum TabTo {
 }
 
 /// Tab from the stop (`on` none) or from a button of its bar, which has `n` buttons (none while it shows no bar): into
-/// the bar and along it, then out of the list; Shift+Tab back along it to the message, and from the message nowhere the
-/// port has a stop.
+/// the bar and along it, then out of the list; Shift+Tab back along it to the message, and from the message on to the
+/// window's own Shift+Tab, which takes the focus to the stop before the list (#338).
 fn tab_to(on: Option<usize>, n: usize, back: bool) -> Option<TabTo> {
     match (on, back) {
         (None, false) if n > 0 => Some(TabTo::Button(0)),

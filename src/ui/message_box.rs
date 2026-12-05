@@ -3,8 +3,10 @@
 //! whole, while the text keeps the IDs, as the source rebuilds its HTML from the raw text on every input.
 //!
 //! Enter sends; Shift+Enter puts one line break at the caret. While a suggestions menu is open, Up, Down, Tab, Enter
-//! and Escape are the menu's (`MessageBoxEvent::MenuKey`). Arrow Up in an empty box asks to edit the last message,
-//! alone, with Shift, with Alt and Shift, and with ⌘ on macOS (`edits_last`).
+//! and Escape are the menu's (`MessageBoxEvent::MenuKey`), Tab with Shift too. Arrow Up in an empty box asks to edit
+//! the last message, alone, with Shift, with Alt and Shift, and with ⌘ on macOS (`edits_last`). The box is a tab stop,
+//! as the source's field is, and with no menu open Tab and Shift+Tab take the focus to the window's next and previous
+//! stops (#338).
 //! It grows to 132 px, then scrolls; copying puts the names in the plain text and the raw text beside it.
 //!
 //! In the message box and a message's edit box (`formatting`), Ctrl or ⌘ with B, I or U, and with Shift and X, write
@@ -30,7 +32,7 @@ actions!(
     message_box,
     [
         Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, AltShiftUp, SelectAll, Home, End,
-        SelectHome, SelectEnd, TextStart, TextEnd, SelectTextStart, SelectTextEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, DeleteWord, Submit, Newline, Escape, Tab, Undo,
+        SelectHome, SelectEnd, TextStart, TextEnd, SelectTextStart, SelectTextEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, DeleteWord, Submit, Newline, Escape, Tab, ShiftTab, Undo,
         Redo, SubmitArea
     ]
 );
@@ -82,6 +84,7 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-enter", SubmitArea, ctx),
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("tab", Tab, ctx),
+        KeyBinding::new("shift-tab", ShiftTab, ctx),
         KeyBinding::new("secondary-z", Undo, ctx),
         KeyBinding::new("secondary-shift-z", Redo, ctx),
         // Ctrl Y redoes too, and ⌘Y on macOS everywhere but in a message's edit box, as the source's historyKey has it.
@@ -611,7 +614,7 @@ impl EventEmitter<MessageBoxEvent> for MessageBox {}
 impl MessageBox {
     pub fn new(cx: &mut Context<Self>, placeholder: impl Into<SharedString>) -> Self {
         MessageBox {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: String::new(),
             placeholder: placeholder.into(),
             names: ChipNames::default(),
@@ -1003,7 +1006,17 @@ impl MessageBox {
         if self.menu_open {
             cx.emit(MessageBoxEvent::MenuKey(MenuKey::Pick));
         } else {
-            window.focus_next();
+            crate::ui::focus::tab(false, window);
+        }
+    }
+
+    /// Shift+Tab: the menu's pick while one is open, as the source's `e.key === "Tab"` is with Shift held too; else the
+    /// focus back to the window's stop before the box, the message list (#338).
+    fn shift_tab(&mut self, _: &ShiftTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(MessageBoxEvent::MenuKey(MenuKey::Pick));
+        } else {
+            crate::ui::focus::tab(true, window);
         }
     }
 
@@ -1652,6 +1665,7 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(Self::tab))
+            .on_action(cx.listener(Self::shift_tab))
             .on_action(cx.listener(Self::undo_step))
             .on_action(cx.listener(Self::redo_step))
             .on_key_down(cx.listener(Self::on_key_down))

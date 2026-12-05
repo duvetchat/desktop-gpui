@@ -1,6 +1,7 @@
-//! A one-line text field: GPUI's own input example (gpui 0.2.2, examples/input.rs) with the app's needs: a
-//! password mode that draws bullets, a disabled state, a length cap (`maxlength`), and events for each change and for
-//! Enter. Its look (the sunk well, the focus ring) is the caller's: this draws the line, caret and selection.
+//! A one-line text field: GPUI's own input example (gpui 0.2.2, examples/input.rs) with the app's needs: a password
+//! mode that draws bullets, a disabled state, a length cap (`maxlength`), and events for each change and for Enter. Its
+//! look (the sunk well, the focus ring) is the caller's: this draws the line, caret and selection. It's a tab stop, as
+//! an `<input>` is, but while it's disabled (#338).
 use std::ops::Range;
 
 use gpui::{
@@ -152,7 +153,7 @@ impl EventEmitter<InputEvent> for TextInput {}
 impl TextInput {
     pub fn new(cx: &mut Context<Self>, placeholder: impl Into<SharedString>) -> Self {
         TextInput {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: "".into(),
             placeholder: placeholder.into(),
             selected_range: 0..0,
@@ -208,6 +209,8 @@ impl TextInput {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if self.disabled != disabled {
             self.disabled = disabled;
+            // Tab passes a disabled field by, as it passes a disabled <input>.
+            self.focus_handle = self.focus_handle.clone().tab_stop(!disabled);
             cx.notify();
         }
     }
