@@ -60,10 +60,7 @@ impl AccountForm {
     /// The form as the account has it; the account in use joins the device's list with its current tokens.
     pub fn new(cx: &mut Context<AppView>) -> Self {
         let me = store(cx).read(cx).state.current_user.clone();
-        let accounts = match me.as_ref().and_then(accounts::account_for_user) {
-            Some(a) => accounts::remember_account(a),
-            None => accounts::read_accounts(),
-        };
+        let accounts = me.as_ref().map_or_else(accounts::read_accounts, accounts::remember_current);
         let field = |cx: &mut Context<AppView>, placeholder: String, text: String, max: Option<usize>| {
             let input = cx.new(|cx| {
                 let mut i = TextInput::new(cx, placeholder);
@@ -256,16 +253,9 @@ impl AppView {
         bars
     }
 
-    fn switch_to_account(&mut self, account: StoredAccount, cx: &mut Context<Self>) {
-        let st = store(cx).read(cx).state.clone();
-        if Some(account.id.as_str()) == st.me() {
-            return;
-        }
-        // The account in use may have renewed its tokens since the list was read: keep what's current before leaving it.
-        if let Some(current) = st.current_user.as_ref().and_then(accounts::account_for_user) {
-            accounts::remember_account(current);
-        }
-        accounts::activate_account(&account);
+    /// pageSettingsHost.switchAccount: the app again, as the account whose tokens are now the session's (Settings' list
+    /// and the status menu's accounts switch through accounts::switch_to_account, #809).
+    pub(crate) fn switch_account(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
         super::reset_store(cx);
         cx.emit(crate::app::Navigate(crate::app::Route::App));
@@ -289,6 +279,24 @@ impl AppView {
             cx.notify();
             return;
         }
+        self.show_add_account(cx);
+    }
+
+    /// The status menu's Add account (#809): Settings on My account, with its form for signing in to another account
+    /// shown, as the screen takes a section asked of it (settingsRequest).
+    pub(crate) fn open_settings_to_add_account(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            self.open_settings(cx);
+        }
+        self.settings_section = super::Section::Account;
+        if self.form().is_some_and(|f| f.add.is_none()) {
+            self.show_add_account(cx);
+        }
+        cx.notify();
+    }
+
+    /// The form for signing in to another account, shown.
+    fn show_add_account(&mut self, cx: &mut Context<Self>) {
         let email = cx.new(|cx| TextInput::new(cx, t("auth_email_placeholder")));
         let password = cx.new(|cx| {
             let mut i = TextInput::new(cx, t("auth_sign_in_password_placeholder"));
@@ -447,7 +455,10 @@ impl AppView {
             } else {
                 let (a1, a2) = (acc.clone(), acc.clone());
                 r = r
-                    .child(ui::button(SharedString::from(format!("acc-switch-{}", acc.id)), t("settings_accounts_switch"), Variant::Secondary, Size::Sm, false, cx).on_click(cx.listener(move |this, _, _, cx| this.switch_to_account(a1.clone(), cx))))
+                    .child(ui::button(SharedString::from(format!("acc-switch-{}", acc.id)), t("settings_accounts_switch"), Variant::Secondary, Size::Sm, false, cx).on_click(cx.listener(move |this, _, _, cx| {
+                        let user = store(cx).read(cx).state.current_user.clone();
+                        accounts::switch_to_account(&a1, user.as_ref(), || this.switch_account(cx));
+                    })))
                     .child(
                         recipes::danger_icon_button(SharedString::from(format!("acc-remove-{}", acc.id)), "trash-2", cx)
                             .tooltip(ui::tooltip::tip(t("settings_accounts_remove"), None))

@@ -1892,6 +1892,7 @@
 	"space_upload_image_choose": "Tooltip of the button that picks the new emoji's or sticker's image.",
 	"space_upload_name": "Label of the new emoji's or sticker's name field. Noun.",
 	"space_uploading": "[short] The Upload button while the image goes up, before its progress is known.",
+	"status_add_account": "[short] The status menu's item under the accounts saved on this device, alone while only the one in use is saved: opens Settings on My account with its form for signing in to another account, which stays signed in on this device.",
 	"status_change_failed": "A notice after changing the user's status failed.",
 	"status_custom_clear": "[short] The custom status dialog's button that takes the user's custom status away at once, its text and its emoji. A verb.",
 	"status_custom_emoji_pick": "The custom status dialog's emoji button, which opens the emoji picker: its tooltip, and its name for a screen reader.",
