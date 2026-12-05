@@ -14,7 +14,7 @@ use crate::common::avatar_url;
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::theme::{Theme, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// Someone in a voice room or a call, as their tiles draw them.
 #[derive(Clone, Debug)]
@@ -268,8 +268,10 @@ impl AppView {
                                         .justify_center()
                                         .rounded(px(10.))
                                         .bg(th.c.media_scrim)
-                                        .invisible()
-                                        .group_hover(SharedString::from(format!("tile-{key}")), |s| s.visible())
+                                        // Faded out, not hidden: Tab still reaches it, and the keyboard's focus shows it.
+                                        .opacity(0.)
+                                        .group_hover(SharedString::from(format!("tile-{key}")), |s| s.opacity(1.))
+                                        .when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.)))
                                         .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
                                         .cursor_pointer()
                                         .tooltip(ui::tooltip::tip(t("call_full_screen"), None))
@@ -277,7 +279,11 @@ impl AppView {
                                             cx.stop_propagation();
                                             this.enter_stream_full_screen(&full, cx);
                                         }))
-                                        .child(ui::lucide("maximize", 13., th.c.media_ink)),
+                                        .child(ui::lucide("maximize", 13., th.c.media_ink))
+                                        .focus_stop(px(10.), None)
+                                        // The tile's menu on the menu key too, as the source's contextmenu reaches the tile
+                                        // from what's in it (pickTile).
+                                        .menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade())),
                                 );
                         content.push(
                             corner.child(
@@ -293,8 +299,9 @@ impl AppView {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(th.c.media_ink)
-                                .invisible()
-                                .group_hover(SharedString::from(format!("tile-{key}")), |s| s.visible())
+                                .opacity(0.)
+                                .group_hover(SharedString::from(format!("tile-{key}")), |s| s.opacity(1.))
+                                .when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.)))
                                 .hover(move |s| s.bg(hover))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -303,7 +310,9 @@ impl AppView {
                                     cx.notify();
                                 }))
                                 .child(ui::lucide("screen-share-off", 13., th.c.media_ink))
-                                .child(t("call_stop_watching_short")),
+                                .child(t("call_stop_watching_short"))
+                                .focus_stop(px(10.), None)
+                                .menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade())),
                             )
                             .into_any_element(),
                         );
@@ -326,7 +335,8 @@ impl AppView {
                                             cx.stop_propagation();
                                             crate::voice::start_watching(&sharer);
                                             cx.notify();
-                                        })),
+                                        }))
+                                        .menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade())),
                                 )
                             })
                             .into_any_element(),
@@ -343,7 +353,7 @@ impl AppView {
                         None => crate::shell::stream_window::Person { id: id.clone(), name: crate::i18n::t("shell_unknown_person"), avatar: None },
                     })
                     .collect();
-                let badge = self.eye_badge(&key, named, me.clone(), cx);
+                let badge = self.eye_badge(&key, named, me.clone(), cx).menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade()));
                 content.push(div().absolute().top(px(10.)).left(px(10.)).child(badge).into_any_element());
             }
         }
@@ -376,28 +386,12 @@ impl AppView {
             });
         let tile_speaking = speaking && tile.kind == TileKind::Person;
         let press = (scope.to_string(), tile.key.clone(), tiles.to_vec());
-        let mut el = div()
-            .id(SharedString::from(format!("tile-{key}")))
-            .group(SharedString::from(format!("tile-{key}")))
-            .relative()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .cursor_pointer()
-            // A tile's menu on a right-click: its person's member menu (desktop#672), as the sidebar's voice people have
-            // it, with the voice items the user may use on them in a Space's voice room, or a conversation's in a call;
-            // then the tile's own (#445): Focus or Back to grid, as its click, and on someone's screen Watch stream or
-            // Stop watching.
-            .on_mouse_down(gpui::MouseButton::Right, tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade()))
-            .on_click(cx.listener(move |this, _, _, cx| this.press_tile(&press.0, &press.2, &press.1, cx)));
-        el = match size {
-            Size::Strip => el.h_full().max_w(px(150.)).flex_1().rounded(px(16.)),
-            Size::Call => el.w(px(180.)).h(px(136.)).flex_none().rounded(px(18.)),
-            _ => el.size_full().flex_1().rounded(px(20.)),
-        };
+        let radius = px(match size {
+            Size::Strip => 16.,
+            Size::Call => 18.,
+            _ => 20.,
+        });
+        let mut el = div().relative().size_full().min_w_0().min_h_0().flex().items_center().justify_center().overflow_hidden().rounded(radius);
         // A call's tile: its edge a border inside its box, which frames the video where a ring lay over it; its badges sit
         // 1 px further in (#800).
         el = if call {
@@ -408,10 +402,31 @@ impl AppView {
         if call && tile_speaking {
             el = el.shadow(glow(&th));
         }
-        el.children(content)
-            .child(label)
-            .when(tile_speaking, |d| d.child(ui::ring(2., th.c.alive, px(if size == Size::Call { 18. } else if small { 16. } else { 20. }))))
-            .into_any_element()
+        let el = el.children(content).child(label).when(tile_speaking, |d| d.child(ui::ring(2., th.c.alive, radius)));
+        // The tile is a role=button Tab reaches (tabindex 0), Enter and Space its click. Its ring goes 2 px out, which
+        // the tile's own clip would cut, as an outline isn't: the stop is a box of the tile's size round it.
+        let stop = div()
+            .id(SharedString::from(format!("tile-{key}")))
+            .group(SharedString::from(format!("tile-{key}")))
+            .relative()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.press_tile(&press.0, &press.2, &press.1, cx)));
+        match size {
+            Size::Strip => stop.h_full().max_w(px(150.)).flex_1(),
+            Size::Call => stop.w(px(180.)).h(px(136.)).flex_none(),
+            _ => stop.size_full().flex_1(),
+        }
+        .child(el)
+        .focus_stop(radius, None)
+        // A tile's menu on a right-click, and on the menu key: its person's member menu (desktop#672), as the sidebar's
+        // voice people have it, with the voice items the user may use on them in a Space's voice room, or a
+        // conversation's in a call; then the tile's own (#445): Focus or Back to grid, as its click, and on someone's
+        // screen Watch stream or Stop watching.
+        .menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade()))
+        .into_any_element()
     }
 }
 

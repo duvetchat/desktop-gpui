@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::theme;
-use crate::ui::{self, LitHover, Size, Variant};
+use crate::ui::{self, LitHover, Size, Variant, focus::FocusStop};
 
 const PREFS_KEY: &str = "duvet.media_window.v1";
 /// The window's size the first time: the call panel's, with the window's own strip.
@@ -236,7 +236,9 @@ impl AppView {
                         .tooltip(ui::tooltip::tip(t("call_show_voice_controls"), None))
                         .on_click(cx.listener(|this, _, _, cx| this.show_media_window(cx)))
                         .child(ui::lit_lucide("picture-in-picture-2", 15., th.c.ink2, hover_ink))
-                        .child(div().min_w_0().flex_1().line_height(gpui::relative(1.25)).child(t("call_voice_controls_popped_out"))),
+                        .child(div().min_w_0().flex_1().line_height(gpui::relative(1.25)).child(t("call_voice_controls_popped_out")))
+                        // A button with the app's default ring, rounded-lg.
+                        .focus_stop(px(8.), None),
                 )
                 .child(
                     ui::button("media-put-back", t("call_put_back"), Variant::Secondary, Size::Sm, false, cx)

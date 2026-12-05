@@ -9,10 +9,11 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 
+use super::focus::{FocusStop, Stop};
 use crate::theme::{radius, theme};
 
 /// SELECT: the field, its box kept in `bounds` for the menu that opens under it.
-pub fn select_field(id: impl Into<ElementId>, text: impl Into<SharedString>, bounds: Rc<Cell<Bounds<Pixels>>>, cx: &App) -> Stateful<gpui::Div> {
+pub fn select_field(id: impl Into<ElementId>, text: impl Into<SharedString>, bounds: Rc<Cell<Bounds<Pixels>>>, cx: &App) -> Stop<Stateful<gpui::Div>> {
     let th = theme(cx);
     div()
         .id(id)
@@ -31,6 +32,9 @@ pub fn select_field(id: impl Into<ElementId>, text: impl Into<SharedString>, bou
         .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full())
         .child(div().min_w_0().truncate().child(text.into()))
         .child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(super::lucide("chevron-down", 14., th.c.ink2)))
+        // A tab stop, as a select is, marked by SELECT's own ring for the keyboard (ring-2 in the accent, right round it).
+        .focus_stop(radius::TILE, None)
+        .mark(super::ring(2., th.c.accent, radius::TILE))
 }
 
 /// The options' menu under the field, or over it where there's no room below, as Chromium opens a select's popup: each a
@@ -44,7 +48,7 @@ pub fn select_menu(field: Bounds<Pixels>, options: Vec<AnyElement>, moves: Optio
 }
 
 /// pillClass: a 28 px chip, the chosen one in the chosen fill and its ink, the others raised.
-pub fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool, cx: &App) -> Stateful<gpui::Div> {
+pub fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool, cx: &App) -> Stop<Stateful<gpui::Div>> {
     let th = theme(cx);
     div()
         .id(id)
@@ -61,4 +65,6 @@ pub fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bo
         .when(picked, |d| d.bg(th.c.chosen).text_color(th.c.chosen_ink))
         .when(!picked, |d| d.bg(th.c.pill).text_color(th.c.ink).shadow(th.shadow.raised.clone()))
         .child(label.into())
+        // A tab stop, as Toggle.Root's button is.
+        .focus_stop(radius::TILE, None)
 }

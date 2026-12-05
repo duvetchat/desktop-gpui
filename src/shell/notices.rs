@@ -13,10 +13,10 @@ use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, Par
 
 use crate::chat::model::GatewayMessage;
 use crate::i18n::t;
-use crate::shell::AppView;
+use crate::shell::{AppView, SharedMenu, menu_handler};
 use crate::store::store;
 use crate::theme::{Theme, faces, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// How a message notifies: not at all, with Duvet's notice, or with the system's notification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +176,10 @@ pub struct Notices {
     waiting: Vec<Notify>,
     /// The stack fans out under the pointer.
     pub hovered: bool,
+    /// The stack's focus, no tab stop: it fans out while the focus is in it too (group-focus-within), so a notice the
+    /// keys reach shows whole, and a press on it between its buttons takes the focus there, as on the source's
+    /// ContextMenu target (tabindex -1).
+    focus: Option<gpui::FocusHandle>,
     /// The messages whose notification is the system's (a toast), not Duvet's notice.
     system: Vec<String>,
 }
@@ -471,17 +475,19 @@ impl AppView {
         let left = column_left + (column - width) / 2.;
         let st = store(cx).read(cx).state.clone();
         let shown = self.notices.shown.clone();
-        let stack = if self.notices.hovered {
+        let focus = self.notices.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let stack = if self.notices.hovered || focus.contains_focused(window, cx) {
             let mut col = div().flex().flex_col().gap(px(8.)).w(px(width));
             for (i, notice) in shown.into_iter().enumerate() {
-                col = col.child(self.notice_card(notice, i, &st, &th, cx));
+                col = col.child(self.notice_card(notice, i, false, &st, &th, cx));
             }
             col
         } else {
-            // Painted back to front: the oldest first, the newest in the flow, giving the stack its height.
+            // Painted back to front: the oldest first, the newest in the flow, giving the stack its height. Tab reaches
+            // the newest alone, the source's first, which fans the stack out for the others in their order.
             let mut stack = div().relative().w(px(width));
             for (i, notice) in shown.into_iter().enumerate().rev() {
-                let card = self.notice_card(notice, i, &st, &th, cx);
+                let card = self.notice_card(notice, i, i > 0, &st, &th, cx);
                 let inset = width * 0.045 * i as f32 / 2.;
                 stack = stack.child(if i == 0 {
                     div().relative().w_full().child(card)
@@ -503,6 +509,7 @@ impl AppView {
                 .child(
                     div()
                         .id("mention-notices")
+                        .track_focus(&focus)
                         .on_hover(move |hovered, _, cx| {
                             let _ = view.update(cx, |this, cx| {
                                 if this.notices.hovered != *hovered {
@@ -519,7 +526,8 @@ impl AppView {
 
     /// A notice (Notice.svelte's floating card, 18 px corners): the author's picture, who and where, and the text on
     /// two lines at most as a reply's quote draws it; its × shows under the pointer.
-    fn notice_card(&mut self, notice: MentionNotice, i: usize, st: &crate::store::state::State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn notice_card(&mut self, notice: MentionNotice, i: usize, behind: bool, st: &crate::store::state::State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("notice-{}", notice.id));
         let place = if notice.dm { "dm" } else { "named" };
         let name = if notice.place_name.is_empty() { t("shell_chat_group_untitled") } else { notice.place_name.clone() };
@@ -542,9 +550,9 @@ impl AppView {
         let close = notice.id.clone();
         let hover = th.c.hover;
         // Its menu (#445): Open and Dismiss, as its click and its ×; it goes with the last notice.
-        let menu = {
+        let menu: SharedMenu = {
             let notice = notice.clone();
-            crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, _| {
+            std::rc::Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, _| {
                 use crate::chat::context_menus::Item;
                 if this.notices.shown.is_empty() {
                     return vec![];
@@ -556,14 +564,14 @@ impl AppView {
                         this.notices.dismiss(&id);
                     }),
                 ]]
-            })
+            }))
         };
         // notice-in, and its `out:fly` 20 px up (#400).
         let shown = SharedString::from(format!("notice-shown-{}", notice.id));
         crate::motion::surface(crate::motion::Surface::Notice, shown, div()
             .id(SharedString::from(format!("notice-card-{}", notice.id)))
             .group(group.clone())
-            .on_mouse_down(gpui::MouseButton::Right, menu)
+            .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
             .occlude()
             .relative()
             .flex()
@@ -591,7 +599,12 @@ impl AppView {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_notice(open.clone(), cx)))
                     .child(div().flex_none().child(ui::avatar::avatar(SharedString::from(format!("notice-av-{}", notice.id)), notice.author_avatar.clone(), &notice.author_name, 36.)))
-                    .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.)).child(head_el).child(text)),
+                    .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.)).child(head_el).child(text))
+                    // A button marked its own way (focus-override): the accent's 2 px shadow right round its 17 px corners.
+                    .focus_stop(px(17.), None)
+                    .mark(ui::ring(2., th.c.accent, px(17.)))
+                    .skip(behind)
+                    .menu(menu_handler(menu.clone())),
             )
             .child(
                 div()
@@ -614,7 +627,12 @@ impl AppView {
                             cx.notify();
                         }
                     }))
-                    .child(ui::lucide("x", 13., th.c.ink2)),
+                    .child(ui::lucide("x", 13., th.c.ink2))
+                    // A button with the app's default ring, shown while the keyboard's focus is on it (focus-visible:opacity-100).
+                    .when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.)))
+                    .focus_stop(px(8.), None)
+                    .skip(behind)
+                    .menu(menu_handler(menu)),
             ))
     }
 }

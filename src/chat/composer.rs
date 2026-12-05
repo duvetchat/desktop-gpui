@@ -9,8 +9,14 @@ use crate::chat::emoji_data::{self, CustomEmoji};
 use crate::chat::members::Member;
 use crate::i18n::{Piece, rich, t, tv};
 use crate::shell::AppView;
+use crate::chat::context_menus::BoxOf;
 use crate::theme::{Theme, faces, radius};
-use crate::ui::{self, avatar::avatar, message_box::MessageBox};
+use crate::ui::{self, avatar::avatar, focus::FocusStop, message_box::MessageBox};
+
+/// Which box a draft's key is: a thread's (`thread:<root id>`) or a chat's.
+fn box_of(key: &str) -> BoxOf {
+    if key.starts_with("thread:") { BoxOf::Thread } else { BoxOf::Chat(key.to_string()) }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -135,7 +141,7 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
         .child(head);
     for (i, item) in s.items.iter().enumerate() {
         let lit = i == s.selected;
-        let (r1, r2, e1, e2) = (room.to_string(), room.to_string(), entity.clone(), entity.clone());
+        let (r1, r2, r3, e1, e2, e3) = (room.to_string(), room.to_string(), room.to_string(), entity.clone(), entity.clone(), entity.clone());
         let mut row = div()
             .id(SharedString::from(format!("suggest-{room}-{i}")))
             .relative()
@@ -195,7 +201,14 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
                 row.child(glyph).child(div().truncate().font_family(faces::MONO).text_size(px(12.5)).text_color(th.c.ink).child(format!(":{}:", name.replace(' ', "_"))))
             }
         };
-        list = list.child(row);
+        // An option's button is a tab stop, its press kept off the box's focus (onmousedown's preventDefault); its keyboard
+        // click picks it and gives the box the focus back.
+        list = list.child(row.on_click(ui::keyed_click(move |_, window, cx| {
+            let _ = e3.update(cx, |this, cx| {
+                this.pick_suggestion(&r3, Some(i), cx);
+                this.focus_box_of(&box_of(&r3), window, cx);
+            });
+        })).focus_stop(radius::TILE, None));
     }
     let _ = cx;
     Some(list.into_any_element())
@@ -258,6 +271,7 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         button("voice-note", "mic", t("chat_recording_start"), th)
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, _, cx| this.start_recording(&room, cx)))
+            .focus_stop(px(12.), None)
             .into_any_element()
     } else {
         let room = room.to_string();
@@ -280,21 +294,28 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             .on_click(cx.listener(move |this, _, _, cx| this.send_from_box(&room, cx)))
             .child(ui::lucide("arrow-up", 18., th.c.on_accent))
             .tooltip(ui::tooltip::tip(t("chat_send"), None))
+            .focus_stop(px(17.), None)
             .into_any_element()
     };
     let (r1, r2) = (room.to_string(), room.to_string());
+    // The picker's button, where it's drawn: the picker opens over it, from the keyboard too.
+    let smile_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+    let smile_noted = smile_at.clone();
     let smile = button("emoji", "smile-plus", t("chat_picker_all"), th)
+        .relative()
+        .child(gpui::canvas(move |b, _, _| smile_noted.set(b), |_, _, _, _| {}).absolute().size_full())
         .when(picker_open, |d| d.bg(th.c.accent_tint))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
             if this.picker.is_some() {
                 this.close_picker(window, cx);
                 return;
             }
             // side top, align end, 10 px off: the panel's bottom right over the button's top right.
-            let at = ev.position();
-            this.open_picker(crate::chat::picker::Target::Box(r1.clone()), crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(17.), at.y - px(27.)), window, cx);
-        }));
+            let at = smile_at.get();
+            this.open_picker(crate::chat::picker::Target::Box(r1.clone()), crate::chat::picker::Tab::Emoji, gpui::point(at.right(), at.top() - px(10.)), window, cx);
+        }))
+        .focus_stop(px(12.), None);
     // The + button, where it's drawn: its menu opens over it.
     let plus_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
     let noted = plus_at.clone();
@@ -305,7 +326,8 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
             this.plus_menu = Some((r2.clone(), plus_at.get()));
             cx.notify();
-        }));
+        }))
+        .focus_stop(px(12.), None);
     // The field is flush with what holds it (desktop#803): no fill, shadow or line of its own, its buttons and its text
     // on the bar. With no edge, the room round its text shows as its own, so a press there goes into the text
     // (take_press): its own room by its buttons and its text's padding here, and the bar's padding and the strip under
@@ -357,7 +379,7 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
     for (i, f) in files.iter().enumerate() {
         let name = crate::chat::attachments::display_name(&f.name);
         let spoiler = crate::chat::attachments::is_spoiler(&f.name);
-        let (r1, r2) = (room.to_string(), room.to_string());
+        let (r1, r2, of1, of2) = (room.to_string(), room.to_string(), box_of(room), box_of(room));
         let small = |id: String, glyph: &'static str, lit: bool, th: &Theme| {
             let hover = th.c.hover;
             div()
@@ -372,6 +394,7 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
                 .when(lit, |d| d.bg(th.c.accent_tint))
                 .when(!lit, |d| d.hover(move |s| s.bg(hover)))
                 .child(ui::lucide(glyph, 14., if lit { th.c.accent_text } else { th.c.ink2 }))
+                .focus_stop(px(6.), None)
         };
         row = row.child(
             div()
@@ -391,12 +414,21 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
                 .child(
                     small(format!("spoil-{room}-{i}"), if spoiler { "eye-off" } else { "eye" }, spoiler, th)
                         .tooltip(ui::tooltip::tip(t(if spoiler { "chat_file_spoiler_remove" } else { "chat_file_spoiler_mark" }), None))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_draft_spoiler(&r1, i, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.toggle_draft_spoiler(&r1, i, cx);
+                            this.focus_box_of(&of1, window, cx);
+                        }))
+                        // The file's menu on the menu key too, as the source's strip picks the file its contextmenu came from.
+                        .menu(crate::chat::context_menus::draft_file_menu(cx.entity().downgrade(), room.to_string(), i)),
                 )
                 .child(
                     small(format!("unfile-{room}-{i}"), "x", false, th)
                         .tooltip(ui::tooltip::tip(tv("chat_file_remove", &[("name", name.into())]), None))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_draft_file(&r2, i, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.remove_draft_file(&r2, i, cx);
+                            this.focus_box_of(&of2, window, cx);
+                        }))
+                        .menu(crate::chat::context_menus::draft_file_menu(cx.entity().downgrade(), room.to_string(), i)),
                 ),
         );
     }

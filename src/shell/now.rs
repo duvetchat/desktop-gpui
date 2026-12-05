@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
@@ -16,10 +18,10 @@ use crate::model::ROOM_VOICE;
 use crate::permissions::{flag, has_permission, shown_rooms};
 use crate::shell::pane::OpenHow;
 use crate::shell::sidebar::{chevron, chevron_in, space_icon, with_presence};
-use crate::shell::AppView;
+use crate::shell::{AppView, SharedMenu, menu_handler};
 use crate::store::state::State;
 use crate::theme::{Theme, theme};
-use crate::ui::{self, LitHover, Size, avatar::avatar};
+use crate::ui::{self, LitHover, Size, avatar::avatar, focus::FocusStop};
 
 pub const NOW_PREFS_KEY: &str = "duvet.nav.now.v1";
 /// The busiest voice rooms shown before "N more rooms".
@@ -174,9 +176,9 @@ impl AppView {
                 let hover = th.c.sb_hover;
                 // Its right-click opens its chat, as the card's click does, and joins it, as its Join, but while the
                 // user's own call, placed on another device, still rings there (#753).
-                let menu = {
+                let menu: SharedMenu = {
                     let (id, name) = (id.clone(), name.clone());
-                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                    Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
                         use crate::chat::context_menus::Item;
                         let st = &crate::store::store(cx).read(cx).state;
                         if !st.conversations_with_calls.contains(&id) {
@@ -196,14 +198,14 @@ impl AppView {
                             }));
                         }
                         vec![items]
-                    })
+                    }))
                 };
                 // A call comes with fade-in and goes with its `out:fade` (#400).
                 list = list.child(crate::motion::surface(
                     crate::motion::Surface::Fade,
                     SharedString::from(format!("now-call-shown-{id}")),
                     card(&th)
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                         .child(
                             div()
                                 .id(SharedString::from(format!("now-call-{id}")))
@@ -223,11 +225,15 @@ impl AppView {
                                 .hover(move |s| s.bg(hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&open, OpenHow::Here, cx)))
                                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(crate::theme::mix_alpha(th.c.alive, 0.14)).child(ui::lucide("phone", 16., th.c.alive_text)))
-                                .child(card_text(name, t(note), &th)),
+                                .child(card_text(name, t(note), &th))
+                                // The card's row button (FOCUS_RING_INSET); the card itself takes no focus (withoutFocus).
+                                .focus_stop(px(10.), None)
+                                .ring_inside(px(0.))
+                                .menu(menu_handler(menu.clone())),
                         )
                         .children(offers_join.then(|| {
                             let (join, members) = (id.clone(), st.conversations.iter().find(|c| &c.id == id).map(|c| c.members.iter().map(|m| m.user_id.clone()).collect::<Vec<_>>()).unwrap_or_default());
-                            ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx).on_click(cx.listener(move |_, _, _, cx| {
+                            ui::button(SharedString::from(format!("now-join-{id}")), t("shell_now_join"), ui::Variant::Primary, Size::Sm, false, cx).menu(menu_handler(menu.clone())).on_click(cx.listener(move |_, _, _, cx| {
                                 let (join, members) = (join.clone(), members.clone());
                                 crate::store::store(cx).update(cx, |s, cx| {
                                     s.join_conversation_call(&join, members);
@@ -245,9 +251,9 @@ impl AppView {
                 // Its right-click has its answers while none is on its way, then who sent it: their profile beside the
                 // card, and their ID (#753).
                 let at: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> = Default::default();
-                let menu = {
+                let menu: SharedMenu = {
                     let (id, user, at) = (req.id.clone(), other.id.clone(), at.clone());
-                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                    Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
                         use crate::chat::context_menus::Item;
                         if !crate::store::store(cx).read(cx).state.pending.iter().any(|r| r.id == id) {
                             return vec![];
@@ -272,7 +278,7 @@ impl AppView {
                                 Item::copy("copy", t("people_menu_copy_id"), user.clone()),
                             ],
                         ]
-                    })
+                    }))
                 };
                 list = list.child(
                     card(&th)
@@ -281,7 +287,7 @@ impl AppView {
                             let at = at.clone();
                             gpui::canvas(move |b, _, _| at.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
                         })
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                         .child(
                             div()
                                 .min_w_0()
@@ -293,8 +299,8 @@ impl AppView {
                                 .child(avatar(SharedString::from(format!("now-req-{}", req.id)), avatar_url(other.avatar.as_deref()), &name, 32.))
                                 .child(card_text(name.clone(), t("shell_now_wants_friends"), &th)),
                         )
-                        .child(ui::icon_button(SharedString::from(format!("now-accept-{}", req.id)), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&yes, true, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
-                        .child(ui::icon_button(SharedString::from(format!("now-decline-{}", req.id)), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&no, false, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
+                        .child(ui::icon_button(SharedString::from(format!("now-accept-{}", req.id)), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&yes, true, cx)), cx).menu(menu_handler(menu.clone())).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
+                        .child(ui::icon_button(SharedString::from(format!("now-decline-{}", req.id)), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_request(&no, false, cx)), cx).menu(menu_handler(menu.clone())).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
                 );
             }
             for inv in &invites {
@@ -304,9 +310,9 @@ impl AppView {
                 let busy = self.answering.contains(&id);
                 let (yes, no) = (id.clone(), id.clone());
                 // Its right-click has its answers, while none is on its way (#753).
-                let menu = {
+                let menu: SharedMenu = {
                     let id = id.clone();
-                    crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                    Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
                         use crate::chat::context_menus::Item;
                         let pending = crate::store::store(cx).read(cx).state.team_invites.iter().any(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()));
                         if !pending || this.answering.contains(&id) {
@@ -317,11 +323,11 @@ impl AppView {
                             Item::new("check", t("shell_now_accept"), move |this, _, cx| this.answer_invite(&a, true, cx)),
                             Item::new("x", t("shell_now_decline"), move |this, _, cx| this.answer_invite(&d, false, cx)).danger(),
                         ]]
-                    })
+                    }))
                 };
                 list = list.child(
                     card(&th)
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                         .child(
                             div()
                                 .min_w_0()
@@ -333,8 +339,8 @@ impl AppView {
                                 .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
                                 .child(card_text(team, tv("shell_now_team_invite", &[("name", by.into())]), &th)),
                         )
-                        .child(ui::icon_button(SharedString::from(format!("now-accept-{id}")), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&yes, true, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
-                        .child(ui::icon_button(SharedString::from(format!("now-decline-{id}")), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&no, false, cx)), cx).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
+                        .child(ui::icon_button(SharedString::from(format!("now-accept-{id}")), "check", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&yes, true, cx)), cx).menu(menu_handler(menu.clone())).tooltip(ui::tooltip::tip(t("shell_now_accept"), None)))
+                        .child(ui::icon_button(SharedString::from(format!("now-decline-{id}")), "x", Size::Md, false, busy, cx.listener(move |this, _, _, cx| this.answer_invite(&no, false, cx)), cx).menu(menu_handler(menu.clone())).tooltip(ui::tooltip::tip(t("shell_now_decline"), None))),
                 );
             }
             body = body.child(list);
@@ -379,9 +385,15 @@ impl AppView {
                             .hover(move |st| st.bg(hover))
                             .tooltip(ui::tooltip::tip(tv("shell_now_room_in_space", &[("room", room.name.clone().into()), ("space", sp.name.clone().into())]), None))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_room(&s, &r, OpenHow::Here, cx)))
-                            // Its right-click opens it, as its click does, joins its voice, as the room's Join does, and has
-                            // the room's own Copy room ID (#753).
-                            .on_mouse_down(gpui::MouseButton::Right, {
+                            .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 22., &th))
+                            .child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.alive))
+                            .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
+                            .child(face_stack(&format!("now-room-{room_id}"), &faces, more, 18., &th))
+                            // A tab stop, as its button (FOCUS_RING_INSET). Its right-click, and its menu key, open it, as its
+                            // click does, join its voice, as the room's Join does, and have the room's own Copy room ID (#753).
+                            .focus_stop(px(10.), None)
+                            .ring_inside(px(0.))
+                            .menu({
                                 let (space, room) = (space_id.clone(), room_id.clone());
                                 crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
                                     use crate::chat::context_menus::Item;
@@ -399,11 +411,7 @@ impl AppView {
                                         vec![Item::copy("copy", t("shell_room_copy_id"), room.clone())],
                                     ]
                                 })
-                            })
-                            .child(space_icon(sp.icon.as_deref().and_then(|i| avatar_url(Some(i))), &sp.name, 22., &th))
-                            .child(div().size(px(7.)).flex_none().rounded_full().bg(th.c.alive))
-                            .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room.name.clone()))
-                            .child(face_stack(&format!("now-room-{room_id}"), &faces, more, 18., &th)),
+                            }),
                     );
                 }
                 let more_rooms = live.len().saturating_sub(NOW_ROOMS);
@@ -429,7 +437,10 @@ impl AppView {
                                 cx.notify();
                             }))
                             .child(ui::lit_lucide(if prefs.all_rooms { "chevron-up" } else { "chevron-down" }, 13., th.c.ink2, ink))
-                            .child(if prefs.all_rooms { t("shell_now_busiest_only") } else { tv("shell_now_more_rooms", &[("count", more_rooms.into())]) }),
+                            .child(if prefs.all_rooms { t("shell_now_busiest_only") } else { tv("shell_now_more_rooms", &[("count", more_rooms.into())]) })
+                            // Its button's ring, inside its rounded-lg edge (rowFocus).
+                            .focus_stop(px(8.), None)
+                            .ring_inside(px(0.)),
                     );
                 }
             }
@@ -457,7 +468,9 @@ impl AppView {
                             .tooltip(ui::tooltip::tip(tip, None))
                             // The face's ring, then the face with the dot its Avatar draws (OnlineFriendFaces).
                             .child(ui::ring(2., th.c.sb_ring, px(13.)))
-                            .child(with_presence(avatar(SharedString::from(format!("now-face-{uid}")), src.clone(), name, 26.), 26., Some(*status), *mobile, th.c.sb_ring, &th)),
+                            .child(with_presence(avatar(SharedString::from(format!("now-face-{uid}")), src.clone(), name, 26.), 26., Some(*status), *mobile, th.c.sb_ring, &th))
+                            // Its button (FOCUS_RING), round.
+                            .focus_stop(px(13.), None),
                     );
                 }
                 if more > 0 {
@@ -472,7 +485,9 @@ impl AppView {
                             .text_color(th.c.ink2)
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.show_friends_view(cx)))
-                            .child(format!("+{more}")),
+                            .child(format!("+{more}"))
+                            // Its button (FOCUS_RING), a 26 px circle there.
+                            .focus_stop(px(13.), None),
                     );
                 }
                 body = body.child(row);
@@ -510,6 +525,9 @@ impl AppView {
             .when(folded, |d| d.child(count.to_string()))
             .child(div().flex_1())
             .child(div().mb(px(1.)).child(ui::lit_part(chevron(!folded, th), chevron_in(!folded, ink))))
+            // Its button's ring, inside its rounded-lg edge (rowFocus).
+            .focus_stop(px(8.), None)
+            .ring_inside(px(0.))
             .into_any_element()
     }
 

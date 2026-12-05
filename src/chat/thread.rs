@@ -13,7 +13,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{radius, theme};
-use crate::ui::{self, message_box::MessageBox};
+use crate::ui::{self, focus::FocusStop, message_box::MessageBox};
 
 /// The thread's box's padding round its field (pt-2 pb-3 px-4), whose bottom reaches the dialog's edge inside its
 /// border: a press there goes into the box's text (desktop#803).
@@ -174,8 +174,6 @@ impl AppView {
                                     .absolute()
                                     .top(px(6.))
                                     .right(px(6.))
-                                    .invisible()
-                                    .group_hover(group.clone(), |s| s.visible())
                                     .child(
                                         ui::icon_button(SharedString::from(format!("thr-reply-{id}")), "reply", ui::Size::Sm, false, false, {
                                             let e = entity.clone();
@@ -184,7 +182,12 @@ impl AppView {
                                                 let _ = e.update(cx, |this, cx| this.reply_in_thread(&id, window, cx));
                                             }
                                         }, cx)
-                                        .tooltip(ui::tooltip::tip(tv("chat_thread_reply_to", &[("name", author.clone().into())]), None)),
+                                        .tooltip(ui::tooltip::tip(tv("chat_thread_reply_to", &[("name", author.clone().into())]), None))
+                                        // opacity-0 until the card is hovered or the button has the focus (group-hover,
+                                        // focus-visible, group-focus-within): unseen, Tab still reaches it.
+                                        .opacity(0.)
+                                        .group_hover(group.clone(), |s| s.opacity(1.))
+                                        .focus(|s| s.opacity(1.)),
                                     ),
                             )
                         }),
@@ -264,6 +267,7 @@ impl AppView {
                             }))
                             .child(ui::lucide("at-sign", 13., if mention { th.c.accent_text } else { th.c.ink2 }))
                             .child(t(if mention { "chat_reply_mention_on" } else { "chat_reply_mention_off" }))
+                            .focus_stop(px(8.), None)
                     }))
                     .child(ui::icon_button("thr-reply-cancel", "x", ui::Size::Sm, false, false, {
                         let e = entity.clone();

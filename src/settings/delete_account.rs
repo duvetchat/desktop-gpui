@@ -10,7 +10,7 @@ use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 /// The API's name for a deleted account (serializers.DeletedUsername): what everyone sees, in every language.
 const DELETED_NAME: &str = "Deleted user";
@@ -184,7 +184,8 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let (space, team) = if is_space { (Some(id.clone()), None) } else { (None, Some(id.clone())) };
                                     this.open_owned(space, team, cx);
-                                })),
+                                }))
+                                .focus_stop(radius::ROW, None),
                         );
                     }
                     list = list.child(group);

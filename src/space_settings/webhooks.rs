@@ -21,7 +21,7 @@ use crate::settings::image_crop::CropTarget;
 use crate::settings::recipes::{self, Tone};
 use crate::shell::AppView;
 use crate::theme::{Palette, faces, radius, theme};
-use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -284,7 +284,8 @@ impl AppView {
     }
 
     /// avatarSlot: the picture (picked, or as it is) with Change and Remove on hover, or the webhook mark.
-    fn webhook_avatar_slot(&mut self, id: &str, size: f32, picked: Option<AnyElement>, pick: Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>, remove: Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn webhook_avatar_slot(&mut self, id: &str, size: f32, picked: Option<AnyElement>, pick: Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>, remove: Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let group = SharedString::from(format!("{id}-g"));
         let has = picked.is_some();
@@ -306,10 +307,14 @@ impl AppView {
                     cx.notify();
                 }))
                 .child(ui::lucide(icon, 12., ink))
+                .focus_stop(px(6.), None)
         };
+        // Its tools show under the pointer, and while the keys put the focus in them (group-focus-within).
+        let (focus, within) = ui::focus::keyed_within(SharedString::from(format!("{id}-focus")), window, cx);
         div()
             .id(SharedString::from(id.to_string()))
             .group(group.clone())
+            .track_focus(&focus)
             .relative()
             .flex_none()
             .size(px(size))
@@ -331,6 +336,7 @@ impl AppView {
                     .bg(scrim)
                     .opacity(0.)
                     .group_hover(group, |s| s.opacity(1.))
+                    .when(within, |d| d.opacity(1.))
                     .child(tool("pick", "camera", gpui::white(), t("room_webhook_avatar_change"), pick, cx))
                     .when(has, |d| d.child(tool("remove", "trash-2", th.c.call_red_ink, t("room_webhook_avatar_remove"), remove, cx))),
             )
@@ -368,6 +374,7 @@ impl AppView {
                         f.new_avatar = None;
                     }
                 }),
+                window,
                 cx,
             );
             let sp = space.clone();
@@ -472,6 +479,7 @@ impl AppView {
                                 *a = Some(Staged::Remove);
                             }
                         }),
+                        window,
                         cx,
                     );
                     let (sp, h) = (space.clone(), hook.clone());
@@ -513,7 +521,10 @@ impl AppView {
                     };
                     let (a, b, c, sp2, sp3) = (hook.clone(), hook.clone(), hook.clone(), space.clone(), space.clone());
                     let (ink, fill, warn) = reset_token_inks(&th.c);
+                    // Its tools show under the pointer, and while the keys put the focus in them (group-focus-within).
+                    let (focus, within) = ui::focus::keyed_within(SharedString::from(format!("hook-focus-{}", hook.id)), window, cx);
                     row = row
+                        .track_focus(&focus)
                         .child(pic)
                         .child(div().min_w_0().flex_1().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(hook.username.clone())).child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(line)))
                         .child(
@@ -522,6 +533,7 @@ impl AppView {
                                 .gap(px(4.))
                                 .opacity(0.)
                                 .group_hover(group, |s| s.opacity(1.))
+                                .when(within, |d| d.opacity(1.))
                                 .child(ui::icon_button(SharedString::from(format!("hook-rename-{}", hook.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, window, cx| this.start_webhook_edit(holder, &a, window, cx)), cx).tooltip(ui::tooltip::tip(t("room_webhook_rename"), None)))
                                 .child(
                                     div()
@@ -536,7 +548,8 @@ impl AppView {
                                         .lit_hover(move |s| s.bg(fill))
                                         .tooltip(ui::tooltip::tip(t("room_webhook_reset_token"), None))
                                         .on_click(cx.listener(move |this, _, _, cx| this.reset_webhook_token(holder, &sp2, &b, cx)))
-                                        .child(ui::lit_lucide("link-2", 16., ink, warn)),
+                                        .child(ui::lit_lucide("link-2", 16., ink, warn))
+                                        .focus_stop(radius::TILE, None),
                                 )
                                 .child(recipes::danger_icon_button(SharedString::from(format!("hook-del-{}", hook.id)), "trash-2", cx).tooltip(ui::tooltip::tip(t("room_webhook_delete"), None)).on_click(cx.listener(move |this, _, _, cx| this.delete_webhook(holder, &sp3, &c, cx)))),
                         );

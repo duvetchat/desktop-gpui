@@ -21,7 +21,7 @@ use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, theme};
-use crate::ui::{self, LitHover, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
+use crate::ui::{self, LitHover, avatar::avatar, focus::FocusStop, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
 
 /// One chat's message box as the view keeps it, which every pane on the chat shares: its draft, its reply, its
 /// suggestions and its command, as the source's drafts are the chat's. Each pane's list of the chat is its own
@@ -1648,6 +1648,7 @@ fn chat_intro(room: &str, space: &str, invite: Option<(WeakEntity<AppView>, Stri
             })
             .child(ui::lit_lucide("user-plus", 16., ink2, ink))
             .child(t("shell_invite_people"))
+            .focus_stop(px(12.), None)
     });
     div()
         .w_full()
@@ -2548,8 +2549,12 @@ pub fn encode(s: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 fn reply_bar(room: &str, line: &str, content: &str, names: &crate::chat::markdown::Names, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
+    // The bar's menu on a right-click, and on the menu key from its buttons too, as the source's contextmenu reaches the
+    // bar from them.
+    let menu: crate::ui::focus::OpenMenu = std::rc::Rc::new(menu);
+    let (m1, m2, m3) = (menu.clone(), menu.clone(), menu);
     div()
-        .on_mouse_down(gpui::MouseButton::Right, menu)
+        .on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| m1(ev, window, cx))
         .mb(px(6.))
         .h(px(32.))
         .flex()
@@ -2571,22 +2576,28 @@ fn reply_bar(room: &str, line: &str, content: &str, names: &crate::chat::markdow
                 .cursor_pointer()
                 .font_weight(FontWeight::BOLD)
                 .text_color(if mention { th.c.accent_text } else { th.c.ink2 })
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(v) = this.room_views.get_mut(&r1) {
                         if let Some(r) = v.reply.as_mut() {
                             r.1 = !r.1;
                         }
                     }
+                    // As the source's, it gives the box the focus back.
+                    this.focus_box_of(&crate::chat::context_menus::BoxOf::Chat(r1.clone()), window, cx);
                     cx.notify();
                 }))
                 .child(format!("@ {}", if mention { t("chat_reply_mention_on") } else { t("chat_reply_mention_off") }))
+                .focus_stop(px(6.), Some(m2))
         }))
-        .child(ui::icon_button("reply-cancel", "x", ui::Size::Sm, false, false, cx.listener(move |this, _, _, cx| {
-            if let Some(v) = this.room_views.get_mut(&r2) {
-                v.reply = None;
-            }
-            cx.notify();
-        }), cx))
+        .child(
+            ui::icon_button("reply-cancel", "x", ui::Size::Sm, false, false, cx.listener(move |this, _, _, cx| {
+                if let Some(v) = this.room_views.get_mut(&r2) {
+                    v.reply = None;
+                }
+                cx.notify();
+            }), cx)
+            .menu(move |ev, window, cx| m3(ev, window, cx)),
+        )
         .into_any_element()
 }
 

@@ -16,7 +16,7 @@ use super::account::Staged;
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::theme;
-use crate::ui::{self, Size as UiSize, Variant};
+use crate::ui::{self, Size as UiSize, Variant, focus::FocusStop};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -409,6 +409,11 @@ impl AppView {
                         .on_click(cx.listener(|this, _, _, cx| this.choose_crop_file(cx)))
                         .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("media_crop_choose")))
                         .child(div().mt(px(4.)).text_size(px(12.)).text_color(th.c.ink2).child(t("media_crop_formats")))
+                        // The label's hidden file input is the stop: its own ring is clipped away (sr-only), and the
+                        // label takes its hover's fill while the input has the focus (focus-within).
+                        .focus(move |s| s.bg(hover))
+                        .focus_stop(px(16.), None)
+                        .mark(div())
                         .into_any_element(),
                 );
             }

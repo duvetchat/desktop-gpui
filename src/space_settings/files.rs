@@ -36,7 +36,7 @@ impl AppView {
             let o = owner.clone();
             save = save.on_click(cx.listener(move |this, _, _, cx| this.save_bucket(&o, cx)));
         }
-        let (o1, o2) = (owner.clone(), owner.clone());
+        let (o1, o2, o_box) = (owner.clone(), owner.clone(), owner.clone());
         let inside = div()
             .flex()
             .flex_col()
@@ -58,7 +58,12 @@ impl AppView {
                         }
                         cx.notify();
                     }))
-                    .child(ui::checkbox("space-bucket-path-style-box", path_style, cx))
+                    .child(ui::checkbox("space-bucket-path-style-box", path_style, cx).on_click(ui::keyed_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.files_of(&o_box).and_then(|f| f.form.as_mut()) {
+                            form.path_style = !form.path_style;
+                        }
+                        cx.notify();
+                    }))))
                     .child(note),
             )
             .child(pair(labelled("space_bucket_field_total_limit", &form.max_mb, window, cx), labelled("space_bucket_field_file_limit", &form.upload_mb, window, cx)))

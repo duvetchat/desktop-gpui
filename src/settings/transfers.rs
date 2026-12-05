@@ -746,7 +746,22 @@ impl AppView {
             );
         }
         let disabled = shown.is_empty();
-        let o = owner.clone();
+        // The row's press, and its box's keyboard click (a `<label>`'s).
+        let pick_all = |o: Owner, cx: &mut Context<Self>| -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> {
+            Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                if let Some(f) = this.files_of(&o) {
+                    let ids: Vec<String> = shown_files(&f.attachments, &f.kinds).into_iter().map(|a| a.id.clone()).collect();
+                    if all {
+                        ids.iter().for_each(|i| {
+                            f.picked.remove(i);
+                        });
+                    } else {
+                        f.picked.extend(ids);
+                    }
+                }
+                cx.notify();
+            }))
+        };
         let select_all = div()
             .id("pick-all")
             .flex()
@@ -755,22 +770,8 @@ impl AppView {
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(th.c.ink)
-            .when(!disabled, |d| {
-                d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(f) = this.files_of(&o) {
-                        let ids: Vec<String> = shown_files(&f.attachments, &f.kinds).into_iter().map(|a| a.id.clone()).collect();
-                        if all {
-                            ids.iter().for_each(|i| {
-                                f.picked.remove(i);
-                            });
-                        } else {
-                            f.picked.extend(ids);
-                        }
-                    }
-                    cx.notify();
-                }))
-            })
-            .child(ui::checkbox("pick-all-box", all, cx).when(disabled, |d| d.opacity(0.45)))
+            .when(!disabled, |d| d.cursor_pointer().on_click(pick_all(owner.clone(), cx)))
+            .child(ui::checkbox("pick-all-box", all, cx).when(disabled, |d| d.opacity(0.45)).skip(disabled).on_click(ui::keyed_click(pick_all(owner.clone(), cx))))
             .child(t("storage_files_select_all"));
         Some(div().flex().flex_wrap().items_center().gap(px(8.)).px(px(6.)).child(select_all).child(pills).into_any_element())
     }
@@ -854,7 +855,7 @@ impl AppView {
                 body.push(div().text_size(px(14.)).text_color(th.c.ink2).child(t("storage_move_no_target")).into_any_element());
             } else {
                 let label = |c: &Choice| if c.active { tv("storage_move_target_active", &[("name", c.name.clone().into())]) } else { c.name.clone() };
-                let field = ui::select::select_field("move-target", target.as_ref().map(label).unwrap_or_default(), d.target_bounds.clone(), cx).h(px(38.)).w_full().on_click(cx.listener(|this, _, _, cx| {
+                let field = ui::select::select_field("move-target", target.as_ref().map(label).unwrap_or_default(), d.target_bounds.clone(), cx).h(px(38.)).w_full().skip(starting).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(d) = this.transfers.move_dialog.as_mut().filter(|d| !d.starting) {
                         d.target_open = !d.target_open;
                     }
@@ -896,7 +897,12 @@ impl AppView {
                             }
                             cx.notify();
                         }))
-                        .child(div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("{id}-box")), on, cx)))
+                        .child(div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("{id}-box")), on, cx).skip(starting).on_click(ui::keyed_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(d) = this.transfers.move_dialog.as_mut().filter(|d| !d.starting) {
+                                set(d);
+                            }
+                            cx.notify();
+                        })))))
                         .child(div().text_size(px(12.)).text_color(th.c.ink).child(label).child(div().text_color(th.c.ink2).child(note)))
                         .into_any_element()
                 };

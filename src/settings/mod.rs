@@ -26,7 +26,7 @@ use crate::i18n::t;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{radius, theme};
-use crate::ui::{self, Size, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, Size, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 pub use account::AccountForm;
 
@@ -200,6 +200,7 @@ impl AppView {
                 this.settings_section = Section::Account;
                 cx.notify();
             }))
+            .focus_stop(radius::ROW, None)
             .child(ui::avatar::avatar("settings-me", me.as_ref().and_then(|u| crate::common::avatar_url(u.avatar.as_deref())), me.as_ref().map(|u| u.name()).unwrap_or(""), 40.))
             .child(
                 div()

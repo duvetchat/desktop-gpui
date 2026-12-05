@@ -20,7 +20,7 @@ use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::store::member_pages::LISTED_MEMBERS_MAX;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// MANAGED_MEMBER_ROW: a row's height; the heading's above them is the members list's (GROUP_HEADING).
 pub const MANAGED_MEMBER_ROW: f32 = 40.;
@@ -300,20 +300,6 @@ impl AppView {
                         }
                         cx.notify();
                     }))
-                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                        let person = crate::chat::member_menu::person_of(&menu.id, menu.member_id.as_deref(), &menu.name, menu.is_bot, Some(&sp));
-                        let mut state = crate::chat::member_menu::MemberMenuState::new(person, Some(sp.id.clone()), None, ev.position, true);
-                        // Its Profile is their details here, as the row's click.
-                        let id = menu.id.clone();
-                        state.on_profile = Some(Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| {
-                            if let Some(f) = this.members_form() {
-                                f.picked = Some(id.clone());
-                                f.wanted.clear();
-                            }
-                            cx.notify();
-                        }));
-                        this.open_member_menu(state, ev.position, cx);
-                    }))
                     .child(ui::avatar::avatar(SharedString::from(format!("managed-av-{}", m.id)), crate::common::avatar_url(m.avatar.as_deref()), &m.username, 28.))
                     .child(
                         div()
@@ -335,7 +321,23 @@ impl AppView {
                             )
                             .child(div().truncate().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(roles_line)),
                     )
-                    .child(div().flex_none().text_size(px(11.5)).text_color(th.c.ink2).child(joined_on(m.joined_at.as_deref()).unwrap_or_default())),
+                    .child(div().flex_none().text_size(px(11.5)).text_color(th.c.ink2).child(joined_on(m.joined_at.as_deref()).unwrap_or_default()))
+                    // A row is a button, its ring square; the card's right-click (the menu key's on a row) is its member's menu.
+                    .focus_stop(px(0.), None)
+                    .menu(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        let person = crate::chat::member_menu::person_of(&menu.id, menu.member_id.as_deref(), &menu.name, menu.is_bot, Some(&sp));
+                        let mut state = crate::chat::member_menu::MemberMenuState::new(person, Some(sp.id.clone()), None, ev.position, true);
+                        // Its Profile is their details here, as the row's click.
+                        let id = menu.id.clone();
+                        state.on_profile = Some(Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| {
+                            if let Some(f) = this.members_form() {
+                                f.picked = Some(id.clone());
+                                f.wanted.clear();
+                            }
+                            cx.notify();
+                        }));
+                        this.open_member_menu(state, ev.position, cx);
+                    })),
             );
         }
         if end < shown.len() {
@@ -407,7 +409,8 @@ impl AppView {
                     cx.notify();
                 }))
                 .child(ui::lucide("chevron-left", 15., th.c.accent_text))
-                .child(t("space_member_back")),
+                .child(t("space_member_back"))
+                .focus_stop(px(0.), None),
         );
         let who = div()
             .flex()
@@ -516,15 +519,14 @@ impl AppView {
                     .hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.2)))
                     .child(ui::lucide(icon, 14., danger))
                     .child(label)
-                    .into_any_element()
             };
             if kick {
                 let t2 = target.clone();
-                row = row.child(div().id("member-kick-wrap").on_click(cx.listener(move |this, _, _, cx| this.kick_from_space(t2.clone(), cx))).child(action("member-kick", "user-minus", t("space_member_kick"))));
+                row = row.child(action("member-kick", "user-minus", t("space_member_kick")).on_click(cx.listener(move |this, _, _, cx| this.kick_from_space(t2.clone(), cx))).focus_stop(radius::TILE, None));
             }
             if ban {
                 let t2 = target.clone();
-                row = row.child(div().id("member-ban-wrap").on_click(cx.listener(move |this, _, window, cx| this.ask_ban(t2.clone(), window, cx))).child(action("member-ban", "ban", t("space_member_ban"))));
+                row = row.child(action("member-ban", "ban", t("space_member_ban")).on_click(cx.listener(move |this, _, window, cx| this.ask_ban(t2.clone(), window, cx))).focus_stop(radius::TILE, None));
             }
         }
         row

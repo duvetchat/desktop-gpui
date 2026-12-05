@@ -17,7 +17,7 @@ use crate::model::Conversation;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{faces, theme};
-use crate::ui::{self, avatar::avatar};
+use crate::ui::{self, avatar::avatar, focus::FocusStop};
 
 /// What a call button does in its conversation (callBackAction), as the call history's rows and a call notice's menu
 /// offer it: call the conversation, or join the call going on there, as its banner does.
@@ -407,8 +407,9 @@ impl AppView {
                 let (cid, nid) = (row.conversation_id.clone(), row.id.clone());
                 let tip = if action == Some(CallBack::Join) { t("call_history_join_tip") } else { t("call_history_call_tip") };
                 // Its menu (#445): Open the chat, as its click, its call button's Call or Join, and Copy message link, of
-                // the call's notice.
-                let menu = {
+                // the call's notice. The row's on a right-click, and its buttons' on the menu key too, as the source's list
+                // opens the menu of the row the event came from (pickRow).
+                let menu = |cx: &mut Context<Self>| {
                     let (cid, nid) = (row.conversation_id.clone(), row.id.clone());
                     crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
                         use crate::chat::context_menus::{Item, message_in, message_link_url};
@@ -431,7 +432,7 @@ impl AppView {
                 col = col.child(
                     div()
                         .id(gpui::SharedString::from(format!("call-{}", row.id)))
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_mouse_down(gpui::MouseButton::Right, menu(cx))
                         .flex()
                         .items_center()
                         .gap(px(4.))
@@ -485,12 +486,16 @@ impl AppView {
                                         .text_color(th.c.ink2)
                                         .tooltip(ui::tooltip::tip(crate::chat::pins::short_date_time(&row.at), None))
                                         .child(call_time(&row.at, (crate::common::now_ms() / 1000) as i64)),
-                                ),
+                                )
+                                // A <button> (rounded-lg).
+                                .focus_stop(px(8.), None)
+                                .menu(menu(cx)),
                         )
                         .child({
                             let cid = row.conversation_id.clone();
                             ui::icon_button(gpui::SharedString::from(format!("call-back-{}", row.id)), "phone", ui::Size::Md, action.is_none(), false, cx.listener(move |this, _, _, cx| this.call_back(&cid, cx)), cx)
                             .tooltip(ui::tooltip::tip(tip, None))
+                            .menu(menu(cx))
                         }),
                 );
             }

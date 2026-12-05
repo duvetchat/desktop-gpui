@@ -17,7 +17,7 @@ use super::recipes::{self, Tone};
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::theme::{Palette, faces, radius, theme};
-use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -660,6 +660,7 @@ impl AppView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| this.select_team(pick.clone(), cx)))
+                            .focus_stop(px(0.), None)
                             .child(recipes::row_tile("users", cx))
                             .child(div().min_w_0().flex_1().child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(tm.name.clone())).child(div().truncate().text_size(px(13.)).text_color(th.c.ink2).child(tv("settings_id", &[("id", tm.id.clone().into())]))))
                             .child(ui::lucide("chevron-right", 16., th.c.ink2))
@@ -695,7 +696,8 @@ impl AppView {
                             cx.notify();
                         }))
                         .child(ui::lucide("chevron-left", 15., th.c.accent_text))
-                        .child(t("settings_teams_back")),
+                        .child(t("settings_teams_back"))
+                        .focus_stop(px(0.), None),
                 )
                 .into_any_element(),
         );
@@ -918,7 +920,8 @@ impl AppView {
                                 .lit_hover(move |s| s.bg(hover))
                                 .tooltip(ui::tooltip::tip(visibility, None))
                                 .on_click(cx.listener(move |this, _, _, cx| this.patch_app(&a1.id, json!({ "public": !public }), "settings_app_visibility_failed", cx)))
-                                .child(ui::lit_lucide(glyph, 15., ink, hover_ink)),
+                                .child(ui::lit_lucide(glyph, 15., ink, hover_ink))
+                                .focus_stop(radius::TILE, None),
                         )
                         .child(ui::icon_button(SharedString::from(format!("app-edit-{}", app.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, _, cx| {
                             let name = this.dev_input(t("settings_app_name"), None, cx);
@@ -943,7 +946,6 @@ impl AppView {
             }
             Some(bot_id) => {
                 let (r, x) = (app.clone(), app.clone());
-                let danger = th.c.danger;
                 bot = bot.child(
                     div()
                         .flex()
@@ -957,27 +959,7 @@ impl AppView {
                                 .items_center()
                                 .gap(px(4.))
                                 .child(ui::button(SharedString::from(format!("bot-reset-{}", app.id)), t("settings_bot_token_reset"), Variant::Quiet, Size::Sm, false, cx).flex_row_reverse().child(ui::lucide("rotate-cw", 13., th.c.ink2)).on_click(cx.listener(move |this, _, _, cx| this.reset_bot_token(r.clone(), cx))))
-                                .child(
-                                    // A quiet button in the danger's ink, its hover the danger at 15% (text-duvet-danger!).
-                                    div()
-                                        .id(SharedString::from(format!("bot-del-{}", app.id)))
-                                        .h(px(28.))
-                                        .px(px(10.))
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .rounded(radius::TILE)
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .font_family(faces::SANS)
-                                        .text_color(danger)
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.15)))
-                                        .child(ui::lucide("trash-2", 13., danger))
-                                        .child(t("settings_bot_delete"))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.delete_bot(x.clone(), cx))),
-                                ),
+                                .child(recipes::danger_quiet_button(SharedString::from(format!("bot-del-{}", app.id)), t("settings_bot_delete"), Some("trash-2"), false, cx).on_click(cx.listener(move |this, _, _, cx| this.delete_bot(x.clone(), cx)))),
                         ),
                 );
                 if let Some(e) = d.bot_edits.get(&app.id) {
@@ -999,7 +981,7 @@ impl AppView {
                         }), cx).tooltip(ui::tooltip::tip(t("settings_copy"), None))),
                 );
                 if active_bucket {
-                    bot = bot.child(self.bot_appearance(app, &bot_id, cx));
+                    bot = bot.child(self.bot_appearance(app, &bot_id, window, cx));
                 }
             }
         }
@@ -1007,7 +989,7 @@ impl AppView {
     }
 
     /// The bot's avatar and banner (with an active bucket), and Save changes once anything changed.
-    fn bot_appearance(&mut self, app: &Application, bot_id: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn bot_appearance(&mut self, app: &Application, bot_id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let Some(d) = self.settings.as_ref().map(|s| &s.dev) else { return div().into_any_element() };
         let user = d.bot_users.get(bot_id).cloned();
@@ -1015,7 +997,7 @@ impl AppView {
             let u = user.clone().unwrap_or_default();
             e.username.read(cx).text() != u.username || e.alias.read(cx).text() != u.alias.clone().unwrap_or_default()
         }));
-        let tile = |id: String, round: bool, staged: &Option<Staged>, saved: Option<String>, set: &'static str, avatar: bool, cx: &mut Context<Self>| -> AnyElement {
+        let tile = |id: String, round: bool, staged: &Option<Staged>, saved: Option<String>, set: &'static str, avatar: bool, window: &mut Window, cx: &mut Context<Self>| -> AnyElement {
             let (w, r) = if round { (48., px(13.4)) } else { (120., radius::TILE) };
             let app_id = app.id.clone();
             let group = SharedString::from(format!("{id}-g"));
@@ -1036,11 +1018,13 @@ impl AppView {
                 }
                 this.open_crop(if avatar { super::image_crop::CropTarget::BotAvatar } else { super::image_crop::CropTarget::BotBanner }, cx);
             };
-            let base = div().id(SharedString::from(id.clone())).group(group.clone()).relative().w(px(w)).h(px(48.)).rounded(r).overflow_hidden();
+            // Its parts round themselves rather than the tile clipping them, so its buttons' rings show, as the source's.
+            let base = div().id(SharedString::from(id.clone())).group(group.clone()).relative().w(px(w)).h(px(48.)).rounded(r);
             match (staged, saved) {
                 (Some(Staged::Picture { preview, .. }), _) => base
-                    .child(crate::ui::picture::picture_bytes(preview.clone(), w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)))
-                    .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("x", 16., gpui::white())))
+                    .child(crate::ui::picture::picture_bytes(preview.clone(), w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)).rounded(r))
+                    // focus-visible:opacity-100: shown for the keyboard's focus too.
+                    .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().rounded(r).bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.))).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("x", 16., gpui::white())).focus_stop(r, None))
                     .into_any_element(),
                 (Some(Staged::Remove), _) => base
                     .bg(th.c.secondary_fill)
@@ -1048,37 +1032,43 @@ impl AppView {
                     .items_center()
                     .justify_center()
                     .child(ui::lucide("x", 16., th.c.ink2))
-                    .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("rotate-cw", 16., gpui::white())))
+                    .child(div().id(SharedString::from(format!("{id}-undo"))).absolute().inset_0().flex().items_center().justify_center().rounded(r).bg(scrim).opacity(0.).group_hover(group, |s| s.opacity(1.)).when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.))).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_undo"), None)).on_click(cx.listener(move |this, _, _, cx| undo(this, cx))).child(ui::lucide("rotate-cw", 16., gpui::white())).focus_stop(r, None))
                     .into_any_element(),
-                (None, Some(src)) => base
-                    .child(crate::ui::picture::picture(src, w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)))
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(4.))
-                            .bg(scrim)
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
-                            .child(div().id(SharedString::from(format!("{id}-change"))).p(px(2.)).rounded(px(4.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_change"), None)).on_click(cx.listener(move |this, _, _, cx| pick(this, cx))).child(ui::lucide("pencil", 14., gpui::white())))
-                            .child(div().id(SharedString::from(format!("{id}-remove"))).p(px(2.)).rounded(px(4.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_remove"), None)).on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(d) = this.dev() {
-                                    if avatar {
-                                        d.bot_avatar = Some(Staged::Remove);
-                                    } else {
-                                        d.bot_banner = Some(Staged::Remove);
+                (None, Some(src)) => {
+                    // Its tools show under the pointer, and while the keys put the focus in them (group-focus-within).
+                    let (focus, within) = ui::focus::keyed_within(SharedString::from(format!("{id}-focus")), window, cx);
+                    base.track_focus(&focus)
+                        .child(crate::ui::picture::picture(src, w, 48., ObjectFit::Cover).w(px(w)).h(px(48.)).rounded(r))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(r)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.))
+                                .bg(scrim)
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .when(within, |d| d.opacity(1.))
+                                .child(div().id(SharedString::from(format!("{id}-change"))).p(px(2.)).rounded(px(4.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_change"), None)).on_click(cx.listener(move |this, _, _, cx| pick(this, cx))).child(ui::lucide("pencil", 14., gpui::white())).focus_stop(px(4.), None))
+                                .child(div().id(SharedString::from(format!("{id}-remove"))).p(px(2.)).rounded(px(4.)).cursor_pointer().tooltip(ui::tooltip::tip(t("settings_bot_image_remove"), None)).on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(d) = this.dev() {
+                                        if avatar {
+                                            d.bot_avatar = Some(Staged::Remove);
+                                        } else {
+                                            d.bot_banner = Some(Staged::Remove);
+                                        }
                                     }
-                                }
-                                cx.notify();
-                            })).child(ui::lucide("trash-2", 14., th.c.call_red_ink))),
-                    )
-                    .into_any_element(),
+                                    cx.notify();
+                                })).child(ui::lucide("trash-2", 14., th.c.call_red_ink)).focus_stop(px(4.), None)),
+                        )
+                        .into_any_element()
+                }
                 (None, None) => {
                     let strong = th.c.hover_strong;
-                    base.bg(th.c.secondary_fill).flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(strong)).tooltip(ui::tooltip::tip(t(set), None)).on_click(cx.listener(move |this, _, _, cx| pick(this, cx))).child(ui::lucide("plus", 16., th.c.accent_text)).into_any_element()
+                    base.bg(th.c.secondary_fill).flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(strong)).tooltip(ui::tooltip::tip(t(set), None)).on_click(cx.listener(move |this, _, _, cx| pick(this, cx))).child(ui::lucide("plus", 16., th.c.accent_text)).focus_stop(r, None).into_any_element()
                 }
             }
         };
@@ -1092,7 +1082,7 @@ impl AppView {
             .border_t_1()
             .border_color(th.c.line)
             .child(div().mb(px(8.)).text_size(px(12.)).text_color(th.c.ink2).child(t("settings_bot_appearance")))
-            .child(div().flex().items_center().gap(px(12.)).child(tile(format!("bot-av-{}", app.id), true, &sa, avatar_src, "settings_bot_avatar_set", true, cx)).child(tile(format!("bot-bn-{}", app.id), false, &sb, banner_src, "settings_bot_banner_set", false, cx)));
+            .child(div().flex().items_center().gap(px(12.)).child(tile(format!("bot-av-{}", app.id), true, &sa, avatar_src, "settings_bot_avatar_set", true, window, cx)).child(tile(format!("bot-bn-{}", app.id), false, &sb, banner_src, "settings_bot_banner_set", false, window, cx)));
         if changed {
             let a = app.clone();
             let mut save = ui::button(SharedString::from(format!("bot-save-{}", app.id)), if saving { t("settings_saving") } else { t("settings_save_changes") }, Variant::Primary, Size::Sm, saving, cx).mt(px(8.));

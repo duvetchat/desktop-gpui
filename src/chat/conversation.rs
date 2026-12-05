@@ -18,7 +18,7 @@ use crate::model::Conversation;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::theme;
-use crate::ui::{self, menu};
+use crate::ui::{self, focus::FocusStop, menu};
 
 impl AppView {
     /// The conversation's actions, as ConversationView hands them to the pane's bar.
@@ -70,7 +70,10 @@ impl AppView {
                                 this.start_conversation_call(&c1, false, cx)
                             }
                         }))
-                        .child(ui::lucide("phone", 16., th.c.ink2)),
+                        .child(ui::lucide("phone", 16., th.c.ink2))
+                        .focus_stop(px(8.), None)
+                        .mark(ui::focus_ring(px(8.), th.c.accent).rounded_r(px(7.)))
+                        .skip(busy),
                 )
                 .child(
                     action(format!("call-menu-{id}"), &th)
@@ -89,7 +92,10 @@ impl AppView {
                             this.call_menu = if this.call_menu.as_ref().is_some_and(|(c, _)| c == &c2) { None } else { Some((c2.clone(), chevron.get())) };
                             cx.notify();
                         }))
-                        .child(ui::lucide("chevron-down", 12., th.c.ink2)),
+                        .child(ui::lucide("chevron-down", 12., th.c.ink2))
+                        .focus_stop(px(8.), None)
+                        .mark(ui::focus_ring(px(8.), th.c.accent).rounded_l(px(7.)))
+                        .skip(busy),
                 ),
         );
         if conv.kind == 2 && st.me() == Some(conv.owner_id.as_str()) {
@@ -101,14 +107,19 @@ impl AppView {
                         cx.listener(move |this, _, _, cx| this.open_add_member(&id, cx))
                     })
                     .child(ui::lucide("user-plus", 16., th.c.ink2))
-                    .child(t("people_group_bar_add")),
+                    .child(t("people_group_bar_add"))
+                    .focus_stop(px(8.), None),
             );
         }
         let pins_open = self.pins_panel.as_ref().is_some_and(|p| p.room == id);
         let (pins_id, entity) = (id.clone(), cx.entity().downgrade());
         row = row.child(
             ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, pins_open, false, move |ev, _, cx| {
-                let at = ev.position();
+                // From the keyboard, as a click at the button's middle (a room's pins, panes.rs).
+                let at = match ev {
+                    gpui::ClickEvent::Keyboard(k) => k.bounds.center(),
+                    _ => ev.position(),
+                };
                 let _ = entity.update(cx, |this, cx| this.open_pins(&pins_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
             }, cx)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -211,7 +222,9 @@ impl AppView {
                         cx.notify();
                     });
                 }))
-            });
+            })
+            .focus_stop(px(12.), None)
+            .skip(waits);
         Some(banner.into_any_element())
     }
 
@@ -531,10 +544,14 @@ fn intro_member_menu(view: gpui::WeakEntity<AppView>, conversation: String, user
 pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>, th: &crate::theme::Theme, cx: &gpui::App) -> AnyElement {
     let face: AnyElement = match &intro.other {
         // Their picture has their member menu, as in the members list, its Profile beside it (#445).
+        // A ContextMenu target, tabindex -1: a press gives it the focus, Tab passes it by, and the menu key opens its menu.
         Some((id, avatar, _, _, _)) => div()
+            .id(SharedString::from(format!("intro-picture-{id}")))
             .rounded_full()
-            .on_mouse_down(gpui::MouseButton::Right, intro_member_menu(view.clone(), intro.id.clone(), id.clone()))
             .child(ui::avatar::avatar(SharedString::from(format!("intro-{id}")), crate::common::avatar_url(avatar.as_deref()), &intro.title, 64.))
+            .focus_stop(px(32.), None)
+            .tab_stop(false)
+            .menu(intro_member_menu(view.clone(), intro.id.clone(), id.clone()))
             .into_any_element(),
         None => {
             let n = intro.faces.len();
@@ -590,7 +607,6 @@ pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>,
         actions = actions.child(
             div()
                 .id(SharedString::from(format!("intro-space-{id}")))
-                .on_mouse_down(gpui::MouseButton::Right, menu)
                 .h(px(28.))
                 .flex_none()
                 .flex()
@@ -605,7 +621,11 @@ pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>,
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(th.c.ink)
                 .child(crate::shell::sidebar::space_icon(icon.clone(), name, 20., th))
-                .child(name.clone()),
+                .child(name.clone())
+                // A ContextMenu target, tabindex -1, as the picture.
+                .focus_stop(crate::theme::radius::TILE, None)
+                .tab_stop(false)
+                .menu(menu),
         );
     }
     if intro.add_people {
@@ -898,7 +918,9 @@ impl AppView {
                                 .flex_col()
                                 .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name))
                                 .child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(format!("@{}", u.username))),
-                        ),
+                        )
+                        .focus_stop(px(11.), None)
+                        .skip(disabled),
                 );
             }
             body.push(list.into_any_element());
@@ -1347,7 +1369,10 @@ impl AppView {
                             .border_color(if checked { th.c.accent } else { th.c.line })
                             .when(checked, |d| d.child(div().size(px(8.)).rounded_full().bg(th.c.accent))),
                     )
-                    .child(label),
+                    .child(label)
+                    .focus_stop(px(12.), None)
+                    .tab_stop(checked)
+                    .skip(locked),
             );
         }
         let mut body = vec![list.into_any_element()];

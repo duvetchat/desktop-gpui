@@ -128,6 +128,20 @@ impl Focusable for SignUp {
 }
 
 /// The step's entrance: hidden ones are 8 px down and transparent (`translate-y-2 opacity-0`), and fade up in 260 ms.
+/// Checkbox.Root's own mark for the keyboard's focus (focus-override): unchecked, its border in the accent and the
+/// accent's tint 3 px round it; checked, the card's colour over its border and 1 px out, then the accent's 2 px. Its
+/// parts are placed inside the box's 1 px border, so each goes out by one more.
+fn terms_box_mark(checked: bool, cx: &App) -> gpui::Div {
+    let th = theme(cx);
+    let band = |out: f32, width: f32, color: gpui::Hsla| div().absolute().inset(px(-1. - out)).rounded(px(7. + out)).border(px(width)).border_color(color);
+    let mark = div().absolute().inset_0();
+    if checked {
+        mark.child(band(1., 2., th.c.card)).child(band(3., 2., th.c.accent))
+    } else {
+        mark.child(band(0., 1., th.c.accent)).child(band(3., 3., th.c.accent_tint))
+    }
+}
+
 fn step(id: &'static str, shown: bool, el: impl IntoElement) -> gpui::AnyElement {
     if !shown {
         return div().opacity(0.).top(px(8.)).relative().child(el).into_any_element();
@@ -228,8 +242,9 @@ impl Render for SignUp {
             for piece in rich(&t("auth_terms_agree")) {
                 line = match piece {
                     Piece::Plain(p) => line.child(p),
+                    // A button in the form's fieldset, which a request disables, and in its last step, inert while hidden.
                     Piece::Tag(_, inner) => line.child(
-                        ui::link("terms", inner, cx).on_click(cx.listener(|this, _, _, cx| {
+                        ui::link("terms", inner, cx).skip(busy || shown < 4).on_click(cx.listener(|this, _, _, cx| {
                             this.terms_open = true;
                             cx.notify();
                         })),
@@ -248,7 +263,7 @@ impl Render for SignUp {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(ui::checkbox("accept-terms", checked, cx).on_click(cx.listener(|this, _, _, cx| {
+                    .child(ui::checkbox("accept-terms", checked, cx).skip(busy || shown < 4).mark(terms_box_mark(checked, cx)).on_click(cx.listener(|this, _, _, cx| {
                         if this.busy {
                             return;
                         }

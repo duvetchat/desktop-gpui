@@ -4,8 +4,8 @@ use gpui::{AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, Int
 use crate::theme::{radius, theme};
 use crate::ui::{self, LitHover, focus::FocusStop};
 
-/// navItemClass: a side panel's item, at rest, picked, or dangerous (the way out).
-pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) -> Stateful<gpui::Div> {
+/// navItemClass: a side panel's item, at rest, picked, or dangerous (the way out). A tab stop, as its button is.
+pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) -> ui::focus::Stop<Stateful<gpui::Div>> {
     let th = theme(cx);
     let (sb_hover, danger_tint) = (th.c.sb_hover, crate::theme::mix_alpha(th.c.danger, 0.1));
     div()
@@ -24,6 +24,7 @@ pub fn nav_item(id: impl Into<ElementId>, picked: bool, danger: bool, cx: &App) 
         .when(danger, |d| d.text_color(th.c.danger).hover(move |s| s.bg(danger_tint)))
         .when(!danger && picked, |d| d.bg(th.c.accent_tint).text_color(th.c.ink))
         .when(!danger && !picked, |d| d.text_color(th.c.ink).hover(move |s| s.bg(sb_hover)))
+        .focus_stop(radius::TILE, None)
 }
 
 /// countBadgeClass("md"): the accent's round badge, its figures bold.
@@ -198,8 +199,8 @@ pub fn rich_text(text: &str, tag_weight: FontWeight, tag_ink: Option<Hsla>) -> g
 }
 
 /// A quiet small button in the danger's ink, the danger at 15% under the pointer (`text-duvet-danger!
-/// hover:bg-duvet-danger/15!`), with an optional icon before its label.
-pub fn danger_quiet_button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, icon: Option<&str>, disabled: bool, cx: &App) -> Stateful<gpui::Div> {
+/// hover:bg-duvet-danger/15!`), with an optional icon before its label. A tab stop, as its button is, but a disabled one.
+pub fn danger_quiet_button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, icon: Option<&str>, disabled: bool, cx: &App) -> ui::focus::Stop<Stateful<gpui::Div>> {
     let th = theme(cx);
     let danger = th.c.danger;
     div()
@@ -219,6 +220,8 @@ pub fn danger_quiet_button(id: impl Into<ElementId>, label: impl Into<gpui::Shar
         .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(crate::theme::mix_alpha(danger, 0.15))))
         .children(icon.map(|i| ui::lucide(i, 13., danger)))
         .child(label.into())
+        .focus_stop(radius::TILE, None)
+        .skip(disabled)
 }
 
 /// SKELETON: a row's place while it loads, the secondary fill pulsing.

@@ -14,7 +14,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, avatar::avatar, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, Size, Variant, avatar::avatar, focus::FocusStop, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// BIO_MAX_LENGTH: the API's 190 code points.
 pub const BIO_MAX: usize = 190;
@@ -619,6 +619,8 @@ impl AppView {
                 .hover(|s| s.bg(gpui::black().opacity(0.8)))
                 .cursor_pointer()
                 .child(ui::lucide(icon, glyph, ink))
+                // A tab stop, as its button is; unseen until hovered, its ring too, as the source's.
+                .focus_stop(px(size / 2.), None)
         };
         let has_banner = banner_src.is_some();
         let mut banner = div()

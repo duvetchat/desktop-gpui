@@ -8,6 +8,7 @@ use gpui::{
 
 use super::floating::{Align, Anchor, Side, floating};
 use crate::motion::{Surface, surface};
+use super::focus::FocusStop;
 use crate::theme::{radius, theme};
 
 /// MENU_PANEL, beside what opens it (`at`): on the other side where its own has no room, as bits-ui places it. bits-ui's
@@ -106,6 +107,36 @@ pub fn menu_item(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
+    item(id, icon, label, keys, danger, disabled, on_click, cx).into_any_element()
+}
+
+/// A `<button>` in a menu item's look outside a menu (a profile's Kick and Ban): a tab stop, but while disabled, with no
+/// ring, as menuItemClass's `outline-none` leaves none.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_item_button(
+    id: impl Into<ElementId>,
+    icon: Option<&str>,
+    label: impl Into<SharedString>,
+    danger: bool,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    item(id, icon, label, None, danger, disabled, on_click, cx).focus_stop(radius::TILE, None).mark(div()).skip(disabled).into_any_element()
+}
+
+/// A menu item's element.
+#[allow(clippy::too_many_arguments)]
+fn item(
+    id: impl Into<ElementId>,
+    icon: Option<&str>,
+    label: impl Into<SharedString>,
+    keys: Option<&str>,
+    danger: bool,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let th = theme(cx);
     let ink = if danger { th.c.danger } else { th.c.ink };
     let tint = th.c.accent_tint;
@@ -129,7 +160,6 @@ pub fn menu_item(
         .children(icon.map(|i| icon_slot(i, if danger { ink } else { th.c.ink2 })))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .children(keys.map(|k| div().pl(px(12.)).text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(k.to_string())))
-        .into_any_element()
 }
 
 /// MenuItem's icon slot: 18 px wide, the glyph 16 px, in ink2 (a danger item's in its own colour).

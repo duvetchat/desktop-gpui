@@ -604,7 +604,11 @@ impl AppView {
                     let open = self.pins_panel.as_ref().is_some_and(|p| p.room == room_id);
                     let entity = cx.entity().downgrade();
                     ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, open, false, move |ev, _, cx| {
-                        let at = ev.position();
+                        // From the keyboard, as a click at the button's middle.
+                        let at = match ev {
+                            ClickEvent::Keyboard(k) => k.bounds.center(),
+                            _ => ev.position(),
+                        };
                         let _ = entity.update(cx, |this, cx| this.open_pins(&room_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
                     }, cx)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -847,15 +851,17 @@ impl AppView {
                     .text_color(th.c.ink)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&id, OpenHow::Here, cx)))
-                    .on_mouse_down(MouseButton::Right, {
+                    .child(face)
+                    .child(div().truncate().child(title))
+                    // A button, the app's default ring round its rounded-xl; its ContextMenu's from the menu key too.
+                    .focus_stop(px(12.), None)
+                    .menu({
                         let (conversation, leaf) = (conv.id.clone(), leaf_id.to_string());
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::RecentChat { conversation: conversation.clone(), leaf: leaf.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
                         })
-                    })
-                    .child(face)
-                    .child(div().truncate().child(title)),
+                    }),
             );
         }
         let hello = if th.mode == Mode::Light { HELLO_ON_LIGHT } else { HELLO_ON_DARK };
@@ -990,6 +996,9 @@ fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
             .tooltip(ui::tooltip::tip(title, None))
             .child(ui::lucide(icon, 13., th.c.on_accent))
             .child(label)
+            // A button with the app's default ring, disabled while the app restarts.
+            .focus_stop(px(14.), None)
+            .skip(restarting)
             .into_any_element(),
     )
 }

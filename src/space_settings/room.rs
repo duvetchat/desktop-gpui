@@ -17,7 +17,7 @@ use crate::settings::frame::{Frame, NavEntry};
 use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, Size, Variant, focus::FocusStop, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomSection {
@@ -415,7 +415,8 @@ impl AppView {
                         }
                         cx.notify();
                     }))
-                    .child(div().truncate().child(target_label(space, o))),
+                    .child(div().truncate().child(target_label(space, o)))
+                    .focus_stop(px(10.), None),
             );
         }
         if rs.pending.is_empty() {
@@ -474,6 +475,8 @@ impl AppView {
                                     }))
                                 })
                                 .child(ui::lucide(icon, 14., if on { tone } else { th.c.ink2 }))
+                                .focus_stop(px(8.), None)
+                                .skip(disabled)
                         };
                         let deny = button(PermState::Deny, "x", th.c.danger, if can_deny { t("room_permission_deny") } else { t("room_permission_deny_not_held") }, !can_deny, cx);
                         let inherit = button(PermState::Inherit, "minus", th.c.ink, t("room_permission_inherit"), false, cx);
@@ -547,7 +550,9 @@ impl AppView {
                         }
                         cx.notify();
                     }))
-                    .child(r.name.clone()),
+                    .child(r.name.clone())
+                    // Plain buttons in the source's dropdown, not a menu's items. Deferred, they're walked last.
+                    .focus_stop(radius::TILE, None),
             );
         }
         let view = cx.entity().downgrade();
@@ -673,6 +678,7 @@ impl AppView {
                 }))
                 .child(div().size(px(22.)).flex_none().flex().items_center().justify_center().child(ui::lucide("trash-2", 15., danger)))
                 .child(tv("room_delete", &[("kind", kind.into())]))
+                .focus_stop(radius::TILE, None)
                 .into_any_element()
         } else {
             let (sid, rid, name, category) = (space.id.clone(), room.id.clone(), room.name.clone(), room.kind == ROOM_CATEGORY);

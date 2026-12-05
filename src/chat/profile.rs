@@ -12,7 +12,7 @@ use crate::model::{GatewayRole, Space};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{radius, theme};
-use crate::ui::{self, avatar::avatar};
+use crate::ui::{self, avatar::avatar, focus::FocusStop};
 
 /// Whose card is open, and beside what.
 pub struct ProfileOpen {
@@ -245,7 +245,7 @@ impl AppView {
         let mut actions = div().relative().mt(px(8.)).h(px(40.)).w_full().flex().items_center().justify_end().gap(px(8.));
         if !me.is_empty() && p.id != me && !p.bot {
             let small = |id: &str, glyph: &str, tip: String, th: &crate::theme::Theme| {
-                div().id(SharedString::from(id.to_string())).h(px(28.)).w(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).cursor_pointer().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(glyph, 16., th.c.accent_text))
+                div().id(SharedString::from(id.to_string())).h(px(28.)).w(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).bg(th.c.secondary_fill).cursor_pointer().tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(glyph, 16., th.c.accent_text)).focus_stop(radius::TILE, None)
             };
             let done = |id: &str, tip: String, th: &crate::theme::Theme| {
                 div().id(SharedString::from(id.to_string())).h(px(28.)).w(px(32.)).flex().items_center().justify_center().rounded(radius::TILE).bg(crate::theme::mix_alpha(th.c.alive, 0.15)).tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide("user-check", 16., th.c.alive_text))
@@ -271,7 +271,8 @@ impl AppView {
                     _ => ("user-plus", t("people_profile_add_friend")),
                 };
                 let id = p.id.clone();
-                actions = actions.child(small("pf-add", glyph, tip, &th).on_click(cx.listener(move |this, _, _, cx| this.send_profile_request(&id, cx))));
+                // Disabled while its request is on its way.
+                actions = actions.child(small("pf-add", glyph, tip, &th).on_click(cx.listener(move |this, _, _, cx| this.send_profile_request(&id, cx))).skip(open.request == "loading"));
             }
         }
         // Their security number, to compare and verify (Task 28): someone else, a person, a friend or someone the user
@@ -296,7 +297,8 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.profile = None;
                         this.open_safety_number(&id, &name, cx);
-                    })),
+                    }))
+                    .focus_stop(radius::TILE, None),
             );
         }
         if space.is_some() {
@@ -362,18 +364,25 @@ impl AppView {
                     let elapsed = (now - start).max(0.).min(length);
                     let url = crate::activity::spotify_search_url(a);
                     let mut lines = div().flex().flex_col().min_w_0().child(
+                        // An <a>, so a tab stop: the box round its line, as the line's own clip (truncate) would hide the
+                        // ring drawn round it.
                         div()
                             .id(SharedString::from(format!("act-song-{n}")))
-                            .truncate()
-                            .text_size(px(14.)).line_height(px(20.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(th.c.ink)
+                            .min_w_0()
                             .cursor_pointer()
-                            // An <a>: the base layer underlines it.
-                            .underline()
                             .tooltip(ui::tooltip::tip(t("call_activity_spotify_find"), None))
                             .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(text(a, "details").unwrap_or_default()),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14.)).line_height(px(20.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(th.c.ink)
+                                    // An <a>: the base layer underlines it.
+                                    .underline()
+                                    .child(text(a, "details").unwrap_or_default()),
+                            )
+                            .focus_stop(px(0.), None),
                     );
                     if let Some(artist) = text(a, "state") {
                         lines = lines.child(div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(tv("call_activity_spotify_artist", &[("artist", artist.into())])));
@@ -514,7 +523,10 @@ impl AppView {
                                 .when(manageable, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_member_role(&sid, &mid, &rid, has, cx))))
                                 .child(role_dot(r, &th))
                                 .child(r.name.clone())
-                                .when(has, |d| d.child(div().text_size(px(10.)).child("✓"))),
+                                .when(has, |d| d.child(div().text_size(px(10.)).child("✓")))
+                                // A <button>, disabled where the user can't manage the role.
+                                .focus_stop(radius::CHIP, None)
+                                .skip(!manageable),
                         );
                     }
                     sunk = sunk.child(separator()).child(overline(t("people_profile_assign_roles"))).child(div().flex().child(col));
@@ -560,7 +572,7 @@ impl AppView {
             if kick {
                 let t2 = target.clone();
                 let e = entity.clone();
-                items = items.child(ui::menu::menu_item("pf-kick", Some("user-minus"), tv("people_kick_member", &[("name", p.name.clone().into())]), None, true, false, move |_, _, cx| {
+                items = items.child(ui::menu::menu_item_button("pf-kick", Some("user-minus"), tv("people_kick_member", &[("name", p.name.clone().into())]), true, false, move |_, _, cx| {
                     let t2 = t2.clone();
                     let _ = e.update(cx, |this, cx| {
                         this.profile = None;
@@ -570,7 +582,7 @@ impl AppView {
             }
             if ban {
                 let e = entity.clone();
-                items = items.child(ui::menu::menu_item("pf-ban", Some("ban"), tv("people_ban_member", &[("name", p.name.clone().into())]), None, true, false, move |_, window, cx| {
+                items = items.child(ui::menu::menu_item_button("pf-ban", Some("ban"), tv("people_ban_member", &[("name", p.name.clone().into())]), true, false, move |_, window, cx| {
                     let target = target.clone();
                     let _ = e.update(cx, |this, cx| {
                         this.profile = None;

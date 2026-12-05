@@ -18,7 +18,7 @@ use crate::settings::image_crop::CropTarget;
 use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::theme::{radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -225,7 +225,7 @@ impl AppView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .overflow_hidden()
+                // Rounded, not clipping: an element that clips what overflows it clips its own ring.
                 .rounded(radius::ROW)
                 .bg(th.c.secondary_fill)
                 .cursor_pointer()
@@ -233,9 +233,10 @@ impl AppView {
                 .tooltip(ui::tooltip::tip(if preview.is_some() { t("space_upload_image_change") } else { t("space_upload_image_choose") }, None))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_crop(if kind == ItemKind::Emoji { CropTarget::Emoji } else { CropTarget::Sticker }, cx)))
                 .child(match &preview {
-                    Some(p) => img(gpui::ImageSource::Image(p.clone())).size(px(44.)).object_fit(ObjectFit::Contain).into_any_element(),
+                    Some(p) => img(gpui::ImageSource::Image(p.clone())).size(px(44.)).rounded(radius::ROW).object_fit(ObjectFit::Contain).into_any_element(),
                     None => ui::lucide("image-plus", 16., th.c.accent_text).into_any_element(),
-                });
+                })
+                .focus_stop(radius::ROW, None);
             let sid = space.id.clone();
             let mut upload = ui::button(SharedString::from(format!("{}-upload", kind.path())), if f.uploading { t("space_uploading") } else { t("space_upload") }, Variant::Primary, Size::Md, !ready, cx).h(px(44.)).flex_row_reverse().child(ui::lucide("upload", 15., th.c.on_accent));
             if ready {

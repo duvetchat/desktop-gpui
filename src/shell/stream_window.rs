@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, prelude::FluentBuilder, px};
 
-use super::AppView;
+use super::{AppView, SharedMenu, menu_handler};
 use crate::i18n::{t, tv};
 use crate::store::state::State;
 use crate::theme::theme;
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// WATCH_GRACE_MS.
 pub const WATCH_GRACE: Duration = Duration::from_secs(60);
@@ -255,6 +255,9 @@ pub struct StreamState {
     /// The call stage's edge, dragged: where the press began and the stage's height then; and the height meanwhile.
     pub stage_resize: Option<(gpui::Point<Pixels>, f32)>,
     pub stage_drag: Option<f32>,
+    /// The stream window's frame's focus, no tab stop: its bar shows while the focus is in the window, the window's own
+    /// included (group-focus-within).
+    frame_focus: Option<gpui::FocusHandle>,
 }
 
 impl StreamState {
@@ -320,8 +323,8 @@ impl AppView {
         }
     }
 
-    /// The eye: a stream's viewers counted, and their list on hover.
-    pub(crate) fn eye_badge(&mut self, key: &str, viewers: Vec<Person>, me: Option<String>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// The eye: a stream's viewers counted, and their list on hover. A tab stop, as its button is.
+    pub(crate) fn eye_badge(&mut self, key: &str, viewers: Vec<Person>, me: Option<String>, cx: &mut Context<Self>) -> crate::ui::focus::Stop<gpui::Stateful<gpui::Div>> {
         let th = theme(cx).clone();
         let count = viewers.len();
         let key = key.to_string();
@@ -359,6 +362,7 @@ impl AppView {
                     this.later_eye(None, cx);
                 }
             }))
+            .focus_stop(px(10.), None)
     }
 
     /// Opens (or, with None, closes) the eye's list after its delay, if the pointer is still where it was.
@@ -575,7 +579,8 @@ impl AppView {
                                 .tooltip(ui::tooltip::tip(t("call_exit_full_screen"), None))
                                 .child(ui::lucide("minimize", 16., th.c.media_ink))
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, window, cx| this.leave_stream_full_screen(window, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.leave_stream_full_screen(window, cx)))
+                                .focus_stop(px(10.), None),
                         ),
                 )
                 .into_any_element(),
@@ -644,9 +649,9 @@ impl AppView {
         let view = cx.entity().downgrade();
         // A right-click opens its room or call, as its click does, stops it, as its ✕ does, and puts it back in its
         // corner (#445). The menu goes with the stream: once the user no longer shares it, or watches it, there.
-        let menu = {
+        let menu: SharedMenu = {
             let (place_id, space_id, name, sharer) = (place_id.clone(), space_id.clone(), place.name.clone(), sharer.clone());
-            crate::chat::context_menus::on_right_click(view.clone(), move |_, _, cx| {
+            std::rc::Rc::new(crate::chat::context_menus::on_right_click(view.clone(), move |_, _, cx| {
                 use crate::chat::context_menus::Item;
                 let here = voice_place(&crate::store::store(cx).read(cx).state).is_some_and(|p| p.id == place_id);
                 let on = if own_share { crate::voice::screen::sharing() } else { crate::voice::watching().contains(&sharer) };
@@ -673,9 +678,12 @@ impl AppView {
                     ],
                     vec![Item::new("rotate-ccw", t("call_stream_window_reset"), |this, _, _| this.streams.spot = Spot::default())],
                 ]
-            })
+            }))
         };
         let red = th.c.call_red;
+        let frame_focus = self.streams.frame_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let focus_in = frame_focus.contains_focused(window, cx);
+        let (open_id, open_space) = (place_id.clone(), space_id.clone());
         Some(
             div()
                 .absolute()
@@ -683,15 +691,15 @@ impl AppView {
                 .bottom(px(bottom))
                 .w(px(width))
                 .h(px(height))
+                .track_focus(&frame_focus)
                 .child(
                     div()
                         .id("stream-window")
                         .group("stream-window")
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
                         .occlude()
                         .relative()
                         .size_full()
-                        .overflow_hidden()
+                        // Nothing in it overflows it, and its ring goes round it (GPUI clips its own children).
                         .rounded(px(16.))
                         .bg(th.c.stage)
                         .shadow(th.shadow.float.clone())
@@ -713,8 +721,8 @@ impl AppView {
                                 .p(px(8.))
                                 .invisible()
                                 .group_hover("stream-window", |s| s.visible())
-                                .when(self.streams.eye.as_ref().is_some_and(|e| e.key == "stream-window"), |d| d.visible())
-                                .child(eye)
+                                .when(self.streams.eye.as_ref().is_some_and(|e| e.key == "stream-window") || focus_in, |d| d.visible())
+                                .child(eye.menu(menu_handler(menu.clone())))
                                 .child(div().min_w_0().truncate().px(px(10.)).py(px(5.)).rounded(px(10.)).bg(th.c.media_scrim).text_size(px(12.)).line_height(gpui::relative(1.2)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.media_ink).child(title))
                                 .child(div().flex_1())
                                 // Someone else's stream fills the screen from here; the user's own can't.
@@ -736,6 +744,8 @@ impl AppView {
                                             cx.stop_propagation();
                                             this.enter_stream_full_screen(&sharer, cx);
                                         }))
+                                        .focus_stop(crate::theme::radius::TILE, None)
+                                        .menu(menu_handler(menu.clone()))
                                 }))
                                 .child(
                                     div()
@@ -759,7 +769,9 @@ impl AppView {
                                             } else {
                                                 crate::voice::stop_watching(&sharer_for_stop);
                                             }
-                                        }),
+                                        })
+                                        .focus_stop(crate::theme::radius::TILE, None)
+                                        .menu(menu_handler(menu.clone())),
                                 ),
                         )
                         // The top left corner resizes the window, its bottom right one staying where it was put; a press
@@ -774,14 +786,34 @@ impl AppView {
                                 .rounded_br(px(8.))
                                 .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
                                 .when(resizing, |d| d.bg(th.c.accent))
-                                .when(!resizing, |d| d.bg(gpui::hsla(0., 0., 1., 0.45)).invisible().group_hover("stream-window", |s| s.visible()))
+                                // Unseen but there, as Tab reaches it (opacity-0), until the pointer's on the window or
+                                // the keyboard's focus is on it (focus-visible).
+                                .when(!resizing, |d| d.bg(gpui::hsla(0., 0., 1., 0.45)).opacity(0.).group_hover("stream-window", |s| s.opacity(1.)).when(ui::focus::keyed(), |d| d.focus(|s| s.opacity(1.))))
                                 .tooltip(ui::tooltip::tip(t("call_resize_stream_window"), None))
                                 .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
                                     this.streams.resize = Some((e.position, width));
                                     this.streams.drag_width = Some(width);
                                     cx.notify();
-                                })),
+                                }))
+                                // The same corner from the keyboard: the arrows make the window 16 px wider (left, up) or
+                                // narrower (right, down).
+                                .on_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, window, cx| {
+                                    let wider = match e.keystroke.key.as_str() {
+                                        "left" | "up" => true,
+                                        "right" | "down" => false,
+                                        _ => return,
+                                    };
+                                    cx.stop_propagation();
+                                    let vp = window.viewport_size();
+                                    let (fitted, _) = stream_window_size(width + if wider { SIZE_STEP } else { -SIZE_STEP }, f32::from(vp.width), f32::from(vp.height));
+                                    save_stream_sizes(StreamSizes { window: fitted, ..stream_sizes() });
+                                    cx.notify();
+                                }))
+                                // A button whose focus is the accent's fill (outline-none, focus-visible:bg-duvet-accent).
+                                .focus_stop(px(0.), None)
+                                .mark(div().absolute().inset_0().rounded_br(px(8.)).bg(th.c.accent))
+                                .menu(menu_handler(menu.clone())),
                         )
                         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                             this.streams.drag = Some(Drag { from: e.position, spot: this.streams.spot, moved: false });
@@ -863,7 +895,22 @@ impl AppView {
                                 .absolute()
                                 .size_full(),
                             )
-                        }),
+                        })
+                        // Enter and Space open its room or call, as its click does (a press is the drag's).
+                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                            if !ev.is_keyboard() {
+                                return;
+                            }
+                            if is_call {
+                                this.open_conversation(&open_id, crate::shell::pane::OpenHow::Here, cx);
+                            } else if let Some(space) = &open_space {
+                                this.open_room(space, &open_id, crate::shell::pane::OpenHow::Here, cx);
+                            }
+                        }))
+                        // role=button with tabindex 0, the app's default ring 2 px out of its 1 px border.
+                        .focus_stop(px(16.), None)
+                        .mark(ui::focus_ring(px(16.), th.c.accent).inset(px(-5.)))
+                        .menu(menu_handler(menu)),
                 )
                 .into_any_element(),
         )

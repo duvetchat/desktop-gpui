@@ -14,7 +14,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::storage::Storage;
 use crate::theme::{radius, theme};
-use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, LitHover, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// lib/message-layout.ts's key, and the platform's default: flat rows on Windows, Linux and the web.
 pub const MESSAGE_LAYOUT_KEY: &str = "duvet.messages.layout.v1";
@@ -89,6 +89,8 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: impl Into<gpui::Le
     let on_pick = Rc::new(on_pick);
     let width: gpui::Length = width.into();
     let mut track = div().flex_none().w(width).flex().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+    // A radio group (RadioGroup): its chosen option is its one stop, else its first; the others take the focus on a press.
+    let any = options.iter().any(|(_, chosen)| *chosen);
     for (i, (label, chosen)) in options.iter().enumerate() {
         let pick = on_pick.clone();
         let ink = th.c.ink;
@@ -110,7 +112,9 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: impl Into<gpui::Le
                 .when(!*chosen, |d| d.text_color(th.c.ink2))
                 .lit_hover(move |s| if *chosen { s } else { s.text_color(ink) })
                 .on_click(move |_, w, cx| pick(i, w, cx))
-                .child(div().truncate().child(label.clone())),
+                .child(div().truncate().child(label.clone()))
+                .focus_stop(px(0.), None)
+                .tab_stop(*chosen || (!any && i == 0)),
         );
     }
     track.into_any_element()
@@ -172,6 +176,8 @@ fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>
     let th = theme(cx);
     let on_pick = Rc::new(on_pick);
     let mut row = div().flex().gap(px(14.)).p(px(16.));
+    // A radio group (RadioGroup): its chosen card is its one stop, else its first; the others take the focus on a press.
+    let any = cards.iter().any(|(_, _, chosen, _)| *chosen);
     for (i, (label, tag, chosen, preview)) in cards.into_iter().enumerate() {
         let pick = on_pick.clone();
         // The 16:10 is the border's inside: GPUI's aspect ratio sizes a box with its border, so it's its child's.
@@ -202,7 +208,9 @@ fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>
                         .text_color(th.c.ink)
                         .child(label)
                         .children(tag.map(|tg| recipes::tag(tg, th.c.secondary_fill, th.c.ink2))),
-                ),
+                )
+                .focus_stop(px(0.), None)
+                .tab_stop(chosen || (!any && i == 0)),
         );
     }
     row.into_any_element()

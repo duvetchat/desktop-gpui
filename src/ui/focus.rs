@@ -12,7 +12,8 @@
 //! which its whole id tells apart), and goes with it; its ring shows for the keyboard's focus; Enter and Space run its
 //! click; and the menu key opens its right-click menu at it. The stop is still the element for its maker's callers,
 //! who style it and add to it as before. `skip` leaves out a disabled one, `tab_stop(false)` keeps one out of Tab's
-//! order as tabindex -1 does (a tree's or a tab list's other rows), and `ring_inside` draws a row's ring within it.
+//! order as tabindex -1 does (a tree's or a tab list's other rows), `ring_inside` draws a row's ring within it, and
+//! `mark` shows another mark in the ring's place, where the source draws its own (a select's ring-2, focus-override).
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -71,6 +72,15 @@ pub fn hold(held: bool) {
 /// Whether the keyboard moved the focus last, which a focused stop shows its ring for.
 pub fn keyed() -> bool {
     KEYED.with(Cell::get)
+}
+
+/// group-focus-within for the keyboard's focus: a focus handle, no tab stop, kept for `key` while it's drawn, for a
+/// group's element to track, and whether the keys put the focus in it, which shows what the group's hover shows (a
+/// row's or a picture's tools) round the stop Tab took there. A press keeps them as the pointer has them.
+pub fn keyed_within(key: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> (FocusHandle, bool) {
+    let handle = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let within = keyed() && handle.contains_focused(window, cx);
+    (handle, within)
 }
 
 /// The root's note that the keyboard moved the focus, or that a press came: a change draws the window again, its cached
@@ -137,6 +147,8 @@ pub struct Stop<E> {
     inside: Option<Pixels>,
     /// Whether the keyboard put the focus on it, as it was laid out: the pictures inside it move then (`keyed_focus_in`).
     keyed: bool,
+    /// What shows in the ring's place for the keyboard's focus (`mark`).
+    mark: Option<AnyElement>,
 }
 
 /// One small way to make an interactive element, one with an id, a tab stop.
@@ -147,7 +159,7 @@ pub trait FocusStop: Element + StatefulInteractiveElement + ParentElement {
     /// menu, at its bottom left (`menu_press`); and :focus-visible's ring goes round its corners of `radius` while the
     /// keyboard put the focus there. An element that clips what overflows it clips its ring.
     fn focus_stop(self, radius: Pixels, menu: Option<OpenMenu>) -> Stop<Self> {
-        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None, keyed: false }
+        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None, keyed: false, mark: None }
     }
 }
 
@@ -172,6 +184,13 @@ impl<E: InteractiveElement> Stop<E> {
     /// (AuthSubmit's 12 px).
     pub fn ring_radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// `mark` for the keyboard's focus in place of the ring, for an element the source marks its own way (focus-override):
+    /// a select's ring-2 right round it, the sign-up's box. An absolute child, placed inside the element's border.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
         self
     }
 
@@ -207,11 +226,11 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E
             self.keyed = kept.handle.is_focused(window) && keyed();
             if self.keyed {
                 let accent = theme(cx).c.accent;
-                element.extend([match self.inside {
-                    Some(border) => super::focus_ring_inside(self.radius, border, accent),
-                    None => super::focus_ring(self.radius, accent),
-                }
-                .into_any_element()]);
+                element.extend([match (self.mark.take(), self.inside) {
+                    (Some(mark), _) => mark,
+                    (None, Some(border)) => super::focus_ring_inside(self.radius, border, accent).into_any_element(),
+                    (None, None) => super::focus_ring(self.radius, accent).into_any_element(),
+                }]);
             }
             if let Some(open) = self.menu.clone() {
                 let (handle, at) = (kept.handle.clone(), kept.at.clone());
@@ -371,16 +390,19 @@ mod tests {
 
     // Step 2 (#267): a stop is still its element, which its maker's callers style, fill and listen on as before. `skip`
     // leaves out a disabled button and what a list walks with its own keys, `tab_stop(false)` keeps a tree's or a tab
-    // list's other rows out of Tab's order (tabindex -1), `menu` is its right-click and the menu key's, and a row's ring
-    // goes inside its edge (FOCUS_RING_INSET: 2 px over its border, round its corners).
+    // list's other rows out of Tab's order (tabindex -1), `menu` is its right-click and the menu key's, a row's ring
+    // goes inside its edge (FOCUS_RING_INSET: 2 px over its border, round its corners), and step 3's `mark` shows in the
+    // ring's place where the source draws its own mark (a select's ring-2).
     #[test]
     fn a_stop_is_its_element_with_its_kind_of_stop() {
         use gpui::{Length, div, px};
         let mut row = div().id("row").focus_stop(px(10.), None);
-        assert!(!row.skipped && row.tab && row.inside.is_none() && row.menu.is_none() && row.radius == px(10.));
+        assert!(!row.skipped && row.tab && row.inside.is_none() && row.mark.is_none() && row.menu.is_none() && row.radius == px(10.));
         row = row.skip(true).tab_stop(false).ring_inside(px(1.)).ring_radius(px(12.)).w(px(40.)).child(div());
         assert!(row.skipped && !row.tab && row.inside == Some(px(1.)) && row.radius == px(12.));
         assert_eq!(Styled::style(&mut row).size.width, Some(px(40.).into()));
+        row = row.mark(crate::ui::ring(2., gpui::black(), px(9.)));
+        assert!(row.mark.is_some());
         assert!(row.menu(|_, _, _| {}).menu.is_some());
         let mut ring = crate::ui::focus_ring_inside(px(10.), px(1.), gpui::black());
         let style = Styled::style(&mut ring);
@@ -388,5 +410,155 @@ mod tests {
         assert_eq!([style.inset.top, style.inset.right, style.inset.bottom, style.inset.left], [over; 4]);
         assert_eq!(style.corner_radii.top_left, Some(px(10.).into()));
         assert_eq!(style.border_widths.top, Some(px(2.).into()));
+    }
+
+    // #338's step 3 (#267): the rest of what the source can focus is a stop too, with the source's own mark. A link (an
+    // `<a>`, or an auth-link button) rings square. A checkbox (a native one, or Checkbox.Root) rings round its border, 2
+    // px out; one inside a row that toggles it (a `<label>`) runs the row's toggle on its own keyboard click alone, as
+    // the pointer's press reaches the row and GPUI gives Enter and Space to the focused element alone. A switch
+    // (Switch.Root's button) and a quiet danger button are left out while disabled. A select rings itself with SELECT's
+    // ring-2, right round it; a pill (Toggle.Root) and a settings nav item are plain stops; the settings' slider (a range
+    // input) takes its own keys, its ring round its 4 px track, while the deafen menu's bar takes them through its menu;
+    // and a toast's buttons and a licence's row are stops.
+    #[test]
+    fn links_checkboxes_switches_selects_and_sliders_are_stops_with_the_sources_marks() {
+        fn body<'a>(src: &'a str, head: &str) -> &'a str {
+            let from = src.find(head).unwrap_or_else(|| panic!("{head}"));
+            &src[from..from + src[from..].find("\n}\n").unwrap()]
+        }
+        let ui = source(include_str!("mod.rs"));
+        assert!(body(&ui, "pub fn link(").ends_with(".focus_stop(px(0.), None)"));
+        assert!(body(&ui, "pub fn checkbox(").ends_with(".focus_stop(px(7.), None)\n        .mark(focus_ring(px(7.), t.c.accent).inset(px(-5.)))"));
+        assert!(body(&ui, "pub fn toggle(").ends_with(".focus_stop(px(12.), None)\n        .skip(disabled)"));
+        assert!(body(&ui, "pub fn keyed_click(").contains("if ev.is_keyboard() {\n            toggle(ev, window, cx);"));
+        let select = source(include_str!("select.rs"));
+        assert!(body(&select, "pub fn select_field(").ends_with(".focus_stop(radius::TILE, None)\n        .mark(super::ring(2., th.c.accent, radius::TILE))"));
+        assert!(body(&select, "pub fn pill(").ends_with(".focus_stop(radius::TILE, None)"));
+        let slider = source(include_str!("slider.rs"));
+        let stop = body(&slider, "pub fn slider(");
+        assert!(stop.contains(".focus_stop(px(2.), None)") && stop.contains("if let Some(v) = key_value(ev.keystroke.key.as_str(), value, min, max) {"));
+        assert!(!body(&slider, "pub fn slider_wide(").contains("focus_stop"), "the deafen menu's bar");
+        let recipes = source(include_str!("../settings/recipes.rs"));
+        assert!(body(&recipes, "pub fn nav_item(").ends_with(".focus_stop(radius::TILE, None)"));
+        assert!(body(&recipes, "pub fn danger_quiet_button(").ends_with(".focus_stop(radius::TILE, None)\n        .skip(disabled)"));
+        let toast = source(include_str!("toast.rs"));
+        assert_eq!(toast.matches(".focus_stop(px(6.), None)").count(), 2, "a toast's action and its ×");
+        let licenses = source(include_str!("../licenses.rs"));
+        assert_eq!(licenses.matches(".focus_stop(px(0.), None)").count(), 2, "a licence's row and the page's way back");
+        // Each labelled checkbox (and a role's colour well) runs its row's toggle on its keyboard click; the move dialog's,
+        // the device's and the file list's select all are left out while their source's are disabled.
+        for (file, src, labelled) in [
+            ("reset_password.rs", source(include_str!("../auth/reset_password.rs")), 1),
+            ("e2e_gate.rs", source(include_str!("../shell/e2e_gate.rs")), 1),
+            ("devices.rs", source(include_str!("../settings/devices.rs")), 1),
+            ("transfers.rs", source(include_str!("../settings/transfers.rs")), 2),
+            ("settings/files.rs", source(include_str!("../settings/files.rs")), 1),
+            ("space_settings/files.rs", source(include_str!("../space_settings/files.rs")), 1),
+            ("roles.rs", source(include_str!("../space_settings/roles.rs")), 2),
+            ("interaction_modal.rs", source(include_str!("../chat/interaction_modal.rs")), 3),
+        ] {
+            assert_eq!(src.matches("ui::keyed_click(").count(), labelled, "{file}");
+        }
+        assert!(source(include_str!("../settings/devices.rs")).contains("ui::checkbox(\"device-lost-box\", lost, cx).skip(busy)"));
+        let transfers = source(include_str!("../settings/transfers.rs"));
+        assert!(transfers.contains("ui::checkbox(\"pick-all-box\", all, cx).when(disabled, |d| d.opacity(0.45)).skip(disabled)"));
+        assert!(transfers.contains("on, cx).skip(starting).on_click(ui::keyed_click(") && transfers.contains(".h(px(38.)).w_full().skip(starting)"));
+    }
+
+    // Step 3 across the window: each control keeps the source's place in Tab's order. The message box's + comes before
+    // the box, the picker's button and send after it, and a suggestion's row picks it on its keyboard click; the call
+    // panel's controls go as the source's MediaPanel draws them, mute and deafen among them (MediaButton's Tooltip
+    // trigger keeps tabindex 0, a held one too). The separators take the source's keys: the sidebar's edge and the
+    // stream window's corner move 16 px on the arrows (keySidebarResize, keyResize: left and up make the window wider),
+    // the call stage's edge on up and down (keyStageResize). A tile, a stream window and a notice are stops with their
+    // menus, the window opening its place on Enter and Space alone (a press is its drag's), the folded notices reached
+    // from the newest, their first, which fans them out for the others in their order, and what shows while the
+    // focus is in them (group-focus-within) shows for the keys too: a pin's Jump and Unpin, the window's bar, the stack,
+    // and a picture's tools in the settings (`keyed_within`).
+    #[test]
+    fn the_rest_of_the_windows_controls_are_stops_in_the_sources_order() {
+        let composer = source(include_str!("../chat/composer.rs"));
+        let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
+        assert_eq!(field.matches(".focus_stop(").count(), 4, "voice note, send, the picker's button and +");
+        let order: Vec<usize> = [".child(plus)", ".child(input.clone())", ".child(smile)", ".child(last)"].iter().map(|c| field.find(c).unwrap()).collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        let menu = &composer[composer.find("pub fn menu(").unwrap()..composer.find("pub fn field(").unwrap()];
+        assert!(menu.contains("row.on_click(ui::keyed_click(") && menu.contains(".focus_stop(radius::TILE, None)"));
+        let panel = source(include_str!("../shell/voice_panel.rs"));
+        let at: Vec<usize> = ["vp-signal", "vp-place", "vp-pop-out", "vp-leave", "vp-mic", "vp-mic-pick", "vp-deafen", "vp-noise", "vp-camera", "vp-screen"]
+            .iter()
+            .map(|id| panel.find(&format!("\"{id}\"")).unwrap_or_else(|| panic!("{id}")))
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
+        for part in [
+            ".focus_stop(px(10.), None)\n                    .mark(ui::focus_ring(px(10.), th.c.accent).rounded_r(px(7.)))\n                    .menu(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {",
+            "crate::voice::toggle_deafen()).focus_stop(px(10.), None))",
+        ] {
+            assert!(panel.contains(part), "panel: {part}");
+        }
+        let shell = source(include_str!("../shell/mod.rs"));
+        for part in [
+            "\"left\" => -16.,",
+            "\"right\" => 16.,",
+            "this.sidebar_prefs.width = prefs::clamp_sidebar(this.sidebar_prefs.width + by);",
+            ".focus_stop(px(0.), None)\n                            .mark(div().absolute().inset_0().bg(th.c.accent))",
+        ] {
+            assert!(shell.contains(part), "shell: {part}");
+        }
+        let stream = source(include_str!("../shell/stream_window.rs"));
+        for part in [
+            "\"left\" | \"up\" => true,",
+            "\"right\" | \"down\" => false,",
+            "stream_window_size(width + if wider { SIZE_STEP } else { -SIZE_STEP }, f32::from(vp.width), f32::from(vp.height));",
+            "if !ev.is_keyboard() {\n                                return;\n                            }",
+            ".focus_stop(px(16.), None)\n                        .mark(ui::focus_ring(px(16.), th.c.accent).inset(px(-5.)))",
+            ".when(self.streams.eye.as_ref().is_some_and(|e| e.key == \"stream-window\") || focus_in, |d| d.visible())",
+        ] {
+            assert!(stream.contains(part), "stream: {part}");
+        }
+        let room = source(include_str!("../chat/voice_room.rs"));
+        for part in [
+            "\"up\" => -crate::shell::stream_window::SIZE_STEP,",
+            "\"down\" => crate::shell::stream_window::SIZE_STEP,",
+            "crate::shell::stream_window::clamp_call_stage_height(STAGE_DRAWN.with(|c| c.get()) + step)",
+        ] {
+            assert!(room.contains(part), "room: {part}");
+        }
+        let tiles = source(include_str!("../chat/voice_tiles.rs"));
+        for part in [
+            ".child(el)\n        .focus_stop(radius, None)",
+            ".menu(tile_menu(scope, tile, person, call, connected, tiles, cx.entity().downgrade()))\n        .into_any_element()",
+        ] {
+            assert!(tiles.contains(part), "tiles: {part}");
+        }
+        let notices = source(include_str!("../shell/notices.rs"));
+        for part in [
+            ".focus_stop(px(17.), None)\n                    .mark(ui::ring(2., th.c.accent, px(17.)))",
+            "let stack = if self.notices.hovered || focus.contains_focused(window, cx) {",
+            "let card = self.notice_card(notice, i, i > 0, &st, &th, cx);",
+        ] {
+            assert!(notices.contains(part), "notices: {part}");
+        }
+        assert_eq!(notices.matches(".skip(behind)").count(), 2, "a folded notice behind the newest");
+        let pins = source(include_str!("../chat/pins.rs"));
+        for part in [
+            "let (row_focus, focus_in) = ui::focus::keyed_within(SharedString::from(format!(\"pin-focus-{}\", m.id)), window, cx);",
+            ".track_focus(&row_focus)",
+            ".group_hover(group.clone(), |s| s.visible())\n                            .when(focus_in, |d| d.visible())",
+        ] {
+            assert!(pins.contains(part), "pins: {part}");
+        }
+        // A picture's tools in the settings, under the pointer alone before, show for the keys' focus in them too.
+        for (file, src, groups, tools) in [
+            ("developer.rs", source(include_str!("../settings/developer.rs")), 1, 1),
+            ("webhooks.rs", source(include_str!("../space_settings/webhooks.rs")), 2, 2),
+            ("overview.rs", source(include_str!("../space_settings/overview.rs")), 1, 2),
+        ] {
+            assert_eq!(src.matches("ui::focus::keyed_within(").count(), groups, "{file}");
+            assert_eq!(src.matches(".when(within, |d| d.opacity(1.))").count(), tools, "{file}");
+        }
+        let me = source(include_str!("focus.rs"));
+        let code = &me[..me.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("let within = keyed() && handle.contains_focused(window, cx);"));
     }
 }

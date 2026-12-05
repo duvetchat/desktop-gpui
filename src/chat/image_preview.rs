@@ -13,7 +13,7 @@ use gpui::{
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::theme;
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 pub struct Preview {
     pub src: String,
@@ -143,6 +143,7 @@ impl AppView {
                 .hover(|s| s.bg(rgba(0xffffff1f)))
                 .tooltip(ui::tooltip::tip(tip, None))
                 .child(ui::lucide(glyph, 16., ink.into()).opacity(0.8))
+                .focus_stop(px(8.), None)
         };
         let toolbar = div()
             .absolute()
@@ -176,7 +177,8 @@ impl AppView {
                 .child(div().px(px(10.)).py(px(4.)).rounded(px(8.)).bg(rgba(0x1111138c)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(format!("{}%", (p.scale * 100.).round())))
         });
         let focus = self.preview_focus.clone();
-        if !focus.is_focused(window) {
+        // The focus comes in from outside; a tool that took it (Tab, a press) keeps it.
+        if !focus.contains_focused(window, cx) {
             focus.focus(window);
         }
         let _ = th;

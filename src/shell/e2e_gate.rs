@@ -416,7 +416,10 @@ impl AppView {
             .cursor_pointer()
             .text_size(px(13.5))
             .text_color(th.c.ink)
-            .child(ui::checkbox("e2e-key-saved-box", saved, cx))
+            .child(ui::checkbox("e2e-key-saved-box", saved, cx).on_click(ui::keyed_click(cx.listener(|this, _, _, cx| {
+                this.gate.saved = !this.gate.saved;
+                cx.notify();
+            }))))
             .child(t("e2e_recovery_saved"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.gate.saved = !this.gate.saved;
