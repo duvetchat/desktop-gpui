@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `c16c0a9` (dev,
-2026-12-05, version 1.2.22): 175 in all, the 55 merges into `dev`, the 24 merges inside a pull request, and the 96
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `d2e5e73` (dev,
+2026-12-05, version 1.2.23): 191 in all, the 61 merges into `dev`, the 27 merges inside a pull request, and the 103
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -230,3 +230,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 187 | 263ee43 | #808 | tests | the contrast test's held mute and deafen on a voice room's bar are on the card | ➖ the desktop's own test; no app code changes |
 | 188 | 45e4b5c | merge in #812 | merge | dev into the branch (#813, #814): StatusMenu's comment beside #773's | ✅ #390 |
 | 189 | 500dda8 | merge #812 | merge | 735839b, 263ee43 | ✅ #390 |
+| 190 | 6c66a54 | #815 | version | 1.2.23 | ✅ #392 (`APP_VERSION` 1.2.23) |
+| 191 | d2e5e73 | merge #816 | merge | 6c66a54 | ✅ #392, with the version |
