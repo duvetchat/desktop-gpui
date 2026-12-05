@@ -194,7 +194,7 @@ struct Row {
     /// What it does with the keyboard's focus (#316).
     focus: Option<RowFocus>,
     /// Its hover bar's buttons while it shows (barShown, #331): its quick reactions in the order they took as it showed,
-    /// kept while it does (#332).
+    /// kept while it does (#332); a notice's Delete (#333).
     bar: Option<Vec<crate::chat::actions::BarButton>>,
 }
 
@@ -887,9 +887,10 @@ impl AppView {
             .map(|r| r.message.id.as_str())
             .collect();
         keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);
+        let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);
         for row in rows.iter_mut() {
-            row.bar = lf.bars.get(&row.message.id).map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick));
             let on_stop = stop.as_deref() == Some(row.message.id.as_str());
+            row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);
             if on_stop {
                 let n = row.bar.as_ref().map_or(0, Vec::len);
                 lf.bar_at = lf.bar_at.filter(|_| n > 0).map(|i| i.min(n - 1));
@@ -1442,6 +1443,16 @@ fn keep_bars(kept: &mut std::collections::HashMap<String, Vec<String>>, shown: &
     }
 }
 
+/// A row's bar while it shows: a message's buttons, with its quick reactions in the order its bar keeps (`kept`, #332),
+/// or a notice's Delete while the pointer or the keyboard's focus (`keyed`) is on it, for whoever may delete the notices
+/// here (`deletes`, canDeleteNotices, #333), as the source's notice row shows its deleteButton.
+fn row_bar(row: &Row, kept: Option<&Vec<String>>, keyed: bool, deletes: bool) -> Option<Vec<crate::chat::actions::BarButton>> {
+    if row.message.is_notice() {
+        return (deletes && (row.hovered || keyed)).then(|| vec![crate::chat::actions::BarButton::Delete]);
+    }
+    kept.map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick))
+}
+
 impl AppView {
     /// The row of the list drawn in `region` that has the hover bar (#336).
     fn hover_in(&self, region: gpui::EntityId) -> Option<&str> {
@@ -1674,6 +1685,17 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
         .text_color(th.c.ink2)
 }
 
+/// A notice's line as a row of its list (#333): the source's box over it, inside the list's padding as its ring has it
+/// (20 px over flat rows, 28 over bubbles), which says whether the pointer is on the row (#336) and holds its bar at its
+/// right while it shows, its Delete. The box's probe reaches 8 px past it above and below, as far as that bar's 32 px
+/// glass hangs past a one-line call notice: the source's button is part of its row wherever it hangs.
+fn notice_row(notice: gpui::Div, row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> gpui::Div {
+    let inset = if row.bubbles { 28. } else { 20. };
+    let bar = row.bar.as_ref().map(|buttons| crate::chat::actions::hover_bar(room, space_id, &row.message, row.mine, buttons, crate::chat::actions::BarPlace::Notice, row.focus.as_ref(), entity, th, cx));
+    let probe = hover_probe(row, entity).map(|probe| probe.top(px(-8.)).bottom(px(-8.)));
+    notice.child(div().absolute().top_0().bottom_0().left(px(inset)).right(px(inset)).children(probe).children(bar))
+}
+
 fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
@@ -1697,7 +1719,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         );
     }
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
-        return col.child(call_notice_row(row, room, th, cx).children(notice_ring(row, th))).into_any_element();
+        return col.child(notice_row(call_notice_row(row, room, th, cx).children(notice_ring(row, th)), row, room, space_id, entity, th, cx)).into_any_element();
     }
     // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
     if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
@@ -1710,7 +1732,8 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
             let b = names.users.get(to).cloned().unwrap_or_else(|| to.chars().take(8).collect());
             tv("e2e_shared", &[("a", row.author.clone().into()), ("range", range.into()), ("b", b.into())])
         };
-        return col.child(notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))).children(keyboard_marks(row, Some(12.), th))).into_any_element();
+        let notice = notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))).children(keyboard_marks(row, Some(12.), th));
+        return col.child(notice_row(notice, row, room, space_id, entity, th, cx)).into_any_element();
     }
     if m.is_notice() && m.kind != kind::HISTORY_SHARE {
         let place = if m.conversation_id.is_some() { "chat" } else { "room" };
@@ -1761,15 +1784,12 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 crate::i18n::Piece::Tag(_, s) => pieces.child(div().text_color(th.c.ink).font_weight(FontWeight::MEDIUM).child(s.replace(' ', "\u{a0}"))),
             };
         }
-        return col
-            .child(
-                notice_shell(row, th)
-                    .child(ui::lucide("pin", 14., th.c.ink2))
-                    .child(pieces)
-                    .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))
-                    .children(keyboard_marks(row, Some(12.), th)),
-            )
-            .into_any_element();
+        let notice = notice_shell(row, th)
+            .child(ui::lucide("pin", 14., th.c.ink2))
+            .child(pieces)
+            .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))
+            .children(keyboard_marks(row, Some(12.), th));
+        return col.child(notice_row(notice, row, room, space_id, entity, th, cx)).into_any_element();
     }
     if row.bubbles {
         return col.child(bubble_row(row, room, space_id, names, seen, entity, th, cx)).into_any_element();
@@ -2651,7 +2671,7 @@ impl AppView {
     /// rowKeys (#316): a key while the list has the focus itself, on its stop or on a button of its bar. Whether it took
     /// the key.
     fn list_key(&mut self, region: gpui::EntityId, k: &gpui::Keystroke, l: &ListKeys, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        use crate::chat::actions::{BarButton, bar_buttons, bar_reactions, has_bar};
+        use crate::chat::actions::{BarButton, bar_buttons, bar_reactions, can_delete_notices, has_bar};
         // A menu or a dialog over it has the keys (the port's menus take none).
         if self.dialog_or_menu_open(cx) {
             return false;
@@ -2663,10 +2683,11 @@ impl AppView {
         let (row, on, drawn) = (&l.rows[at], lf.bar_at, lf.drawn.clone());
         let m = &row.message;
         // Its bar's buttons as the bar is drawn, in the order it took as it showed (#332); before it shows, as it would show
-        // now, which Tab from the message brings it in with.
+        // now, which Tab from the message brings it in with: a notice's, its Delete for whoever may delete it (#333).
         let buttons = match &row.bar {
             Some(buttons) => buttons.clone(),
             None if has_bar(m) && row.editing.is_none() => bar_buttons(m, row.mine, &bar_reactions()),
+            None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),
             None => vec![],
         };
         let mods = k.modifiers;
@@ -3279,7 +3300,7 @@ mod tests {
         assert!(code.contains("div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el)"));
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
         assert_eq!(code.matches("if let Some(buttons) = &row.bar {").count(), 2);
-        assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 2);
+        assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 3, "flat rows, bubbles and notices");
         let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
         let actions = source(include_str!("actions.rs"));
@@ -3436,12 +3457,57 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];
         assert!(code.contains("keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);"));
-        assert!(code.contains("row.bar = lf.bars.get(&row.message.id).map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick));"));
+        assert!(code.contains("row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);"));
+        assert!(code.contains("kept.map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick))"));
         assert!(code.contains("Some(buttons) => buttons.clone(),"));
         assert!(!code.contains("position(|b| *b == button)"));
         let actions = source(include_str!("actions.rs"));
         assert!(actions.contains("mm.reactions.get_or_insert_with(|| quick_reactions(&MENU_REACTIONS, &recent_emoji()))"));
         assert_eq!(actions.matches("recent_emoji()").count(), 2, "the bar's ranking as it shows, the menu's as it opens");
+    }
+
+    // #333: a notice (a pin's, a call's, a shared history's) shows a Delete at its right while the pointer or the
+    // keyboard's focus is on it, for whoever may delete the notices there (canDeleteNotices, then deleteButton); Tab from
+    // the notice reaches it, then goes on to the box, and it asks first, as the menu's Delete does.
+    #[test]
+    fn a_notice_shows_its_delete_while_hovered_or_focused_for_whoever_may_delete_it() {
+        use crate::chat::actions::BarButton;
+        use crate::chat::model::{GatewayMessage, kind};
+        use super::{TabTo, row_bar, tab_to};
+        let delete = Some(vec![BarButton::Delete]);
+        for k in [kind::PIN_NOTICE, kind::CALL, kind::HISTORY_SHARE] {
+            let mut notice = row_of(GatewayMessage { id: "n1".into(), kind: k, ..Default::default() }, false);
+            assert_eq!(row_bar(&notice, None, false, true), None, "neither the pointer nor the keyboard on it");
+            assert_eq!(row_bar(&notice, None, true, true), delete, "the keyboard's focus on it");
+            assert_eq!(row_bar(&notice, None, true, false), None, "never for whoever may not delete it");
+            notice.hovered = true;
+            assert_eq!(row_bar(&notice, None, false, true), delete, "the pointer on it");
+            assert_eq!(row_bar(&notice, None, false, false), None);
+        }
+        // A message's bar is still its own, the quick reactions in the order it keeps, whoever may delete notices.
+        let message = row_of(GatewayMessage { id: "m1".into(), ..Default::default() }, false);
+        let kept = vec!["🔥".to_string(), "😂".to_string(), "❤️".to_string()];
+        let bar = row_bar(&message, Some(&kept), true, true).unwrap();
+        assert_eq!(bar[0], BarButton::React("🔥".into()));
+        assert!(!bar.contains(&BarButton::Delete));
+        assert_eq!(row_bar(&message, None, true, true), None, "a message's bar shows only as barShown keeps its order");
+        // Tab from the notice reaches its Delete, then goes on to the box; Shift+Tab from it goes back to the notice.
+        assert_eq!(tab_to(None, 1, false), Some(TabTo::Button(0)));
+        assert_eq!(tab_to(Some(0), 1, false), Some(TabTo::Out));
+        assert_eq!(tab_to(Some(0), 1, true), Some(TabTo::Message));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);"));
+        assert!(code.contains("None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),"));
+        assert_eq!(code.matches("return col.child(notice_row(").count(), 3, "calls, shared histories and pins");
+        let notice = &code[code.find("fn notice_row(").unwrap()..code.find("fn message_row_inner(").unwrap()];
+        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row, entity)"));
+        let actions = source(include_str!("actions.rs"));
+        let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
+        assert!(bar.contains("BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),"));
+        let button = &bar[bar.find("BarButton::Delete => {").unwrap()..];
+        assert!(button.contains(".lit_hover(move |s| s.bg(hover).text_color(danger))") && button.contains("t(\"chat_delete_message\")") && button.contains("\"trash-2\""));
+        assert!(actions.contains("BarButton::Delete => self.ask_delete(room, &m.id, cx),"));
     }
 
     // #344: the cursor's hint shows whole, as the source's, over the rows after its own (-bottom-3 under z-10). Its row

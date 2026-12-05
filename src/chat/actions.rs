@@ -171,11 +171,13 @@ pub fn react(room: &str, m: &GatewayMessage, code: &str, cx: &mut App) {
 }
 
 /// Where the hover bar sits: over a flat row's top right corner, or beside a bubble (left of one's own), its middle level
-/// with the bubble's, with the time of a bubble that isn't its group's last.
+/// with the bubble's, with the time of a bubble that isn't its group's last; a notice's inside its box's right edge, its
+/// middle level with the box's (#333).
 #[derive(Clone)]
 pub enum BarPlace {
     Flat,
     Beside { mine: bool, time: Option<String> },
+    Notice,
 }
 
 /// canDeleteNotices: a room's Manage Messages; in a conversation, a group's owner, or either member of a DM.
@@ -232,6 +234,8 @@ pub enum BarButton {
     Reply,
     Edit,
     More,
+    /// A notice's one button, for whoever may delete it (#333).
+    Delete,
 }
 
 /// The bar's buttons in their order, which Tab follows (#316): its quick reactions (`quick`, in the order the bar took as
@@ -262,8 +266,9 @@ pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
 }
 
 /// The hover bar, with its buttons as its row has them (`buttons`: its quick reactions in the order they took as it
-/// showed, #332). Its row's place in its list (`focus`, #316) is where what a button opens gives the focus back; on the
-/// list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the keyboard is on.
+/// showed, #332; a notice's Delete, #333). Its row's place in its list (`focus`, #316) is where what a button opens gives
+/// the focus back; on the list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the
+/// keyboard is on.
 #[allow(clippy::too_many_arguments)]
 pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, buttons: &[BarButton], place: BarPlace, focus: Option<&crate::chat::view::RowFocus>, view: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let mut bar = div().absolute();
@@ -271,6 +276,8 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
         BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
         BarPlace::Beside { mine: true, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).right(gpui::relative(1.)).mr(px(8.)).flex_row_reverse(),
         BarPlace::Beside { mine: false, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).left(gpui::relative(1.)).ml(px(8.)),
+        // top-1/2 right-1 -translate-y-1/2: the 32 px glass of one button, 4 px in from the box's right edge.
+        BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),
     };
     if let BarPlace::Beside { time: Some(time), .. } = &place {
         bar = bar
@@ -334,6 +341,24 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
                         let button = drawn.borrow().bar.get(i).copied().unwrap_or_default();
                         press(button, window, cx);
                     })
+                    .into_any_element()
+            }
+            BarButton::Delete => {
+                // The bar's icon button with hover:text-duvet-danger: its glyph the danger's under the pointer.
+                let (hover, ink, danger) = (th.c.hover, th.c.ink2, th.c.danger);
+                ui::lit(div().id(SharedString::from(format!("delete-{}", m.id))))
+                    .size(px(26.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .text_color(ink)
+                    .cursor_pointer()
+                    .lit_hover(move |s| s.bg(hover).text_color(danger))
+                    .on_click(move |ev, window, cx| press(at(ev), window, cx))
+                    .tooltip(ui::tooltip::tip(t("chat_delete_message"), None))
+                    .child(ui::lit_lucide("trash-2", 14., ink, danger))
                     .into_any_element()
             }
         };
@@ -468,6 +493,8 @@ impl AppView {
                 self.message_menu = Some(more_menu(room, space, m, mine, at, from));
                 cx.notify();
             }
+            // As the menu's Delete: it asks first.
+            BarButton::Delete => self.ask_delete(room, &m.id, cx),
         }
     }
 
