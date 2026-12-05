@@ -98,7 +98,8 @@ struct Row {
     failed: bool,
     is_bot: bool,
     hovered: bool,
-    /// The message a jump went to, lit for 3 s.
+    /// MessageList's highlighted message: the one the box replies to, while the reply lasts, else the one a jump went
+    /// to, for 3 s.
     highlighted: bool,
     /// Whether the author is a member the Space has loaded (a click on them opens their profile), and their name's colour.
     member: bool,
@@ -321,6 +322,35 @@ fn reveal(list: &ListState, ix: usize, at: Option<gpui::Bounds<gpui::Pixels>>, n
         // Above the first item in view it goes to the top, below it to the bottom. A list that follows its end has every
         // message above its bottom, so one not wholly in view is cut at the top.
         list.scroll_to_reveal_item(ix);
+    }
+}
+
+/// Whether the row of `id` is MessageList's highlighted message as Chat hands it (`replyTo?.id ?? highlightedMessageId`):
+/// while the box replies to a message, that message's row alone, else the one a jump went to (`jumped`).
+fn lit_row(reply: Option<&str>, jumped: bool, id: &str) -> bool {
+    reply.map_or(jumped, |r| r == id)
+}
+
+/// Whether the message the box replies to has just come to be lit, which the list then scrolls to: a reply to another
+/// message than the one the list drew lit last, so each new reply target goes to the list's middle once.
+fn newly_replied(was_lit: Option<&str>, reply: Option<&str>) -> bool {
+    reply.is_some() && reply != was_lit
+}
+
+/// scrollIntoView({ block: "center" }) of the list's item `ix`: its middle at the list's, as far as the list's ends let it
+/// go (a list put past its newest messages follows them again). GPUI's list scrolls to an item's top alone, so the item
+/// goes to the top, then the list scrolls back by half its height less the item's, over the rows it measured as it drew
+/// round the item. An item it didn't draw last (`on_screen`), whose neighbours it may not have measured, comes in at the
+/// nearer edge instead, as focus() brings a row in.
+fn scroll_to_middle(list: &ListState, ix: usize, on_screen: bool, newest: bool) {
+    if !on_screen {
+        reveal(list, ix, None, newest);
+        return;
+    }
+    list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+    // A list laid out anew this frame knows none of its heights: the item stays at the top.
+    if let Some(b) = list.bounds_for_item(ix) {
+        list.scroll_by((b.size.height - list.viewport_bounds().size.height) / 2.);
     }
 }
 
@@ -614,6 +644,12 @@ impl AppView {
                 }
             })
             .collect();
+        // Chat hands MessageList `replyTo?.id ?? highlightedMessageId` (#321): the message the box replies to is lit for
+        // as long as the reply lasts, over the one a jump went to.
+        let replying = self.room_views.get(room_id).and_then(|v| v.reply.as_ref()).map(|(id, _)| id.clone());
+        for row in rows.iter_mut() {
+            row.highlighted = lit_row(replying.as_deref(), row.highlighted, &row.message.id);
+        }
         // The fade of what comes (#781): this list's rows of messages that just came, new to it, fade up into their place
         // as it draws them, each pane's list its own (the region it's drawn in), and the frames go on while one does.
         let now = crate::common::now_ms();
@@ -731,6 +767,16 @@ impl AppView {
                     view.list.scroll_to_reveal_item(i + usize::from(with_intro));
                     view.scrolled_to = Some(h);
                 }
+            }
+        }
+        // MessageList's scrollIntoView({ block: "center" }) as its highlighted message changes (#321): each message the
+        // box comes to reply to, however it was picked, goes to the list's middle. The rows the list drew last say which
+        // one was lit then.
+        let was_lit = view.rows.iter().find(|r| r.highlighted).map(|r| r.message.id.clone());
+        if newly_replied(was_lit.as_deref(), replying.as_deref()) {
+            if let Some(i) = rows.iter().position(|r| Some(r.message.id.as_str()) == replying.as_deref()) {
+                let on_screen = drawn.rows.iter().any(|(id, _)| Some(id.as_str()) == replying.as_deref());
+                scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());
             }
         }
         // The edit a step opened, as its box takes the focus (InlineMessageEditor's focus() scrolls it into view).
@@ -2408,6 +2454,33 @@ mod tests {
         let view = source(include_str!("view.rs"));
         assert!(view.contains("\n        .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))\n"));
         assert!(!view.contains(&["let reach", " = if row.mention"].concat()));
+    }
+
+    // #321: Chat hands MessageList `replyTo?.id ?? highlightedMessageId`, so while the box replies to a message its row is
+    // the lit one, over a jump's, and each new reply target goes to the list's middle once, however the reply was picked.
+    #[test]
+    fn the_message_replied_to_is_lit_over_a_jumps_and_goes_to_the_lists_middle_each_time_the_reply_changes() {
+        use super::{lit_row, newly_replied};
+        // The reply's row alone is lit, a jump's going dark while the reply lasts; with no reply, the jump's is.
+        assert!(lit_row(Some("a"), false, "a"));
+        assert!(!lit_row(Some("a"), true, "b"));
+        assert!(lit_row(None, true, "b"));
+        assert!(!lit_row(None, false, "b"));
+        // A reply to a message the list didn't draw lit scrolls to it: a first reply, the next one Ctrl+↑ steps to, one
+        // over a jump's. The same message again, which a jump may have lit already, or no reply, doesn't.
+        assert!(newly_replied(None, Some("a")));
+        assert!(newly_replied(Some("a"), Some("b")));
+        assert!(!newly_replied(Some("a"), Some("a")));
+        assert!(!newly_replied(Some("a"), None));
+        assert!(!newly_replied(None, None));
+        // Every way the reply changes goes through the list's frame: the rows lit, then the scroll, which compares with
+        // the rows the list drew last before they're replaced; a jump still scrolls to its message as before.
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        let lights = chat.find("row.highlighted = lit_row(replying.as_deref(), row.highlighted, &row.message.id);").unwrap();
+        let jump = chat.find("// scrollIntoView of a jump's message, once per jump.").unwrap();
+        let middle = chat.find("scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());").unwrap();
+        assert!(lights < jump && jump < middle && middle < chat.find("v.rows = rows.clone();").unwrap());
     }
 
     // desktop#781 (lib/arrivals.ts's rowFades): the rows of a list that fade up as it draws them, each once: those of
