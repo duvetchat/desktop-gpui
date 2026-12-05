@@ -42,6 +42,11 @@ pub fn clamps(text: &str) -> bool {
     text.split('\n').map(|l| l.chars().count().div_ceil(52).max(1)).sum::<usize>() > 6
 }
 
+/// MessageText's note in a preview (`media_edited_marker`): that the message was edited.
+fn edited_marker() -> String {
+    crate::i18n::tv("media_edited_marker", &[("edited", t("chat_message_edited").into())])
+}
+
 /// MessagePreview: avatar, name, tag and date, then what the message holds, smaller.
 #[allow(clippy::too_many_arguments)]
 pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
@@ -75,8 +80,8 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                     .line_height(relative(1.43))
                     .text_color(th.c.ink)
                     .when(long && !expanded, |d| d.max_h(px(14. * 1.43 * 6.)).overflow_hidden())
-                    .child(crate::chat::markdown::render_at(&text, names, 14., th.c.ink, th))
-                    .when(m.edited(), |d| d.child(div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))))),
+                    // A preview's note says it was edited, not when.
+                    .child(crate::chat::markdown::render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)),
             );
             if long {
                 let (e, id, ink) = (entity.clone(), m.id.clone(), th.c.ink);

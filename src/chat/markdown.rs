@@ -30,6 +30,15 @@ pub const LINK: u16 = 512;
 pub const HIT: u16 = 1024;
 /// A custom emoji drawn as its picture: its text is the room it takes in the line (CUSTOM_ROOM), its data its ID.
 pub const CUSTOM: u16 = 2048;
+/// MessageText's note after a message's text: its text is the room it takes at the end of the last line (note_room),
+/// unseen, its data the note, drawn over that room (note_layer).
+pub const NOTE: u16 = 4096;
+
+/// The note's type, 11 px in the interface's face (`font-sans text-[11px]`), 4 px after the text (`ml-1`), at 60% of the
+/// text's ink (`opacity-60`).
+const NOTE_SIZE: f32 = 11.;
+const NOTE_MARGIN: f32 = 4.;
+const NOTE_SHARE: f32 = 0.6;
 
 /// The room a custom emoji takes in a line, in Roboto's widths: an em space and a third of one, 1.36 em (the source's
 /// `.emoji-img` is 1.375 em wide); in a message of emojis alone, an em space, 41 px at 40 px (JUMBO_EMOJI's 40 px
@@ -496,6 +505,12 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         if s.text.is_empty() {
             continue;
         }
+        if s.style & NOTE != 0 {
+            // The note's room: the text's face, unseen, under the note drawn over it.
+            text.push_str(&s.text);
+            runs.push(TextRun { len: s.text.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });
+            continue;
+        }
         let room = if size >= 40. { CUSTOM_ROOM_LARGE } else { CUSTOM_ROOM };
         if s.style & CUSTOM != 0 {
             let start = text.len();
@@ -584,6 +599,50 @@ fn custom_emojis_layer(layout: gpui::TextLayout, customs: Vec<(Range<usize>, Str
     .size_full()
 }
 
+/// The room a note takes at the end of the text's last line, in the text's face at `size`: a space, where the line may
+/// break before the note, then one word of apostrophes as wide as the note and its margin, so the note goes onto the next
+/// line whole. The widths are the characters' advances; one Inter hasn't (Han, Hangul, Thai) counts as an em, about
+/// what those take.
+fn note_room(note: &str, size: f32, cx: &App) -> String {
+    let ts = cx.text_system();
+    let (sans, content) = (ts.resolve_font(&gpui::font(faces::SANS)), ts.resolve_font(&gpui::font(faces::CONTENT)));
+    let width: f32 = note.chars().map(|c| ts.advance(sans, px(NOTE_SIZE), c).map(|a| f32::from(a.width)).unwrap_or(NOTE_SIZE)).sum();
+    let step = ts.advance(content, px(size), '\'').map(|a| f32::from(a.width)).unwrap_or(size * 0.2).max(0.5);
+    format!(" {}", "'".repeat(((width + NOTE_MARGIN) / step).ceil() as usize))
+}
+
+/// The note drawn over the room at the end of the text (`room` bytes, its space first): from where the room's word
+/// starts, which is the line's start when the note went onto a line of its own, and on the line's baseline, as an
+/// inline span sits.
+fn note_layer(layout: gpui::TextLayout, room: usize, note: String, ink: gpui::Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let end = layout.len();
+            let (Some(at), Some(line)) = (layout.position_for_index(end), layout.line_layout_for_index(end)) else { return };
+            let l = &line.unwrapped_layout;
+            // The room's word, as laid out, ends where the text does.
+            let word = l.x_for_index(end) - l.x_for_index(end + 1 - room);
+            let baseline = at.y + (layout.line_height() - l.ascent - l.descent) / 2. + l.ascent;
+            let run = TextRun { len: note.len(), font: gpui::font(faces::SANS), color: crate::theme::mix_alpha(ink, NOTE_SHARE), background_color: None, underline: None, strikethrough: None };
+            let shaped = window.text_system().shape_line(SharedString::from(note.clone()), px(NOTE_SIZE), &[run], None);
+            if let Err(err) = shaped.paint(gpui::point(at.x - word + px(NOTE_MARGIN), baseline - shaped.ascent), shaped.ascent + shaped.descent, window, cx) {
+                eprintln!("message note: {err:#}");
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The note on a line of its own, where the text ends in a block (code, a list, a quote, a heading, subtext), as the
+/// source's span after a block element.
+fn note_line(note: &str, ink: gpui::Hsla) -> AnyElement {
+    div().ml(px(NOTE_MARGIN)).font_family(faces::SANS).text_size(px(NOTE_SIZE)).text_color(crate::theme::mix_alpha(ink, NOTE_SHARE)).child(note.to_string()).into_any_element()
+}
+
 /// What a click on a piece of text opens: an http(s) link (a `duvet://` one is text), a known member's mention (one
 /// nobody knows is a name with no pointer), a room the reader can view (`#unknown` opens nothing).
 fn target_of(s: &Seg) -> Option<Target> {
@@ -607,13 +666,17 @@ fn target_of(s: &Seg) -> Option<Target> {
 /// custom emojis when it hands one for them.
 fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
     let (text, targets, customs, emojis) = styled(segs, size, base_weight, ink, th);
-    // A text with custom emojis draws their pictures over it, from its own layout.
-    let pictures = (!customs.is_empty()).then(|| custom_emojis_layer(text.layout().clone(), customs, if size >= 40. { 40. } else { size * 1.375 }));
     let layout = text.layout().clone();
-    let text = match pictures {
-        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
-        None => text.into_any_element(),
-    };
+    // A text with custom emojis draws their pictures over it, from its own layout, and one with a note at its end the
+    // note over the room it left it.
+    let mut layers: Vec<AnyElement> = vec![];
+    if !customs.is_empty() {
+        layers.push(custom_emojis_layer(layout.clone(), customs, if size >= 40. { 40. } else { size * 1.375 }).into_any_element());
+    }
+    if let Some((room, note)) = segs.last().filter(|s| s.style & NOTE != 0).and_then(|s| Some((s.text.len(), s.data.clone()?))) {
+        layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());
+    }
+    let text = if layers.is_empty() { text.into_any_element() } else { div().relative().child(text).children(layers).into_any_element() };
     let menus = names.on_menu.is_some() && !emojis.is_empty();
     match (&names.on_click, targets.is_empty() && !menus) {
         (Some(on_click), false) => {
@@ -1057,8 +1120,32 @@ pub fn render_with(content: &str, names: &Names, th: &Theme) -> AnyElement {
 /// The same text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
 /// headings and subtext sized from it in em, as the source's CSS has them.
 pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
+    render_blocks(content, names, base, ink, th, None)
+}
+
+/// render_at with MessageText's bracketed note after the text (`media_edited_marker`): inline after its last line when
+/// that's a line of text, as the source's span after the text, else on a line of its own below.
+pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, note: Option<String>, cx: &App) -> AnyElement {
+    let note = note.map(|note| {
+        let room = note_room(&note, base, cx);
+        (note, room)
+    });
+    render_blocks(content, names, base, ink, th, note)
+}
+
+/// Whether the note goes inline after the text: when its last block is a line of text, which the source's span follows;
+/// after a block element (code, a list, a quote, a heading, subtext) it starts a line of its own.
+fn note_inline(all: &[Block]) -> bool {
+    matches!(all.last(), Some(Block::Line(text)) if !text.is_empty())
+}
+
+/// The blocks, and the note with the room it takes (note_room), if any.
+fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, mut note: Option<(String, String)>) -> AnyElement {
     let mut col: Div = div().flex().flex_col().max_w_full().min_w_0();
-    for (n, b) in blocks(content).into_iter().enumerate() {
+    let all = blocks(content);
+    let last = all.len().saturating_sub(1);
+    let mut inline_note = if note_inline(&all) { note.take() } else { None };
+    for (n, b) in all.into_iter().enumerate() {
         col = col.child(match b {
             Block::Code(lang, code) => code_block(lang.as_deref(), &code, names.on_menu.clone(), th),
             Block::Heading(level, text) => {
@@ -1091,12 +1178,18 @@ pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                 if text.is_empty() {
                     div().h(px(base * 1.25)).into_any_element()
                 } else {
-                    div().child(text_el(&inline(&text, names), base, FontWeight::NORMAL, ink, th, names, n)).into_any_element()
+                    let mut segs = inline(&text, names);
+                    if n == last {
+                        if let Some((note, room)) = inline_note.take() {
+                            segs.push(Seg::atom(room, NOTE, Some(note)));
+                        }
+                    }
+                    div().child(text_el(&segs, base, FontWeight::NORMAL, ink, th, names, n)).into_any_element()
                 }
             }
         });
     }
-    col.into_any_element()
+    col.children(note.map(|(note, _)| note_line(&note, ink))).into_any_element()
 }
 
 #[cfg(test)]
@@ -1178,5 +1271,24 @@ mod tests {
         assert!(matches!(&b[1], Block::List(false, items) if items.len() == 2));
         assert!(matches!(&b[2], Block::Code(Some(l), c) if l == "rs" && c == "fn x() {}"));
         assert!(matches!(&b[3], Block::Line(t) if t == "end"));
+    }
+
+    // MessageText's note (#335) goes inline after a line of text, where the source's span after the text sits on its
+    // last line; after a block element (code, a list, a quote, a heading, subtext) it starts a line of its own.
+    #[test]
+    fn a_note_follows_a_line_of_text_and_starts_its_own_line_after_a_block() {
+        assert!(note_inline(&blocks("hello")));
+        assert!(note_inline(&blocks("# Title\nafter it")));
+        assert!(note_inline(&blocks("```\ncode\n```\nafter it")));
+        for text in ["```\ncode\n```", "- a\n- b", "> quoted", "# Title", "-# small", ""] {
+            assert!(!note_inline(&blocks(text)), "{text:?}");
+        }
+        // Its room is the last line's last piece, unseen, the note its data, which text_el draws over it.
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("if let Some((note, room)) = inline_note.take() {\n                            segs.push(Seg::atom(room, NOTE, Some(note)));"));
+        assert!(code.contains("runs.push(TextRun { len: s.text.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });"));
+        assert!(code.contains("layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());"));
+        assert!(code.contains("col.children(note.map(|(note, _)| note_line(&note, ink))).into_any_element()"));
     }
 }

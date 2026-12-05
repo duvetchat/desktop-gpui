@@ -216,6 +216,8 @@ pub struct AppView {
     pub(crate) recordings: HashMap<String, crate::chat::recording::Recording>,
     /// A redraw a second on, while a profile shows activity times.
     pub(crate) activity_tick: bool,
+    /// A redraw 30 s on, while a message list shows (its clock).
+    pub(crate) list_clock: bool,
     /// The microphone picker open, from the call panel or the profile row's mute: where, and the corner it hangs from.
     pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
     /// The microphones as the last look found them, and whether one was made.
@@ -448,6 +450,7 @@ impl AppView {
             sent_notices: HashMap::new(),
             recordings: HashMap::new(),
             activity_tick: false,
+            list_clock: false,
             mic_menu: None,
             mics: vec![],
             mics_loaded: false,

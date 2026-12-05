@@ -666,6 +666,19 @@ impl AppView {
         if fades.running(now) {
             window.request_animation_frame();
         }
+        // MessageList's clock, on every 30 s: the list draws again then, so what it says of when (an edit's "5 minutes
+        // ago") keeps up while nothing else draws it.
+        if !self.list_clock {
+            self.list_clock = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.list_clock = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         // The list's one tab stop (lib/message-focus.ts, #316): the message focused last, else the newest. The keys move
         // the focus between messages, and the one the keyboard put it on shows its ring and its bar, which Tab enters; a
         // press's focus shows neither. Each pane's list keeps its own, as its fades.
@@ -1695,6 +1708,14 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     r.into_any_element()
 }
 
+/// MessageText's note in the list (`media_edited_marker`): that the message was edited, and when, as formatTimestamp
+/// says it at `now_ms` ("edited 5 minutes ago", "edited just now").
+fn edited_note(updated_at: &str, now_ms: u128) -> String {
+    let ago = crate::i18n::parse_rfc3339(updated_at).and_then(|then| crate::i18n_units::time_ago(&crate::i18n::locale(), now_ms as f64 / 1000. - then as f64));
+    let time = ago.unwrap_or_else(|| t("chat_time_just_now"));
+    tv("media_edited_marker", &[("edited", tv("chat_message_edited_ago", &[("time", time.into())]).into())])
+}
+
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
 fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
@@ -1739,10 +1760,11 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
         body.push(crate::chat::embeds::components(m.components.as_deref().unwrap_or(&[]), &place, th, cx));
     } else {
         if !content.is_empty() && !m.preview_replaces_text() {
-            let edited = m.edited().then(|| div().text_size(px(11.)).text_color(th.c.ink2).child(format!("({})", t("chat_message_edited"))));
+            // MessageText's note after the text: that it was edited, and when.
+            let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));
             if crate::chat::markdown::large_emojis(&content) {
                 // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
-                body.push(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_at(&content, names, 40., th.c.ink, th)).children(edited).into_any_element());
+                body.push(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)).into_any_element());
             } else if row.bubbles {
                 // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
                 let own = row.mine;
@@ -1774,8 +1796,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                         .text_size(px(16.))
                         .line_height(relative(1.45))
                         .text_color(ink)
-                        .child(crate::chat::markdown::render_at(&content, names, 16., ink, th))
-                        .children(edited.map(|e| e.text_color(if own { crate::theme::mix_alpha(gpui::white(), 0.7) } else { th.c.ink2 })))
+                        .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx))
                         .into_any_element(),
                 );
             } else {
@@ -1788,8 +1809,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                         .text_size(px(16.))
                         .line_height(relative(1.25))
                         .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                        .child(crate::chat::markdown::render_with(&content, names, th))
-                        .children(edited)
+                        .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx))
                         .into_any_element(),
                 );
             }
@@ -2925,5 +2945,27 @@ mod tests {
         drawn.place("b".into(), at(140.));
         drawn.place("a".into(), at(300.));
         assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
+    }
+
+    // MessageText's note (#335): in the list, that the message was edited and when, as formatTimestamp says it, in
+    // media_edited_marker's brackets, drawn after the text (render_noted) in every row's shape, and again as the list's
+    // clock goes on; a preview's says it was edited.
+    #[test]
+    fn an_edited_messages_note_says_when_after_its_text() {
+        let at = crate::i18n::parse_rfc3339("2026-12-04T10:00:00Z").unwrap() as u128 * 1000;
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 20_000), "(edited just now)");
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 5 * 60_000), "(edited 5 minutes ago)");
+        assert_eq!(super::edited_note("2026-12-04T10:00:00Z", at + 26 * 3_600_000), "(edited yesterday)");
+        let view = source(include_str!("view.rs"));
+        let content = &view[view.find("fn message_content(").unwrap()..view.find("/// A reply's quote, or a command's line").unwrap()];
+        assert_eq!(content.matches("render_noted(&content, names, ").count(), 3, "{content}");
+        assert_eq!(content.matches(", edited, cx))").count(), 3, "{content}");
+        assert!(content.contains("let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("fn message_row(").unwrap()];
+        assert!(chat.contains("if !self.list_clock {\n            self.list_clock = true;"));
+        assert!(chat.contains("timer(std::time::Duration::from_secs(30)).await;\n                let _ = this.update(cx, |this, cx| {\n                    this.list_clock = false;\n                    cx.notify();"));
+        let pins = source(include_str!("pins.rs"));
+        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)"));
+        assert!(pins.contains("tv(\"media_edited_marker\", &[(\"edited\", t(\"chat_message_edited\").into())])"));
     }
 }
