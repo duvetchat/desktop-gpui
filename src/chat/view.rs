@@ -3301,7 +3301,9 @@ mod tests {
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
         assert_eq!(code.matches("if let Some(buttons) = &row.bar {").count(), 2);
         assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 3, "flat rows, bubbles and notices");
-        let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
+        // From the row to the "new messages" line's function after it: a pane's list (#334) has a field of that name above.
+        let start = code.find("fn message_row(").unwrap();
+        let row = &code[start..start + code[start..].find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
