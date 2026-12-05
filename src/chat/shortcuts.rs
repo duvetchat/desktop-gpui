@@ -133,13 +133,13 @@ impl AppView {
         if step.edit {
             let own = self.own_messages_in(room, cx);
             let ids: Vec<&str> = own.iter().map(|m| m.id.as_str()).collect();
-            let editing = self.editing.as_ref().filter(|e| e.room == room).map(|e| e.id.clone());
+            let editing = self.editing.get(room).map(|e| e.id.clone());
             // editMessageIndex is none while nothing is edited here.
             let at = self.room_views.get(room).and_then(|v| v.edit_step).filter(|_| editing.is_some());
             match go(step_from(at, &ids, editing.as_deref()), step.older) {
                 Go::To(i) => self.edit_at(room, &own, i, window, cx),
                 Go::Back => {
-                    self.editing = None;
+                    self.editing.remove(room);
                     if let Some(v) = self.room_views.get_mut(room) {
                         v.edit_step = None;
                     }
@@ -183,7 +183,7 @@ impl AppView {
     /// edited already. Its box takes the focus, which brings its row into view (InlineMessageEditor's focus()).
     fn edit_at(&mut self, room: &str, own: &[GatewayMessage], index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = own.get(index) else { return };
-        if self.editing.as_ref().is_none_or(|e| e.room != room || e.id != m.id) {
+        if self.editing.get(room).is_none_or(|e| e.id != m.id) {
             self.start_edit(room, m, window, cx);
             if let Some(v) = self.room_views.get_mut(room) {
                 v.reveal_edit = Some(m.id.clone());

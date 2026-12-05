@@ -205,7 +205,9 @@ pub struct AppView {
     /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
     pub(crate) hovered_message: Option<String>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
-    pub(crate) editing: Option<crate::chat::actions::Editing>,
+    /// The message edited in each chat, by its box's key (Chat's editingMessageId, one per chat view): an edit elsewhere
+    /// leaves it be, and it ends as no pane shows its chat any more, unless its save waits (#325).
+    pub(crate) editing: HashMap<String, crate::chat::actions::Editing>,
     pub(crate) confirm: Option<crate::chat::actions::Confirm>,
     /// sentNotices: when the user's typing notice last went to each chat.
     pub(crate) sent_notices: HashMap<String, std::time::Instant>,
@@ -440,7 +442,7 @@ impl AppView {
             list_focus: HashMap::new(),
             hovered_message: None,
             message_menu: None,
-            editing: None,
+            editing: HashMap::new(),
             confirm: None,
             sent_notices: HashMap::new(),
             recordings: HashMap::new(),

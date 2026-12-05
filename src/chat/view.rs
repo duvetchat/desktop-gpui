@@ -457,6 +457,8 @@ impl AppView {
             v.reveal_edit = None;
             v.rows = Rc::default();
         }
+        // And its edit, but one whose save waits (#325).
+        self.editing.retain(|chat, e| edit_stays(chat, held, e.saving));
     }
 
     /// The room a box sends to: a thread's box its thread's room, a room's box its own.
@@ -631,7 +633,7 @@ impl AppView {
                     is_bot,
                     hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
-                    editing: self.editing.as_ref().filter(|e| e.room == room_id && e.id == m.id).map(|e| e.input.clone()),
+                    editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
                     mention: runs[i],
@@ -730,7 +732,7 @@ impl AppView {
         // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
         // field (#769), so it needs no room here.
         let count = rows.len() + usize::from(with_intro) + 1;
-        let editing_here = self.editing.as_ref().is_some_and(|e| e.room == room_id);
+        let editing_here = self.editing.contains_key(room_id);
         let view = self.room_view(room_id, window, cx);
         // Chat's effects on replyTo and editing: with no reply, or no edit here, the steps start over.
         if view.reply.is_none() {
@@ -1703,7 +1705,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
     if row.editing.is_some() {
         if let Some(e) = entity.upgrade() {
             let e = e.read(cx);
-            if let Some(ed) = e.editing.as_ref() {
+            if let Some(ed) = e.editing.get(room) {
                 body.push(crate::chat::actions::editor(ed, entity, th, cx));
             }
         }
@@ -2409,6 +2411,12 @@ fn box_stays(key: &str, held: &std::collections::HashSet<String>, open_thread: O
     held.contains(key) || open_thread == Some(key) || draft
 }
 
+/// Whether a chat's edit stays once the panes change (shownChat's effect, which ends it): while a pane shows its chat,
+/// or while the chat keeps it for its save (keptIn).
+fn edit_stays(chat: &str, held: &std::collections::HashSet<String>, kept: bool) -> bool {
+    held.contains(chat) || kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FADE_MS, FADE_RISE, RowFades};
@@ -2627,6 +2635,29 @@ mod tests {
         assert!(super::box_stays("thread:0194", &held, open, true));
         assert!(!super::box_stays("thread:0194", &held, open, false));
         assert!(!super::box_stays("thread:0193", &held, None, false));
+    }
+
+    // #325: an edit is its chat's (Chat's editingMessageId, one per chat view), under its chat's key, so an edit opened
+    // in another pane's chat leaves it be; and it ends as no pane shows its chat any more, but one whose save waits.
+    #[test]
+    fn an_edit_is_its_chats_and_ends_as_no_pane_shows_the_chat() {
+        let held: HashSet<String> = ["room-a".to_string(), "conv-b".to_string()].into();
+        assert!(super::edit_stays("room-a", &held, false));
+        assert!(super::edit_stays("conv-b", &held, false));
+        assert!(!super::edit_stays("room-c", &held, false));
+        assert!(super::edit_stays("room-c", &held, true));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let let_go = &code[code.find("pub(crate) fn let_go_of_boxes(").unwrap()..];
+        let let_go = &let_go[..let_go.find("\n    }\n").unwrap()];
+        assert!(let_go.contains("self.editing.retain(|chat, e| edit_stays(chat, held, e.saving));"));
+        // A row shows its own chat's edit, and the chat's steps go by it.
+        assert!(code.contains("editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),"));
+        assert!(code.contains("let editing_here = self.editing.contains_key(room_id);"));
+        // An edit opened takes its own chat's place, never every chat's.
+        let actions = source(include_str!("actions.rs"));
+        assert!(actions.contains("self.editing.insert(room.to_string(), Editing {"));
+        assert!(!actions.contains("self.editing = ") && !actions.contains("this.editing = "));
     }
 
     // MessageList's authorName under the pointer (#278): a flat row's, 14 px on the 1.2 leading, lays out a 16.8 px line
