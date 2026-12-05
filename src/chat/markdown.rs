@@ -538,9 +538,11 @@ enum Hover {
 }
 
 /// A piece's hover, by its style, the tone it sits on and its ink at rest, which its line takes (currentColor): none
-/// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides.
+/// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides; nor in
+/// one's own bubble for a link, always underlined there, or a room's mention, whose white wins over app.css's hover
+/// (MESSAGE_TEXT_OWN's utilities).
 fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
-    if style & (UNKNOWN | SPOILER) != 0 {
+    if style & (UNKNOWN | SPOILER) != 0 || tone == Tone::Own && style & (LINK | ROOM) != 0 {
         None
     } else if style & LINK != 0 || style & MENTION != 0 && tone != Tone::Bare {
         Some(Hover::Underline(ink))
@@ -604,6 +606,9 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
         }
         let start = text.len();
         let code = s.style & CODE != 0;
+        // In one's own bubble, on the azure, the fills are washes of white and links and chips take the bubble's ink
+        // (MESSAGE_TEXT_OWN).
+        let own = tone == Tone::Own;
         // A member's mention is their name in bold with no fill (MESSAGE_TEXT's .msg-mention), whether or not anyone
         // knows them; without the message text's classes it stays app.css's chip, at 500 as a room's mention is.
         let mention = s.style & MENTION != 0 && tone != Tone::Bare;
@@ -613,7 +618,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
         let mut color = ink;
         let mut background = None;
         if code {
-            background = Some(th.c.field);
+            background = Some(if own { crate::theme::mix_alpha(gpui::white(), 0.18) } else { th.c.field });
         }
         if mention {
             // Their name's colour where the message list gives one, else the tone's --mention-ink: the violet on the
@@ -624,6 +629,9 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
                 Tone::Lit => s.name_color.unwrap_or(th.c.mention_lit),
                 Tone::Page | Tone::Bare => s.name_color.unwrap_or(th.c.chosen_ink),
             };
+        } else if s.style & ROOM != 0 && own {
+            // A room's mention, known or not, on white at 20% in the bubble's ink.
+            background = Some(crate::theme::mix_alpha(gpui::white(), 0.2));
         } else if s.style & (MENTION | ROOM) != 0 {
             if s.style & UNKNOWN != 0 && s.style & ROOM != 0 {
                 color = th.c.ink2;
@@ -633,7 +641,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
                 background = Some(th.c.accent_tint);
             }
         }
-        if s.style & LINK != 0 {
+        if s.style & LINK != 0 && !own {
             color = th.c.accent_text;
         }
         // Its hover's line is in its ink at rest: a search's mark and a spoiler don't change what currentColor is.
@@ -643,11 +651,12 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
             color = th.c.ink;
         }
         if s.style & SPOILER != 0 {
-            background = Some(crate::theme::mix_alpha(th.c.ink2, 0.3));
+            background = Some(if own { crate::theme::mix_alpha(gpui::white(), 0.16) } else { crate::theme::mix_alpha(th.c.ink2, 0.3) });
             color = gpui::transparent_black();
         }
-        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN).
-        let underline = (s.style & UNDERLINE != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN); in one's own bubble, the
+        // bubble's ink, always underlined.
+        let underline = (s.style & UNDERLINE != 0 || own && s.style & LINK != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
         // Emojis are Twemoji's pictures (renderEmoji), over the room the text leaves them; in code, under a spoiler,
         // or when the picture didn't load, the Twemoji font's glyph, in a run of its own (GPUI's Linux text system
@@ -1328,6 +1337,12 @@ pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, to
     render_blocks(content, names, base, ink, tone, th, note)
 }
 
+/// `-#` subtext's ink and opacity (#366): app.css's second ink, or in one's own bubble the bubble's ink at 75%
+/// (MESSAGE_TEXT_OWN's text-inherit and opacity-75), which fades its emojis' pictures with it.
+fn subtext_look(tone: Tone, ink: gpui::Hsla, th: &Theme) -> (gpui::Hsla, f32) {
+    if tone == Tone::Own { (ink, 0.75) } else { (th.c.ink2, 1.) }
+}
+
 /// A quote's fill (#365): MESSAGE_TEXT's quote is a filled block with no bar, whose utilities win over app.css's, on the
 /// field (MESSAGE_TEXT_PLAIN) or on white at 16% in one's own bubble (MESSAGE_TEXT_OWN). Without the message text's
 /// classes it keeps app.css's bar (None).
@@ -1364,7 +1379,10 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone:
                     };
                 div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline_named(&text, names), size, FontWeight::BOLD, ink, tone, th, names, n)).into_any_element()
             }
-            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, tone, th, names, n)).into_any_element(),
+            Block::Subtext(text) => {
+                let (subtext_ink, opacity) = subtext_look(tone, ink, th);
+                div().text_size(px(base * 0.75)).opacity(opacity).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, subtext_ink, tone, th, names, n)).into_any_element()
+            }
             Block::Quote(text) => {
                 let quoted = text_el(&inline_named(&text, names), base, FontWeight::NORMAL, ink, tone, th, names, n);
                 match quote_fill(tone, th) {
@@ -1593,6 +1611,48 @@ mod tests {
         assert!(code.contains("match quote_fill(tone, th) {"));
         assert!(code.contains("Some(fill) => div().my(px(2.)).rounded(px(10.)).px(px(10.)).py(px(6.)).bg(fill).child(quoted).into_any_element(),"));
         assert_eq!(code.matches(".border_l_4()").count(), 1, "the bar is app.css's alone");
+    }
+
+    /// In one's own bubble a message's pieces take its tone (#366, MESSAGE_TEXT_OWN): inline code on white at 18%, a link
+    /// in the bubble's ink and always underlined, a room's mention, known or not, on white at 20% in that ink, a spoiler
+    /// on white at 16%, `-#` subtext in the bubble's ink at 75%; under the pointer a link and a room change nothing more.
+    /// On the page they keep its look.
+    #[test]
+    fn in_ones_own_bubble_code_links_rooms_spoilers_and_subtext_take_its_ink() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let white = gpui::white();
+        let wash = |share: f32| crate::theme::mix_alpha(white, share);
+        let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
+        let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
+        let segs = inline(&format!("`code` https://a.example <#{news}> <#01920000-0000-7000-8000-0000000000bb> ||hidden|| <@{ana}>"), &names);
+        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let (code, link, room, unknown, spoiler, mention) = (at(CODE), at(LINK), at(ROOM), at(ROOM | UNKNOWN), at(SPOILER), at(MENTION));
+        let range = |i: usize| {
+            let start: usize = segs[..i].iter().map(|s| s.text.len()).sum();
+            start..start + segs[i].text.len()
+        };
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, white, Tone::Own, &th).4.expect("the mention shows a hover");
+        assert_eq!(runs.len(), segs.len());
+        assert_eq!((runs[code].color, runs[code].background_color), (white, Some(wash(0.18))));
+        assert_eq!((runs[link].color, runs[link].underline), (white, Some(UnderlineStyle { thickness: px(1.), color: Some(white), wavy: false })));
+        for i in [room, unknown] {
+            assert_eq!((runs[i].color, runs[i].background_color), (white, Some(wash(0.2))));
+        }
+        assert_eq!(runs[spoiler].background_color, Some(wash(0.16)));
+        assert_eq!(pieces, [(range(mention), Hover::Underline(white))]);
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).4.expect("pieces show a hover");
+        assert_eq!(runs[code].background_color, Some(th.c.field));
+        assert_eq!((runs[link].color, runs[link].underline), (th.c.accent_text, None));
+        assert_eq!((runs[room].color, runs[room].background_color), (th.c.accent_text, Some(th.c.accent_tint)));
+        assert_eq!(runs[spoiler].background_color, Some(crate::theme::mix_alpha(th.c.ink2, 0.3)));
+        assert_eq!(pieces.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [range(link), range(room), range(mention)]);
+        assert_eq!(subtext_look(Tone::Own, white, &th), (white, 0.75));
+        for tone in [Tone::Page, Tone::Lit, Tone::Bare] {
+            assert_eq!(subtext_look(tone, th.c.ink, &th), (th.c.ink2, 1.), "{tone:?}");
+        }
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains(".opacity(opacity).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, subtext_ink, tone, th, names, n))"));
     }
 
     #[test]
