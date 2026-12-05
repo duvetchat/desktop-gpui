@@ -2213,7 +2213,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                             .text_size(px(16.))
                             .line_height(relative(1.25))
                             .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, flat_tone(row), th, edited, cx)),
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., if row.failed { th.c.danger } else { th.c.ink }, flat_tone(row), th, edited, cx)),
                         row,
                         room,
                         entity,

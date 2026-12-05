@@ -1630,7 +1630,7 @@ mod tests {
         assert!(view.contains("colors: members.iter().filter_map(|m| Some((m.user_id.clone(), crate::chat::members::name_color(m)?))).collect(),"));
         assert!(view.contains("let tone = if own { Tone::Own } else if lit { Tone::Lit } else { Tone::Page };"));
         assert!(view.contains("render_noted(&content, names, 16., ink, tone, th, edited, cx)"));
-        assert!(view.contains("render_noted(&content, names, 16., th.c.ink, flat_tone(row), th, edited, cx)"));
+        assert!(view.contains(", flat_tone(row), th, edited, cx)"));
         assert!(view.contains("reference_line(r, names, flat_tone(row), th)") && view.contains("reference_line(r, names, Tone::Page, th)"));
         // A flat row's tone is lit where its wash is.
         assert!(view.contains("if row.mention.is_some() && !row.failed && !row.highlighted { Tone::Lit } else { Tone::Page }"));
@@ -1741,6 +1741,20 @@ mod tests {
         let file = include_str!("markdown.rs").replace("\r\n", "\n");
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
         assert!(code.contains("names.on_click.is_some() || matches!(hover, Hover::Show(_))"));
+    }
+
+    /// A failed flat row's text is in the danger's ink, as MessageList's flat rows have it (`isFailed ?
+    /// 'text-duvet-danger'`) and a failed bubble already does (#372): a text's runs take the ink render_noted is handed,
+    /// which the colour of the box around them doesn't reach.
+    #[test]
+    fn a_failed_flat_rows_text_is_in_the_dangers_ink() {
+        let file = include_str!("view.rs").replace("\r\n", "\n");
+        let view = &file[..file.find("#[cfg(test)]").unwrap()];
+        let flat = &view[view.find("// The column's width, 760 px at most").unwrap()..];
+        let ink = "if row.failed { th.c.danger } else { th.c.ink }";
+        let flat = &flat[..flat.find("row,").unwrap()];
+        assert!(flat.contains(&format!(".text_color({ink})")));
+        assert!(flat.contains(&format!("render_noted(&content, names, 16., {ink}, flat_tone(row), th, edited, cx)")));
     }
 
     #[test]
