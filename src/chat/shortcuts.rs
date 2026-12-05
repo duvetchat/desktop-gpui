@@ -170,8 +170,8 @@ impl AppView {
             }
             return;
         }
+        let targets: Vec<String> = self.list_of(room).map(|l| reply_targets(l.shown()).into_iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
         let Some(v) = self.room_views.get_mut(room) else { return };
-        let targets: Vec<String> = reply_targets(v.shown()).into_iter().map(|m| m.id.clone()).collect();
         let ids: Vec<&str> = targets.iter().map(String::as_str).collect();
         let replying = v.reply.as_ref().map(|(id, _)| id.clone());
         // replyMessageIndex is none while the box replies to nothing.
@@ -210,8 +210,8 @@ impl AppView {
         }
         if self.editing.get(room).is_none_or(|e| e.id != m.id) {
             self.start_edit(room, m, window, cx);
-            if let Some(v) = self.room_views.get_mut(room) {
-                v.reveal_edit = Some(m.id.clone());
+            if let Some(l) = self.list_of(room) {
+                l.reveal_edit = Some(m.id.clone());
             }
         }
         if let Some(v) = self.room_views.get_mut(room) {
@@ -222,10 +222,10 @@ impl AppView {
 
     /// The user's own messages to edit in the chat, newest first, as its list drew them (a conversation's with the text
     /// this device holds).
-    fn own_messages_in(&self, room: &str, cx: &App) -> Vec<GatewayMessage> {
+    fn own_messages_in(&mut self, room: &str, cx: &App) -> Vec<GatewayMessage> {
         let s = store(cx).read(cx);
-        let (Some(me), Some(v)) = (s.state.me(), self.room_views.get(room)) else { return vec![] };
-        own_messages(v.shown(), me, &s.failed_nonces).into_iter().cloned().collect()
+        let (Some(me), Some(l)) = (s.state.me(), self.list_of(room)) else { return vec![] };
+        own_messages(l.shown(), me, &s.failed_nonces).into_iter().cloned().collect()
     }
 }
 

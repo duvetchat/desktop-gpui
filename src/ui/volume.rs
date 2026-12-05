@@ -14,8 +14,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Corner, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, point, px, relative,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, deferred, div, px, relative,
 };
 
 use crate::i18n::format_percent;
@@ -191,10 +191,11 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
             )
             .child(div().absolute().left(px(-1.)).bottom(relative(value)).mb(px(-8. * value)).size(px(16.)).rounded_full().bg(gpui::white()).shadow(th.shadow.control.clone()));
         let panel_key = key.clone();
-        let at = point(button_bounds.center().x - px(PANEL_W / 2.), button_bounds.top() - px(4.));
+        // Centred over the speaker, 4 px off, or under it where there's no room above.
+        let at = crate::ui::floating::Anchor::new(button_bounds, crate::ui::floating::Side::Top, crate::ui::floating::Align::Center, px(4.));
         out = out.child(
             deferred(
-                anchored().position(at).anchor(Corner::BottomLeft).snap_to_window_with_margin(px(10.)).child(
+                crate::ui::floating::floating(at).child(
                     div()
                         .id(SharedString::from(format!("{key}-panel")))
                         .occlude()

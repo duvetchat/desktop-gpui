@@ -46,6 +46,8 @@ pub struct ChatDrag {
     pub tab: Option<crate::shell::pane::Tab>,
     /// The pane a dragged tab is in.
     pub source_leaf: Option<String>,
+    /// A chat of the column's Open list (the focused pane's tabs), which a drop on another of them moves there.
+    pub listed: bool,
 }
 
 /// The chat being dragged, which GPUI keeps to itself: noted as its drag starts, read only while a drag is on.
@@ -210,7 +212,7 @@ impl AppView {
             space_id: space.to_string(),
             kind: None,
         });
-        let drag = ChatDrag { space: space.to_string(), room: room.id.clone(), name: room.name.clone(), category, reorder: can_drag, tab, source_leaf: None };
+        let drag = ChatDrag { space: space.to_string(), room: room.id.clone(), name: room.name.clone(), category, reorder: can_drag, tab, source_leaf: None, listed: false };
         let sp = space.to_string();
         let sp2 = space.to_string();
         let rows2 = rows.clone();

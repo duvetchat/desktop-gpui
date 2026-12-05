@@ -254,8 +254,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         let panel = ui::menu::menu_panel(
-            menu.at,
-            gpui::Corner::TopLeft,
+            ui::floating::Anchor::pointer(menu.at),
             items,
             move |_, cx| {
                 let _ = view.update(cx, |this, cx| {

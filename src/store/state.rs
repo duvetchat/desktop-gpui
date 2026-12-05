@@ -99,6 +99,26 @@ impl State {
         self.came.get(id).is_some_and(|at| now.saturating_sub(*at) <= JUST_CAME_MS)
     }
 
+    /// keepEphemeral: an ephemeral message goes to the end of its room's, in the place of the one with its ID, and the
+    /// room keeps its newest MAX_EPHEMERAL.
+    fn keep_ephemeral(&mut self, room: &str, message: crate::chat::model::GatewayMessage) {
+        let list = self.ephemeral.entry(room.to_string()).or_default();
+        list.retain(|m| m.id != message.id);
+        list.push(message);
+        let over = list.len().saturating_sub(MAX_EPHEMERAL);
+        list.drain(..over);
+    }
+
+    /// dropEphemeral: an ephemeral message goes, as its bot deleted it or the user dismissed it.
+    pub(crate) fn drop_ephemeral(&mut self, room: &str, id: &str) {
+        if let Some(list) = self.ephemeral.get_mut(room) {
+            list.retain(|m| m.id != id);
+            if list.is_empty() {
+                self.ephemeral.remove(room);
+            }
+        }
+    }
+
     /// The person's message the API took, by the nonce they sent it with (sendFollowed, a conversation's onSent): its
     /// list has the API's copy in the place of the one being sent, or after the newest when none shows.
     pub fn dm_sent(&mut self, conversation: &str, nonce: &str, message: &Value) {
@@ -180,6 +200,9 @@ pub struct State {
     pub team_invites: Vec<Value>,
     /// channelMessages: each room's loaded messages, oldest first, for the rooms a view loaded.
     pub room_messages: BTreeMap<String, RoomList>,
+    /// ephemeralMessages: the ephemeral messages bots sent this user, by room: only this user sees them, and they aren't
+    /// the room's history, so they stay apart from it until dismissed or the app closes (keep_ephemeral).
+    pub ephemeral: BTreeMap<String, Vec<crate::chat::model::GatewayMessage>>,
     /// activeTextRoomId: the text room on screen, whose new messages aren't unread.
     pub active_text_room: Option<String>,
     /// typingUsers: who said they're typing or recording in each chat, and when (ms).
@@ -216,6 +239,9 @@ pub struct State {
 /// JUST_CAME_MS: how long a message counts as just come, long enough for every list on screen to draw it, and over
 /// long before a list draws it again as history (a jump's pages, a page loaded above).
 pub const JUST_CAME_MS: u128 = 1000;
+
+/// MAX_EPHEMERAL: the ephemeral messages a room keeps, the newest: the API keeps 50 per person and bot, for 15 minutes.
+const MAX_EPHEMERAL: usize = 50;
 
 fn parse<T: DeserializeOwned>(data: &Value) -> Option<T> {
     match serde_json::from_value(data.clone()) {
@@ -723,10 +749,14 @@ impl State {
                 if let Some(list) = self.typing.get_mut(&room) {
                     list.retain(|t| Some(t.user_id.as_str()) != message.author_id.as_deref());
                 }
+                // An ephemeral message, which a bot sent this user alone, isn't one of the room's: it stays apart from the
+                // room's list, and comes as a room's message does.
+                if message.is_ephemeral() {
+                    self.note_came(&message.id);
+                    self.keep_ephemeral(&room, message);
+                    return fx;
+                }
                 if let Some(list) = self.room_messages.get_mut(&room) {
-                    if message.is_ephemeral() {
-                        return fx;
-                    }
                     if let Some(nonce) = message.nonce.as_deref() {
                         if let Some(at) = list.messages.iter().position(|m| m.nonce.as_deref() == Some(nonce)) {
                             list.messages[at] = message.clone();
@@ -752,6 +782,16 @@ impl State {
             "MESSAGE_UPDATE" => {
                 let Ok(updated) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
                 let Some(room) = updated.room_id.clone() else { return fx };
+                // An ephemeral message stays so (its flag never changes), apart from the room's. One dismissed is gone.
+                if updated.is_ephemeral() {
+                    let shown = self.ephemeral.get(&room).and_then(|l| l.iter().find(|m| m.id == updated.id)).map(|m| m.interaction_metadata.clone());
+                    if let Some(metadata) = shown {
+                        let mut updated = updated;
+                        updated.interaction_metadata = updated.interaction_metadata.or(metadata);
+                        self.keep_ephemeral(&room, updated);
+                    }
+                    return fx;
+                }
                 if let Some(list) = self.room_messages.get_mut(&room) {
                     for m in list.messages.iter_mut() {
                         if m.id == updated.id {
@@ -770,6 +810,7 @@ impl State {
             }
             "MESSAGE_DELETE" => {
                 let (Some(id), Some(room)) = (data.get("id").and_then(Value::as_str), data.get("room_id").and_then(Value::as_str)) else { return fx };
+                self.drop_ephemeral(room, id);
                 if let Some(list) = self.room_messages.get_mut(room) {
                     list.messages.retain(|m| m.id != id);
                     for m in list.messages.iter_mut() {
@@ -1388,5 +1429,42 @@ mod tests {
         let ready = store.find("self.resume_probe = false;\n                    self.last_seq = 0;").unwrap();
         let marked = store.find("self.state_mut().replaying = self.resume_probe;\n                let effects = self.state_mut().apply(&kind, &data);").unwrap();
         assert!(ready < marked);
+    }
+
+    // desktop#342: a bot's ephemeral message, to this user alone, isn't one of its room's: it stays apart from the room's
+    // list, loaded or not, comes as a message does and leaves the room read. Its update keeps what it answered, one after
+    // it went brings nothing back, the bot's deletion takes it away, and a room keeps its newest 50.
+    #[test]
+    fn a_bots_ephemeral_message_stays_apart_from_its_rooms_list() {
+        use crate::chat::model::flags::{EPHEMERAL, LOADING};
+        let mut st = State::default();
+        st.apply("READY", &json!({"user": {"id": "a", "username": "alice"}, "sessionToken": "s", "guild_ids": []}));
+        st.room_messages.insert("r1".into(), RoomList::default());
+        let ephemeral = |id: &str, flags: u64, used: Option<&str>| json!({"id": id, "room_id": "r1", "author_id": "bot", "content": "only you", "flags": flags, "interaction_metadata": used.map(|u| json!({"id": u}))});
+        // A deferred response: the bot thinking, for this user alone.
+        st.apply("MESSAGE_CREATE", &ephemeral("e1", EPHEMERAL | LOADING, Some("i1")));
+        assert!(st.room_messages["r1"].messages.is_empty());
+        assert!(!st.unread_rooms.contains("r1"));
+        assert_eq!(st.ephemeral["r1"].iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["e1"]);
+        assert!(st.just_came("e1", crate::common::now_ms()));
+        // Its answer comes as its update, which keeps what it answered.
+        st.apply("MESSAGE_UPDATE", &ephemeral("e1", EPHEMERAL, None));
+        let e1 = &st.ephemeral["r1"][0];
+        assert_eq!(e1.flags, Some(EPHEMERAL));
+        assert_eq!(e1.interaction_metadata, Some(json!({"id": "i1"})));
+        // A room no view loaded keeps its own.
+        st.apply("MESSAGE_CREATE", &json!({"id": "e2", "room_id": "r2", "author_id": "bot", "flags": EPHEMERAL}));
+        assert!(st.ephemeral.contains_key("r2") && !st.room_messages.contains_key("r2"));
+        // The bot's deletion takes it away, and an update after it brings nothing back.
+        st.apply("MESSAGE_DELETE", &json!({"id": "e1", "room_id": "r1"}));
+        st.apply("MESSAGE_UPDATE", &ephemeral("e1", EPHEMERAL, None));
+        assert!(!st.ephemeral.contains_key("r1"));
+        // A room keeps its newest 50.
+        for i in 0..60 {
+            st.apply("MESSAGE_CREATE", &ephemeral(format!("e{i:02}").as_str(), EPHEMERAL, None));
+        }
+        assert_eq!(st.ephemeral["r1"].len(), MAX_EPHEMERAL);
+        assert_eq!(st.ephemeral["r1"][0].id, "e10");
+        assert!(st.room_messages["r1"].messages.is_empty());
     }
 }

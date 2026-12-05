@@ -884,10 +884,16 @@ fn short_date_time(iso: &str) -> Option<String> {
     Some(format!("{date}, {}", crate::chat::groups::clock_time(iso)))
 }
 
-/// The name and avatar of a room message's author, as a modal it opens heads with them (authorLabel).
+/// The name and avatar of a room message's author, an ephemeral one's too, as a modal it opens heads with them
+/// (authorLabel).
 pub fn message_author(room: &str, message: &str, cx: &gpui::App) -> (String, Option<String>) {
     let st = &crate::store::store(cx).read(cx).state;
-    let author = st.room_messages.get(room).and_then(|l| l.messages.iter().find(|m| m.id == message)).map(|m| m.author());
+    let author = st
+        .room_messages
+        .get(room)
+        .and_then(|l| l.messages.iter().find(|m| m.id == message))
+        .or_else(|| st.ephemeral.get(room).and_then(|l| l.iter().find(|m| m.id == message)))
+        .map(|m| m.author());
     let space = st.spaces.iter().find(|s| s.rooms.iter().any(|r| r.id == room));
     let user = author.and_then(|a| space.and_then(|s| s.users.iter().find(|u| u.id == a)));
     match user {

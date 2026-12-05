@@ -21,14 +21,10 @@ use crate::store::store;
 use crate::theme::{Theme, faces, theme};
 use crate::ui::{self, LitHover, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
 
-/// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
+/// One chat's message box as the view keeps it, which every pane on the chat shares: its draft, its reply, its
+/// suggestions and its command, as the source's drafts are the chat's. Each pane's list of the chat is its own
+/// (PaneList).
 pub struct RoomView {
-    pub list: ListState,
-    first: Option<String>,
-    last: Option<String>,
-    count: usize,
-    /// The jump the list last scrolled to.
-    scrolled_to: Option<String>,
     pub input: Entity<MessageBox>,
     /// The message the box replies to, and whether the reply mentions its author (the reply bar's @).
     pub reply: Option<(String, bool)>,
@@ -49,17 +45,38 @@ pub struct RoomView {
     /// edit goes, and when no pane shows the chat (chat::shortcuts).
     pub(crate) reply_step: Option<usize>,
     pub(crate) edit_step: Option<usize>,
-    /// The message whose edit a step opened, brought into view as the list next draws.
-    pub(crate) reveal_edit: Option<String>,
     /// Its box's next change is a key typed outside it (focusAndInsert), which looks for no suggestions.
     pub(crate) quiet_change: bool,
+}
+
+/// A pane's list of the chat it shows, for the visit (#334): as each PaneView mounts a MessageList of its own, two panes
+/// on one chat scroll, place and mark it apart: its GPUI list, what it held at the last frame (to splice what changed),
+/// its jump and its "new messages" line. Placed as a first visit's is (placeVisit) when the pane comes to the chat.
+pub struct PaneList {
+    /// The chat it lists.
+    pub(crate) chat: String,
+    list: ListState,
+    first: Option<String>,
+    last: Option<String>,
+    count: usize,
+    /// The jump the list last scrolled to.
+    scrolled_to: Option<String>,
+    /// The "new messages" line sits above this message, kept for the visit (PaneView's channelUnreadAfter).
+    divider: Option<String>,
+    /// The message whose edit a step opened, brought into view as the list next draws.
+    pub(crate) reveal_edit: Option<String>,
     /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
     /// steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
     with_intro: bool,
 }
 
-impl RoomView {
+impl PaneList {
+    fn new(chat: &str) -> Self {
+        let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+        Self { chat: chat.to_string(), list, first: None, last: None, count: 0, scrolled_to: None, divider: None, reveal_edit: None, rows: Rc::default(), with_intro: false }
+    }
+
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
     /// device holds.
     pub(crate) fn shown(&self) -> impl DoubleEndedIterator<Item = &GatewayMessage> {
@@ -76,14 +93,71 @@ impl RoomView {
         self.rows.iter().find(|r| r.message.id == id).map(|r| (&r.message, r.mine))
     }
 
-    /// placeCursor's scrollIntoView({block: "nearest"}): the list scrolls to show the row of `id` whole, unless it shows
-    /// it so already, which leaves a list following its newest messages as it is.
+    /// placeCursor's scrollIntoView({block: "nearest"}): the list scrolls to show the row of `id` whole, with its hint's
+    /// room under it (bring), unless it shows them so already, which leaves a list following its newest messages as it
+    /// is.
     pub(crate) fn reveal(&self, id: &str) {
         let Some(i) = self.rows.iter().position(|r| r.message.id == id) else { return };
-        if !crate::shell::keyboard::drawn_whole(id, self.list.viewport_bounds()) {
-            self.list.scroll_to_reveal_item(i + usize::from(self.with_intro));
+        let ix = i + usize::from(self.with_intro);
+        let below = ix > self.list.logical_scroll_top().item_ix;
+        match bring(crate::shell::keyboard::drawn_at(id), self.list.viewport_bounds(), below) {
+            Bring::Stay => {}
+            Bring::ToRow(then) => {
+                self.list.scroll_to_reveal_item(ix);
+                self.list.scroll_by(then);
+            }
+            Bring::Down(by) => self.list.scroll_by(by),
         }
     }
+}
+
+/// How far the cursor's hint reaches under its row (-bottom-3).
+const HINT_BELOW: f32 = 12.;
+
+/// How placeCursor moves a list to bring the cursor's row into view with the room its hint takes under it (#344): a row
+/// only just in view at the list's bottom would have its hint cut there, by the list's clip. A row without a hint (a
+/// notice, a message being sent) gets the room too.
+#[derive(Debug, PartialEq)]
+enum Bring {
+    /// The row shows whole, its hint's room under it.
+    Stay,
+    /// The list scrolls to the row (scroll_to_reveal_item: a row above what shows to the list's top, one below to its
+    /// bottom), then down by this much more.
+    ToRow(gpui::Pixels),
+    /// The list scrolls down by this much: the row's bottom comes up to the hint's room over the list's bottom, its top
+    /// no higher than the list's.
+    Down(gpui::Pixels),
+}
+
+/// `drawn`: where the list drew the row last, if it did; `viewport`: the list's bounds; `below`: whether the row comes
+/// after the first one the list shows, so that a row it didn't draw is under what shows. A row whose top shows comes up
+/// by what the list cuts of it and of its room, its top no higher than the list's; one above goes to the list's top,
+/// its hint under it; one below what shows to the list's bottom, then up by the room.
+fn bring(drawn: Option<gpui::Bounds<gpui::Pixels>>, viewport: gpui::Bounds<gpui::Pixels>, below: bool) -> Bring {
+    match drawn {
+        None => Bring::ToRow(if below { px(HINT_BELOW) } else { px(0.) }),
+        Some(row) if row.top() < viewport.top() => Bring::ToRow(px(0.)),
+        Some(row) => {
+            let by = (row.bottom() + px(HINT_BELOW) - viewport.bottom()).min(row.top() - viewport.top());
+            if by > px(0.) { Bring::Down(by) } else { Bring::Stay }
+        }
+    }
+}
+
+/// The list `pane` draws `chat` in (#334): the one it has while its visit goes on, else a new visit's.
+pub(crate) fn pane_list<'a>(lists: &'a mut std::collections::HashMap<String, PaneList>, pane: &str, chat: &str) -> &'a mut PaneList {
+    let list = lists.entry(pane.to_string()).or_insert_with(|| PaneList::new(chat));
+    if list.chat != chat {
+        *list = PaneList::new(chat);
+    }
+    list
+}
+
+/// As a frame starts: a pane's list ends its visit with its pane, and as the pane shows another chat or none (`shown`:
+/// each pane and the chat it shows). Under the Friends view the panes keep theirs, as the source keeps their chats.
+pub(crate) fn keep_visits<'a>(lists: &mut std::collections::HashMap<String, PaneList>, shown: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) {
+    let shown: std::collections::HashMap<&str, Option<&str>> = shown.into_iter().collect();
+    lists.retain(|pane, list| shown.get(pane.as_str()).copied().flatten() == Some(list.chat.as_str()));
 }
 
 /// What a row needs, read once a frame.
@@ -119,6 +193,9 @@ struct Row {
     focused: bool,
     /// What it does with the keyboard's focus (#316).
     focus: Option<RowFocus>,
+    /// Its hover bar's buttons while it shows (barShown, #331): its quick reactions in the order they took as it showed,
+    /// kept while it does (#332); a notice's Delete (#333).
+    bar: Option<Vec<crate::chat::actions::BarButton>>,
 }
 
 /// How long a row's fade up runs (app.css's message-in, #781).
@@ -190,6 +267,13 @@ pub struct Drawn {
     /// The message whose bar the stop drew, and its buttons' bounds, in their order.
     pub bar_of: String,
     pub bar: Vec<gpui::Bounds<gpui::Pixels>>,
+    /// What its rows draw over the rows after them (OverRows, #344), each with the clip it was laid out in: handed over
+    /// as the list paints its rows, for paint_over_rows to paint once it painted them all. room_chat's take of the last
+    /// frame's Drawn drops whatever a frame left, as an element lasts its frame alone.
+    above: Vec<(AnyElement, gpui::ContentMask<gpui::Pixels>)>,
+    /// The row under the pointer as this frame lays the rows out, which its probe notes as it paints (hover_probe), for
+    /// read_hover once the list painted them all (#336): none while the pointer is on no row the frame drew.
+    under: Option<String>,
 }
 
 impl Drawn {
@@ -234,11 +318,13 @@ pub struct ListFocus {
     /// the frames left to wait for them.
     menu_soon: Option<(String, Option<usize>, u8)>,
     drawn: Rc<RefCell<Drawn>>,
+    /// The quick reactions of each bar showing, by its message, in the order it took as it showed (#332).
+    bars: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl ListFocus {
     fn new(handle: gpui::FocusHandle) -> Self {
-        ListFocus { chat: None, handle, last: None, keyboard: true, text: false, pressed_text: false, bar_at: None, menu_soon: None, drawn: Rc::default() }
+        ListFocus { chat: None, handle, last: None, keyboard: true, text: false, pressed_text: false, bar_at: None, menu_soon: None, drawn: Rc::default(), bars: Default::default() }
     }
 }
 
@@ -364,6 +450,22 @@ fn newly_replied(was_lit: Option<&str>, reply: Option<&str>) -> bool {
     reply.is_some() && reply != was_lit
 }
 
+/// PaneView's activeMessages: the ephemeral messages bots sent this user in the room show among its messages, though no
+/// history has them, each in its time's place (UUIDv7 IDs order by time), above the sends still going, which the source
+/// sorts last.
+fn with_ephemeral(messages: &mut Vec<GatewayMessage>, ephemeral: &[GatewayMessage]) {
+    for e in ephemeral {
+        let at = messages.iter().position(|m| m.is_pending() || m.id > e.id).unwrap_or(messages.len());
+        messages.insert(at, e.clone());
+    }
+}
+
+/// newestConfirmedId: what the room is acked at, its newest message the API took: not one still being sent, nor an
+/// ephemeral one, which isn't the room's and which its read state isn't about.
+fn newest_confirmed<'a>(messages: impl DoubleEndedIterator<Item = &'a GatewayMessage>) -> Option<String> {
+    messages.rev().find(|m| !m.is_pending() && !m.is_ephemeral()).map(|m| m.id.clone())
+}
+
 /// scrollIntoView({ block: "center" }) of the list's item `ix`: its middle at the list's, as far as the list's ends let it
 /// go (a list put past its newest messages follows them again). GPUI's list scrolls to an item's top alone, so the item
 /// goes to the top, then the list scrolls back by half its height less the item's, over the rows it measured as it drew
@@ -387,7 +489,7 @@ fn scroll_to_middle(list: &ListState, ix: usize, on_screen: bool, newest: bool) 
 /// button, or to the row (`region`, its list).
 fn key_menu(row: &Row, room: &str, space: &str, on: Option<usize>, drawn: &Drawn, view: gpui::Size<gpui::Pixels>, region: gpui::EntityId) -> Option<crate::chat::actions::MessageMenu> {
     let m = &row.message;
-    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, corner: gpui::Corner::TopLeft, author: None, from: Some((region, None)) };
+    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, anchor: crate::ui::floating::Anchor::pointer(at), author: None, from: Some((region, None)), reactions: None };
     let bar: &[gpui::Bounds<gpui::Pixels>] = if drawn.bar_of == m.id { &drawn.bar } else { &[] };
     match on {
         Some(i) => bar.get(i).map(|b| menu(crate::chat::default_menu::key_menu_point(*b, view))),
@@ -458,6 +560,22 @@ pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, O
 }
 
 impl AppView {
+    /// The focused pane's list of its chat while the panes show (the Friends view hides them): what keyboard
+    /// navigation goes by.
+    pub(crate) fn focused_list(&self) -> Option<&PaneList> {
+        let chat = self.active_channel()?;
+        self.pane_lists.get(&self.focused).filter(|l| l.chat == chat)
+    }
+
+    /// The list the steps in `chat` go by: the focused pane's while it shows the chat, else another pane's that does.
+    /// Every pane on a chat lists its same messages, each in its own place (#334).
+    pub(crate) fn list_of(&mut self, chat: &str) -> Option<&mut PaneList> {
+        if self.pane_lists.get(&self.focused).is_some_and(|l| l.chat == chat) {
+            return self.pane_lists.get_mut(&self.focused);
+        }
+        self.pane_lists.values_mut().find(|l| l.chat == chat)
+    }
+
     fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
         if !self.room_views.contains_key(room) {
             self.make_box(room, room, None, window, cx);
@@ -465,25 +583,22 @@ impl AppView {
         self.room_views.get_mut(room).expect("just made")
     }
 
-    /// The chats no pane shows any more let go of their box and their list's state, as the source unmounts a chat's
-    /// ChatInput when the chat goes (`{#key channelId}`) and places each visit of its MessageList anew (placeVisit: at
-    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files or reply), as the
-    /// draft is the box's own here, and so does one the file dialog is open for; a thread's box stays while its thread
-    /// is open, or while it holds a draft, which lasts while the app runs as the source's threadDraft does. A command
-    /// being filled in is no draft, and ends with the chat it started in (#328). A chat shown again gets a new box, its
-    /// list placed as a first visit's.
+    /// The chats no pane shows any more let go of their box, as the source unmounts a chat's ChatInput when the chat
+    /// goes (`{#key channelId}`); their lists went with each pane's visit (keep_visits). A box holding a draft stays (its
+    /// text, files or reply), as the draft is the box's own here, and so does one the file dialog is open for; a
+    /// thread's box stays while its thread is open, or while it holds a draft, which lasts while the app runs as the
+    /// source's threadDraft does. A command being filled in is no draft, and ends with the chat it started in (#328). A
+    /// chat shown again gets a new box.
     pub(crate) fn let_go_of_boxes(&mut self, held: &std::collections::HashSet<String>, cx: &App) {
         let open_thread = self.thread.as_ref().map(|t| format!("thread:{}", t.root.id));
         self.room_views.retain(|key, v| {
             let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;
             box_stays(key, held, open_thread.as_deref(), draft)
         });
-        // shownChat's effect: a chat left forgets where its steps were, its rows and its command.
+        // shownChat's effect: a chat left forgets where its steps were and its command.
         for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
             v.reply_step = None;
             v.edit_step = None;
-            v.reveal_edit = None;
-            v.rows = Rc::default();
             v.command = None;
         }
         // And its edit, but one the chat keeps from its first save (#325, #326).
@@ -602,16 +717,16 @@ impl AppView {
                 MessageBoxEvent::Focused | MessageBoxEvent::Blurred => {}
             })
             .detach();
-            let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal_edit: None, quiet_change: false, rows: Rc::default(), with_intro: false });
+            self.room_views.insert(key.to_string(), RoomView { input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, quiet_change: false });
         }
     }
 
     /// The chat of a text room, in its pane.
     /// A room's chat (a Space's room), or a conversation's (`space` none): the same list and box, a conversation's
-    /// messages drawn from what this device holds of them (heldText).
-    pub(crate) fn room_chat(&mut self, space: Option<Space>, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// messages drawn from what this device holds of them (heldText). The list is the pane's own (`pane`, #334); the box
+    /// is the chat's.
+    pub(crate) fn room_chat(&mut self, pane: &str, space: Option<Space>, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         store(cx).update(cx, |s, cx| s.load_room(room_id, cx));
         let st = store(cx).read(cx).state.clone();
@@ -625,27 +740,32 @@ impl AppView {
             (None, Some(c)) => crate::chat::members::conversation_members(c, &st),
             _ => vec![],
         };
-        let mut messages: Vec<GatewayMessage> = room_list.messages.iter().filter(|m| !m.is_ephemeral()).cloned().collect();
+        let mut messages: Vec<GatewayMessage> = room_list.messages.clone();
+        with_ephemeral(&mut messages, st.ephemeral.get(room_id).map(Vec::as_slice).unwrap_or_default());
         // Ruling 15: rows from before the user joined that this device doesn't hold go, and the notice at the chat's
         // start says why; the oldest numbered row loaded is where the pages go on from while the device holds older.
         let oldest_seq = room_list.messages.iter().filter_map(|m| m.seq).min().map(|s| s as i64);
         let before_joining = conversation.as_ref().is_some_and(|conv| crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref()));
-        // The "new messages" line sits above the first message after the read position, kept for the visit.
+        // The "new messages" line sits above the first message after the read position, kept for the pane's visit.
         let last_read = st.last_read_rooms.get(room_id).cloned();
         let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
-        let unread_from = if st.unread_rooms.contains(room_id) || self.kept_dividers.contains_key(room_id) {
-            self.kept_dividers.get(room_id).and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
+        let visit = pane_list(&mut self.pane_lists, pane, room_id);
+        let unread_from = if st.unread_rooms.contains(room_id) || visit.divider.is_some() {
+            visit.divider.as_ref().and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
         } else {
             None
         };
         if let Some(i) = unread_from {
-            self.kept_dividers.insert(room_id.to_string(), messages[i].id.clone());
+            visit.divider = Some(messages[i].id.clone());
         }
         let shapes = group_shapes(&messages, unread_from);
         let colors: std::collections::HashMap<String, Option<gpui::Hsla>> = members.iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
+        // The part of the window the list is drawn in: each pane's list keeps its own hover, focus and fades (#334).
+        let region = window.current_view();
+        let hovered_here = self.hover_in(region).map(str::to_string);
         // The rows take the messages over: one copy of the list a frame, not three.
         let mut rows: Vec<Row> = messages
             .into_iter()
@@ -660,7 +780,7 @@ impl AppView {
                     mine: me.as_deref() == Some(m.author().as_str()),
                     failed: m.is_pending() && failed_nonces.contains(&m.id),
                     is_bot,
-                    hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
+                    hovered: hovered_here.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
                     editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
@@ -671,6 +791,7 @@ impl AppView {
                     cursor: self.keyboard.cursor.as_deref() == Some(m.id.as_str()),
                     focused,
                     focus: None,
+                    bar: None,
                     message: m,
                 }
             })
@@ -709,7 +830,6 @@ impl AppView {
         // The list's one tab stop (lib/message-focus.ts, #316): the message focused last, else the newest. The keys move
         // the focus between messages, and the one the keyboard put it on shows its ring and its bar, which Tab enters; a
         // press's focus shows neither. Each pane's list keeps its own, as its fades.
-        let region = window.current_view();
         let dialog = self.dialog_open(cx);
         let menu_open = self.dialog_or_menu_open(cx);
         let space_key = space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
@@ -754,15 +874,34 @@ impl AppView {
             }
         }
         let keyed = held && lf.keyboard;
+        // barShown (#331): the pointer on the row, its message's menu or reaction picker open, or the keyboard's focus on
+        // it; each bar with its quick reactions ranked as it shows, kept while it does (#332).
+        let menu_on = self.message_menu.as_ref().map(|mm| mm.message.id.as_str());
+        let picker = self.picker.as_ref().map(|p| &p.target);
+        let shown: Vec<&str> = rows
+            .iter()
+            .filter(|r| {
+                let id = r.message.id.as_str();
+                bar_shown(r, keyed && stop.as_deref() == Some(id), menu_on == Some(id) || picker.is_some_and(|t| reacting_to(t, id)))
+            })
+            .map(|r| r.message.id.as_str())
+            .collect();
+        keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);
+        let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);
         for row in rows.iter_mut() {
             let on_stop = stop.as_deref() == Some(row.message.id.as_str());
+            row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);
             if on_stop {
-                let n = if crate::chat::actions::has_bar(&row.message) && row.editing.is_none() { crate::chat::actions::bar_buttons(&row.message, row.mine).len() } else { 0 };
+                let n = row.bar.as_ref().map_or(0, Vec::len);
                 lf.bar_at = lf.bar_at.filter(|_| n > 0).map(|i| i.min(n - 1));
             }
             row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None } });
         }
         let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());
+        // What its rows draw over the rows after them, painted after the list (#344).
+        let over_rows = lf.drawn.clone();
+        // The row under the pointer as this frame lays the rows out, read once the list painted them (#336).
+        let hover = read_hover(lf.drawn.clone(), region, hovered_here, cx.entity().downgrade());
         // The app's view drew the menus of this frame already: the menu shows in the next.
         if let Some(menu) = key_menu_now.filter(|_| !menu_open) {
             self.message_menu = Some(menu);
@@ -786,6 +925,12 @@ impl AppView {
         if !editing_here {
             view.edit_step = None;
         }
+        let input = view.input.clone();
+        let reply = view.reply.clone();
+        let suggest = view.suggest.clone();
+        let draft_files = view.files.clone();
+        // The box and its draft are the chat's, which every pane on it shares; the list is this pane's own (#334).
+        let view = pane_list(&mut self.pane_lists, pane, room_id);
         let first = rows.first().map(|r| r.message.id.clone());
         let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
         if view.count != count || view.first != first || view.last != last {
@@ -831,10 +976,6 @@ impl AppView {
             view.list.scroll_to_reveal_item(i + usize::from(with_intro));
         }
         let list_state = view.list.clone();
-        let input = view.input.clone();
-        let reply = view.reply.clone();
-        let suggest = view.suggest.clone();
-        let draft_files = view.files.clone();
         let has_files = !draft_files.is_empty();
         let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(room_id.to_string()));
         // The names a message's mentions show: the Space's members, every room the user can view, every custom emoji.
@@ -865,7 +1006,7 @@ impl AppView {
         });
         let entity = cx.entity().downgrade();
         let room = room_id.to_string();
-        let newest = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
+        let newest = newest_confirmed(rows.iter().map(|r| &r.message));
         {
             let entity = entity.clone();
             let room = room.clone();
@@ -909,7 +1050,7 @@ impl AppView {
         let rows = Rc::new(rows);
         // What the steps and keyboard navigation go by: the rows as drawn, and in the focused pane where the list lays
         // them out.
-        if let Some(v) = self.room_views.get_mut(room_id) {
+        if let Some(v) = self.pane_lists.get_mut(pane) {
             v.rows = rows.clone();
             v.with_intro = with_intro;
         }
@@ -988,7 +1129,7 @@ impl AppView {
         } else if loading && rows.is_empty() {
             skeleton(&th).into_any_element()
         } else {
-            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = &rows.iter().find(|r| r.message.id == id)?.message;
@@ -1115,9 +1256,9 @@ fn keyboard_marks(row: &Row, radius: Option<f32>, th: &Theme) -> Vec<AnyElement>
 
 /// cursorHint: what the keys do here while the cursor is on this message, in a glass chip over the row's bottom right
 /// (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply, and e to edit the
-/// user's own.
+/// user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
 fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
-    if !row.cursor || row.message.is_pending() {
+    if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {
         return None;
     }
     let (ink, key_font) = (th.c.ink, faces::MONO);
@@ -1127,30 +1268,208 @@ fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
             crate::i18n::Piece::Plain(s) => div().child(s.replace(' ', "\u{a0}")),
         }))
     };
-    Some(
-        div()
-            .absolute()
-            .right(px(right))
-            .bottom(px(-12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(px(8.))
-            // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
-            // its edge (shadow-duvet-glass).
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
-            .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
-            .shadow(th.shadow.float.clone())
-            .text_size(px(11.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(th.c.ink2)
-            .child(sentence("chat_cursor_reply", "r"))
-            .when(row.mine, |d| d.child(sentence("chat_cursor_edit", "e")))
-            .into_any_element(),
+    let hint = div()
+        .absolute()
+        .right(px(right))
+        .bottom(px(-HINT_BELOW))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(8.))
+        // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
+        // its edge (shadow-duvet-glass).
+        .bg(th.c.bg)
+        .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
+        .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
+        .shadow(th.shadow.float.clone())
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink2)
+        .child(sentence("chat_cursor_reply", "r"))
+        .when(row.mine, |d| d.child(sentence("chat_cursor_edit", "e")))
+        .into_any_element();
+    // Over the rows after its own, as z-10 lifts the source's (#344): its list paints it once it painted them all.
+    Some(match &row.focus {
+        Some(f) => OverRows { child: Some(hint), drawn: f.drawn.clone() }.into_any_element(),
+        None => hint,
+    })
+}
+
+/// What a row draws over the rows after it (#344). GPUI paints in the tree's order, with no z-index, so the next row
+/// would paint over it: laid out and prepainted in its place in the row, it isn't painted there, but handed to its
+/// list's Drawn with the clip it was laid out in, for paint_over_rows. Not a deferred draw, which nothing clips to the
+/// list and which would paint over the popovers the window draws over the chat (the pins, the picker).
+struct OverRows {
+    child: Option<AnyElement>,
+    drawn: Rc<RefCell<Drawn>>,
+}
+
+impl IntoElement for OverRows {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for OverRows {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<gpui::ContentMask<gpui::Pixels>>;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        (self.child.as_mut().expect("laid out once, before its paint").request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+        self.child.as_mut()?.prepaint(window, cx);
+        Some(window.content_mask())
+    }
+
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), mask: &mut Self::PrepaintState, _: &mut Window, _: &mut App) {
+        if let (Some(child), Some(mask)) = (self.child.take(), mask.take()) {
+            self.drawn.borrow_mut().above.push((child, mask));
+        }
+    }
+}
+
+/// What the list's rows handed over to be drawn over the rows after them (OverRows), each in its clip, once the list
+/// painted every row: the list's next sibling paints right after it, before anything the window draws over the chat.
+fn paint_over_rows(drawn: Rc<RefCell<Drawn>>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let above = std::mem::take(&mut drawn.borrow_mut().above);
+            for (mut element, mask) in above {
+                window.with_content_mask(Some(mask), |window| element.paint(window, cx));
+            }
+        },
     )
+    .absolute()
+}
+
+/// hoverRow (#336): the row's box as a hitbox of its own, behind what the row holds, as the row's own is. As the frame
+/// paints, once every hitbox is in, whether the pointer is on it says which row of its list is under the pointer
+/// (Drawn::under), however the rows moved under a pointer at rest, as the browser's mouseover follows them; and as the
+/// pointer comes onto it or leaves it, it tells the app at once. Not GPUI's on_hover, whose record of the pointer, kept
+/// by the element, no longer matches once a frame moved the hover elsewhere.
+fn hover_probe(row: &Row, entity: &WeakEntity<AppView>) -> Option<gpui::Canvas<gpui::Hitbox>> {
+    let f = row.focus.as_ref()?;
+    let (drawn, region, view, id) = (f.drawn.clone(), f.region, entity.clone(), row.message.id.clone());
+    let probe = gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            // As on_hover has it, nothing is hovered during a drag.
+            let on = hitbox.is_hovered(window) && !cx.has_active_drag();
+            if on {
+                drawn.borrow_mut().under = Some(id.clone());
+            }
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                let now = hitbox.is_hovered(window) && !cx.has_active_drag();
+                if phase != gpui::DispatchPhase::Bubble || now == on {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    // Onto the row, whatever the list's hover was; off it, only while the hover is still this row's.
+                    let was = if now { this.hover_in(region).map(str::to_string) } else { Some(id.clone()) };
+                    this.hover_found(region, was.as_deref(), now.then_some(id.as_str()), cx);
+                });
+            });
+        },
+    );
+    Some(probe.absolute().inset_0())
+}
+
+/// hoverRow as the frame lays the rows out (#336): once the list painted its rows, each saying whether it's under the
+/// pointer, the hover bar goes to the row under it, or away when the pointer is on none, a row the frame didn't draw
+/// included, as the hover fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits
+/// for the next one, which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing
+/// more. Which row has the bar lays no row out differently: the bar is drawn over the rows.
+fn read_hover(drawn: Rc<RefCell<Drawn>>, region: gpui::EntityId, drawn_with: Option<String>, view: WeakEntity<AppView>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let under = drawn.borrow().under.clone();
+            if under != drawn_with {
+                window.on_next_frame(move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.hover_found(region, drawn_with.as_deref(), under.as_deref(), cx));
+                });
+            }
+        },
+    )
+    .absolute()
+}
+
+/// Where a list's hover bar goes (#336), from the row it's on (`was`) and the row under the pointer (`under`): to that
+/// row, or away when the pointer is on none, unless a message's menu holds it (`held`), as it holds it where the pointer
+/// leaves a row. None when it stays.
+fn next_hover(was: Option<&str>, under: Option<&str>, held: bool) -> Option<Option<String>> {
+    match under {
+        _ if under == was => None,
+        Some(row) => Some(Some(row.to_string())),
+        None if held => None,
+        None => Some(None),
+    }
+}
+
+/// barShown's reactingMessageId (#331): whether a picker open for `target` is the message `id`'s reaction picker, which
+/// keeps the message's bar as its menu does, wherever the pointer and the focus go: onto the picker, drawn apart.
+fn reacting_to(target: &crate::chat::picker::Target, id: &str) -> bool {
+    matches!(target, crate::chat::picker::Target::Reaction { message, .. } if message == id)
+}
+
+/// barShown: a row shows its hover bar while the pointer is on it, while its message's menu or reaction picker is open
+/// (`layer`, #331), or while the keyboard has the focus on it (`keyed`); never one with no bar, nor while it's edited.
+fn bar_shown(row: &Row, keyed: bool, layer: bool) -> bool {
+    (row.hovered || layer || keyed) && crate::chat::actions::has_bar(&row.message) && row.editing.is_none()
+}
+
+/// A list's bars' quick reactions (#332), by message: each ranked (`rank`) as its bar shows and kept while it does, as the
+/// source's bar ranks them as it mounts, so a use doesn't move them under the pointer, nor the button the keyboard is on.
+/// A bar that hides lets its order go. `shown` are the messages whose bar shows now.
+fn keep_bars(kept: &mut std::collections::HashMap<String, Vec<String>>, shown: &[&str], rank: impl Fn() -> Vec<String>) {
+    kept.retain(|id, _| shown.contains(&id.as_str()));
+    for id in shown {
+        kept.entry(id.to_string()).or_insert_with(&rank);
+    }
+}
+
+/// A row's bar while it shows: a message's buttons, with its quick reactions in the order its bar keeps (`kept`, #332),
+/// or a notice's Delete while the pointer or the keyboard's focus (`keyed`) is on it, for whoever may delete the notices
+/// here (`deletes`, canDeleteNotices, #333), as the source's notice row shows its deleteButton.
+fn row_bar(row: &Row, kept: Option<&Vec<String>>, keyed: bool, deletes: bool) -> Option<Vec<crate::chat::actions::BarButton>> {
+    if row.message.is_notice() {
+        return (deletes && (row.hovered || keyed)).then(|| vec![crate::chat::actions::BarButton::Delete]);
+    }
+    kept.map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick))
+}
+
+impl AppView {
+    /// The row of the list drawn in `region` that has the hover bar (#336).
+    fn hover_in(&self, region: gpui::EntityId) -> Option<&str> {
+        self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())
+    }
+
+    /// The pointer is on the row `under` of the list drawn in `region`, or on none of its rows, as a move of the pointer
+    /// or a frame found while the list's hover was `was`: the bar moves there, unless the hover changed since (#336).
+    fn hover_found(&mut self, region: gpui::EntityId, was: Option<&str>, under: Option<&str>, cx: &mut Context<Self>) {
+        if self.hover_in(region) != was {
+            return;
+        }
+        if let Some(next) = next_hover(was, under, self.message_menu.is_some()) {
+            self.hovered_message = next.map(|id| (region, id));
+            cx.notify();
+        }
+    }
 }
 
 /// GhostMark: the Duvet ghost, small, its eyes open.
@@ -1366,6 +1685,17 @@ fn notice_shell(row: &Row, th: &Theme) -> gpui::Div {
         .text_color(th.c.ink2)
 }
 
+/// A notice's line as a row of its list (#333): the source's box over it, inside the list's padding as its ring has it
+/// (20 px over flat rows, 28 over bubbles), which says whether the pointer is on the row (#336) and holds its bar at its
+/// right while it shows, its Delete. The box's probe reaches 8 px past it above and below, as far as that bar's 32 px
+/// glass hangs past a one-line call notice: the source's button is part of its row wherever it hangs.
+fn notice_row(notice: gpui::Div, row: &Row, room: &str, space_id: &str, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> gpui::Div {
+    let inset = if row.bubbles { 28. } else { 20. };
+    let bar = row.bar.as_ref().map(|buttons| crate::chat::actions::hover_bar(room, space_id, &row.message, row.mine, buttons, crate::chat::actions::BarPlace::Notice, row.focus.as_ref(), entity, th, cx));
+    let probe = hover_probe(row, entity).map(|probe| probe.top(px(-8.)).bottom(px(-8.)));
+    notice.child(div().absolute().top_0().bottom_0().left(px(inset)).right(px(inset)).children(probe).children(bar))
+}
+
 fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> AnyElement {
     let m = &row.message;
     let mut col = div().w_full().flex().flex_col();
@@ -1389,7 +1719,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         );
     }
     if m.kind == crate::chat::calls::MESSAGE_TYPE_CALL {
-        return col.child(call_notice_row(row, room, th, cx).children(notice_ring(row, th))).into_any_element();
+        return col.child(notice_row(call_notice_row(row, room, th, cx).children(notice_ring(row, th)), row, room, space_id, entity, th, cx)).into_any_element();
     }
     // A shared history's notice: who shared how far back with whom, "you" for the person reading (sharedLine).
     if let (kind::HISTORY_SHARE, Some(share)) = (m.kind, m.history_share.as_ref()) {
@@ -1402,7 +1732,8 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
             let b = names.users.get(to).cloned().unwrap_or_else(|| to.chars().take(8).collect());
             tv("e2e_shared", &[("a", row.author.clone().into()), ("range", range.into()), ("b", b.into())])
         };
-        return col.child(notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))).children(keyboard_marks(row, Some(12.), th))).into_any_element();
+        let notice = notice_shell(row, th).child(ui::lucide("history", 14., th.c.ink2)).child(div().min_w_0().text_center().child(line)).child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at))).children(keyboard_marks(row, Some(12.), th));
+        return col.child(notice_row(notice, row, room, space_id, entity, th, cx)).into_any_element();
     }
     if m.is_notice() && m.kind != kind::HISTORY_SHARE {
         let place = if m.conversation_id.is_some() { "chat" } else { "room" };
@@ -1453,15 +1784,12 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                 crate::i18n::Piece::Tag(_, s) => pieces.child(div().text_color(th.c.ink).font_weight(FontWeight::MEDIUM).child(s.replace(' ', "\u{a0}"))),
             };
         }
-        return col
-            .child(
-                notice_shell(row, th)
-                    .child(ui::lucide("pin", 14., th.c.ink2))
-                    .child(pieces)
-                    .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))
-                    .children(keyboard_marks(row, Some(12.), th)),
-            )
-            .into_any_element();
+        let notice = notice_shell(row, th)
+            .child(ui::lucide("pin", 14., th.c.ink2))
+            .child(pieces)
+            .child(div().ml(px(4.)).text_size(px(11.)).opacity(0.75).child(crate::chat::groups::clock_time(&m.created_at)))
+            .children(keyboard_marks(row, Some(12.), th));
+        return col.child(notice_row(notice, row, room, space_id, entity, th, cx)).into_any_element();
     }
     if row.bubbles {
         return col.child(bubble_row(row, room, space_id, names, seen, entity, th, cx)).into_any_element();
@@ -1548,6 +1876,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
         body = body.child(reactions_row(reactions, &m.id, room, true, entity, th, cx));
     }
+    if m.is_ephemeral() {
+        body = body.child(ephemeral_note(room, &m.id, th));
+    }
     let mut r = div()
         .id(SharedString::from(format!("msg-{}", m.id)))
         .group(group)
@@ -1565,33 +1896,17 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))
         .when(!row.failed && row.mention.is_none(), |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
-        .on_hover({
-            let entity = entity.clone();
-            let id = m.id.clone();
-            move |hovered, _, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if *hovered {
-                        if this.hovered_message.as_deref() != Some(id.as_str()) {
-                            this.hovered_message = Some(id.clone());
-                            cx.notify();
-                        }
-                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
-                        this.hovered_message = None;
-                        cx.notify();
-                    }
-                });
-            }
-        })
+        // Whether the pointer is on it (#336), a mention's 3 px border included: an absolute child's insets start inside
+        // its parent's border.
+        .children(hover_probe(row, entity).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
         // A row spans its list: the ring's sides are out of it, as the source's list clips them.
         .children(stop_ring(row, 0., 0., th))
         .child(div().w(px(52.)).flex_none().child(gutter))
         .child(body)
         .children(keyboard_marks(row, Some(0.), th))
         .children(cursor_hint(row, 12., th));
-    let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
-    let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
-    if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
-        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, row.focus.as_ref(), entity, th, cx));
+    if let Some(buttons) = &row.bar {
+        r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, buttons, crate::chat::actions::BarPlace::Flat, row.focus.as_ref(), entity, th, cx));
     }
     if row.failed {
         let (a, b) = (m.id.clone(), m.id.clone());
@@ -1655,11 +1970,9 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
     column = column.children(message_content(row, room, space_id, names, seen, entity, th, cx));
-    let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
-    let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
-    if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
+    if let Some(buttons) = &row.bar {
         let time = (!row.shape.last).then(|| crate::chat::groups::clock_time(&m.created_at));
-        column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, crate::chat::actions::BarPlace::Beside { mine, time }, row.focus.as_ref(), entity, th, cx));
+        column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, buttons, crate::chat::actions::BarPlace::Beside { mine, time }, row.focus.as_ref(), entity, th, cx));
     }
     let mut line = div().w_full().flex().items_end().gap(px(8.)).when(mine, |d| d.flex_row_reverse());
     if !mine {
@@ -1687,30 +2000,15 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         .map(|d| if mine { d.items_end() } else { d.items_start() })
         .when(row.shape.first, |d| d.mt(px(10.)))
         .when(pending, |d| d.opacity(0.5))
-        .on_hover({
-            let entity = entity.clone();
-            let id = m.id.clone();
-            move |hovered, _, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if *hovered {
-                        if this.hovered_message.as_deref() != Some(id.as_str()) {
-                            this.hovered_message = Some(id.clone());
-                            cx.notify();
-                        }
-                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
-                        this.hovered_message = None;
-                        cx.notify();
-                    }
-                });
-            }
-        })
+        // Whether the pointer is on it (#336).
+        .children(hover_probe(row, entity))
         // The source's row is the list's width inside its 28 px padding, its corners 16 px.
         .children(stop_ring(row, 16., 28., th))
         .child(line)
         .children(keyboard_marks(row, None, th))
         .children(cursor_hint(row, 40., th));
     let reactions = m.reactions.as_ref().filter(|r| !r.is_empty());
-    if row.shape.last || reactions.is_some() {
+    if row.shape.last || m.is_ephemeral() || reactions.is_some() {
         r = r.child(
             div()
                 .mt(px(4.))
@@ -1720,6 +2018,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                 .gap(px(4.))
                 .map(|d| if mine { d.items_end() } else { d.items_start().ml(px(36.)) })
                 .children(reactions.map(|rs| reactions_row(rs, &m.id, room, true, entity, th, cx)))
+                .when(m.is_ephemeral(), |d| d.child(ephemeral_note(room, &m.id, th)))
                 .when(row.shape.last, |d| d.child(div().px(px(4.)).text_size(px(11.)).line_height(relative(1.3)).text_color(th.c.ink2).child(crate::chat::groups::clock_time(&m.created_at)))),
         );
     }
@@ -1741,6 +2040,34 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     r.into_any_element()
+}
+
+/// ephemeralNote: under a bot's message to this user alone, that only they see it, and its Dismiss: it lasts until
+/// dismissed or the app closes. Nothing of the room's (reactions, replies, pins, links) applies to it, so its row has no
+/// hover bar.
+fn ephemeral_note(room: &str, id: &str, th: &Theme) -> AnyElement {
+    let (room, message) = (room.to_string(), id.to_string());
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(4.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(th.c.ink2)
+        .child(ui::lucide("eye", 14., th.c.ink2))
+        .child(t("chat_ephemeral_note"))
+        .child("·")
+        .child(
+            div()
+                .id(SharedString::from(format!("ephemeral-dismiss-{id}")))
+                .text_color(th.c.ink)
+                .cursor_pointer()
+                .lit_hover(|s| s.underline())
+                .on_click(move |_, _, cx| store(cx).update(cx, |s, cx| s.dismiss_ephemeral(&room, &message, cx)))
+                .child(t("chat_ephemeral_dismiss")),
+        )
+        .into_any_element()
 }
 
 /// MessageText's note in the list (`media_edited_marker`): that the message was edited, and when, as formatTimestamp
@@ -2344,7 +2671,7 @@ impl AppView {
     /// rowKeys (#316): a key while the list has the focus itself, on its stop or on a button of its bar. Whether it took
     /// the key.
     fn list_key(&mut self, region: gpui::EntityId, k: &gpui::Keystroke, l: &ListKeys, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        use crate::chat::actions::{BarButton, bar_buttons, has_bar};
+        use crate::chat::actions::{BarButton, bar_buttons, bar_reactions, can_delete_notices, has_bar};
         // A menu or a dialog over it has the keys (the port's menus take none).
         if self.dialog_or_menu_open(cx) {
             return false;
@@ -2355,7 +2682,14 @@ impl AppView {
         let Some(at) = l.rows.iter().position(|r| r.message.id == id) else { return false };
         let (row, on, drawn) = (&l.rows[at], lf.bar_at, lf.drawn.clone());
         let m = &row.message;
-        let buttons = if has_bar(m) && row.editing.is_none() { bar_buttons(m, row.mine) } else { vec![] };
+        // Its bar's buttons as the bar is drawn, in the order it took as it showed (#332); before it shows, as it would show
+        // now, which Tab from the message brings it in with: a notice's, its Delete for whoever may delete it (#333).
+        let buttons = match &row.bar {
+            Some(buttons) => buttons.clone(),
+            None if has_bar(m) && row.editing.is_none() => bar_buttons(m, row.mine, &bar_reactions()),
+            None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),
+            None => vec![],
+        };
         let mods = k.modifiers;
         let plain = !mods.shift && !mods.alt && !mods.control && !mods.platform;
         // Tab and Shift+Tab: from the message along its bar, then on to the chat's box, which the list is followed by.
@@ -2398,14 +2732,8 @@ impl AppView {
                     (None, BarButton::Add | BarButton::More) => return true,
                     (None, _) => gpui::Bounds::default(),
                 };
+                // A quick reaction counts as a use, which moves nothing along a bar that shows (#332): the focus stays on it.
                 self.press_bar(&button, place, &l.room, &l.space, m, row.mine, Some((region, i)), window, cx);
-                // A quick reaction counts as a use, which can move it along the bar: the focus stays on it.
-                if let BarButton::React(_) = &button {
-                    if let (Some(lf), Some(j)) = (self.list_focus.get_mut(&region), bar_buttons(m, row.mine).iter().position(|b| *b == button)) {
-                        lf.bar_at = Some(j);
-                    }
-                    cx.notify();
-                }
                 return true;
             }
             if key == Some(RowKey::Menu) && k.key != "enter" {
@@ -2428,8 +2756,9 @@ impl AppView {
                 return true;
             }
             // With no bar it has no menu of its own: Enter does nothing, and the menu key's system event opens its
-            // right-click menu, which a message still sending has none of, nor a notice with nothing to offer.
-            let menu = (!m.is_pending() || row.failed) && !m.is_ephemeral() && (!m.is_notice() || crate::chat::actions::notice_menu_of(&l.room, &l.space, m, &store(cx).read(cx).state).is_some());
+            // right-click menu (an ephemeral message's Dismiss), which a message still sending has none of, nor a notice
+            // with nothing to offer.
+            let menu = (!m.is_pending() || row.failed) && (!m.is_notice() || crate::chat::actions::notice_menu_of(&l.room, &l.space, m, &store(cx).read(cx).state).is_some());
             if k.key == "enter" || !menu {
                 return false;
             }
@@ -2739,6 +3068,35 @@ mod tests {
         assert!(!super::box_stays("thread:0193", &held, None, false));
     }
 
+    // #334: each pane lists the chat it shows apart, as each PaneView mounts a MessageList of its own: two panes on one
+    // chat scroll it, place it and mark its "new messages" line apart; the pane keeps its list while it shows the chat
+    // (under the Friends view too, which hides the panes, not their chats), and another chat or the pane's end starts a
+    // new visit, placed anew.
+    #[test]
+    fn each_pane_lists_its_chat_apart_for_the_visit() {
+        use super::{keep_visits, pane_list};
+        let mut lists = std::collections::HashMap::new();
+        pane_list(&mut lists, "left", "room").list.reset(5);
+        pane_list(&mut lists, "left", "room").divider = Some("m1".to_string());
+        let right = pane_list(&mut lists, "right", "room");
+        assert_eq!((right.list.item_count(), right.divider.as_deref()), (0, None));
+        right.list.reset(2);
+        keep_visits(&mut lists, [("left", Some("room")), ("right", Some("room"))]);
+        let left = pane_list(&mut lists, "left", "room");
+        assert_eq!((left.list.item_count(), left.divider.as_deref()), (5, Some("m1")));
+        assert_eq!(pane_list(&mut lists, "right", "room").list.item_count(), 2);
+        // The left pane goes to another chat and the right one closes: both visits end.
+        keep_visits(&mut lists, [("left", Some("other"))]);
+        assert!(lists.is_empty());
+        // A pane that draws another chat before a frame's keep starts that chat's visit there and then.
+        pane_list(&mut lists, "left", "room").list.reset(3);
+        let other = pane_list(&mut lists, "left", "other");
+        assert_eq!((other.chat.as_str(), other.list.item_count()), ("other", 0));
+        // Nothing shown in the pane (a voice room, an empty pane) ends its visit too.
+        keep_visits(&mut lists, [("left", None)]);
+        assert!(lists.is_empty());
+    }
+
     // #325: an edit is its chat's (Chat's editingMessageId, one per chat view), under its chat's key, so an edit opened
     // in another pane's chat leaves it be; and it ends as no pane shows its chat any more, but one the chat keeps from
     // its first save (keptIn, #326).
@@ -2892,7 +3250,7 @@ mod tests {
 
     fn row_of(message: crate::chat::model::GatewayMessage, mine: bool) -> super::Row {
         let shape = crate::chat::groups::GroupShape { first: true, last: true, new_day: false };
-        super::Row { message, shape, divider: None, author: String::new(), avatar: None, mine, failed: false, is_bot: false, hovered: false, highlighted: false, member: false, color: None, editing: None, mention: None, bubbles: false, fade: None, cursor: false, focused: false, focus: None }
+        super::Row { message, shape, divider: None, author: String::new(), avatar: None, mine, failed: false, is_bot: false, hovered: false, highlighted: false, member: false, color: None, editing: None, mention: None, bubbles: false, fade: None, cursor: false, focused: false, focus: None, bar: None }
     }
 
     // MessageList's rowKeys and pickMenu (#316): Enter opens a message's More menu under its bar's More button, its
@@ -2900,7 +3258,8 @@ mod tests {
     // notice, opens the message's own menu at its bottom left; nothing opens before what it needs was drawn.
     #[test]
     fn a_menu_the_keys_open_goes_under_the_more_button_or_at_the_rows_bottom_left() {
-        use gpui::{Corner, bounds, point, px, size};
+        use crate::ui::floating::{Align, Anchor, Side};
+        use gpui::{bounds, point, px, size};
         let view = size(px(1440.), px(900.));
         let list = gpui::EntityId::from(7u64);
         let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
@@ -2908,15 +3267,15 @@ mod tests {
         let mut drawn = super::Drawn { bar_of: "m1".into(), bar: (0..6).map(|i| button(800. + 27. * i as f32)).collect(), ..Default::default() };
         let more = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(more.at, point(px(800. + 27. * 5. + 26.), px(132.)));
-        assert!(matches!(more.corner, Corner::TopRight));
+        assert_eq!(more.anchor, Anchor::new(button(800. + 27. * 5.), Side::Bottom, Align::End, px(6.)));
         // Esc gives the focus back to what opened the menu: the More button, the bar's sixth; else the row.
         assert_eq!(more.from, Some((list, Some(5))));
         let mine = super::key_menu(&row_of(message.clone(), true), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(mine.at, point(px(800. + 27. * 5.), px(132.)));
-        assert!(matches!(mine.corner, Corner::TopLeft));
+        assert_eq!(mine.anchor, Anchor::new(button(800. + 27. * 5.), Side::Bottom, Align::Start, px(6.)));
         let on = super::key_menu(&row_of(message.clone(), false), "r", "s", Some(1), &drawn, view, list).unwrap();
         assert_eq!(on.at, point(px(827.), px(126.)));
-        assert!(matches!(on.corner, Corner::TopLeft) && on.message.id == "m1" && on.room == "r" && on.space == "s");
+        assert!(on.anchor == Anchor::pointer(on.at) && on.message.id == "m1" && on.room == "r" && on.space == "s");
         assert_eq!(on.from, Some((list, None)));
         // Another message's bar is no place for this one's menu.
         drawn.bar_of = "m0".into();
@@ -2926,7 +3285,7 @@ mod tests {
         drawn.rows.push(("n1".into(), bounds(point(px(0.), px(300.)), size(px(900.), px(40.)))));
         let menu = super::key_menu(&row_of(notice, false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(menu.at, point(px(0.), px(340.)));
-        assert!(matches!(menu.corner, Corner::TopLeft));
+        assert_eq!(menu.anchor, Anchor::pointer(menu.at));
         assert_eq!(menu.from, Some((list, None)));
     }
 
@@ -2940,13 +3299,15 @@ mod tests {
         assert!(code.contains("let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());"));
         assert!(code.contains("div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el)"));
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
-        assert_eq!(code.matches("if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
-        assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 2);
-        let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
+        assert_eq!(code.matches("if let Some(buttons) = &row.bar {").count(), 2);
+        assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 3, "flat rows, bubbles and notices");
+        // From the row to the "new messages" line's function after it: a pane's list (#334) has a field of that name above.
+        let start = code.find("fn message_row(").unwrap();
+        let row = &code[start..start + code[start..].find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
         let actions = source(include_str!("actions.rs"));
         let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
-        assert!(bar.contains("for (i, button) in bar_buttons(m, mine).into_iter().enumerate() {"));
+        assert!(bar.contains("for (i, button) in buttons.iter().cloned().enumerate() {"));
         assert!(bar.contains("this.press_bar(&button, at, &room, &space, &msg, mine, from, window, cx)"));
         assert!(!bar.contains("this.start_reply(") && !bar.contains("quick_react(") && !bar.contains("this.open_picker("));
     }
@@ -3027,6 +3388,163 @@ mod tests {
         assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
     }
 
+    // #336: hoverRow follows the row under the pointer as each frame lays the rows out, as the hover fill does. Rows that
+    // move under a pointer at rest take the bar to the row now under it, or away when the pointer is on none (the bar's row
+    // scrolled out or deleted, which the frame didn't draw, counts for nothing); a message's menu holds it where it is, as
+    // when the pointer leaves a row; and a frame that finds what it was drawn with moves nothing, so the list settles.
+    // Each pane's list has its own hover, which a move or a frame changes only while it's still what they went by.
+    #[test]
+    fn the_hover_bar_follows_the_row_under_a_resting_pointer_as_each_frame_lays_the_rows_out() {
+        use super::next_hover;
+        assert_eq!(next_hover(Some("a"), Some("b"), false), Some(Some("b".to_string())));
+        assert_eq!(next_hover(None, Some("b"), false), Some(Some("b".to_string())));
+        assert_eq!(next_hover(Some("a"), None, false), Some(None));
+        assert_eq!(next_hover(Some("a"), None, true), None);
+        assert_eq!(next_hover(Some("a"), Some("b"), true), Some(Some("b".to_string())));
+        assert_eq!(next_hover(Some("a"), Some("a"), false), None);
+        assert_eq!(next_hover(None, None, false), None);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        // Every row says whether it's under the pointer, in place of GPUI's on_hover; the list reads it once it painted them.
+        assert_eq!(code.matches(".children(hover_probe(row, entity)").count(), 2, "flat rows and bubbles");
+        assert!(!code.contains(".on_hover("));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover)"));
+        assert!(code.contains("hovered: hovered_here.as_deref() == Some(m.id.as_str()),"));
+        assert!(code.contains("self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())"));
+        assert!(code.contains("if self.hover_in(region) != was {\n            return;\n        }"));
+    }
+
+    // #331: a row's bar stays while its message's reaction picker is open (barShown's reactingMessageId), as it does while
+    // its menu is (moreMenuFor), however it was opened: from the bar's Add reaction, or from the menu's own.
+    #[test]
+    fn a_messages_bar_stays_while_its_reaction_picker_is_open() {
+        use crate::chat::picker::Target;
+        let from_bar = Target::Reaction { room: "r".into(), message: "m1".into(), from: Some((gpui::EntityId::from(3u64), 5)) };
+        let from_menu = Target::Reaction { room: "r".into(), message: "m1".into(), from: None };
+        assert!(super::reacting_to(&from_bar, "m1") && super::reacting_to(&from_menu, "m1"));
+        assert!(!super::reacting_to(&from_bar, "m2"));
+        assert!(!super::reacting_to(&Target::Box("m1".into()), "m1") && !super::reacting_to(&Target::Status, "m1"));
+        // Neither the pointer nor the keyboard on its row: its picker, as its menu, keeps its bar.
+        let row = row_of(crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() }, false);
+        assert!(super::bar_shown(&row, false, true) && !super::bar_shown(&row, false, false));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("bar_shown(r, keyed && stop.as_deref() == Some(id), menu_on == Some(id) || picker.is_some_and(|t| reacting_to(t, id)))"));
+    }
+
+    // #332: a bar's quick reactions are ranked as it shows and keep their order while it does, as the source's bar ranks
+    // them as it mounts: a use that ranks another emoji first moves nothing under the pointer, nor the button the keyboard
+    // is on, which the keys find in the bar as drawn. A bar that hides lets its order go and shows again in the order of
+    // the moment, as does one that shows meanwhile. The menu's row is ranked as the menu opens.
+    #[test]
+    fn a_bars_quick_reactions_keep_their_order_while_it_shows() {
+        use super::keep_bars;
+        let rank = |first: &'static str| move || vec![first.to_string(), "😂".to_string(), "❤️".to_string()];
+        let mut kept = std::collections::HashMap::new();
+        keep_bars(&mut kept, &["m1"], rank("👍"));
+        keep_bars(&mut kept, &["m1", "m2"], rank("🔥"));
+        assert_eq!(kept["m1"], ["👍", "😂", "❤️"]);
+        assert_eq!(kept["m2"], ["🔥", "😂", "❤️"]);
+        keep_bars(&mut kept, &["m2"], rank("🔥"));
+        assert!(!kept.contains_key("m1"));
+        keep_bars(&mut kept, &["m1", "m2"], rank("🎉"));
+        assert_eq!(kept["m1"], ["🎉", "😂", "❤️"]);
+        assert_eq!(kept["m2"], ["🔥", "😂", "❤️"]);
+        // The bar draws its buttons in its kept order, which the keys go by; the menu's row is ranked once, as it opens.
+        let quick = kept["m2"].clone();
+        let message = crate::chat::model::GatewayMessage { id: "m2".into(), ..Default::default() };
+        let buttons = crate::chat::actions::bar_buttons(&message, false, &quick);
+        assert_eq!(buttons[0], crate::chat::actions::BarButton::React("🔥".into()));
+        assert_eq!(buttons.len(), 6);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);"));
+        assert!(code.contains("row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);"));
+        assert!(code.contains("kept.map(|quick| crate::chat::actions::bar_buttons(&row.message, row.mine, quick))"));
+        assert!(code.contains("Some(buttons) => buttons.clone(),"));
+        assert!(!code.contains("position(|b| *b == button)"));
+        let actions = source(include_str!("actions.rs"));
+        assert!(actions.contains("mm.reactions.get_or_insert_with(|| quick_reactions(&MENU_REACTIONS, &recent_emoji()))"));
+        assert_eq!(actions.matches("recent_emoji()").count(), 2, "the bar's ranking as it shows, the menu's as it opens");
+    }
+
+    // #333: a notice (a pin's, a call's, a shared history's) shows a Delete at its right while the pointer or the
+    // keyboard's focus is on it, for whoever may delete the notices there (canDeleteNotices, then deleteButton); Tab from
+    // the notice reaches it, then goes on to the box, and it asks first, as the menu's Delete does.
+    #[test]
+    fn a_notice_shows_its_delete_while_hovered_or_focused_for_whoever_may_delete_it() {
+        use crate::chat::actions::BarButton;
+        use crate::chat::model::{GatewayMessage, kind};
+        use super::{TabTo, row_bar, tab_to};
+        let delete = Some(vec![BarButton::Delete]);
+        for k in [kind::PIN_NOTICE, kind::CALL, kind::HISTORY_SHARE] {
+            let mut notice = row_of(GatewayMessage { id: "n1".into(), kind: k, ..Default::default() }, false);
+            assert_eq!(row_bar(&notice, None, false, true), None, "neither the pointer nor the keyboard on it");
+            assert_eq!(row_bar(&notice, None, true, true), delete, "the keyboard's focus on it");
+            assert_eq!(row_bar(&notice, None, true, false), None, "never for whoever may not delete it");
+            notice.hovered = true;
+            assert_eq!(row_bar(&notice, None, false, true), delete, "the pointer on it");
+            assert_eq!(row_bar(&notice, None, false, false), None);
+        }
+        // A message's bar is still its own, the quick reactions in the order it keeps, whoever may delete notices.
+        let message = row_of(GatewayMessage { id: "m1".into(), ..Default::default() }, false);
+        let kept = vec!["🔥".to_string(), "😂".to_string(), "❤️".to_string()];
+        let bar = row_bar(&message, Some(&kept), true, true).unwrap();
+        assert_eq!(bar[0], BarButton::React("🔥".into()));
+        assert!(!bar.contains(&BarButton::Delete));
+        assert_eq!(row_bar(&message, None, true, true), None, "a message's bar shows only as barShown keeps its order");
+        // Tab from the notice reaches its Delete, then goes on to the box; Shift+Tab from it goes back to the notice.
+        assert_eq!(tab_to(None, 1, false), Some(TabTo::Button(0)));
+        assert_eq!(tab_to(Some(0), 1, false), Some(TabTo::Out));
+        assert_eq!(tab_to(Some(0), 1, true), Some(TabTo::Message));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);"));
+        assert!(code.contains("None if m.is_notice() => row_bar(row, None, true, can_delete_notices(&l.room, &l.space, &store(cx).read(cx).state)).unwrap_or_default(),"));
+        assert_eq!(code.matches("return col.child(notice_row(").count(), 3, "calls, shared histories and pins");
+        let notice = &code[code.find("fn notice_row(").unwrap()..code.find("fn message_row_inner(").unwrap()];
+        assert!(notice.contains("crate::chat::actions::BarPlace::Notice") && notice.contains("hover_probe(row, entity)"));
+        let actions = source(include_str!("actions.rs"));
+        let bar = &actions[actions.find("pub fn hover_bar(").unwrap()..actions.find("/// The inline editor").unwrap()];
+        assert!(bar.contains("BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),"));
+        let button = &bar[bar.find("BarButton::Delete => {").unwrap()..];
+        assert!(button.contains(".lit_hover(move |s| s.bg(hover).text_color(danger))") && button.contains("t(\"chat_delete_message\")") && button.contains("\"trash-2\""));
+        assert!(actions.contains("BarButton::Delete => self.ask_delete(room, &m.id, cx),"));
+    }
+
+    // #344: the cursor's hint shows whole, as the source's, over the rows after its own (-bottom-3 under z-10). Its row
+    // hands it over to be painted after the list, in the list's clip; and placeCursor brings the row into view with the
+    // hint's room under it, which the list's clip would cut at its bottom: a row that shows with the room stays, one whose
+    // room is cut comes up by what's cut, its top no higher than the list's; a row above goes to the list's top, and one
+    // the list didn't draw below what shows to its bottom, then up by the room.
+    #[test]
+    fn the_cursors_hint_shows_whole_over_the_rows_after_it() {
+        use super::{Bring, HINT_BELOW, bring};
+        use gpui::{bounds, point, px, size};
+        let list = bounds(point(px(0.), px(100.)), size(px(900.), px(500.)));
+        let row = |y: f32, h: f32| Some(bounds(point(px(0.), px(y)), size(px(900.), px(h))));
+        // The newest message of a list that follows its end, with the 14 px the list leaves under it.
+        assert_eq!(bring(row(546., 40.), list, false), Bring::Stay);
+        // Its bottom at the list's: up by the hint's room. Cut at the list's bottom: up by what's cut, and the room.
+        assert_eq!(bring(row(560., 40.), list, false), Bring::Down(px(HINT_BELOW)));
+        assert_eq!(bring(row(580., 40.), list, false), Bring::Down(px(32.)));
+        // A row taller than what shows with its room: its top goes no higher than the list's.
+        assert_eq!(bring(row(110., 600.), list, false), Bring::Down(px(10.)));
+        assert_eq!(bring(row(100., 600.), list, false), Bring::Stay);
+        // Above the list's top, drawn or not: to the list's top, its hint under it.
+        assert_eq!(bring(row(80., 40.), list, false), Bring::ToRow(px(0.)));
+        assert_eq!(bring(None, list, false), Bring::ToRow(px(0.)));
+        // Below what shows, not drawn: to the list's bottom, then up by the room.
+        assert_eq!(bring(None, list, true), Bring::ToRow(px(HINT_BELOW)));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains(".bottom(px(-HINT_BELOW))"));
+        assert!(code.contains("Some(f) => OverRows { child: Some(hint), drawn: f.drawn.clone() }.into_any_element(),"));
+        assert!(code.contains("self.drawn.borrow_mut().above.push((child, mask));"));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows))"));
+        assert!(code.contains("window.with_content_mask(Some(mask), |window| element.paint(window, cx));"));
+    }
+
     // MessageText's note (#335): in the list, that the message was edited and when, as formatTimestamp says it, in
     // media_edited_marker's brackets, drawn after the text (render_noted) in every row's shape, and again as the list's
     // clock goes on; a preview's says it was edited.
@@ -3084,5 +3602,25 @@ mod tests {
         let keys = &code[code.find("    fn list_key(").unwrap()..];
         let text = keys.find("if lf.text && !lf.keyboard {\n            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {\n                TextKey::Edit => {\n                    self.start_edit(&l.room, m, window, cx);\n                    return true;").unwrap();
         assert!(text < keys.find("let key = row_key(k);").unwrap());
+    }
+
+    // desktop#342: a bot's ephemeral messages show among the room's, each in its time's place, above the sends still
+    // going, whose nonces are older; the room is acked at its newest message the API took, never at an ephemeral one,
+    // which isn't the room's. Their rows note that only the user sees them, with Dismiss, and have no keys' hint.
+    #[test]
+    fn ephemeral_messages_show_in_their_place_and_the_room_isnt_acked_at_one() {
+        use crate::chat::model::{GatewayMessage, flags::EPHEMERAL};
+        let message = |id: &str| GatewayMessage { id: id.into(), ..Default::default() };
+        let ephemeral = |id: &str| GatewayMessage { id: id.into(), flags: Some(EPHEMERAL), ..Default::default() };
+        let sending = GatewayMessage { id: "0193-c5".into(), nonce: Some("0193-c5".into()), ..Default::default() };
+        let mut messages = vec![message("0193-a"), message("0193-c"), sending];
+        super::with_ephemeral(&mut messages, &[ephemeral("0193-d"), ephemeral("0193-b")]);
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["0193-a", "0193-b", "0193-c", "0193-d", "0193-c5"]);
+        assert_eq!(super::newest_confirmed(messages.iter()).as_deref(), Some("0193-c"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert_eq!(code.matches("ephemeral_note(room, &m.id, th)").count(), 2, "flat rows and bubbles");
+        assert!(code.contains("if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {"));
     }
 }

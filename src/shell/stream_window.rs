@@ -418,10 +418,11 @@ impl AppView {
                 );
             }
         }
-        let at = gpui::point(open.at.origin.x, open.at.origin.y + open.at.size.height + px(6.));
+        // StreamViewers' LinkPreview: under the eye, its start at the eye's, 6 px down, or above it where there's no room.
+        let at = ui::floating::Anchor::new(open.at, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
         Some(
             gpui::deferred(
-                gpui::anchored().position(at).anchor(gpui::Corner::TopLeft).snap_to_window_with_margin(px(10.)).child(
+                ui::floating::floating(at).child(
                     div()
                         .id("eye-list")
                         .occlude()

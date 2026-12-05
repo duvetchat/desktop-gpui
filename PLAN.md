@@ -33,7 +33,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   popped: 0.2.2 kept every name ever painted, so each message row's `row-<id>` stayed, about 11 MB per 100 rooms of
   1000 messages. On Windows a dead key's keystroke has an empty `key_char` (`translate_key`): 0.2.2 gave it the
   accent's spacing form, which a key typed outside the fields put in the message box, taking the key from
-  TranslateMessage, so Windows made nothing of it with the next key (#323).
+  TranslateMessage, so Windows made nothing of it with the next key (#323). `HitboxId::is_hovered_at` says, while
+  painting, whether a hitbox would be hovered with the mouse at any point, as `is_hovered` says at the mouse's: a jump
+  mark goes only where its row shows, not under what's drawn over it (#343).
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

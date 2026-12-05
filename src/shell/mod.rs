@@ -6,6 +6,7 @@ pub mod notices;
 pub mod room_drag;
 mod friends;
 mod now;
+mod open_chats;
 pub mod pane;
 mod panes;
 pub mod new_chat;
@@ -186,24 +187,26 @@ pub struct AppView {
     restored: bool,
     /// The sidebar's Space (sidebarSpaceId).
     pub(crate) sidebar_space: Option<String>,
-    /// The pane whose More menu is open, and where it was pressed.
-    pub(crate) pane_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// The pane whose More menu is open, and its More button, which the menu opens under.
+    pub(crate) pane_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     pub(crate) now_prefs: now::NowPrefs,
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) switcher: Option<switcher::Switcher>,
-    /// Each room's list and message box, kept while the app runs.
+    /// Each chat's message box, which every pane on the chat shares.
     pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
     /// The chats the panes show, whose lists the store keeps whole (keep): handed to it as they change.
     held_lists: std::collections::HashSet<String>,
-    /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
-    pub(crate) kept_dividers: HashMap<String, String>,
+    /// Each pane's list of the chat it shows, by its pane, for the visit (#334): its scroll, its place, its "new messages"
+    /// line (PaneView's channelUnreadAfter), apart from another pane's on the same chat.
+    pub(crate) pane_lists: HashMap<String, crate::chat::view::PaneList>,
     /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
     /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
     pub(crate) list_focus: HashMap<gpui::EntityId, crate::chat::view::ListFocus>,
-    /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
-    pub(crate) hovered_message: Option<String>,
+    /// The message row under the pointer (hoveredMessageId), whose hover bar shows, with the part of the window its list
+    /// is drawn in: each pane's list its own (#334), as its fades (#336).
+    pub(crate) hovered_message: Option<(gpui::EntityId, String)>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
     /// The message edited in each chat, by its box's key (Chat's editingMessageId, one per chat view): an edit elsewhere
     /// leaves it be, and it ends as no pane shows its chat any more, unless the chat keeps it from its first save (#325,
@@ -218,8 +221,9 @@ pub struct AppView {
     pub(crate) activity_tick: bool,
     /// A redraw 30 s on, while a message list shows (its clock).
     pub(crate) list_clock: bool,
-    /// The microphone picker open, from the call panel or the profile row's mute: where, and the corner it hangs from.
-    pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
+    /// The microphone picker open, from the call panel or the profile row's mute: where it opens, at the pointer or
+    /// over the panel's chevron.
+    pub(crate) mic_menu: Option<crate::ui::floating::Anchor>,
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
@@ -273,9 +277,9 @@ pub struct AppView {
     pub(crate) strip_over: Option<panes::StripOver>,
     pub(crate) strip_rects: std::rc::Rc<std::cell::RefCell<Vec<(String, f32, f32)>>>,
     pub(crate) revealed: std::collections::HashSet<String>,
-    /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
+    /// The emoji, GIF or sticker picker that's open, and the + menu's room and its + button.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
-    pub(crate) plus_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    pub(crate) plus_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Why a room's box refused to send (a form over 32 MiB), under its draft's files.
     pub(crate) box_error: HashMap<String, String>,
     /// The pins list that's open, and the previews whose text shows whole (Show more).
@@ -285,8 +289,8 @@ pub struct AppView {
     pub(crate) searches: HashMap<String, crate::chat::search::SearchBox>,
     /// The message thread that's open.
     pub(crate) thread: Option<crate::chat::thread::ThreadView>,
-    /// A conversation's call menu (Voice call, Video call) and where it opened.
-    pub(crate) call_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// A conversation's call menu (Voice call, Video call) and the chevron it opened from.
+    pub(crate) call_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     /// The picture shown whole, and the focus its keys take.
     pub(crate) preview: Option<crate::chat::image_preview::Preview>,
     pub(crate) preview_focus: gpui::FocusHandle,
@@ -440,7 +444,7 @@ impl AppView {
             switcher: None,
             room_views: HashMap::new(),
             held_lists: Default::default(),
-            kept_dividers: HashMap::new(),
+            pane_lists: HashMap::new(),
             row_fades: HashMap::new(),
             list_focus: HashMap::new(),
             hovered_message: None,
@@ -863,8 +867,11 @@ impl Render for AppView {
         // go with the next frame (media::player::take_replaced).
         let gone = crate::media::player::let_go(crate::ui::picture::unseen_shown(window));
         crate::ui::picture::forget_shown(&gone);
-        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
-        let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
+        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326). Each
+        // pane's own list of its chat lasts as long as it shows it (#334).
+        let leaves = pane::leaves_of(&self.root);
+        crate::chat::view::keep_visits(&mut self.pane_lists, leaves.iter().map(|l| (l.id.as_str(), l.active_channel_id.as_deref())));
+        let held: std::collections::HashSet<String> = leaves.into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
         if held != self.held_lists {
             self.held_lists = held.clone();
             // The boxes of the chats the panes no longer show go too, but those holding a draft.

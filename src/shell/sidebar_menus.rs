@@ -2,14 +2,13 @@
 //! NotificationSubmenu, and the dialogs they open: ChannelsSidebar's Create room and Delete room, and Leave Space. A
 //! Space's menu is the same from its … button and a right click on its row. A pane's title and an empty pane's recent
 //! chats, and the user's own row (StatusMenu's right-click) have theirs here too (#753), as they share the column's
-//! items and its submenu, and so do the title line's tabs (TabBar's menu).
+//! items and its submenu, and so do the title line's tabs (TabBar's menu) and the Open list's chats.
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AppContext, Bounds, ClipboardItem, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::i18n::{t, tv};
@@ -19,6 +18,7 @@ use crate::shell::AppView;
 use crate::shell::pane::OpenHow;
 use crate::store::store;
 use crate::theme::theme;
+use crate::ui::floating::Anchor;
 use crate::ui::{self, Size, Variant, menu, select, text_input::TextInput, toast::Kind};
 
 /// What a column menu is about. A room's mention in a message's text has the room's menu too (MessagePartItems, #445):
@@ -35,14 +35,18 @@ pub enum MenuOf {
     PaneTitle(String),
     /// One of the focused pane's tabs in the title line's strip, by its chat's ID: its tab's menu (TabBar's).
     StripTab(String),
+    /// One of the focused pane's tabs in the column's Open list (#341), by its chat's ID: its tab's menu, but what would
+    /// do nothing (OpenChatMenuItems).
+    OpenChat(String),
     /// The user's own row: the statuses as a choice, the custom status, Change display name, Copy user ID and Settings.
     Me,
 }
 
 pub struct SidebarMenu {
     pub of: MenuOf,
-    pub at: Point<Pixels>,
-    /// Its submenu is open: Notifications, or a strip tab's Split with.
+    /// Where it opens: at the pointer, or under a Space's … button.
+    pub at: Anchor,
+    /// Its submenu is open: Notifications, or a strip tab's or an open chat's Split with.
     pub sub_open: bool,
 }
 
@@ -61,7 +65,7 @@ pub struct CreateRoom {
 }
 
 impl AppView {
-    pub(crate) fn open_sidebar_menu(&mut self, of: MenuOf, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn open_sidebar_menu(&mut self, of: MenuOf, at: Anchor, cx: &mut Context<Self>) {
         self.message_menu = None;
         self.member_menu = None;
         self.default_menu = None;
@@ -353,16 +357,14 @@ impl AppView {
         Some(div().absolute().inset_0().child(sheet).children(options).into_any_element())
     }
 
-    /// The column's open menu, at the pointer (a context menu flips to its left where the right has no room).
-    pub(crate) fn sidebar_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The column's open menu, at the pointer (a context menu flips to its left where the right has no room) or under
+    /// a Space's … button.
+    pub(crate) fn sidebar_menu_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.sidebar_menu.as_ref()?;
         let (of, at, sub_open) = (m.of.clone(), m.at, m.sub_open);
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string);
-        let width = f32::from(window.viewport_size().width);
-        let flip = f32::from(at.x) + 234. > width;
-        let left = flip || f32::from(at.x) + 456. > width;
         let mac = cfg!(target_os = "macos");
         let keys_tab = if mac { tv("keys_mac_click", &[("key", "⌘".into())]) } else { t("keys_ctrl_click") };
         let keys_beside = if mac { tv("keys_mac_click", &[("key", "⌥".into())]) } else { t("keys_alt_click") };
@@ -432,7 +434,7 @@ impl AppView {
                     cx.notify();
                 }), cx));
             }
-            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, left, panel, open_sub(), cx)
+            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, panel, open_sub(), cx)
         };
         let mut items: Vec<AnyElement> = vec![];
         match &of {
@@ -577,6 +579,49 @@ impl AppView {
                     items.extend(group);
                 }
             }
+            // OpenChatMenuItems: the tab's menu as the strip has it, less what would do nothing there (openChatMenu): no
+            // Split with without another tab, no Close other tabs, to the left or to the right without any, no key, and
+            // no Hide tabs, as no strip shows the tabs.
+            MenuOf::OpenChat(channel) => {
+                let Some(leaf) = crate::shell::pane::find_leaf(&self.root, &self.focused).filter(|l| l.tabs.iter().any(|t| &t.channel_id == channel)).cloned() else {
+                    self.sidebar_menu = None;
+                    return None;
+                };
+                let tab_menu = crate::chat::context_menus::tab_menu(&leaf.tabs, channel, matches!(self.root, crate::shell::pane::PaneNode::Split { .. }));
+                if tab_menu.separate {
+                    items.push(item("separate", "", t("shell_separate_split"), None, false, false, Rc::new(|this, _, cx| this.separate_split(cx)), cx));
+                } else if !tab_menu.split_with.is_empty() {
+                    let panel: Vec<AnyElement> = tab_menu
+                        .split_with
+                        .iter()
+                        .map(|other| {
+                            let (keep, moved) = (channel.clone(), other.channel_id.clone());
+                            let title = crate::shell::pane::tab_title(other, &st.conversations, st.me());
+                            menu::menu_item(SharedString::from(format!("sbm-split-{}", other.channel_id)), None, title, None, false, false, cx.listener(move |this, _, _, cx| {
+                                this.sidebar_menu = None;
+                                this.split_tabs(&keep, &moved, cx);
+                                cx.notify();
+                            }), cx)
+                        })
+                        .collect();
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
+                }
+                let c1 = channel.clone();
+                items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
+                    this.activate_tab(&c1, cx);
+                    this.open_switcher(OpenHow::Beside, window, cx);
+                }), cx));
+                items.push(menu::menu_separator(cx));
+                let close = |ids: Vec<String>| -> Rc<dyn Fn(&mut AppView, &mut Window, &mut Context<AppView>)> { Rc::new(move |this, _, cx| this.close_tabs(&ids, cx)) };
+                items.push(item("close", "", t("shell_close_tab"), None, false, false, close(vec![channel.clone()]), cx));
+                for (id, key, ids) in [("close-others", "shell_close_other_tabs", tab_menu.others), ("close-left", "shell_close_tabs_left", tab_menu.left), ("close-right", "shell_close_tabs_right", tab_menu.right)] {
+                    if !ids.is_empty() {
+                        items.push(item(id, "", t(key), None, false, false, close(ids), cx));
+                    }
+                }
+                items.push(menu::menu_separator(cx));
+                items.push(item("close-all", "", t("shell_close_all_tabs"), None, false, false, close(leaf.tabs.iter().map(|t| t.channel_id.clone()).collect()), cx));
+            }
             // TabBar's menu: Separate split view in a split, else Split with the pane's other tabs; Split with a chat;
             // Close tab, then Close other tabs, those to the left and those to the right, each disabled where it would
             // close nothing; Close all tabs; Hide tabs. It closes once the focused pane no longer has the tab.
@@ -605,7 +650,7 @@ impl AppView {
                     if panel.is_empty() {
                         panel.push(menu::menu_item("sbm-split-none", None, t("shell_no_other_tabs"), None, false, true, |_, _, _| {}, cx));
                     }
-                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, left, panel, open_sub(), cx));
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
                 }
                 let c1 = channel.clone();
                 items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
@@ -655,7 +700,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         Some(
-            menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, items, move |_, cx| {
+            menu::menu_panel(at, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| this.close_sidebar_menu(cx));
             }, cx)
             .into_any_element(),

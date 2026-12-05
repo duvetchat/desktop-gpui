@@ -6,16 +6,16 @@ use gpui::{
     anchored, canvas, deferred, div, prelude::*, px, relative,
 };
 
+use super::floating::{Align, Anchor, Side, floating};
 use crate::theme::{radius, theme};
 
-/// MENU_PANEL, at `position` (window coordinates), its `corner` there. bits-ui's ContextMenu and DropdownMenu
-/// (ui/ContextMenu.svelte, ui/Menu.svelte) lock the page's pointer events while open, so a press outside one closes it
-/// and reaches nothing under it: not a dialog's scrim, a popover, a field, a button. Here a layer of the window's size
-/// under the panel takes that press, runs `on_dismiss` and stops it there. The panel and a submenu (sub_trigger's,
-/// inside the panel's tree) are drawn over the layer, so a press on them isn't one outside.
+/// MENU_PANEL, beside what opens it (`at`): on the other side where its own has no room, as bits-ui places it. bits-ui's
+/// ContextMenu and DropdownMenu (ui/ContextMenu.svelte, ui/Menu.svelte) lock the page's pointer events while open, so a
+/// press outside one closes it and reaches nothing under it: not a dialog's scrim, a popover, a field, a button. Here a
+/// layer of the window's size under the panel takes that press, runs `on_dismiss` and stops it there. The panel and a
+/// submenu (sub_trigger's, inside the panel's tree) are drawn over the layer, so a press on them isn't one outside.
 pub fn menu_panel(
-    position: Point<Pixels>,
-    corner: Corner,
+    at: Anchor,
     items: Vec<AnyElement>,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -34,30 +34,35 @@ pub fn menu_panel(
     )
     .absolute()
     .size_0();
-    deferred(div().absolute().child(outside).child(anchored().position(position).anchor(corner).snap_to_window_with_margin(px(10.)).child(panel(items, cx))))
+    deferred(div().absolute().child(outside).child(floating(at).child(panel(items, cx))))
         // Above sheets (900): a menu opens from inside one (a thread's, Who reacted's).
         .with_priority(1000)
 }
 
+/// Where a popover's panel goes: beside what opens it, as bits-ui places a panel (`Beside`), or with its `corner` at a
+/// point and kept 10 px inside the window (`At`), as Chromium places its media menu, which never changes sides.
+pub enum Place {
+    Beside(Anchor),
+    At(Point<Pixels>, Corner),
+}
+
 /// MENU_PANEL's look for what isn't a bits-ui menu and locks nothing: a Popover (ComponentSelect's, the Audio output
-/// popover), a select's list (Chromium's own popup, which a press outside closes and goes on), Chromium's media menu.
-/// A press outside it runs `on_dismiss` and goes on to what's under it.
+/// popover), a select's list (Chromium's own popup, which a press outside closes and goes on, and which opens above
+/// its field where there's no room below), Chromium's media menu. A press outside it runs `on_dismiss` and goes on to
+/// what's under it.
 pub fn popover_panel(
-    position: Point<Pixels>,
-    corner: Corner,
+    at: Place,
     items: Vec<AnyElement>,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    deferred(
-        anchored()
-            .position(position)
-            .anchor(corner)
-            .snap_to_window_with_margin(px(10.))
-            .child(panel(items, cx).on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))),
-    )
+    let popover = panel(items, cx).on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx));
+    let placed = match at {
+        Place::Beside(anchor) => floating(anchor).child(popover).into_any_element(),
+        Place::At(position, corner) => anchored().position(position).anchor(corner).snap_to_window_with_margin(px(10.)).child(popover).into_any_element(),
+    };
     // Above sheets (900): a select's options open from inside one.
-    .with_priority(1000)
+    deferred(placed).with_priority(1000)
 }
 
 /// The glass panel, 224 to 320 wide, of its items.
@@ -208,15 +213,13 @@ pub fn check_item_hint(
 }
 
 /// MenuSub's trigger: an item with a chevron, lit while its panel is open; the panel (`panel`, its items) opens beside
-/// the menu, 2 px away, its first item level with this one: to the right, or to the left (`left`) at the window's
-/// edge. Hovering it opens it (`on_open`), as hovering another item of the menu closes it, which the caller does.
-#[allow(clippy::too_many_arguments)]
+/// the menu, 2 px away, its first item level with this one: to the right, or to the left where the right has no room.
+/// Hovering it opens it (`on_open`), as hovering another item of the menu closes it, which the caller does.
 pub fn sub_trigger(
     id: impl Into<ElementId>,
     icon: Option<&str>,
     label: impl Into<SharedString>,
     open: bool,
-    left: bool,
     panel: Vec<AnyElement>,
     on_open: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -254,8 +257,7 @@ pub fn sub_trigger(
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .child(super::lucide("chevron-right", 14., th.c.ink2).flex_none());
     if open {
-        // Beside the menu: the item sits 6 px inside its panel, so the panel goes 6 + 2 px past the item's side and 6 px
-        // up, for its own padding. A press inside it stops there, so the menu's click-outside doesn't close it.
+        // A press inside it stops there, so the menu's click-outside doesn't close it.
         let sub = div()
             .id("menu-sub")
             .occlude()
@@ -274,21 +276,17 @@ pub fn sub_trigger(
             .flex()
             .flex_col()
             .children(panel);
-        // Anchored at the item's side, and kept 10 px inside the window as bits-ui's collision padding keeps it: near the
-        // window's bottom the panel moves up rather than run past it.
-        let sub = div()
-            .absolute()
-            .top(px(-6.))
-            .when(!left, |d| d.left(gpui::relative(1.)))
-            .when(left, |d| d.right(gpui::relative(1.)))
+        // MenuSub's place: beside the item, 8 px off (the item sits 6 px inside its panel, so 2 px past the menu's
+        // side), its top 6 px over the item's for its own padding; on the item's left where its right has no room, and
+        // kept 10 px inside the window. The item isn't laid out yet: a canvas notes where it's drawn, before the panel
+        // is placed.
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let noted = drawn.clone();
+        let beside = Anchor { align_offset: px(-6.), ..Anchor::new(Bounds::default(), Side::Right, Align::Start, px(8.)) };
+        item = item
+            .child(canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
             // No deferred of its own: the menu is deferred already, and GPUI can't defer within a deferred draw.
-            .child(
-                anchored()
-                    .anchor(if left { Corner::TopRight } else { Corner::TopLeft })
-                    .snap_to_window_with_margin(px(10.))
-                    .child(div().when(!left, |d| d.pl(px(8.))).when(left, |d| d.pr(px(8.))).child(sub)),
-            );
-        item = item.child(sub);
+            .child(div().absolute().child(floating(beside).beside_drawn(drawn).child(sub)));
     }
     item.into_any_element()
 }

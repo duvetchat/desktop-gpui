@@ -506,8 +506,9 @@ impl AppView {
         };
         let vp = window.viewport_size();
         let max_h = (f32::from(vp.height) * 0.72).min(560.);
-        // Beside its row under Friends (side right, align start, 8 px off), kept 10 px inside the window.
-        let at = self.calls_trigger.get();
+        // Beside its row under Friends (side right, align start, 8 px off), kept 10 px inside the window, on the row's left
+        // where there's no room on its right.
+        let at = ui::floating::Anchor::new(self.calls_trigger.get(), ui::floating::Side::Right, ui::floating::Align::Start, px(8.));
         let panel = div()
             .id("calls-popover")
             .relative()
@@ -531,7 +532,7 @@ impl AppView {
             .child(div().flex_none().px(px(16.)).pt(px(14.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
             .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pb(px(8.)).child(body));
         Some(
-            gpui::deferred(gpui::anchored().position(gpui::point(at.origin.x + at.size.width + px(8.), at.origin.y)).anchor(gpui::Corner::TopLeft).snap_to_window_with_margin(px(10.)).child(panel))
+            gpui::deferred(ui::floating::floating(at).child(panel))
                 .with_priority(1)
                 .into_any_element(),
         )

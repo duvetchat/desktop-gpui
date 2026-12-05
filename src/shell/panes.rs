@@ -2,9 +2,8 @@
 //! the other, each pane with its bar), TabIcon and EmptyPane. The chats themselves are phase 4: a room or a
 //! conversation shows its start until then.
 use gpui::{
-    AnyElement, ClickEvent, Context, Corner, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, point, prelude::*, px,
-    relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::*, px, relative,
 };
 
 use crate::common::avatar_url;
@@ -140,7 +139,7 @@ fn empty_pane_tab(leaf: Option<&PaneLeaf>, halves: &[pane::StripHalf], friends: 
 
 impl AppView {
     /// TitleStrip: the tabs, New tab, then empty room that drags the window; while the tabs are hidden, Show tabs in
-    /// their place.
+    /// their place, and while the column lists them, New tab alone.
     pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
@@ -257,10 +256,9 @@ impl AppView {
         let tabs: Vec<AnyElement> = if self.layout.open_chats == "hidden" {
             vec![ui::icon_button("show-tabs", "panel-top", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_tabs(cx)), cx).tooltip(ui::tooltip::tip(t("shell_show_tabs"), Some(&shell_keys(ShellKey::ToggleTabs)))).into_any_element()]
         } else {
-            vec![
-                bar.into_any_element(),
-                ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element(),
-            ]
+            let new_tab = ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element();
+            // Listed in the spaces column instead (#341, open_chats.rs), the open chats leave the strip New tab alone.
+            if self.layout.open_chats == "vertical" { vec![new_tab] } else { vec![bar.into_any_element(), new_tab] }
         };
         div()
             .h(px(52.))
@@ -346,6 +344,7 @@ impl AppView {
             reorder: false,
             tab: Some(tab.clone()),
             source_leaf: Some(self.focused.clone()),
+            listed: false,
         };
         d.lit_hover(move |s| if idle { s.bg(hover).text_color(hover_ink) } else { s })
             .tooltip(ui::tooltip::tip(tip, None))
@@ -589,14 +588,19 @@ impl AppView {
                 chat_actions = chat_actions.child(self.members_button(&space, &r.id, false, cx));
             }
         }
+        // The More button, where it's drawn: its menu opens under it.
+        let more_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let noted = more_at.clone();
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
             ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
                 .tooltip(ui::tooltip::tip(t("shell_more"), None))
+                .relative()
+                .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.pane_menu = if this.pane_menu.as_ref().is_some_and(|(id, _)| id == &more_leaf) { None } else { Some((more_leaf.clone(), ev.position)) };
+                        this.pane_menu = if this.pane_menu.as_ref().is_some_and(|(id, _)| id == &more_leaf) { None } else { Some((more_leaf.clone(), more_at.get())) };
                         cx.notify();
                     }),
                 ),
@@ -668,7 +672,8 @@ impl AppView {
                 items.push(menu::menu_separator(cx));
                 items.extend(group_items);
             }
-            menu::menu_panel(point(at.x, at.y + px(14.)), Corner::TopRight, items, {
+            // PaneView's Menu: under the button, its end at the button's, 6 px down.
+            menu::menu_panel(ui::floating::Anchor::new(at, ui::floating::Side::Bottom, ui::floating::Align::End, px(6.)), items, {
                 let view = cx.entity().downgrade();
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
@@ -721,7 +726,7 @@ impl AppView {
             (Some(tab), Some(r)) if r.kind == crate::model::ROOM_TEXT => match st.space(&tab.space_id).cloned() {
                 Some(space) => {
                     let on_screen = focused && !self.show_friends;
-                    self.room_chat(Some(space), &r.id, &r.name, on_screen, window, cx)
+                    self.room_chat(leaf_id, Some(space), &r.id, &r.name, on_screen, window, cx)
                 }
                 None => self.room_start(&r.name, None, &th),
             },
@@ -733,7 +738,7 @@ impl AppView {
                     let stage = in_call.then(|| self.call_stage(c, window, cx));
                     let banner = self.call_banner(c, cx);
                     let on_screen = focused && !self.show_friends;
-                    let body = self.conversation_body(c, conv_column, on_screen, window, cx);
+                    let body = self.conversation_body(leaf_id, c, conv_column, on_screen, window, cx);
                     div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
                 }
                 None => div().flex_1().into_any_element(),
@@ -808,7 +813,7 @@ impl AppView {
                         let (conversation, leaf) = (conv.id.clone(), leaf_id.to_string());
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::RecentChat { conversation: conversation.clone(), leaf: leaf.clone() }, ev.position, cx);
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::RecentChat { conversation: conversation.clone(), leaf: leaf.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
                         })
                     })
                     .child(face)
@@ -896,7 +901,7 @@ fn close_slot(close: Option<AnyElement>, keys: Option<String>, group: SharedStri
 /// MenuOf::StripTab).
 fn strip_tab_menu(view: gpui::WeakEntity<AppView>, channel: String) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
     move |ev, _, cx| {
-        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::StripTab(channel.clone()), ev.position, cx)).is_ok() {
+        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::StripTab(channel.clone()), ui::floating::Anchor::pointer(ev.position), cx)).is_ok() {
             cx.stop_propagation();
         }
     }
@@ -905,7 +910,7 @@ fn strip_tab_menu(view: gpui::WeakEntity<AppView>, channel: String) -> impl Fn(&
 /// A pane's title's right-click (#753): its menu, at the pointer (sidebar_menus.rs: MenuOf::PaneTitle).
 fn title_menu(view: gpui::WeakEntity<AppView>, leaf: String) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
     move |ev, _, cx| {
-        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::PaneTitle(leaf.clone()), ev.position, cx)).is_ok() {
+        if view.update(cx, |this, cx| this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::PaneTitle(leaf.clone()), ui::floating::Anchor::pointer(ev.position), cx)).is_ok() {
             cx.stop_propagation();
         }
     }

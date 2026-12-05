@@ -7,8 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder,
-    px,
+    Pixels, SharedString, StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 
@@ -270,8 +269,6 @@ impl AppView {
             );
         }
         let tint = th.c.accent_tint;
-        // Each row's height, for where the panel opens: a row with a description is taller.
-        let shown_rows: Vec<bool> = shown.iter().map(|c| c.description.is_some()).collect();
         let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().p(px(6.)).flex().flex_col();
         if shown.is_empty() {
             list = list.child(div().px(px(8.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("chat_select_no_results")));
@@ -324,16 +321,9 @@ impl AppView {
             );
         }
         panel = panel.child(list);
-        // Under its field, or above it when there's more room there than below and too little below (the popover's
-        // collision flip).
-        let rows: f32 = shown_rows.iter().map(|d| if *d { 46. } else { 32. }).sum();
-        let height = (rows + 12. + if searchable { 38. } else { 0. }).max(44.).min(320.);
-        let below = f32::from(window.viewport_size().height - (s.field.origin.y + s.field.size.height)) - 16.;
-        let above = f32::from(s.field.origin.y) - 16.;
-        let up = below < height && above > below;
-        let at = if up { point(s.field.origin.x, s.field.origin.y - px(6.)) } else { point(s.field.origin.x, s.field.origin.y + s.field.size.height + px(6.)) };
-        let corner = if up { gpui::Corner::BottomLeft } else { gpui::Corner::TopLeft };
-        Some(deferred(anchored().position(at).anchor(corner).snap_to_window_with_margin(px(10.)).child(panel)).with_priority(1000).into_any_element())
+        // Under its field, or above it where there's no room below (the popover's collision flip).
+        let under = ui::floating::Anchor::new(s.field, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
+        Some(deferred(ui::floating::floating(under).child(panel)).with_priority(1000).into_any_element())
     }
 }
 

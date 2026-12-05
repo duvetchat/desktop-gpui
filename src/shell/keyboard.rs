@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Canvas, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyContext, Keystroke, Modifiers,
-    ParentElement, Pixels, Point, Size, StatefulInteractiveElement, Styled, Subscription, Window, canvas, deferred, div,
-    point, prelude::FluentBuilder, px,
+    AnyElement, Bounds, Canvas, Context, Div, FontWeight, Hitbox, HitboxBehavior, InteractiveElement, IntoElement, KeyContext,
+    Keystroke, Modifiers, ParentElement, Pixels, Point, Size, StatefulInteractiveElement, Styled, Subscription, Window, canvas,
+    deferred, div, point, prelude::FluentBuilder, px,
 };
 
 use crate::auth::mascot::mascot;
@@ -168,9 +168,10 @@ pub(crate) fn mark_labels(count: usize) -> Vec<String> {
 }
 
 /// inView: where a row's mark goes, 6 px in from its left at its middle, kept on the window; none for a row the window
-/// doesn't show, or whose place there what clips it (a scrolling list, the window) hides: the place 4 px past the mark's
-/// corner has to be the row's and in `clip`.
-pub(crate) fn mark_place(r: Bounds<Pixels>, window: Size<Pixels>, clip: Bounds<Pixels>) -> Option<Point<Pixels>> {
+/// doesn't show, or whose place there what clips it (a scrolling list, the window) or what's drawn over it (a dialog, a
+/// menu, a popover) hides: the place 4 px past the mark's corner has to be the row's, in `clip`, and the row's in what
+/// the window shows there (`shows`, as elementFromPoint finds the row or something in it there).
+pub(crate) fn mark_place(r: Bounds<Pixels>, window: Size<Pixels>, clip: Bounds<Pixels>, shows: impl Fn(Point<Pixels>) -> bool) -> Option<Point<Pixels>> {
     let zero = px(0.);
     if r.size.width <= zero || r.size.height <= zero || r.bottom() < zero || r.top() > window.height || r.right() < zero || r.left() > window.width {
         return None;
@@ -178,7 +179,7 @@ pub(crate) fn mark_place(r: Bounds<Pixels>, window: Size<Pixels>, clip: Bounds<P
     let x = (r.left() + px(6.)).max(zero).min(window.width - px(1.));
     let y = (r.top() + r.size.height / 2.).max(zero).min(window.height - px(1.));
     let probe = point(x + px(4.), y);
-    (r.contains(&probe) && clip.contains(&probe)).then_some(point(x, y))
+    (r.contains(&probe) && clip.contains(&probe) && shows(probe)).then_some(point(x, y))
 }
 
 /// The focused chat's check of what keyboard navigation asks of a message (chatRequest): r and e act only on text a
@@ -205,38 +206,52 @@ thread_local! {
     static LAID_OUT: RefCell<LaidOut> = RefCell::default();
 }
 
-/// A row of the spaces column a jump mark can go to ([data-jump]), its place noted as the frame lays it out: the box of
-/// the row it's in. `click` is what a click on the row does, which the mark does.
-pub(crate) fn jump_spot(click: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static) -> Canvas<()> {
+/// A row of the spaces column a jump mark can go to ([data-jump]), its place noted as the frame draws it: the box of the
+/// row it's in. `click` is what a click on the row does, which the mark does.
+pub(crate) fn jump_spot(click: impl Fn(&mut AppView, &mut Window, &mut Context<AppView>) + 'static) -> Canvas<Option<Hitbox>> {
     spot(Target::Row(Rc::new(click)))
 }
 
 /// A message of the focused pane's chat ([data-message-id]): its box, the row's unless the caller places it otherwise,
 /// and its jump mark's place.
-pub(crate) fn message_spot(id: &str) -> Canvas<()> {
+pub(crate) fn message_spot(id: &str) -> Canvas<Option<Hitbox>> {
     spot(Target::Message(id.to_string()))
 }
 
-fn spot(to: Target) -> Canvas<()> {
+/// While the marks gather, the row's box is a hitbox of its own, behind whatever is drawn over the row; its mark's place
+/// is found as the frame paints, once those are all laid out (#343).
+fn spot(to: Target) -> Canvas<Option<Hitbox>> {
+    let message = match &to {
+        Target::Message(id) => Some(id.clone()),
+        Target::Row(_) => None,
+    };
     canvas(
         move |bounds, window, _| {
-            let at = mark_place(bounds, window.viewport_size(), window.content_mask().bounds);
-            LAID_OUT.with(|l| {
+            let gathering = LAID_OUT.with(|l| {
                 let mut l = l.borrow_mut();
                 // A list that lays its items out again in a frame (an autoscroll) draws a row twice: its last place counts.
-                if let Target::Message(id) = &to {
-                    l.drawn.retain(|(at, _)| at != id);
-                    l.drawn.push((id.clone(), bounds));
-                    if let Some(spots) = l.spots.as_mut() {
-                        spots.retain(|(_, t)| !matches!(t, Target::Message(m) if m == id));
-                    }
+                if let Some(id) = message {
+                    l.drawn.retain(|(at, _)| *at != id);
+                    l.drawn.push((id, bounds));
                 }
-                if let (Some(spots), Some(at)) = (l.spots.as_mut(), at) {
+                l.spots.is_some()
+            });
+            gathering.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        },
+        move |bounds, hitbox, window, _| {
+            let Some(hitbox) = hitbox else { return };
+            let at = mark_place(bounds, window.viewport_size(), window.content_mask().bounds, |probe| hitbox.id.is_hovered_at(probe, window));
+            LAID_OUT.with(|l| {
+                let mut l = l.borrow_mut();
+                let Some(spots) = l.spots.as_mut() else { return };
+                if let Target::Message(id) = &to {
+                    spots.retain(|(_, t)| !matches!(t, Target::Message(m) if m == id));
+                }
+                if let Some(at) = at {
                     spots.push((at, to));
                 }
             })
         },
-        |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
@@ -247,9 +262,9 @@ pub(crate) fn chat_drawn_anew() {
     LAID_OUT.with(|l| l.borrow_mut().drawn.clear());
 }
 
-/// Whether the focused pane's chat's list drew the message `id` whole inside `viewport`.
-pub(crate) fn drawn_whole(id: &str, viewport: Bounds<Pixels>) -> bool {
-    LAID_OUT.with(|l| l.borrow().drawn.iter().any(|(at, b)| at == id && b.top() >= viewport.top() && b.bottom() <= viewport.bottom()))
+/// Where the focused pane's chat's list drew the message `id` last, if it drew it.
+pub(crate) fn drawn_at(id: &str) -> Option<Bounds<Pixels>> {
+    LAID_OUT.with(|l| l.borrow().drawn.iter().find(|(at, _)| at == id).map(|(_, b)| *b))
 }
 
 /// KeyboardLayer listens before the chats do (the window's keydown, in its capture phase): this window's keys come to
@@ -451,14 +466,14 @@ impl AppView {
         match command {
             Command::Message(step) => {
                 let Some(chat) = chat else { return };
-                let ids = self.room_views.get(&chat).map(|v| v.drawn_ids()).unwrap_or_default();
+                let ids = self.focused_list().map(|l| l.drawn_ids()).unwrap_or_default();
                 let at = self.keyboard.cursor.as_ref().and_then(|c| ids.iter().position(|id| id == c));
                 if let Some(next) = cursor_step(ids.len(), at, step) {
                     self.place_cursor(&chat, &ids[next], cx);
                 }
             }
             Command::Newest => {
-                if let Some((chat, newest)) = chat.and_then(|c| Some((c.clone(), self.room_views.get(&c)?.drawn_ids().pop()?))) {
+                if let Some((chat, newest)) = chat.and_then(|c| Some((c, self.focused_list()?.drawn_ids().pop()?))) {
                     self.place_cursor(&chat, &newest, cx);
                 }
             }
@@ -479,7 +494,7 @@ impl AppView {
             Command::Reply | Command::Edit => {
                 let Some(chat) = chat else { return };
                 let Some(id) = self.keyboard.cursor.take() else { return };
-                let asked = self.room_views.get(&chat).and_then(|v| v.drawn(&id)).filter(|(m, _)| takes_keys(m)).map(|(m, mine)| (m.clone(), mine));
+                let asked = self.focused_list().and_then(|l| l.drawn(&id)).filter(|(m, _)| takes_keys(m)).map(|(m, mine)| (m.clone(), mine));
                 match (command, asked) {
                     (Command::Reply, Some((m, _))) => self.start_reply(&chat, &m.id, window, cx),
                     (Command::Edit, Some((m, true))) => self.start_edit(&chat, &m, window, cx),
@@ -505,7 +520,7 @@ impl AppView {
 
     /// shownPane's chat: the focused pane's chat while it's on screen (the Friends view hides the panes), with its list.
     fn shown_chat(&self) -> Option<String> {
-        self.active_channel().filter(|id| self.room_views.contains_key(id))
+        self.active_channel().filter(|_| self.focused_list().is_some())
     }
 
     /// A chat opens from the keys: the cursor goes, and from navigation the chat that shows leaves the user navigating
@@ -517,10 +532,10 @@ impl AppView {
         }
     }
 
-    /// placeCursor: the cursor on a message of the focused pane's chat, scrolled into view.
+    /// placeCursor: the cursor on a message of the focused pane's chat, scrolled into view in that pane's list.
     fn place_cursor(&mut self, chat: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(v) = self.room_views.get(chat) {
-            v.reveal(id);
+        if let Some(l) = self.focused_list().filter(|l| l.chat == chat) {
+            l.reveal(id);
         }
         self.keyboard.cursor = Some(id.to_string());
         cx.notify();
@@ -530,7 +545,7 @@ impl AppView {
     /// cursor on the newest message of the focused pane's chat. The box blurs: the window's own focus has the keys.
     pub(crate) fn leave_message_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
-        if let Some((chat, newest)) = self.shown_chat().and_then(|c| Some((c.clone(), self.room_views.get(&c)?.drawn_ids().pop()?))) {
+        if let Some((chat, newest)) = self.shown_chat().and_then(|c| Some((c, self.focused_list()?.drawn_ids().pop()?))) {
             self.place_cursor(&chat, &newest, cx);
         }
     }
@@ -952,14 +967,31 @@ mod tests {
         let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)));
         let window = gpui::size(px(1440.), px(900.));
         let all = b(0., 0., 1440., 900.);
-        assert_eq!(mark_place(b(8., 100., 272., 36.), window, all), Some(point(px(14.), px(118.))));
-        assert_eq!(mark_place(b(8., 950., 272., 36.), window, all), None);
-        assert_eq!(mark_place(b(8., 100., 0., 36.), window, all), None);
+        assert_eq!(mark_place(b(8., 100., 272., 36.), window, all, |_| true), Some(point(px(14.), px(118.))));
+        assert_eq!(mark_place(b(8., 950., 272., 36.), window, all, |_| true), None);
+        assert_eq!(mark_place(b(8., 100., 0., 36.), window, all, |_| true), None);
         let list = b(300., 100., 800., 600.);
-        assert_eq!(mark_place(b(300., 90., 800., 30.), window, list), Some(point(px(306.), px(105.))));
-        assert_eq!(mark_place(b(300., 70., 800., 30.), window, list), None);
+        assert_eq!(mark_place(b(300., 90., 800., 30.), window, list, |_| true), Some(point(px(306.), px(105.))));
+        assert_eq!(mark_place(b(300., 70., 800., 30.), window, list, |_| true), None);
         // A row past the window's left edge has its mark at the window's edge, where the row still is.
-        assert_eq!(mark_place(b(-100., 100., 300., 36.), window, all), Some(point(px(0.), px(118.))));
+        assert_eq!(mark_place(b(-100., 100., 300., 36.), window, all, |_| true), Some(point(px(0.), px(118.))));
+    }
+
+    // inView's elementFromPoint (#343): a row whose place 4 px past its mark's corner is under something drawn over it (a
+    // dialog, a menu, a popover), as the row's hitbox says there, takes no mark; one it covers elsewhere keeps its mark.
+    #[test]
+    fn a_row_under_whats_drawn_over_it_takes_no_mark() {
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)));
+        let window = gpui::size(px(1440.), px(900.));
+        let all = b(0., 0., 1440., 900.);
+        // A menu over the column's two top rows, its left edge 2 px right of their marks.
+        let menu = b(16., 90., 240., 80.);
+        let shows = |probe: Point<Pixels>| !menu.contains(&probe);
+        assert_eq!(mark_place(b(8., 100., 272., 36.), window, all, shows), None);
+        assert_eq!(mark_place(b(8., 136., 272., 36.), window, all, shows), None);
+        assert_eq!(mark_place(b(8., 172., 272., 36.), window, all, shows), Some(point(px(14.), px(190.))));
+        let popover = b(40., 0., 200., 900.);
+        assert_eq!(mark_place(b(8., 100., 272., 36.), window, all, |probe| !popover.contains(&probe)), Some(point(px(14.), px(118.))));
     }
 
     // The chat's request (chatRequest): r and e act only on text a person wrote.
