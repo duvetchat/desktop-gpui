@@ -708,6 +708,12 @@ impl MessageBox {
         self.replace_range(r, text, cx);
     }
 
+    /// The caret at the end of the text, which stays as it is, where focusAndInsert writes: a dead key typed outside the
+    /// box leaves it there for the character the system makes of it with the next key (#323).
+    pub fn caret_to_end(&mut self, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), cx);
+    }
+
     pub fn set_placeholder(&mut self, p: impl Into<SharedString>) {
         self.placeholder = p.into();
     }
