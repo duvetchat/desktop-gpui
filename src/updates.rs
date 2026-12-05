@@ -5,10 +5,11 @@
 //! 30 s after the start, then every 6 hours, the app fetches the signed manifest of its platform from the rolling
 //! `desktop-gpui-stable` release of duvetchat/releases. It takes it only when it verifies under the public key it ships
 //! (update-manifest), is for this platform and is newer than this version. Then it downloads each file the manifest
-//! names into `.duvet-update` beside the executable, checking each one's size and SHA-256 as it comes. The title strip
-//! then offers "Restart to update", which puts the files in place (the running ones renamed to `.old`, which the next
-//! start deletes), opens the new executable and quits: nothing restarts by itself. Where the executable's folder can't
-//! be written, it offers "Download update" instead, which opens the release's page.
+//! names into `.duvet-update` beside the executable (in macOS's Duvet.app, in the app's data folder), checking each
+//! one's size and SHA-256 as it comes. The title strip then offers "Restart to update", which puts the files in place
+//! (the running ones renamed to `.old`, which the next start deletes; in Duvet.app they go at once, and the bundle is
+//! signed again around the new ones), opens the new executable and quits: nothing restarts by itself. Where the
+//! executable's folder can't be written, it offers "Download update" instead, which opens the release's page.
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -35,7 +36,7 @@ fn base_url() -> String {
 
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-/// The staging folder beside the executable, and the suffix of the files an update replaced.
+/// The staging folder (staging_root), and the suffix of the files an update replaced.
 const STAGING: &str = ".duvet-update";
 const OLD: &str = ".old";
 
@@ -115,6 +116,37 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The app bundle the executable is the one of (`Duvet.app` for `Duvet.app/Contents/MacOS/Duvet`), whose signature seals
+/// every file in it.
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// Where an update's files wait: beside the executable, or, for an app bundle's, in the app's data folder, out of the
+/// bundle's seal.
+fn staging_root(exe: &Path) -> PathBuf {
+    if bundle_of(exe).is_some() { crate::storage::data_dir().join(STAGING) } else { exe.with_file_name(STAGING) }
+}
+
+/// What a Restart signs again, from the inside out: in an app bundle, each file it placed but the executable, then the
+/// bundle, which signs the executable and seals the rest. Elsewhere nothing: each file keeps the signature it came with.
+fn to_sign(exe: &Path, placed: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(app) = bundle_of(exe) else { return vec![] };
+    placed.iter().filter(|p| p.as_path() != exe).cloned().chain([app]).collect()
+}
+
+/// Signs a file or a bundle ad hoc, as scripts/package.sh signed Duvet.app; a failure is logged.
+fn sign(path: &Path) {
+    match std::process::Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(path).output() {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => log::error!("[update] {} wasn't signed: {}", path.display(), String::from_utf8_lossy(&out.stderr).trim()),
+        Err(e) => log::error!("[update] {} wasn't signed: {e}", path.display()),
+    }
+}
+
 /// Checks a while after the start, then every few hours, on a release build's channel only. What an earlier update
 /// left goes first.
 pub fn start(cx: &mut App) {
@@ -153,7 +185,7 @@ fn clean_up() {
             log::warn!("[update] {} wasn't deleted: {e}", path.display());
         }
     }
-    let staging = dir.join(STAGING);
+    let staging = staging_root(&exe);
     if staging.exists() {
         if let Err(e) = std::fs::remove_dir_all(&staging) {
             log::warn!("[update] {} wasn't deleted: {e}", staging.display());
@@ -221,8 +253,8 @@ fn check(channel: &str) -> Result<(), String> {
         state().offer = Some(Offer { version, how: How::Download });
         return Ok(());
     }
-    let (_, dir) = exe().ok_or("the app's folder isn't known")?;
-    let staging = dir.join(STAGING).join(&version);
+    let (exe, _) = exe().ok_or("the app's folder isn't known")?;
+    let staging = staging_root(&exe).join(&version);
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     for (n, file) in manifest.facts.files.iter().enumerate() {
         let staged = staging.join(n.to_string());
@@ -331,10 +363,14 @@ fn put_back(done: Vec<(PathBuf, Option<PathBuf>)>) {
 /// were when one fails, or when the new executable doesn't open. The staged files stay until the next start, so a
 /// Restart that failed can be pressed again. The new executable opens with the same arguments, and waits for this
 /// process to end before it starts (wait_for_previous), as it holds the single-instance pipe and the core's lock.
+///
+/// In macOS's Duvet.app the files placed come with the release's signatures, which don't seal the bundle: once they're
+/// in, the `.old` files go, as the seal would take them in, and the bundle is signed again around the new ones, so
+/// nothing is put back from then on.
 fn apply() -> Result<(), String> {
     let manifest = state().verified.clone().ok_or("no update is ready")?;
     let (exe, dir) = exe().ok_or("the app's folder isn't known")?;
-    let staging = dir.join(STAGING).join(&manifest.facts.version);
+    let staging = staging_root(&exe).join(&manifest.facts.version);
     for (n, file) in manifest.facts.files.iter().enumerate() {
         if !still_signed(file, &staging.join(n.to_string())) {
             // What's staged changed since it was checked: a next check downloads it again.
@@ -367,6 +403,17 @@ fn apply() -> Result<(), String> {
                 use std::os::unix::fs::PermissionsExt as _;
                 let mode = if is_executable(&file.path) { 0o755 } else { 0o644 };
                 std::fs::set_permissions(&to, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+            }
+        }
+        let signing = to_sign(&exe, &done.iter().map(|(to, _)| to.clone()).collect::<Vec<_>>());
+        if cfg!(target_os = "macos") && !signing.is_empty() {
+            for old in done.drain(..).filter_map(|(_, kept)| kept) {
+                if let Err(e) = std::fs::remove_file(&old) {
+                    log::warn!("[update] {} wasn't deleted: {e}", old.display());
+                }
+            }
+            for path in &signing {
+                sign(path);
             }
         }
         std::process::Command::new(&exe).args(std::env::args_os().skip(1)).env(PREVIOUS, std::process::id().to_string()).spawn().map_err(|e| format!("the new version didn't open: {e}"))?;
@@ -434,5 +481,22 @@ mod tests {
         assert_eq!(target(&dir, &exe, "duvet-desktop"), exe);
         assert_eq!(target(&dir, &exe, "native/core/linux-x64/libduvet_e2e_ffi.so"), dir.join("native/core/linux-x64/libduvet_e2e_ffi.so"));
         assert_eq!(with_suffix(&exe, OLD), PathBuf::from("/opt/x/Duvet.old"));
+        assert_eq!(target(&dir, &dir.join("Duvet.exe"), "duvet-desktop.exe"), dir.join("Duvet.exe"));
+    }
+
+    #[test]
+    fn an_update_in_an_app_bundle_signs_its_library_then_the_bundle() {
+        let app = PathBuf::from("/Applications/Duvet.app");
+        let exe = app.join("Contents/MacOS/Duvet");
+        let lib = app.join("Contents/MacOS/native/core/macos-arm64/libduvet_e2e_ffi.dylib");
+        assert_eq!(bundle_of(&exe), Some(app.clone()));
+        assert_eq!(to_sign(&exe, &[exe.clone(), lib.clone()]), [lib, app.clone()]);
+        // What waits is out of the bundle, whose seal would take it in.
+        assert!(!staging_root(&exe).starts_with(&app));
+        // Anywhere else nothing is signed: each file keeps the signature it came with, and waits beside the executable.
+        let loose = PathBuf::from("/opt/x/Duvet");
+        assert!(to_sign(&loose, &[loose.clone()]).is_empty());
+        assert_eq!(staging_root(&loose), PathBuf::from("/opt/x/.duvet-update"));
+        assert_eq!(bundle_of(Path::new("/Applications/Duvet.app/Contents/Duvet")), None);
     }
 }
