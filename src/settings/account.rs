@@ -679,8 +679,9 @@ impl AppView {
             // It fades out while the banner is hovered, which it covers the lower left of.
             .when(hovered, |d| d.opacity(0.))
             .child(div().id("pc-avatar").group("pc-avatar").relative().size(px(80.)).rounded_full().overflow_hidden().child(face).child(av_over))
-            // At the avatar's lower right, inside the ring's padding, as inside the source's border.
-            .child(crate::shell::sidebar::status_dot(choice, st.mobile_only(&me.id), crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.)));
+            // At the avatar's lower right, inside the ring's padding, as inside the source's border, ringed in the card's
+            // colour as the frame is (desktop#773).
+            .child(crate::shell::sidebar::status_dot(choice, st.mobile_only(&me.id), crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.)));
         let mut sunk = div()
             .mt(px(16.))
             .rounded(px(14.))
