@@ -194,13 +194,13 @@ fn card_actions(place: &Place, mark: &str, url: String, th: &Theme) -> AnyElemen
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .p(px(2.))
+                // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+                .p(px(1.))
                 .rounded_full()
-                .bg(th.c.bg)
+                .bg(ui::glass_fill(th.c.glass, &th.c))
                 .shadow(th.shadow.float.clone())
-                // No backdrop blur in GPUI: the glass lies over the page's colour.
-                .child(div().absolute().inset_0().rounded_full().bg(th.c.glass))
-                .child(ui::ring(1., th.c.glass_edge, px(16.)).top_0().left_0().right_0().bottom_0())
+                .border_1()
+                .border_color(th.c.glass_edge)
                 .child(button(copy_id, if copied { "check" } else { "copy" }, t("shell_menu_copy_link")).on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = entity.update(cx, |this, cx| this.copy_card_link(mark.clone(), copy.clone(), cx));
@@ -865,6 +865,9 @@ fn player_poster(url: String, poster: Option<String>, height: f32, place: &Place
                     .size(px(56.))
                     .rounded_full()
                     .bg(rgba(0x1111138c))
+                    // Its edge, white at 12%, a border inside its round, which frames it (#800).
+                    .border_1()
+                    .border_color(gpui::hsla(0., 0., 1., 0.12))
                     .flex()
                     .items_center()
                     .justify_center()

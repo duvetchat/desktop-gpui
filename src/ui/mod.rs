@@ -47,7 +47,9 @@ pub enum Size {
 }
 
 /// A `0 0 0 <width> <color>` ring. GPUI draws a box shadow with no blur as nothing (its Gaussian has no width), so
-/// the ring is a bordered overlay just outside its element, which must be `relative`; `radius` is the element's.
+/// the ring is a bordered overlay just outside its element, which must be `relative`; `radius` is the element's. An
+/// absolute child is placed inside its element's border, so round an element with a border it goes that much further
+/// out. A 1 px line round an element, or along one of its sides, is the element's own border, not a ring (#800).
 pub fn ring(width: f32, color: Hsla, radius: gpui::Pixels) -> Div {
     div()
         .absolute()
@@ -60,6 +62,21 @@ pub fn ring(width: f32, color: Hsla, radius: gpui::Pixels) -> Div {
         .border_color(color)
 }
 
+/// `bg-clip-padding`: an element's fill that stops at its border, so a line of a see-through colour lies over what's
+/// behind the element, as the source's does. GPUI paints a background under the whole box, border included, so the
+/// fill is the element's first child instead: an absolute child is placed inside the border, and `radius` is the
+/// element's less the border's width, as the padding box's corners are.
+pub fn padding_fill(color: Hsla, radius: gpui::Pixels) -> Div {
+    div().absolute().inset_0().rounded(radius).bg(color)
+}
+
+/// GLASS's fill, `tint` (the glass or the strong glass) over the page's colour: GPUI has no backdrop blur, and blurred
+/// content reads as the page. One colour, the element's own background, which lies under its border as the source's
+/// glass does, and which no clip of the element's children cuts.
+pub fn glass_fill(tint: Hsla, c: &crate::theme::Palette) -> Hsla {
+    crate::theme::mix(Hsla { a: 1., ..tint }, c.bg, tint.a)
+}
+
 /// :focus-visible's ring (app.css): the accent's 2 px outline, 2 px out of an element of corner radius `radius`, which
 /// must be `relative`; square round a square element, as an outline is.
 pub fn focus_ring(radius: gpui::Pixels, color: Hsla) -> Div {
@@ -67,8 +84,10 @@ pub fn focus_ring(radius: gpui::Pixels, color: Hsla) -> Div {
     div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(round).border(px(2.)).border_color(color)
 }
 
-/// fieldClass("line", size): the card's fill inside a hairline, the accent's line in a 4 px tint while focused, the
-/// danger's while wrong. `trailing` sits at its right (an eye), 44 px of padding kept for it.
+/// fieldClass("line", size): the card's fill inside a hairline border, the accent's border in a 3 px tint while
+/// focused, the danger's while wrong. The border is inside the field's box and its fill stops at it, so each padding
+/// is 1 px less than the text's inset and the line lies over what's behind the field (#800). `trailing` sits 4 px in
+/// from its right edge (an eye), 44 px of padding kept for it.
 pub fn field(
     input: &Entity<TextInput>,
     large: bool,
@@ -79,15 +98,13 @@ pub fn field(
 ) -> Div {
     let t = theme(cx);
     let focused = input.read(cx).is_focused(window);
-    let mut rings = vec![];
-    if focused {
-        rings.push(ring(4., t.c.accent_tint, radius::CONTROL));
-        rings.push(ring(1., t.c.accent, radius::CONTROL));
+    let line = if focused {
+        t.c.accent
     } else if invalid {
-        rings.push(ring(1., t.c.danger, radius::CONTROL));
+        t.c.danger
     } else {
-        rings.push(ring(1., t.c.line, radius::CONTROL));
-    }
+        t.c.line
+    };
     let handle = input.read(cx).focus_handle(cx);
     div()
         .relative()
@@ -95,18 +112,22 @@ pub fn field(
         .h(px(if large { 44. } else { 38. }))
         .flex()
         .items_center()
-        .px(px(if large { 14. } else { 12. }))
+        .px(px(if large { 13. } else { 11. }))
         .when(trailing.is_some(), |d| d.pr(px(44.)))
         .rounded(radius::CONTROL)
-        .bg(t.c.card)
-        .children(rings)
+        .border_1()
+        .border_color(line)
+        .child(padding_fill(t.c.card, radius::CONTROL - px(1.)))
+        // The tint round the border: 3 px out of the box, so 4 out of the border's inside, where the ring is placed.
+        .when(focused, |d| d.child(ring(3., t.c.accent_tint, radius::CONTROL).inset(px(-4.))))
         .text_size(px(if large { 14.5 } else { 13.5 }))
         .line_height(px(20.))
         .text_color(t.c.ink)
         .font_family(faces::SANS)
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
         .child(input.clone())
-        .when_some(trailing, |d, el| d.child(div().absolute().top_0().bottom_0().right(px(4.)).flex().items_center().child(el)))
+        // right-1 of the field's wrapper in the source: 4 px from the box's edge, 3 from the border's inside.
+        .when_some(trailing, |d, el| d.child(div().absolute().top_0().bottom_0().right(px(3.)).flex().items_center().child(el)))
 }
 
 /// buttonClass(variant, size).
@@ -301,21 +322,26 @@ pub fn button_spinner(color: Hsla) -> impl IntoElement {
     spinner("button-spinner", 16., mix_alpha(color, 0.3), color)
 }
 
-/// Checkbox.Root: a 20 px well; checked, the accent's fill with its check.
+/// Checkbox.Root: a 20 px well; checked, the accent's fill with its check. Its hairline is a border round those 20
+/// px: the box is 22, pulled back by as much (-m-px), its corners 1 px rounder and its fill inside the border, so the
+/// line lies where its ring did; checked, the border is transparent round the accent's 20 px (#800).
 pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stateful<Div> {
     let t = theme(cx);
     div()
         .id(id)
-        .size(px(20.))
+        .relative()
+        .m(px(-1.))
+        .size(px(22.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(if checked { gpui::transparent_black() } else { t.c.line })
+        .child(padding_fill(if checked { t.c.accent } else { t.c.card }, px(6.)))
         .cursor_pointer()
-        .when(checked, |d| d.bg(t.c.accent).child(lucide("check", 14., t.c.on_accent)))
-        .relative()
-        .when(!checked, |d| d.bg(t.c.card).child(ring(1., t.c.line, px(6.))))
+        .when(checked, |d| d.child(lucide("check", 14., t.c.on_accent)))
 }
 
 /// ui/Toggle: a 40 × 24 switch, the accent when on, its thumb sliding to the right.
@@ -441,6 +467,82 @@ mod tests {
         }
         green.sort();
         assert_eq!(green, ["emojis.rs", "webhooks.rs"]);
+    }
+
+    /// #800: a line round an element, or along one of its sides, is the element's own border, inside its box, where the
+    /// layout sees it, as the source's borders.test.ts has it: no ring of 1 px or less draws one, neither `ring` nor the
+    /// tabs' `inset_ring`, whose width is their call's first argument. Wider rings (the focus halos and tints, the
+    /// voice, speaking and avatar rings) stay. The few 1 px rings left are below, each with why, and none of them may go
+    /// unnoticed either.
+    #[test]
+    fn a_line_round_an_element_is_its_border_not_a_ring() {
+        let kept: [(&str, &str, &str); 4] = [
+            (
+                "shell/panes.rs",
+                "(1., crate::theme::mix_alpha(th.c.accent, 0.4), px(0.))",
+                "A split's focused pane (PaneView's ring-1, which #800 keeps): its line, inside its edge, is a focus mark, as a \
+                 focus halo is. As a border it would move the whole pane's content 1 px in each time the focus moves to it.",
+            ),
+            (
+                "chat/view.rs",
+                "(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD)",
+                "A lit bubble's rim (PRISM_RIM): a masked span over the bubble's edge in the source, not a border, a ring or a \
+                 shadow, which #800 leaves as it was; GPUI draws no gradient border, so it's one colour.",
+            ),
+            (
+                "chat/profile.rs",
+                "(1., th.c.glass_edge, radius::CARD - px(1.))",
+                "A profile card's glass edge, where its border would lie: its banner covers it on three sides, as the source's \
+                 banner covers the card's border, and GPUI paints an element's border over its children.",
+            ),
+            ("settings/account.rs", "(1., th.c.glass_edge, radius::CARD - px(1.))", "The same card, Settings' preview of one's own profile."),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![];
+        sources(&src, &mut files);
+        let mut found = vec![];
+        for (path, text) in &files {
+            let file = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+            // This file's own tests name the rings they look for.
+            let text = if file == "ui/mod.rs" { &text[..text.find("#[cfg(test)]").unwrap()] } else { text.as_str() };
+            for (at, _) in text.match_indices("ring(") {
+                let before = text[..at].strip_suffix("inset_").unwrap_or(&text[..at]);
+                if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let call = call_at(text, at + "ring".len());
+                let width = call[1..].split(',').next().unwrap_or("").trim();
+                if width.parse::<f32>().is_ok_and(|w| w <= 1.) {
+                    found.push((file.clone(), call.to_string()));
+                }
+            }
+        }
+        let allowed = |(file, call): &(String, String)| kept.iter().any(|(f, c, _)| f == file && c == call);
+        let drawn: Vec<_> = found.iter().filter(|each| !allowed(*each)).collect();
+        assert!(drawn.is_empty(), "a 1 px line drawn as a ring, where a border would be: {drawn:?}");
+        // And nothing kept is gone.
+        for (file, call, why) in kept {
+            assert!(found.iter().any(|(f, c)| f == file && c == call), "{file} {call}: {why}");
+        }
+    }
+
+    /// GLASS's fill: the glass over the page's colour, one opaque colour, as the layer over the page's colour drew it
+    /// before (#800), so it lies under the element's border. In the light theme the glass is the page's own colour.
+    #[test]
+    fn glass_lies_over_the_pages_colour() {
+        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
+            let c = crate::theme::Theme::new(mode).c;
+            for tint in [c.glass, c.glass_strong] {
+                let (fill, glass, page) = (super::glass_fill(tint, &c).to_rgb(), tint.to_rgb(), c.bg.to_rgb());
+                assert!((fill.a - 1.).abs() < 1e-4, "{mode:?}: an opaque fill");
+                for (f, g, p) in [(fill.r, glass.r, page.r), (fill.g, glass.g, page.g), (fill.b, glass.b, page.b)] {
+                    assert!((f - (g * tint.a + p * (1. - tint.a))).abs() < 1e-4, "{mode:?}: the glass over the page");
+                }
+            }
+        }
+        let c = crate::theme::Theme::new(crate::theme::Mode::Light).c;
+        let (fill, page) = (super::glass_fill(c.glass, &c).to_rgb(), c.bg.to_rgb());
+        assert!((fill.r - page.r).abs() < 1e-3 && (fill.g - page.g).abs() < 1e-3 && (fill.b - page.b).abs() < 1e-3);
     }
 
     /// The picked look is the same under the pointer: an active icon button keeps the accent's tint and ink there, as

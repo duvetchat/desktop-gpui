@@ -166,15 +166,20 @@ fn layout_preview(bubbles: bool, cx: &gpui::App) -> gpui::Div {
 }
 
 /// ChoiceCards: a few looks side by side, each a picture with its name (and a tag), the chosen one ringed in the accent.
+/// A picture's hairline is a border outside its 16:10 (box-content), pulled back by as much (-m-px), its corners 1 px
+/// rounder; picked, the border turns to the accent, with 2.5 px more of it around (#800).
 fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>, on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static, cx: &gpui::App) -> AnyElement {
     let th = theme(cx);
     let on_pick = Rc::new(on_pick);
     let mut row = div().flex().gap(px(14.)).p(px(16.));
     for (i, (label, tag, chosen, preview)) in cards.into_iter().enumerate() {
         let pick = on_pick.clone();
-        let mut picture = div().relative().w_full().overflow_hidden().rounded(px(12.)).child(preview);
-        picture.style().aspect_ratio = Some(1.6);
-        let ring = if chosen { ui::ring(3.5, th.c.accent, px(12.)) } else { ui::ring(1., th.c.line, px(12.)) };
+        // The 16:10 is the border's inside: GPUI's aspect ratio sizes a box with its border, so it's its child's.
+        let mut frame = div().w_full().child(preview);
+        frame.style().aspect_ratio = Some(1.6);
+        let picture = div().relative().m(px(-1.)).overflow_hidden().rounded(px(13.)).border_1().border_color(if chosen { th.c.accent } else { th.c.line }).child(frame);
+        // The ring round the border, beside the picture, which clips what's in it: 2.5 px out of the border's 1.
+        let ring = chosen.then(|| ui::ring(2.5, th.c.accent, px(13.)).inset(px(-3.5)));
         row = row.child(
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
@@ -185,7 +190,7 @@ fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>
                 .gap(px(8.))
                 .cursor_pointer()
                 .on_click(move |_, w, cx| pick(i, w, cx))
-                .child(div().relative().child(picture).child(ring))
+                .child(div().relative().child(picture).children(ring))
                 .child(
                     div()
                         .px(px(2.))

@@ -192,15 +192,19 @@ impl AppView {
             .text_color(th.c.ink2)
             .child(div().flex().child(t("mod_ban_reason_label").split('<').next().unwrap_or("").trim_end().to_string()).child(div().ml(px(3.)).font_weight(FontWeight::NORMAL).child(rich_muted(&t("mod_ban_reason_label")))))
             .child(div().when(too_long, |d| d.text_color(th.c.danger)).child(tv("mod_ban_reason_count", &[("count", length.into()), ("max", REASON_MAX.into())])));
+        // fieldClass("area"): its hairline a border inside its box, its fill within it and its padding 1 px less; focused,
+        // the accent's border inside a 3 px tint, round the border (#800).
         let area = div()
             .relative()
             .w_full()
             .min_h(px(73.))
-            .px(px(12.))
-            .py(px(8.))
+            .px(px(11.))
+            .py(px(7.))
             .rounded(px(12.))
-            .bg(th.c.sunk)
-            .children(if focused { vec![ui::ring(4., th.c.accent_tint, px(12.)), ui::ring(1., th.c.accent, px(12.))] } else { vec![ui::ring(1., th.c.line, px(12.))] })
+            .border_1()
+            .border_color(if focused { th.c.accent } else { th.c.line })
+            .child(ui::padding_fill(th.c.sunk, px(11.)))
+            .when(focused, |d| d.child(ui::ring(3., th.c.accent_tint, px(12.)).inset(px(-4.))))
             .font_family(faces::SANS)
             .text_size(px(13.5))
             .line_height(relative(1.4))

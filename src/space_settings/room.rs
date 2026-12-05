@@ -331,16 +331,19 @@ impl AppView {
         if room.kind != ROOM_CATEGORY {
             let focused = rs.description.read(cx).is_focused(window);
             let handle = gpui::Focusable::focus_handle(rs.description.read(cx), cx);
-            let rings = if focused { vec![ui::ring(4., th.c.accent_tint, radius::CONTROL), ui::ring(1., th.c.accent, radius::CONTROL)] } else { vec![ui::ring(1., th.c.line, radius::CONTROL)] };
+            // FIELD_AREA: its hairline a border inside its box, its fill within it and its padding 1 px less; focused, the
+            // accent's border inside a 3 px tint, round the border (#800).
             let area = div()
                 .relative()
                 .w_full()
                 .min_h(px(110.))
-                .px(px(12.))
-                .py(px(8.))
+                .px(px(11.))
+                .py(px(7.))
                 .rounded(radius::CONTROL)
-                .bg(th.c.card)
-                .children(rings)
+                .border_1()
+                .border_color(if focused { th.c.accent } else { th.c.line })
+                .child(ui::padding_fill(th.c.card, radius::CONTROL - px(1.)))
+                .when(focused, |d| d.child(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.))))
                 .font_family(faces::CONTENT)
                 .text_size(px(14.5))
                 .line_height(relative(1.5))
@@ -512,10 +515,13 @@ impl AppView {
             .w(px(192.))
             .max_h(px(192.))
             .overflow_y_scroll()
-            .p(px(6.))
+            // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+            .p(px(5.))
             .rounded(radius::PANEL)
             .bg(th.c.glass)
             .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.glass_edge)
             .text_color(th.c.ink);
         if roles.is_empty() {
             menu = menu.child(div().px(px(8.)).py(px(6.)).text_size(px(12.)).text_color(th.c.ink2).child(t("room_overwrite_all_added")));

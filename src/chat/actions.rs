@@ -279,9 +279,10 @@ pub fn more_menu_for(menu: Option<&MessageMenu>, region: gpui::EntityId) -> Opti
 /// says it, and the row keeps its hover fill and its presses. A bubble's bar and a notice's lie over their own row.
 fn bar_probe(place: &BarPlace, focus: Option<&crate::chat::view::RowFocus>, id: &str) -> Option<gpui::Canvas<gpui::Hitbox>> {
     use crate::chat::view::hover_probe;
+    // The bar's whole box, its border too: an absolute child is placed inside the border (#800).
     Some(match place {
-        BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.h(px(16.)),
-        _ => hover_probe(focus, id, gpui::HitboxBehavior::Normal)?,
+        BarPlace::Flat => hover_probe(focus, id, gpui::HitboxBehavior::BlockMouseExceptScroll)?.inset(px(-1.)).h(px(16.)),
+        _ => hover_probe(focus, id, gpui::HitboxBehavior::Normal)?.inset(px(-1.)),
     })
 }
 
@@ -308,11 +309,13 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
         .flex()
         .items_center()
         .gap(px(1.))
-        .p(px(3.))
+        // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+        .p(px(2.))
         .rounded(px(12.))
         .bg(th.c.glass_strong)
         .shadow(th.shadow.float.clone())
-        .child(ui::ring(1., th.c.glass_edge, px(12.)).top_0().left_0().right_0().bottom_0())
+        .border_1()
+        .border_color(th.c.glass_edge)
         .children(bar_probe(&place, focus, &m.id));
     // Where each button was drawn: the stop's into its list's record, any other bar's its own, for More's menu.
     let keys = focus.filter(|f| f.stop);
@@ -460,18 +463,22 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
         }
         list
     });
-    div()
+    // Its accent line is a border around its box, which is 1 px bigger on each side and pulled back by as much (-m-px),
+    // with its corners 1 px rounder and its fill inside the border: the line and what's inside lie where they were with
+    // the line a ring outside the box (#800). GPUI has no calc() for its 100% and 2 px: a wrapper takes the place's
+    // width, 760 at most, and the box, a block in it, is that and 2 px more.
+    let editor = div()
         .relative()
-        .w_full()
-        .max_w(px(760.))
+        .m(px(-1.))
         .flex()
         .flex_col()
         .gap(px(4.))
         .p(px(8.))
-        .rounded(px(16.))
-        .bg(th.c.card)
+        .rounded(px(17.))
+        .border_1()
+        .border_color(crate::theme::mix_alpha(th.c.accent, 0.35))
+        .child(ui::padding_fill(th.c.card, px(16.)))
         .shadow(th.shadow.raised.clone())
-        .child(ui::ring(1., crate::theme::mix_alpha(th.c.accent, 0.35), px(16.)).top_0().left_0().right_0().bottom_0())
         .child(div().min_h(px(56.)).px(px(4.)).py(px(4.)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(e.input.clone()))
         .children(e.hold.refused.clone().map(|r| div().px(px(4.)).text_size(px(12.)).text_color(th.c.danger).child(r)))
         .children(suggestions)
@@ -494,8 +501,8 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
                             let _ = v3.update(cx, |this, cx| this.save_edit(&save_room, cx));
                         }),
                 ),
-        )
-        .into_any_element()
+        );
+    div().w_full().max_w(px(760.)).child(editor).into_any_element()
 }
 
 impl AppView {

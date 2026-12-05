@@ -507,22 +507,35 @@ impl AppView {
         let too_long = bio_len > BIO_MAX;
         let focused = f.bio.read(cx).is_focused(window);
         let bio_handle = gpui::Focusable::focus_handle(f.bio.read(cx), cx);
-        let rings = if focused {
-            vec![ui::ring(4., th.c.accent_tint, radius::CONTROL), ui::ring(1., th.c.accent, radius::CONTROL)]
+        // FIELD_AREA: its hairline a border inside its box, its fill within it, its padding 1 px less; focused, the
+        // accent's border inside a 3 px tint. FIELD_WRONG: the border clear, the fill under it, the danger's 2 px ring
+        // round the box (#800). Rings go round the border, so 1 px further out than they're placed.
+        let (line, clear) = if focused {
+            (th.c.accent, false)
         } else if too_long {
-            vec![ui::ring(2., th.c.danger, radius::CONTROL)]
+            (gpui::transparent_black(), true)
         } else {
-            vec![ui::ring(1., th.c.line, radius::CONTROL)]
+            (th.c.line, false)
+        };
+        let ring = if focused {
+            Some(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.)))
+        } else if too_long {
+            Some(ui::ring(2., th.c.danger, radius::CONTROL).inset(px(-3.)))
+        } else {
+            None
         };
         let area = div()
             .relative()
             .w_full()
             .min_h(px(110.))
-            .px(px(12.))
-            .py(px(8.))
+            .px(px(11.))
+            .py(px(7.))
             .rounded(radius::CONTROL)
-            .bg(th.c.card)
-            .children(rings)
+            .border_1()
+            .border_color(line)
+            .when(clear, |d| d.bg(th.c.card))
+            .when(!clear, |d| d.child(ui::padding_fill(th.c.card, radius::CONTROL - px(1.))))
+            .children(ring)
             .font_family(faces::CONTENT)
             .text_size(px(14.5))
             .line_height(relative(1.5))
@@ -679,10 +692,14 @@ impl AppView {
             .w(px(320.))
             .relative()
             .rounded(radius::CARD)
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(radius::CARD).bg(th.c.glass))
+            .bg(ui::glass_fill(th.c.glass, &th.c))
             .shadow(th.shadow.float.clone())
-            .child(ui::ring(1., th.c.glass_edge, radius::CARD))
+            // GLASS's edge, the card's outer pixel, under the banner, which covers it on three sides as the source's
+            // banner covers the card's border (#800): GPUI paints an element's border over its children, so the edge is a
+            // line of its own, drawn before them where the border would lie, its corners the card's (a ring rounds its
+            // width more than the radius it's given). The card's paddings stay as they are: with the source's border,
+            // its 15 px and its banner's -mx-px -mt-px are the same places.
+            .child(ui::ring(1., th.c.glass_edge, radius::CARD - px(1.)).inset_0())
             .child(banner)
             .child(div().relative().px(px(16.)).pb(px(16.)).child(avatar_box).child(div().h(px(56.))).child(sunk))
             .into_any_element()

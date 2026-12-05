@@ -508,9 +508,12 @@ impl AppView {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(20.))
-                .bg(th.c.bg)
-                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+                // GLASS, its edge a border inside its box, as the source's popover has it since #800, whose list keeps
+                // its own padding.
+                .bg(ui::glass_fill(th.c.glass, &th.c))
                 .shadow(th.shadow.float.clone())
+                .border_1()
+                .border_color(th.c.glass_edge)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     // A member's menu over it takes the press first.
                     if this.a_menu_is_open() {

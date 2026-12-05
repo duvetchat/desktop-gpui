@@ -35,10 +35,16 @@ impl AppView {
     pub(crate) fn delete_account_box(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let danger = th.c.danger;
+        // SettingsGroup plain with the danger's line at 40%: a border 1 px outside the card's box (-m-px), its corners 1 px
+        // rounder and its fill inside the line (#800).
         recipes::card(cx)
-            .relative()
+            .m(px(-1.))
+            .rounded(radius::CARD + px(1.))
             .p(px(20.))
-            .child(ui::ring(1., crate::theme::mix_alpha(danger, 0.4), radius::CARD))
+            .border_1()
+            .border_color(crate::theme::mix_alpha(danger, 0.4))
+            .bg(gpui::transparent_black())
+            .child(ui::padding_fill(th.c.card, radius::CARD))
             .child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(danger).child(t("settings_delete_account")))
             .child(div().mt(px(2.)).text_size(px(13.)).text_color(th.c.ink2).child(t("settings_delete_account_note")))
             .child(

@@ -277,16 +277,20 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
         }));
     // With one line it is 48 px tall, as the profile row it stands beside across the sidebar's edge: a line of its text
     // (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7. It shows no mark of the focus (#769):
-    // its edges look the same whether or not it has it, and the caret alone says where the focus is.
+    // its edges look the same whether or not it has it, and the caret alone says where the focus is. Its hairline is a
+    // border around those 48 px, the field 1 px bigger on each side and pulled back by as much (-m-px), its corners 1 px
+    // rounder and its fill inside the line, so the line and what's inside stay where they were (#800).
     div()
         .relative()
-        .min_h(px(48.))
+        .m(px(-1.))
+        .min_h(px(50.))
         .flex()
         .items_end()
         .px(px(4.))
-        .rounded(px(16.))
-        .bg(th.c.card)
-        .child(ui::ring(1., th.c.line, px(16.)))
+        .rounded(px(17.))
+        .border_1()
+        .border_color(th.c.line)
+        .child(ui::padding_fill(th.c.card, px(16.)))
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
         .child(plus)
         .child(div().min_w_0().flex_1().px(px(6.)).py(px(12.4)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))

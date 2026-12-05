@@ -430,12 +430,13 @@ impl AppView {
                         .w(px(224.))
                         .max_h(px(240. + 36.))
                         .overflow_y_scroll()
-                        .p(px(6.))
+                        // GLASS's edge is a border inside the box, its padding 1 px less (#800).
+                        .p(px(5.))
                         .rounded(crate::theme::radius::PANEL)
-                        .bg(th.c.bg)
-                        .child(div().absolute().inset_0().rounded(crate::theme::radius::PANEL).bg(th.c.glass_strong))
+                        .bg(ui::glass_fill(th.c.glass_strong, &th.c))
                         .shadow(th.shadow.float.clone())
-                        .child(ui::ring(1., th.c.glass_edge, crate::theme::radius::PANEL).top_0().left_0().right_0().bottom_0())
+                        .border_1()
+                        .border_color(th.c.glass_edge)
                         .on_hover(cx.listener(|this, on: &bool, _, cx| {
                             this.streams.on_list = *on;
                             if !*on {
@@ -692,8 +693,11 @@ impl AppView {
                         .bg(th.c.stage)
                         .shadow(th.shadow.float.clone())
                         .cursor_pointer()
+                        // Its edge is a border inside its box, which frames the stream where a ring lay over it; what's
+                        // placed in the window sits 1 px further in (#800).
+                        .border_1()
+                        .border_color(gpui::hsla(0., 0., 1., 0.08))
                         .child(gpui::img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain))
-                        .child(ui::ring(1., gpui::hsla(0., 0., 1., 0.08), px(16.)).top_0().left_0().right_0().bottom_0())
                         .child(
                             div()
                                 .absolute()

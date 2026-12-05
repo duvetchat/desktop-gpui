@@ -216,7 +216,7 @@ impl AppView {
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);
-        let mut list = div().id("pins-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(6.)).pb(px(8.));
+        let mut list = div().id("pins-list").flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(5.)).pb(px(7.));
         if let Some(f) = &p.failure {
             list = list.child(div().px(px(8.)).py(px(32.)).text_center().text_size(px(12.)).text_color(th.c.danger).child(f.clone()));
         } else if shown_list.is_empty() {
@@ -322,9 +322,11 @@ impl AppView {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(20.))
-                .bg(th.c.bg)
-                .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+                // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
+                .bg(ui::glass_fill(th.c.glass, &th.c))
                 .shadow(th.shadow.float.clone())
+                .border_1()
+                .border_color(th.c.glass_edge)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     // A menu over the list takes the press first.
                     if this.a_menu_is_open() {
@@ -339,8 +341,8 @@ impl AppView {
                         .flex()
                         .items_baseline()
                         .gap(px(8.))
-                        .px(px(16.))
-                        .pt(px(14.))
+                        .px(px(15.))
+                        .pt(px(13.))
                         .pb(px(6.))
                         .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("chat_pins_title")))
                         .when(count > 0, |d| d.child(div().text_size(px(12.)).text_color(th.c.ink2).child(count.to_string()))),

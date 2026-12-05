@@ -284,7 +284,8 @@ impl AppView {
                 .flex_col()
                 .gap(px(6.))
                 .child(label(t("shell_room_name")))
-                .child(ui::field(&name, false, false, None, window, cx).pl(px(36.)).child(div().absolute().left(px(12.)).top_0().bottom_0().flex().items_center().child(ui::lucide(if kind == 1 { "hash" } else { "volume-2" }, 15., th.c.ink2))))
+                // The icon 12 px from the field's edge (left-3 of its wrapper in the source), 11 from inside its border (#800).
+                .child(ui::field(&name, false, false, None, window, cx).pl(px(36.)).child(div().absolute().left(px(11.)).top_0().bottom_0().flex().items_center().child(ui::lucide(if kind == 1 { "hash" } else { "volume-2" }, 15., th.c.ink2))))
                 .into_any_element(),
         );
         let empty = name.read(cx).text().trim().is_empty();

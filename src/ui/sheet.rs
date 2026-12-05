@@ -64,13 +64,13 @@ fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
         .flex_col()
         .gap(px(12.))
         .rounded(px(24.))
-        .p(px(16.))
+        // Its edge is a border inside its box, so its padding is 1 px less and what's inside stays put (#800).
+        .p(px(15.))
         .relative()
-        // No backdrop blur in GPUI: the glass lies over the page's colour.
-        .bg(th.c.bg)
-        .child(div().absolute().inset_0().rounded(px(24.)).bg(th.c.glass_strong))
+        .bg(crate::ui::glass_fill(th.c.glass_strong, &th.c))
         .shadow(shadow)
-        .child(crate::ui::ring(1., th.c.glass_edge, px(24.)))
+        .border_1()
+        .border_color(th.c.glass_edge)
         .text_color(th.c.ink)
         .font_family(faces::SANS)
         .on_click(|_, _, cx| cx.stop_propagation())

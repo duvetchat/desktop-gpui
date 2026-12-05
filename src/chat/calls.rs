@@ -525,9 +525,11 @@ impl AppView {
             .flex()
             .flex_col()
             .rounded(px(20.))
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(px(20.)).bg(th.c.glass))
+            // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
+            .bg(ui::glass_fill(th.c.glass, &th.c))
             .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.glass_edge)
             // A press on its row is the row's, which closes it, and a row's menu over it takes the press first.
             .on_mouse_down_out(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                 if this.calls_trigger.get().contains(&ev.position) || this.a_menu_is_open() {
@@ -536,8 +538,8 @@ impl AppView {
                 this.calls_popover = None;
                 cx.notify();
             }))
-            .child(div().flex_none().px(px(16.)).pt(px(14.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
-            .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(8.)).pb(px(8.)).child(body));
+            .child(div().flex_none().px(px(15.)).pt(px(13.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
+            .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(7.)).pb(px(7.)).child(body));
         Some(
             gpui::deferred(ui::floating::floating(at).child(panel))
                 .with_priority(1)
