@@ -33,6 +33,9 @@ pub const CUSTOM: u16 = 2048;
 /// MessageText's note after a message's text: its text is the room it takes at the end of the last line (note_room),
 /// unseen, its data the note, drawn over that room (note_layer).
 pub const NOTE: u16 = 4096;
+/// A markdown link's text (`[text](url)`, msg-link), which LINK marks too: what app.css underlines at rest, where a bare
+/// link (msg-bare-link) isn't.
+pub const MD_LINK: u16 = 8192;
 
 /// The note's type, 11 px in the interface's face (`font-sans text-[11px]`), 4 px after the text (`ml-1`), at 60% of the
 /// text's ink (`opacity-60`).
@@ -421,7 +424,7 @@ fn inline_raw(line: &str, names: &Names) -> Vec<Seg> {
                         if !url.contains(char::is_whitespace) {
                             flush(&mut buf, &mut segs);
                             for mut s in emphasize(vec![Seg::plain(text, 0)]) {
-                                s.style |= LINK;
+                                s.style |= LINK | MD_LINK;
                                 s.atomic = true;
                                 s.data = Some(url.to_string());
                                 segs.push(s);
@@ -542,9 +545,9 @@ enum Hover {
 /// A piece's hover, by its style, the tone it sits on and its ink at rest, which its line takes (currentColor): none
 /// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides; nor in
 /// one's own bubble for a link, always underlined there, or a room's mention, whose white wins over app.css's hover
-/// (MESSAGE_TEXT_OWN's utilities).
+/// (MESSAGE_TEXT_OWN's utilities); nor, without the message text's classes, for a markdown link, always underlined there.
 fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
-    if style & (UNKNOWN | SPOILER) != 0 || tone == Tone::Own && style & (LINK | ROOM) != 0 {
+    if style & (UNKNOWN | SPOILER) != 0 || tone == Tone::Own && style & (LINK | ROOM) != 0 || tone == Tone::Bare && style & MD_LINK != 0 {
         None
     } else if style & LINK != 0 || style & MENTION != 0 && tone != Tone::Bare {
         Some(Hover::Underline(ink))
@@ -637,7 +640,16 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
         let mut color = ink;
         let mut background = None;
         if code {
-            background = Some(if own { crate::theme::mix_alpha(gpui::white(), 0.18) } else { th.c.field });
+            // A small filled box: the field, white at 18% in one's own bubble, or app.css's sunk fill in the first ink
+            // without the message text's classes, whose 1 px line, corners and padding a text run can't draw.
+            background = Some(match tone {
+                Tone::Page | Tone::Lit => th.c.field,
+                Tone::Own => crate::theme::mix_alpha(gpui::white(), 0.18),
+                Tone::Bare => th.c.sunk,
+            });
+            if tone == Tone::Bare {
+                color = th.c.ink;
+            }
         }
         if mention {
             // Their name's colour where the message list gives one, else the tone's --mention-ink: the violet on the
@@ -677,8 +689,10 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
             color = gpui::transparent_black();
         }
         // Links are the accent's ink, underlined only under the pointer (MESSAGE_TEXT_PLAIN); in one's own bubble, the
-        // bubble's ink, always underlined.
-        let underline = (s.style & UNDERLINE != 0 || own && s.style & LINK != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        // bubble's ink, always underlined; without the message text's classes a markdown link is underlined at rest
+        // (app.css's .msg-link), a bare one not.
+        let lined = own && s.style & LINK != 0 || tone == Tone::Bare && s.style & MD_LINK != 0;
+        let underline = (s.style & UNDERLINE != 0 || lined).then(|| UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
         let strikethrough = (s.style & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) });
         // Emojis are Twemoji's pictures (renderEmoji), over the room the text leaves them; in code, under a spoiler,
         // or when the picture didn't load, the Twemoji font's glyph, in a run of its own (GPUI's Linux text system
@@ -1755,6 +1769,30 @@ mod tests {
         let flat = &flat[..flat.find("row,").unwrap()];
         assert!(flat.contains(&format!(".text_color({ink})")));
         assert!(flat.contains(&format!("render_noted(&content, names, 16., {ink}, flat_tone(row), th, edited, cx)")));
+    }
+
+    /// Without the message text's classes (an interaction modal's text, a mention notice's, the code theme's preview)
+    /// inline code and a markdown link take app.css's look (#373): the code on the sunk fill in the first ink, whose 1 px
+    /// line, 3 px corners, padding and 0.85em a text run can't draw, and a markdown link underlined at rest, with nothing
+    /// more under the pointer, where a bare one isn't. A message's text keeps MESSAGE_TEXT's look.
+    #[test]
+    fn without_the_message_texts_classes_code_and_markdown_links_take_app_css_look() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let segs = inline("`code` [docs](https://a.example/docs) https://a.example", &Names::default());
+        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let (code, marked) = (at(CODE), at(LINK | MD_LINK));
+        let bare = segs.iter().position(|s| s.style & LINK != 0 && s.style & MD_LINK == 0).unwrap();
+        let line = |color| Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
+        let (runs, pieces) = styled(&segs, 13.5, FontWeight::NORMAL, th.c.ink2, Tone::Bare, &th).4.expect("the bare link shows a hover");
+        assert_eq!(runs.len(), segs.len());
+        assert_eq!((runs[code].color, runs[code].background_color), (th.c.ink, Some(th.c.sunk)));
+        assert_eq!((runs[marked].color, runs[marked].underline), (th.c.accent_text, line(th.c.accent_text)));
+        assert_eq!(runs[bare].underline, None);
+        assert_eq!(pieces.iter().map(|(r, _)| r.start).collect::<Vec<_>>(), [segs[..bare].iter().map(|s| s.text.len()).sum::<usize>()]);
+        let (runs, pieces) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink2, Tone::Page, &th).4.expect("the links show a hover");
+        assert_eq!((runs[code].color, runs[code].background_color), (th.c.ink2, Some(th.c.field)));
+        assert_eq!(runs[marked].underline, None);
+        assert_eq!(pieces.len(), 2);
     }
 
     #[test]
