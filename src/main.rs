@@ -42,7 +42,7 @@ mod updates;
 mod voice;
 mod window_place;
 
-use gpui::{App, AppContext, Application, WindowOptions, px, size};
+use gpui::{App, AppContext, Application, TitlebarOptions, WindowOptions, px, size};
 
 use theme::{Mode, Theme};
 
@@ -105,6 +105,8 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(opening.window_bounds()),
                 window_min_size: Some(size(px(opening.minimum.0), px(opening.minimum.1))),
+                // The name the system shows the window by, as the source titles it (#349).
+                titlebar: Some(TitlebarOptions { title: Some("Duvet".into()), ..Default::default() }),
                 app_id: Some("com.duvet.desktop".into()),
                 ..Default::default()
             },

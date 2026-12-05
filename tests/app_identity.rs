@@ -1,5 +1,12 @@
-//! How the system names and shows the app: on Windows a windowed program, with no console beside it (#347), whose exe
-//! carries the app's icon (#348).
+//! How the system names and shows the app: its window titled Duvet (#349), and on Windows a windowed program, with no
+//! console beside it (#347), whose exe carries the app's icon (#348).
+
+/// The window is titled Duvet, as the source's is: the name the system shows it by (#349).
+#[test]
+fn the_window_is_titled_duvet() {
+    let main = include_str!("../src/main.rs");
+    assert!(main.contains(r#"titlebar: Some(TitlebarOptions { title: Some("Duvet".into()), ..Default::default() }),"#));
+}
 
 /// A release build is a windowed program, which Windows opens no console beside; a debug build keeps its console for
 /// its output.
