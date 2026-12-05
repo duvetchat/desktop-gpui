@@ -115,11 +115,14 @@ mod tests {
 
     /// #288: each face holds every subset the source ships of it (lib/fonts), not the latin alone, so a word in Cyrillic,
     /// Greek or Vietnamese, or a Central European letter, is drawn in the face rather than in the system's fallback.
+    /// #297: Fraunces' cuts too, each made of every subset at its axes.
     #[test]
     fn each_face_has_every_subset_the_source_ships_of_it() {
         // A character of each subset but the latin: latin-ext, cyrillic, cyrillic-ext, greek, greek-ext, vietnamese and
-        // symbols; Fira Mono's has no vietnamese, and its symbols2 is box drawing.
-        let (text, mono) = ("ĀПѢΩἀệ℃", "ĀПѢΩἀ─");
+        // symbols; Fira Mono's has no vietnamese, and its symbols2 is box drawing. Fraunces' are latin-ext, vietnamese,
+        // cyrillic and symbols, whose cyrillic has no letter (only № and the combining acute): the source draws a title in
+        // Cyrillic in its fallback face too.
+        let (text, mono, serif) = ("ĀПѢΩἀệ℃", "ĀПѢΩἀ─", "łőệ№≠");
         for (name, font, chars) in [
             ("inter-400", include_bytes!("../assets/fonts/inter-400.ttf").as_slice(), text),
             ("inter-500", include_bytes!("../assets/fonts/inter-500.ttf").as_slice(), text),
@@ -134,6 +137,10 @@ mod tests {
             ("fira-mono-400", include_bytes!("../assets/fonts/fira-mono-400.ttf").as_slice(), mono),
             ("fira-mono-500", include_bytes!("../assets/fonts/fira-mono-500.ttf").as_slice(), mono),
             ("fira-mono-700", include_bytes!("../assets/fonts/fira-mono-700.ttf").as_slice(), mono),
+            ("fraunces-sm", include_bytes!("../assets/fonts/fraunces-sm.ttf").as_slice(), serif),
+            ("fraunces-md", include_bytes!("../assets/fonts/fraunces-md.ttf").as_slice(), serif),
+            ("fraunces-lg", include_bytes!("../assets/fonts/fraunces-lg.ttf").as_slice(), serif),
+            ("fraunces-wordmark", include_bytes!("../assets/fonts/fraunces-wordmark.ttf").as_slice(), serif),
         ] {
             assert_ne!(glyph(font, 'a'), 0, "{name} has no latin");
             for c in chars.chars() {
