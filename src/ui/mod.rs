@@ -10,6 +10,7 @@ pub mod svg_image;
 pub mod text_input;
 pub mod message_box;
 pub mod edit_history;
+pub mod floating;
 pub mod menu;
 pub mod select;
 pub mod toast;

@@ -474,7 +474,7 @@ impl AppView {
                         let id = conv.id.clone();
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Conversation(id.clone()), ev.position, cx);
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Conversation(id.clone()), ui::floating::Anchor::pointer(ev.position), cx);
                         })
                     })
                     .child(with_presence(face, 32., status, mobile, th.c.sb_ring, &th))
@@ -662,6 +662,9 @@ impl AppView {
         let group = SharedString::from(format!("space-row-{}", sp.id));
         let menu_open = matches!(self.sidebar_menu.as_ref().map(|m| &m.of), Some(crate::shell::sidebar_menus::MenuOf::Space(s)) if *s == sp.id);
         let (rid, mid) = (sp.id.clone(), sp.id.clone());
+        // The … button, where it's drawn: its menu opens under it.
+        let button = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let noted = button.clone();
         let row = div()
             .id(SharedString::from(format!("space-{}", sp.id)))
             .group(group.clone())
@@ -699,7 +702,7 @@ impl AppView {
             // A Space's menu, the same from a right click on its row and from its … button.
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ev.position, cx);
+                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(rid.clone()), ui::floating::Anchor::pointer(ev.position), cx);
             }))
             .child(
                 // Always shown, as the arrow is: at the row's end, 4 px in, under the Spaces' head's Join or create.
@@ -711,11 +714,14 @@ impl AppView {
                     .flex()
                     .items_center()
                     .child(
-                        ui::icon_button(SharedString::from(format!("space-menu-{}", sp.id)), "ellipsis", Size::Sm, menu_open, false, cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        ui::icon_button(SharedString::from(format!("space-menu-{}", sp.id)), "ellipsis", Size::Sm, menu_open, false, cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            let at = ev.position();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(mid.clone()), gpui::point(at.x - px(10.), at.y + px(12.)), cx);
+                            // SpaceNav's Menu: under the button, its start at the button's, 6 px down.
+                            let under = ui::floating::Anchor::new(button.get(), ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Space(mid.clone()), under, cx);
                         }), cx)
+                        .relative()
+                        .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
                         .tooltip(ui::tooltip::tip(t("shell_space_menu"), None)),
                     ),
             );
@@ -778,7 +784,7 @@ impl AppView {
                         let (s, r) = (sp.id.clone(), c.id.clone());
                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ev.position, cx);
+                            this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
                         })
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -913,7 +919,7 @@ impl AppView {
             let (s, r) = (sp.id.clone(), r.id.clone());
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ev.position, cx);
+                this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Room { space: s.clone(), room: r.clone() }, ui::floating::Anchor::pointer(ev.position), cx);
             })
         });
         if can_join {
@@ -1062,7 +1068,7 @@ impl AppView {
                     // The user's own menu (StatusMenu's right-click, #753).
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ev.position, cx);
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Me, ui::floating::Anchor::pointer(ev.position), cx);
                     }))
                     // Speaking, the face gets the live ring.
                     .child(div().relative().rounded_full().child(with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)).when(crate::voice::snapshot().room.is_some() && crate::voice::speaking(&me.id), |d| d.child(ui::ring(2., th.c.alive, px(18.)))))
@@ -1111,7 +1117,7 @@ impl AppView {
             })
             .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);
+                this.open_mic_menu(ui::floating::Anchor::pointer(e.position), cx);
             }));
         // Deafen: a press silences everyone; a right-click sets how loud they play.
         let held = snap.server_deafened;
@@ -1193,7 +1199,7 @@ impl AppView {
             );
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(at, gpui::Corner::TopLeft, vec![volume.into_any_element()], move |window, cx| {
+            ui::menu::menu_panel(ui::floating::Anchor::pointer(at), vec![volume.into_any_element()], move |window, cx| {
                 let _ = view.update(cx, |this, cx| this.close_output_menu(window, cx));
             }, cx)
             .into_any_element(),
@@ -1470,7 +1476,7 @@ mod tests {
         assert!(controls.contains("div().flex_none().flex().items_center().gap(px(2.)).child(mute).child(deafen).child(settings)"));
         assert!(controls.contains("quiet_square(\"mute\", if muted { \"mic-off\" } else { \"mic\" }, muted, !can_speak, mic_tip, &th)"));
         assert!(controls.contains("quiet_square(\"deafen\", if deafened { \"headphone-off\" } else { \"headphones\" }, deafened, held, deafen_label, &th)"));
-        assert!(controls.contains("this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);"));
+        assert!(controls.contains("this.open_mic_menu(ui::floating::Anchor::pointer(e.position), cx);"));
         assert!(controls.contains("this.output_menu = Some(OutputMenu { at: e.position, focus, back: window.focused(cx), keyboard: false });"));
         let menu = &code[code.find("pub(crate) fn output_menu_view(").unwrap()..];
         assert!(menu.contains("ui::slider::slider_wide(\"output-volume\""));

@@ -481,7 +481,7 @@ fn scroll_to_middle(list: &ListState, ix: usize, on_screen: bool, newest: bool) 
 /// button, or to the row (`region`, its list).
 fn key_menu(row: &Row, room: &str, space: &str, on: Option<usize>, drawn: &Drawn, view: gpui::Size<gpui::Pixels>, region: gpui::EntityId) -> Option<crate::chat::actions::MessageMenu> {
     let m = &row.message;
-    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, corner: gpui::Corner::TopLeft, author: None, from: Some((region, None)) };
+    let menu = |at| crate::chat::actions::MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at, anchor: crate::ui::floating::Anchor::pointer(at), author: None, from: Some((region, None)) };
     let bar: &[gpui::Bounds<gpui::Pixels>] = if drawn.bar_of == m.id { &drawn.bar } else { &[] };
     match on {
         Some(i) => bar.get(i).map(|b| menu(crate::chat::default_menu::key_menu_point(*b, view))),
@@ -3138,7 +3138,8 @@ mod tests {
     // notice, opens the message's own menu at its bottom left; nothing opens before what it needs was drawn.
     #[test]
     fn a_menu_the_keys_open_goes_under_the_more_button_or_at_the_rows_bottom_left() {
-        use gpui::{Corner, bounds, point, px, size};
+        use crate::ui::floating::{Align, Anchor, Side};
+        use gpui::{bounds, point, px, size};
         let view = size(px(1440.), px(900.));
         let list = gpui::EntityId::from(7u64);
         let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
@@ -3146,15 +3147,15 @@ mod tests {
         let mut drawn = super::Drawn { bar_of: "m1".into(), bar: (0..6).map(|i| button(800. + 27. * i as f32)).collect(), ..Default::default() };
         let more = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(more.at, point(px(800. + 27. * 5. + 26.), px(132.)));
-        assert!(matches!(more.corner, Corner::TopRight));
+        assert_eq!(more.anchor, Anchor::new(button(800. + 27. * 5.), Side::Bottom, Align::End, px(6.)));
         // Esc gives the focus back to what opened the menu: the More button, the bar's sixth; else the row.
         assert_eq!(more.from, Some((list, Some(5))));
         let mine = super::key_menu(&row_of(message.clone(), true), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(mine.at, point(px(800. + 27. * 5.), px(132.)));
-        assert!(matches!(mine.corner, Corner::TopLeft));
+        assert_eq!(mine.anchor, Anchor::new(button(800. + 27. * 5.), Side::Bottom, Align::Start, px(6.)));
         let on = super::key_menu(&row_of(message.clone(), false), "r", "s", Some(1), &drawn, view, list).unwrap();
         assert_eq!(on.at, point(px(827.), px(126.)));
-        assert!(matches!(on.corner, Corner::TopLeft) && on.message.id == "m1" && on.room == "r" && on.space == "s");
+        assert!(on.anchor == Anchor::pointer(on.at) && on.message.id == "m1" && on.room == "r" && on.space == "s");
         assert_eq!(on.from, Some((list, None)));
         // Another message's bar is no place for this one's menu.
         drawn.bar_of = "m0".into();
@@ -3164,7 +3165,7 @@ mod tests {
         drawn.rows.push(("n1".into(), bounds(point(px(0.), px(300.)), size(px(900.), px(40.)))));
         let menu = super::key_menu(&row_of(notice, false), "r", "s", None, &drawn, view, list).unwrap();
         assert_eq!(menu.at, point(px(0.), px(340.)));
-        assert!(matches!(menu.corner, Corner::TopLeft));
+        assert_eq!(menu.anchor, Anchor::pointer(menu.at));
         assert_eq!(menu.from, Some((list, None)));
     }
 

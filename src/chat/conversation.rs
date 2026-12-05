@@ -9,7 +9,7 @@ use gpui::AppContext as _;
 use std::sync::{Mutex, OnceLock};
 
 use gpui::{
-    AnyElement, Context, Corner, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
@@ -52,8 +52,11 @@ impl AppView {
         if partner.is_some_and(|u| crate::e2e::app::shown().contacts.verified.get(&u).copied().unwrap_or(false)) {
             row = row.child(div().id("dm-verified").px(px(4.)).tooltip(ui::tooltip::tip(t("e2e_verified"), None)).child(verified_mark(&th)));
         }
-        // One press on the phone places a voice call; the chevron beside it opens Voice call and Video call (#370).
+        // One press on the phone places a voice call; the chevron beside it opens Voice call and Video call (#370), under
+        // it as it's drawn.
         let (c1, c2) = (id.clone(), id.clone());
+        let chevron = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let noted = chevron.clone();
         row = row.child(
             div()
                 .flex()
@@ -76,12 +79,14 @@ impl AppView {
                         .justify_center()
                         .rounded_l(px(3.))
                         .tooltip(ui::tooltip::tip(t("people_conversation_call_options"), None))
+                        .relative()
+                        .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             if busy {
                                 return;
                             }
-                            this.call_menu = if this.call_menu.as_ref().is_some_and(|(c, _)| c == &c2) { None } else { Some((c2.clone(), ev.position())) };
+                            this.call_menu = if this.call_menu.as_ref().is_some_and(|(c, _)| c == &c2) { None } else { Some((c2.clone(), chevron.get())) };
                             cx.notify();
                         }))
                         .child(ui::lucide("chevron-down", 12., th.c.ink2)),
@@ -129,7 +134,8 @@ impl AppView {
                     this.start_conversation_call(&vid, true, cx);
                 }), cx),
             ];
-            row = row.child(menu::menu_panel(gpui::point(at.x + px(9.), at.y + px(14.)), Corner::TopRight, items, move |_, cx| {
+            // ConversationView's Menu: under the chevron, its end at the chevron's, 6 px down.
+            row = row.child(menu::menu_panel(ui::floating::Anchor::new(at, ui::floating::Side::Bottom, ui::floating::Align::End, px(6.)), items, move |_, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     this.call_menu = None;
                     cx.notify();

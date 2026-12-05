@@ -6,12 +6,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, AppContext, Bounds, ClickEvent, Context, Corner, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder, px, relative};
+use gpui::{AnyElement, App, AppContext, Bounds, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder, px, relative};
 
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, radius, theme};
+use crate::ui::floating::{Align, Anchor, Side};
 use crate::ui::{self, menu, toast::Kind};
 
 /// STATUS_CHOICES: online and do not disturb, each with its note.
@@ -130,7 +131,7 @@ impl AppView {
         );
         let view = cx.entity().downgrade();
         Some(
-            menu::menu_panel(point(trigger.origin.x, trigger.origin.y - px(6.)), Corner::BottomLeft, items, move |_, cx| {
+            menu::menu_panel(Anchor::new(trigger, Side::Top, Align::Start, px(6.)), items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.status_menu = None;
                     cx.notify();

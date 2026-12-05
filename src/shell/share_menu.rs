@@ -1,6 +1,6 @@
 //! The screen-share button's menu (VoiceChannelView's and MediaPanel's): Screen only, or Screen and audio, after which
 //! the system's own picker follows (Duvet draws none). Drawn at the window's root, as every menu is.
-use gpui::{AnyElement, Context, IntoElement, Pixels, Point};
+use gpui::{AnyElement, Context, IntoElement, Pixels};
 
 use super::AppView;
 use crate::i18n::t;
@@ -13,9 +13,6 @@ pub struct ShareMenu {
     pub button: gpui::Bounds<Pixels>,
     pub centered: bool,
 }
-
-/// menu_panel's narrowest: the menu's width as GPUI places it from a corner.
-const MENU_WIDTH: f32 = 224.;
 
 impl AppView {
     pub(crate) fn open_share_menu(&mut self, button: gpui::Bounds<Pixels>, centered: bool, cx: &mut Context<Self>) {
@@ -30,13 +27,9 @@ impl AppView {
             self.share_menu = None;
             return None;
         }
-        let b = menu.button;
-        // side top: 6 px over the button; align center, or end.
-        let at: Point<Pixels> = if menu.centered {
-            gpui::point(b.origin.x + b.size.width / 2. - gpui::px(MENU_WIDTH / 2.), b.origin.y - gpui::px(6.))
-        } else {
-            gpui::point(b.origin.x + b.size.width - gpui::px(MENU_WIDTH), b.origin.y - gpui::px(6.))
-        };
+        // side top: 6 px over the button, or under it where there's no room above; align center, or end.
+        let align = if menu.centered { ui::floating::Align::Center } else { ui::floating::Align::End };
+        let at = ui::floating::Anchor::new(menu.button, ui::floating::Side::Top, align, gpui::px(6.));
         let items = vec![
             ui::menu::menu_item("share-screen-only", Some("screen-share"), t("call_share_screen_only"), None, false, false, cx.listener(|this, _, _, cx| {
                 this.share_menu = None;
@@ -51,7 +44,7 @@ impl AppView {
         ];
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(at, gpui::Corner::BottomLeft, items, move |_, cx| {
+            ui::menu::menu_panel(at, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.share_menu = None;
                     cx.notify();

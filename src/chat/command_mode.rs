@@ -33,8 +33,8 @@ pub struct CommandMode {
     pub switches: HashMap<String, bool>,
     pub sending: bool,
     pub notice: Option<String>,
-    /// The picker of an option's choices that's open, and where.
-    pub choosing: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// The picker of an option's choices that's open, and its option's field, which it opens under.
+    pub choosing: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Held while the command is its box's: its send's answer holds it weakly, so the answer to a command that ended
     /// before it came (its chat left) closes nothing (CommandOptions' `gone`, #328).
     pub mark: std::rc::Rc<()>,
@@ -395,8 +395,12 @@ impl AppView {
                 // A choice, a member, a role, a room or an optional switch: picked from a list.
                 let shown = mode.picked.get(&o.name).map(|(_, l)| l.clone());
                 let (r, name) = (room.to_string(), o.name.clone());
+                // Where the field is drawn, which its list opens under.
+                let drawn = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+                let noted = drawn.clone();
                 div()
                     .id(SharedString::from(format!("cmd-pick-{}", o.name)))
+                    .relative()
                     .w(px(208.))
                     .min_h(px(32.))
                     .flex()
@@ -411,12 +415,14 @@ impl AppView {
                     .text_size(px(13.))
                     .text_color(if shown.is_some() { th.c.ink } else { th.c.ink2 })
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
-                            m.choosing = Some((name.clone(), ev.position()));
+                            m.choosing = Some((name.clone(), drawn.get()));
                         }
                         cx.notify();
                     }))
+                    // Its border box: an absolute child's place starts inside the border.
+                    .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)))
                     .child(div().truncate().child(shown.unwrap_or_else(|| o.description.clone())))
                     .child(ui::lucide("chevron-down", 16., th.c.ink2))
                     .into_any_element()
@@ -466,7 +472,10 @@ impl AppView {
                     })
                     .collect();
                 let r = room.to_string();
-                col = col.child(menu::popover_panel(at, gpui::Corner::BottomLeft, rows, move |_, cx| {
+                // ComponentSelect's Popover: under the field, its start at the field's, 6 px down; over it where the box
+                // leaves no room below.
+                let under = ui::floating::Anchor::new(at, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
+                col = col.child(menu::popover_panel(menu::Place::Beside(under), rows, move |_, cx| {
                     let _ = entity.update(cx, |this, cx| {
                         if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
                             m.choosing = None;

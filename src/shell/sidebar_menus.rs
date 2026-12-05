@@ -7,9 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AppContext, Bounds, ClipboardItem, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::i18n::{t, tv};
@@ -19,6 +18,7 @@ use crate::shell::AppView;
 use crate::shell::pane::OpenHow;
 use crate::store::store;
 use crate::theme::theme;
+use crate::ui::floating::Anchor;
 use crate::ui::{self, Size, Variant, menu, select, text_input::TextInput, toast::Kind};
 
 /// What a column menu is about. A room's mention in a message's text has the room's menu too (MessagePartItems, #445):
@@ -44,7 +44,8 @@ pub enum MenuOf {
 
 pub struct SidebarMenu {
     pub of: MenuOf,
-    pub at: Point<Pixels>,
+    /// Where it opens: at the pointer, or under a Space's … button.
+    pub at: Anchor,
     /// Its submenu is open: Notifications, or a strip tab's or an open chat's Split with.
     pub sub_open: bool,
 }
@@ -64,7 +65,7 @@ pub struct CreateRoom {
 }
 
 impl AppView {
-    pub(crate) fn open_sidebar_menu(&mut self, of: MenuOf, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn open_sidebar_menu(&mut self, of: MenuOf, at: Anchor, cx: &mut Context<Self>) {
         self.message_menu = None;
         self.member_menu = None;
         self.default_menu = None;
@@ -356,16 +357,14 @@ impl AppView {
         Some(div().absolute().inset_0().child(sheet).children(options).into_any_element())
     }
 
-    /// The column's open menu, at the pointer (a context menu flips to its left where the right has no room).
-    pub(crate) fn sidebar_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The column's open menu, at the pointer (a context menu flips to its left where the right has no room) or under
+    /// a Space's … button.
+    pub(crate) fn sidebar_menu_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.sidebar_menu.as_ref()?;
         let (of, at, sub_open) = (m.of.clone(), m.at, m.sub_open);
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string);
-        let width = f32::from(window.viewport_size().width);
-        let flip = f32::from(at.x) + 234. > width;
-        let left = flip || f32::from(at.x) + 456. > width;
         let mac = cfg!(target_os = "macos");
         let keys_tab = if mac { tv("keys_mac_click", &[("key", "⌘".into())]) } else { t("keys_ctrl_click") };
         let keys_beside = if mac { tv("keys_mac_click", &[("key", "⌥".into())]) } else { t("keys_alt_click") };
@@ -435,7 +434,7 @@ impl AppView {
                     cx.notify();
                 }), cx));
             }
-            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, left, panel, open_sub(), cx)
+            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, panel, open_sub(), cx)
         };
         let mut items: Vec<AnyElement> = vec![];
         match &of {
@@ -605,7 +604,7 @@ impl AppView {
                             }), cx)
                         })
                         .collect();
-                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, left, panel, open_sub(), cx));
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
                 }
                 let c1 = channel.clone();
                 items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
@@ -651,7 +650,7 @@ impl AppView {
                     if panel.is_empty() {
                         panel.push(menu::menu_item("sbm-split-none", None, t("shell_no_other_tabs"), None, false, true, |_, _, _| {}, cx));
                     }
-                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, left, panel, open_sub(), cx));
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
                 }
                 let c1 = channel.clone();
                 items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
@@ -701,7 +700,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         Some(
-            menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, items, move |_, cx| {
+            menu::menu_panel(at, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| this.close_sidebar_menu(cx));
             }, cx)
             .into_any_element(),

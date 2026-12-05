@@ -264,11 +264,15 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             let at = ev.position();
             this.open_picker(crate::chat::picker::Target::Box(r1.clone()), crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(17.), at.y - px(27.)), window, cx);
         }));
+    // The + button, where it's drawn: its menu opens over it.
+    let plus_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+    let noted = plus_at.clone();
     let plus = button("attach", "plus", t("chat_add_menu"), th)
+        .relative()
+        .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-            let at = ev.position();
-            this.plus_menu = Some((r2.clone(), gpui::point(at.x - px(17.), at.y - px(27.))));
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            this.plus_menu = Some((r2.clone(), plus_at.get()));
             cx.notify();
         }));
     // With one line it is 48 px tall, as the profile row it stands beside across the sidebar's edge: a line of its text
@@ -371,7 +375,10 @@ pub fn files_tray(room: &str, files: &[crate::store::messages::DraftFile], th: &
 impl AppView {
     /// The + menu: Attach files, Sticker (always: the default stickers are for anyone), GIF.
     pub(crate) fn plus_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (room, at) = self.plus_menu.clone()?;
+        let (room, button) = self.plus_menu.clone()?;
+        // The sticker and GIF pickers open with their bottom right 372 px right of the button's left edge, 10 px over its
+        // top.
+        let at = gpui::point(button.origin.x + px(372.), button.origin.y - px(10.));
         let mut items = vec![];
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-files", Some("paperclip"), t("chat_add_files"), None, false, false, cx.listener(move |this, _, _, cx| {
@@ -381,16 +388,17 @@ impl AppView {
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-sticker", Some("sticker"), t("chat_add_sticker"), None, false, false, cx.listener(move |this, _, window, cx| {
             this.plus_menu = None;
-            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Sticker, gpui::point(at.x + px(372.), at.y), window, cx);
+            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Sticker, at, window, cx);
         }), cx));
         let r = room.clone();
         items.push(ui::menu::menu_item("plus-gif", Some("image-play"), t("chat_add_gif"), None, false, false, cx.listener(move |this, _, window, cx| {
             this.plus_menu = None;
-            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Gif, gpui::point(at.x + px(372.), at.y), window, cx);
+            this.open_picker(crate::chat::picker::Target::Box(r.clone()), crate::chat::picker::Tab::Gif, at, window, cx);
         }), cx));
         let entity = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(at, gpui::Corner::BottomLeft, items, move |_, cx| {
+            // ChatInput's Menu: over the button, its start at the button's, 6 px up.
+            ui::menu::menu_panel(ui::floating::Anchor::new(button, ui::floating::Side::Top, ui::floating::Align::Start, px(6.)), items, move |_, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     this.plus_menu = None;
                     cx.notify();

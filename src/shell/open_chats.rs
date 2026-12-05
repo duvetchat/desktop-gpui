@@ -107,7 +107,7 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&open, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::OpenChat(menu.clone()), ev.position, cx);
+                        this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::OpenChat(menu.clone()), crate::ui::floating::Anchor::pointer(ev.position), cx);
                     }))
                     .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, if tab.is_conversation() { 22. } else { 15. }, false, st, &th)))
                     .child(

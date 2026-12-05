@@ -665,11 +665,10 @@ impl AppView {
             crate::voice::toggle_incoming_video();
             cx.notify();
         }), cx));
-        let b = CAMERA_OPTIONS.get();
-        // Centred on the chevron: GPUI anchors by a corner, so by the width this menu takes (its hint is its widest line).
-        let at = gpui::point(b.origin.x + b.size.width / 2. - px(141.), b.origin.y - px(6.));
+        // Centred on the chevron, 6 px over it, or under it where there's no room above.
+        let at = ui::floating::Anchor::new(CAMERA_OPTIONS.get(), ui::floating::Side::Top, ui::floating::Align::Center, px(6.));
         let view = cx.entity().downgrade();
-        ui::menu::menu_panel(at, gpui::Corner::BottomLeft, items, move |_, cx| {
+        ui::menu::menu_panel(at, items, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.camera_menu = false;
                 cx.notify();

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClipboardItem, Context, Corner, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div};
+use gpui::{AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div};
 
 use crate::chat::calls::CallBack;
 use crate::chat::emoji_data::CustomEmoji;
@@ -450,9 +450,8 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         let drawn = draw_items(groups, Holder::Context, "ctx", &view, cx);
-        let flip = f32::from(at.x) + 224. + 10. > f32::from(window.viewport_size().width);
         Some(
-            menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, drawn, move |_, cx| {
+            menu::menu_panel(crate::ui::floating::Anchor::pointer(at), drawn, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.context_menu = None;
                     cx.notify();
@@ -593,7 +592,7 @@ pub fn part_menu(view: WeakEntity<AppView>, of: PartsOf) -> crate::chat::markdow
                 .update(cx, |this, cx| {
                     let st = crate::store::store(cx).read(cx).state.clone();
                     let Some((space, _)) = viewable_room(&st.spaces, room) else { return false };
-                    this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Mention { space: space.id.clone(), room: room.clone() }, at, cx);
+                    this.open_sidebar_menu(crate::shell::sidebar_menus::MenuOf::Mention { space: space.id.clone(), room: room.clone() }, crate::ui::floating::Anchor::pointer(at), cx);
                     true
                 })
                 .unwrap_or(false),

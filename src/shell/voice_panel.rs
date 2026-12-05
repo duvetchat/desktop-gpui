@@ -253,7 +253,7 @@ impl AppView {
                     })
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_mic_menu(e.position, gpui::Corner::TopLeft, cx);
+                        this.open_mic_menu(ui::floating::Anchor::pointer(e.position), cx);
                     })),
             )
             .child({
@@ -282,8 +282,7 @@ impl AppView {
                             return;
                         }
                         // side top, align start: over the chevron, from its left edge.
-                        let b = MIC_PICK.get();
-                        this.open_mic_menu(gpui::point(b.origin.x, b.origin.y - px(6.)), gpui::Corner::BottomLeft, cx);
+                        this.open_mic_menu(ui::floating::Anchor::new(MIC_PICK.get(), ui::floating::Side::Top, ui::floating::Align::Start, px(6.)), cx);
                     }))
                     .child(ui::lucide("chevron-down", 12., th.c.ink))
             });
@@ -316,8 +315,8 @@ impl AppView {
     }
 
     /// loadMics, then the menu open: the list is looked for again each time it opens.
-    pub(crate) fn open_mic_menu(&mut self, at: gpui::Point<gpui::Pixels>, corner: gpui::Corner, cx: &mut Context<Self>) {
-        self.mic_menu = Some((at, corner));
+    pub(crate) fn open_mic_menu(&mut self, at: ui::floating::Anchor, cx: &mut Context<Self>) {
+        self.mic_menu = Some(at);
         self.refresh_mics(cx);
         cx.notify();
     }
@@ -338,7 +337,7 @@ impl AppView {
     /// micList: "Microphone", then each one, the one in use ticked; "No microphones found" once the look found none.
     /// Drawn at the window's root, as it opens from the panel or the profile row.
     pub(crate) fn mic_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, corner) = self.mic_menu?;
+        let at = self.mic_menu?;
         let th = theme(cx).clone();
         let picked = crate::audio::input::chosen();
         let mut items = vec![div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(11.5)).line_height(relative(1.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("call_microphone")).into_any_element()];
@@ -358,7 +357,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         Some(
-            ui::menu::menu_panel(at, corner, items, move |_, cx| {
+            ui::menu::menu_panel(at, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.mic_menu = None;
                     cx.notify();

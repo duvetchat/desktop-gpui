@@ -3,7 +3,7 @@
 //! Unpin and Delete; InlineMessageEditor (Enter saves, Escape discards, a formatting key writes Markdown, Ctrl+Z goes
 //! back through its own history); and ConfirmDialog before a deletion.
 use gpui::{
-    AnyElement, App, Bounds, Context, Corner, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Bounds, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Pixels, Point, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px, relative,
 };
 
@@ -24,9 +24,10 @@ pub struct MessageMenu {
     pub space: String,
     pub message: GatewayMessage,
     pub at: Point<Pixels>,
-    /// Which of its corners sits at `at`: a right-click's top left at the pointer; the More button's under its start
-    /// for one's own message and under its end for anyone else's (align start or end, 6 px below).
-    pub corner: Corner,
+    /// Where its panel opens: a right-click's at the pointer; the More button's under it, its start under the button's
+    /// for one's own message and its end for anyone else's (align start or end, 6 px below), above it where there's no
+    /// room below.
+    pub anchor: ui::floating::Anchor,
     /// The author's submenu (a MemberMenu under their name), while it's open.
     pub author: Option<crate::chat::member_menu::MemberMenuState>,
     /// The list it was opened from, and the button of the row's bar when that was More (#316): what Esc gives the focus
@@ -209,7 +210,7 @@ pub fn row_menu(room: &str, space: &str, m: &GatewayMessage, failed: bool, from:
             this.member_menu = None;
             this.default_menu = None;
             this.sidebar_menu = None;
-            this.message_menu = Some(MessageMenu { room, space, message, at, corner: Corner::TopLeft, author: None, from: from.map(|r| (r, None)) });
+            this.message_menu = Some(MessageMenu { room, space, message, at, anchor: ui::floating::Anchor::pointer(at), author: None, from: from.map(|r| (r, None)) });
             cx.notify();
         });
     })
@@ -244,10 +245,12 @@ pub fn bar_buttons(m: &GatewayMessage, mine: bool) -> Vec<BarButton> {
 }
 
 /// The More menu under its button: its start under the button's for one's own message, its end under the button's for
-/// anyone else's, 6 px below. `from` is the list and the button's place in the bar, which Esc gives the focus back to.
+/// anyone else's, 6 px below, or above it where there's no room below. `from` is the list and the button's place in the
+/// bar, which Esc gives the focus back to.
 pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button: Bounds<Pixels>, from: Option<(gpui::EntityId, usize)>) -> MessageMenu {
-    let (at, corner) = if mine { (button.bottom_left(), Corner::TopLeft) } else { (button.bottom_right(), Corner::TopRight) };
-    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), corner, author: None, from: from.map(|(r, i)| (r, Some(i))) }
+    let (at, align) = if mine { (button.bottom_left(), ui::floating::Align::Start) } else { (button.bottom_right(), ui::floating::Align::End) };
+    let anchor = ui::floating::Anchor::new(button, ui::floating::Side::Bottom, align, px(6.));
+    MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), anchor, author: None, from: from.map(|(r, i)| (r, Some(i))) }
 }
 
 /// The hover bar. Its row's place in its list (`focus`, #316) is where what a button opens gives the focus back; on the
@@ -692,7 +695,7 @@ impl AppView {
         let menu_state = self.message_menu.as_ref()?;
         let th = theme(cx).clone();
         let m = menu_state.message.clone();
-        let (room, space, at, corner) = (menu_state.room.clone(), menu_state.space.clone(), menu_state.at, menu_state.corner);
+        let (room, space, at, anchor) = (menu_state.room.clone(), menu_state.space.clone(), menu_state.at, menu_state.anchor);
         let author_open = menu_state.author.is_some();
         let st = store(cx).read(cx).state.clone();
         let me = st.me().map(str::to_string).unwrap_or_default();
@@ -866,13 +869,12 @@ impl AppView {
             if m.webhook_id.is_none() {
                 let (name, _, is_bot) = crate::chat::view::author_of(&m, sp.as_ref());
                 let open = author_open;
-                let left = f32::from(at.x) + 232. > f32::from(window.viewport_size().width);
-                let panel = if open { self.member_items(crate::chat::member_menu::Holder::Author, left, window, cx) } else { vec![] };
+                let panel = if open { self.member_items(crate::chat::member_menu::Holder::Author, window, cx) } else { vec![] };
                 let author = m.author();
                 let member_id = sp.as_ref().and_then(|s| s.members.iter().find(|x| x.user_id == author)).map(|x| x.id.clone());
                 let person = crate::chat::member_menu::person_of(&author, member_id.as_deref(), &name, is_bot, sp.as_ref());
                 let (sid, rid, view) = (space.clone(), room.clone(), view.clone());
-                items.push(menu::sub_trigger("msg-author", Some("user"), name, open, left, panel, move |_, cx| {
+                items.push(menu::sub_trigger("msg-author", Some("user"), name, open, panel, move |_, cx| {
                     let (person, sid, rid) = (person.clone(), sid.clone(), rid.clone());
                     let _ = view.update(cx, |this, cx| {
                         if let Some(menu) = this.message_menu.as_mut().filter(|m| m.author.is_none()) {
@@ -890,7 +892,7 @@ impl AppView {
         }
         let view = cx.entity().downgrade();
         Some(
-            menu::menu_panel(at, corner, items, move |_, cx| {
+            menu::menu_panel(anchor, items, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.message_menu = None;
                     cx.notify();

@@ -187,8 +187,8 @@ pub struct AppView {
     restored: bool,
     /// The sidebar's Space (sidebarSpaceId).
     pub(crate) sidebar_space: Option<String>,
-    /// The pane whose More menu is open, and where it was pressed.
-    pub(crate) pane_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// The pane whose More menu is open, and its More button, which the menu opens under.
+    pub(crate) pane_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     pub(crate) now_prefs: now::NowPrefs,
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
@@ -220,8 +220,9 @@ pub struct AppView {
     pub(crate) activity_tick: bool,
     /// A redraw 30 s on, while a message list shows (its clock).
     pub(crate) list_clock: bool,
-    /// The microphone picker open, from the call panel or the profile row's mute: where, and the corner it hangs from.
-    pub(crate) mic_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Corner)>,
+    /// The microphone picker open, from the call panel or the profile row's mute: where it opens, at the pointer or
+    /// over the panel's chevron.
+    pub(crate) mic_menu: Option<crate::ui::floating::Anchor>,
     /// The microphones as the last look found them, and whether one was made.
     pub(crate) mics: Vec<crate::audio::input::Microphone>,
     pub(crate) mics_loaded: bool,
@@ -275,9 +276,9 @@ pub struct AppView {
     pub(crate) strip_over: Option<panes::StripOver>,
     pub(crate) strip_rects: std::rc::Rc<std::cell::RefCell<Vec<(String, f32, f32)>>>,
     pub(crate) revealed: std::collections::HashSet<String>,
-    /// The emoji, GIF or sticker picker that's open, and the + menu's room and corner.
+    /// The emoji, GIF or sticker picker that's open, and the + menu's room and its + button.
     pub(crate) picker: Option<crate::chat::picker::Picker>,
-    pub(crate) plus_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    pub(crate) plus_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Why a room's box refused to send (a form over 32 MiB), under its draft's files.
     pub(crate) box_error: HashMap<String, String>,
     /// The pins list that's open, and the previews whose text shows whole (Show more).
@@ -287,8 +288,8 @@ pub struct AppView {
     pub(crate) searches: HashMap<String, crate::chat::search::SearchBox>,
     /// The message thread that's open.
     pub(crate) thread: Option<crate::chat::thread::ThreadView>,
-    /// A conversation's call menu (Voice call, Video call) and where it opened.
-    pub(crate) call_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// A conversation's call menu (Voice call, Video call) and the chevron it opened from.
+    pub(crate) call_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     /// The picture shown whole, and the focus its keys take.
     pub(crate) preview: Option<crate::chat::image_preview::Preview>,
     pub(crate) preview_focus: gpui::FocusHandle,

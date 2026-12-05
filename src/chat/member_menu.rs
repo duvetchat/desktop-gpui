@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{AnyElement, AppContext, ClipboardItem, InteractiveElement, SharedString, StatefulInteractiveElement, Context, Corner, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px};
+use gpui::{AnyElement, AppContext, ClipboardItem, InteractiveElement, SharedString, StatefulInteractiveElement, Context, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px};
 
 use crate::chat::moderation::{ModerationTarget, moderation_of};
 use crate::i18n::{t, tv};
@@ -386,7 +386,7 @@ impl AppView {
     }
 
     /// The items of a member's menu (MemberMenu), for the menu that holds them.
-    pub(crate) fn member_items(&mut self, holder: Holder, left: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn member_items(&mut self, holder: Holder, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(s) = self.member_state(holder) else { return vec![] };
         let (person, space_id, room, profile_at, profile_right, roles_open) = (s.person.clone(), s.space.clone(), s.room.clone(), s.profile_at, s.profile_right, s.roles_open);
         let (conversation, remove_from_group, known) = (s.conversation.clone(), s.remove_from_group, s.profile);
@@ -527,7 +527,7 @@ impl AppView {
                 }, cx));
             }
             let e2 = e.clone();
-            groups[2].push(menu::sub_trigger(SharedString::from("mm-roles"), Some("shield"), t("people_menu_roles"), roles_open, left, panel, move |_, cx| {
+            groups[2].push(menu::sub_trigger(SharedString::from("mm-roles"), Some("shield"), t("people_menu_roles"), roles_open, panel, move |_, cx| {
                 let _ = e2.update(cx, |this, cx| {
                     if let Some(s) = this.member_state(holder).filter(|s| !s.roles_open) {
                         s.roles_open = true;
@@ -591,7 +591,7 @@ impl AppView {
                     }, cx));
                 }
                 let e2 = e.clone();
-                voice_group.push(menu::sub_trigger(SharedString::from("mm-voice-move"), Some("arrow-right-left"), t("people_menu_voice_move"), move_open, left, panel, move |_, cx| {
+                voice_group.push(menu::sub_trigger(SharedString::from("mm-voice-move"), Some("arrow-right-left"), t("people_menu_voice_move"), move_open, panel, move |_, cx| {
                     let _ = e2.update(cx, |this, cx| {
                         if let Some(s) = this.member_state(holder).filter(|s| !s.move_open) {
                             s.move_open = true;
@@ -655,17 +655,13 @@ impl AppView {
     /// A member's own menu, from a right-click: at the pointer, with the list's own items after the person's.
     pub(crate) fn member_menu_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, extra) = self.member_menu.as_ref().map(|(s, at)| (*at, s.extra.clone()))?;
-        // A context menu flips to the pointer's left where the right has no room for it, and so does its Roles submenu.
-        let width = f32::from(window.viewport_size().width);
-        let flip = f32::from(at.x) + 224. + 10. > width;
-        let left = flip || f32::from(at.x) + 224. + 232. > width;
-        let mut items = self.member_items(Holder::Own, left, window, cx);
+        let mut items = self.member_items(Holder::Own, window, cx);
         if let Some(extra) = extra {
             let groups = extra(self, window, cx);
             items.extend(crate::chat::context_menus::member_extra(groups, &cx.entity().downgrade(), cx));
         }
         Some(
-            menu::menu_panel(at, if flip { Corner::TopRight } else { Corner::TopLeft }, items, {
+            menu::menu_panel(crate::ui::floating::Anchor::pointer(at), items, {
                 let e = cx.entity().downgrade();
                 move |_, cx| {
                     let _ = e.update(cx, |this, cx| {
