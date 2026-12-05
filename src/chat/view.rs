@@ -2700,10 +2700,13 @@ impl AppView {
         };
         let mods = k.modifiers;
         let plain = !mods.shift && !mods.alt && !mods.control && !mods.platform;
-        // Tab and Shift+Tab: from the message along its bar, then on to the chat's box, which the list is followed by.
+        // Tab and Shift+Tab: from the message along its bar, then on to what the list is followed by in the window's
+        // order (#339): the chat's box, or what's drawn in its place, a command's or a recording's own stops, as the
+        // browser's Tab goes to the next element that takes the focus. The box, which isn't drawn then, would leave it
+        // on nothing.
         if k.key == "tab" && !mods.alt && !mods.control && !mods.platform {
             match tab_to(on, buttons.len(), mods.shift) {
-                Some(TabTo::Out) => self.focus_box(&l.room, window, cx),
+                Some(TabTo::Out) => crate::ui::focus::tab(false, window),
                 Some(to) => {
                     lf.bar_at = if let TabTo::Button(i) = to { Some(i) } else { None };
                     lf.keyboard = true;
@@ -2812,13 +2815,6 @@ impl AppView {
             }
         }
         cx.notify();
-    }
-
-    /// What follows the list for Tab: its chat's box, which takes the focus.
-    fn focus_box(&self, room: &str, window: &mut Window, cx: &App) {
-        if let Some(v) = self.room_views.get(room) {
-            window.focus(&gpui::Focusable::focus_handle(v.input.read(cx), cx));
-        }
     }
 
     /// The focus back on a list's message `id`, on its bar's button `on` when there's one, as the keyboard puts it: where
@@ -3247,7 +3243,7 @@ mod tests {
         assert_eq!(tab_stop(&[], None), None);
     }
 
-    // Tab from the message enters its bar and goes along it, then on to the box; Shift+Tab goes back to the message.
+    // Tab from the message enters its bar and goes along it, then out of the list; Shift+Tab goes back to the message.
     #[test]
     fn tab_goes_along_the_bar_then_out_and_shift_tab_back_to_the_message() {
         use super::{TabTo, tab_to};
@@ -3257,8 +3253,33 @@ mod tests {
         assert_eq!(tab_to(Some(3), 7, true), Some(TabTo::Button(2)));
         assert_eq!(tab_to(Some(0), 7, true), Some(TabTo::Message));
         assert_eq!(tab_to(None, 7, true), None);
-        // A message with no bar (a notice, a message still sending): from it to the box.
+        // A message with no bar (a notice, a message still sending): from it out of the list.
         assert_eq!(tab_to(None, 0, false), Some(TabTo::Out));
+    }
+
+    // #339: Tab out of the list goes on to what follows it in the window's order, as the browser's Tab goes to the next
+    // element that takes the focus: the chat's box, a stop as the source's field is, or what's drawn in its place: a
+    // command's first text field, else its row, a stop while none of its fields is (where pickCommand puts the focus),
+    // or a recording's discard, pause and send, which are stops. It went to the box whatever was drawn, and a box that
+    // isn't drawn left the focus on nothing, which the window's root took back.
+    #[test]
+    fn tab_out_of_the_list_goes_to_whats_drawn_in_the_boxs_place() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let keys = &code[code.find("    fn list_key(").unwrap()..];
+        assert!(keys.contains("Some(TabTo::Out) => crate::ui::focus::tab(false, window),"));
+        assert!(!code.contains("fn focus_box("));
+        // What stands in the box's place, under the list.
+        assert!(code.contains("let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));"));
+        assert!(code.contains("Some(row) => d.child(row),\n                        None => d.child(crate::chat::composer::field("));
+        assert!(source(include_str!("../ui/message_box.rs")).contains("focus_handle: cx.focus_handle().tab_stop(true),"));
+        let command = source(include_str!("command_mode.rs"));
+        assert!(command.contains(".track_focus(&self.command_focus.clone().tab_stop(mode.inputs.is_empty()))"));
+        assert!(command.contains("let input = cx.new(|cx| TextInput::new(cx, o.description.clone()));"));
+        let recording = source(include_str!("recording.rs"));
+        let row = &recording[recording.find("pub(crate) fn recording_row(").unwrap()..recording.find("#[cfg(test)]").unwrap()];
+        assert_eq!(row.matches(".focus_stop(px(12.), None);").count(), 2, "discard and pause");
+        assert_eq!(row.matches(".focus_stop(px(17.), None);").count(), 1, "send, a round button");
     }
 
     fn row_of(message: crate::chat::model::GatewayMessage, mine: bool) -> super::Row {
