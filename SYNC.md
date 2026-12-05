@@ -232,3 +232,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 189 | 500dda8 | merge #812 | merge | 735839b, 263ee43 | ✅ #390 |
 | 190 | 6c66a54 | #815 | version | 1.2.23 | ✅ #392 (`APP_VERSION` 1.2.23) |
 | 191 | d2e5e73 | merge #816 | merge | 6c66a54 | ✅ #392, with the version |
+| 192 | 8e4915a | #819 | app, tests | the reply bar draws the message it replies to as a reply's quote draws it: `renderMarkdownLine` with the chat's members' names, every emoji of the user's Spaces and the rooms they can view, in the message text's classes, on one truncated line, where it showed the raw text (`<:id:>`, `<@id>`, `<#id>`, markdown's markers); a thread's box shares the bar | ✅ #395 |
+| 193 | 0ce4311 | #820 | app, tests | a message of only a link shows the link above its preview unless every preview is a picture, an image or a GIF (`previewReplacesText`), in the list, the pins, the search results and a thread | ✅ #395 |
+| 194 | 662ef86 | merge #823 | merge | 8e4915a, 0ce4311 | ✅ #395 |

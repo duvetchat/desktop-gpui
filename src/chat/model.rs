@@ -193,9 +193,11 @@ impl GatewayMessage {
         out.join("\n")
     }
 
-    /// previewReplacesText: a message whose whole text is one link with a preview shows the preview alone.
+    /// previewReplacesText: a message whose whole text is one link shows its previews alone when they're all pictures,
+    /// an image or a GIF; above any other preview (a page's card, a video, a post) the link shows (desktop#820).
     pub fn preview_replaces_text(&self) -> bool {
-        self.embeds.as_ref().is_some_and(|e| !e.is_empty()) && is_lone_link(self.content.as_deref().unwrap_or(""))
+        let pictures = |e: &Vec<Value>| !e.is_empty() && e.iter().all(|e| matches!(e.get("type").and_then(Value::as_str), Some("image" | "gifv")));
+        self.embeds.as_ref().is_some_and(pictures) && is_lone_link(self.content.as_deref().unwrap_or(""))
     }
 
     /// A message still being sent: its ID is its nonce until the API's answer replaces it.
@@ -241,5 +243,27 @@ mod lone_link_tests {
         assert!(!is_lone_link("https://a.example and more"));
         assert!(!is_lone_link("https://"));
         assert!(!is_lone_link("HTTPS://a.example"));
+    }
+
+    // desktop#820: a lone link's previews take its place only when they're all pictures, an image or a GIF.
+    #[test]
+    fn a_lone_link_shows_above_every_preview_but_a_picture() {
+        use super::GatewayMessage;
+        let lone = |types: &[&str]| GatewayMessage {
+            content: Some(" https://github.com/duvetchat/desktop-electrobun/issues/820\n".into()),
+            embeds: Some(types.iter().map(|t| serde_json::json!({ "type": t })).collect()),
+            ..Default::default()
+        };
+        assert!(lone(&["image"]).preview_replaces_text());
+        assert!(lone(&["gifv"]).preview_replaces_text());
+        assert!(lone(&["image", "gifv"]).preview_replaces_text());
+        for t in ["rich", "video", "audio", "sticker", "link"] {
+            assert!(!lone(&[t]).preview_replaces_text(), "{t}");
+        }
+        assert!(!lone(&["image", "rich"]).preview_replaces_text());
+        assert!(!lone(&[]).preview_replaces_text());
+        assert!(!GatewayMessage { embeds: Some(vec![serde_json::json!({})]), ..lone(&[]) }.preview_replaces_text());
+        assert!(!GatewayMessage { embeds: None, ..lone(&[]) }.preview_replaces_text());
+        assert!(!GatewayMessage { content: Some("see https://a.example/x.png".into()), ..lone(&["image"]) }.preview_replaces_text());
     }
 }

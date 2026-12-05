@@ -124,6 +124,14 @@ pub struct Names {
     pub inert_mentions: bool,
 }
 
+impl Names {
+    /// The same names, with no clicks or menus of their own: a text that only reads them, as the reply bar's line (its
+    /// bar has its own menu, and the source's bar hands its text's clicks to nothing).
+    pub fn read_only(&self) -> Names {
+        Names { users: self.users.clone(), rooms: self.rooms.clone(), emojis: self.emojis.clone(), colors: Default::default(), hits: vec![], on_click: None, on_menu: None, inert_mentions: false }
+    }
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
