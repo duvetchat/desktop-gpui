@@ -526,12 +526,19 @@ impl AppView {
                     let _ = e2.update(cx, |this, cx| this.set_member_role(holder, role, !on, cx));
                 }, cx));
             }
-            let e2 = e.clone();
+            let (e2, e3) = (e.clone(), e.clone());
             groups[2].push(menu::sub_trigger(SharedString::from("mm-roles"), Some("shield"), t("people_menu_roles"), roles_open, panel, move |_, cx| {
                 let _ = e2.update(cx, |this, cx| {
                     if let Some(s) = this.member_state(holder).filter(|s| !s.roles_open) {
                         s.roles_open = true;
                         s.move_open = false;
+                        cx.notify();
+                    }
+                });
+            }, move |_, cx| {
+                let _ = e3.update(cx, |this, cx| {
+                    if let Some(s) = this.member_state(holder).filter(|s| s.roles_open) {
+                        s.roles_open = false;
                         cx.notify();
                     }
                 });
@@ -590,12 +597,19 @@ impl AppView {
                         let _ = e2.update(cx, |this, cx| run(this, window, cx));
                     }, cx));
                 }
-                let e2 = e.clone();
+                let (e2, e3) = (e.clone(), e.clone());
                 voice_group.push(menu::sub_trigger(SharedString::from("mm-voice-move"), Some("arrow-right-left"), t("people_menu_voice_move"), move_open, panel, move |_, cx| {
                     let _ = e2.update(cx, |this, cx| {
                         if let Some(s) = this.member_state(holder).filter(|s| !s.move_open) {
                             s.move_open = true;
                             s.roles_open = false;
+                            cx.notify();
+                        }
+                    });
+                }, move |_, cx| {
+                    let _ = e3.update(cx, |this, cx| {
+                        if let Some(s) = this.member_state(holder).filter(|s| s.move_open) {
+                            s.move_open = false;
                             cx.notify();
                         }
                     });

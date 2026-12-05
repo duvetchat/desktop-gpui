@@ -1,6 +1,7 @@
 //! ui/Sheet.svelte: a dialog in the window's middle on the floating card, over a scrim. Its title in the large serif,
 //! the close button at its right, then its body and its foot (buttons, the first pushed left). Escape and a click on
-//! the scrim close it.
+//! the scrim close it. Its card keeps the focus as bits-ui's Dialog does (`focus::scope`, #267): the focus goes into it
+//! as it opens, Tab and Shift+Tab go round its own stops, and the focus goes back as it closes to what had it before.
 use gpui::{
     AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, deferred, div, prelude::*, px, relative,
@@ -8,6 +9,7 @@ use gpui::{
 
 use crate::motion::{Surface, surface};
 use crate::theme::{faces, theme};
+use crate::ui::focus::{Opens, scope};
 use crate::ui::{self, Size};
 
 pub struct SheetParts {
@@ -22,27 +24,35 @@ pub struct SheetParts {
     pub close_outside: bool,
 }
 
+/// The sheet, its first stop taking the focus as it opens, as bits-ui's Dialog gives it (its close button, unless what
+/// opened it put the focus on a field of its own: the source's onOpenAutoFocus).
 pub fn sheet(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> impl IntoElement {
-    panel(parts, Some(on_close), window, cx)
+    panel(parts, Some(on_close), Opens::First, window, cx)
+}
+
+/// Dialog.svelte's AlertDialog drawn as the sheet, which its close button, Esc and a press outside close too: its card
+/// itself takes the focus as it opens, as an AlertDialog's content does, not its first stop.
+pub fn dialog(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> impl IntoElement {
+    panel(parts, Some(on_close), Opens::Itself, window, cx)
 }
 
 /// Dialog.svelte's AlertDialog that only its buttons answer: no close button, and neither Esc nor a press outside
-/// closes it (escapeKeydownBehavior "ignore").
+/// closes it (escapeKeydownBehavior "ignore"). Its card itself takes the focus as it opens.
 pub fn alert(parts: SheetParts, window: &Window, cx: &App) -> impl IntoElement {
-    panel(parts, None::<fn(&mut Window, &mut App)>, window, cx)
+    panel(parts, None::<fn(&mut Window, &mut App)>, Opens::Itself, window, cx)
 }
 
 /// The same sheet in the window's own layer, not a deferred one: what's drawn after it lies over it, pictures too (a
 /// deferred layer draws none), as the custom status dialog's emoji picker does. Nothing deferred may be open with it.
 pub fn sheet_in_place(parts: SheetParts, on_close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &Window, cx: &App) -> gpui::AnyElement {
-    scrim(parts, Some(on_close), window, cx).into_any_element()
+    scrim(parts, Some(on_close), Opens::First, window, cx).into_any_element()
 }
 
-fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, window: &Window, cx: &App) -> impl IntoElement {
-    deferred(scrim(parts, on_close, window, cx)).with_priority(900)
+fn panel(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, opens: Opens, window: &Window, cx: &App) -> impl IntoElement {
+    deferred(scrim(parts, on_close, opens, window, cx)).with_priority(900)
 }
 
-fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, window: &Window, cx: &App) -> gpui::Stateful<gpui::Div> {
+fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Clone + 'static>, opens: Opens, window: &Window, cx: &App) -> gpui::Stateful<gpui::Div> {
     let closable = on_close.is_some();
     let on_close = move |w: &mut Window, cx: &mut App| {
         if let Some(close) = &on_close {
@@ -121,7 +131,7 @@ fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
             // The scrim and the card come and go each as its own (SCRIM's scrim-in and scrim-out, the card's sheet-in
             // and sheet-out), side by side as the source's overlay and content are: the scrim's fade isn't the card's.
             .child(surface(Surface::Scrim, "sheet-scrim-shade", div().absolute().top_0().left_0().size_full().bg(th.c.scrim)))
-            .child(surface(Surface::Sheet, "sheet-card", card))
+            .child(surface(Surface::Sheet, "sheet-card", scope(card, opens)))
 }
 
 pub fn sheet_text(text: impl Into<SharedString>, cx: &App) -> Div {

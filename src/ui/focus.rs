@@ -14,13 +14,19 @@
 //! who style it and add to it as before. `skip` leaves out a disabled one, `tab_stop(false)` keeps one out of Tab's
 //! order as tabindex -1 does (a tree's or a tab list's other rows), `ring_inside` draws a row's ring within it, and
 //! `mark` shows another mark in the ring's place, where the source draws its own (a select's ring-2, focus-override).
-use std::cell::Cell;
+//!
+//! A dialog's or a menu's content keeps the focus as bits-ui's FocusScope does (#267): the focus goes into it as it
+//! opens (`Opens`), a dialog's Tab and Shift+Tab walk its own stops alone, going round (`tab`), and the focus goes back
+//! as it closes to what had it before it opened (`lost`). The root notes what has the focus as each frame starts
+//! (`frame_starts`), and whether the keys are in use, which a menu opens on its first item for (`using_keys`).
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
-    InteractiveElement, Interactivity, IntoElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    Size, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
+    InteractiveElement, Interactivity, IntoElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Size, StatefulInteractiveElement, StyleRefinement, Styled, WeakFocusHandle, Window,
+    WindowId, canvas,
 };
 
 use crate::theme::theme;
@@ -28,11 +34,16 @@ use crate::theme::theme;
 thread_local! {
     /// Whether the keyboard moved the focus last: the root's note, which :focus-visible's ring goes by.
     static KEYED: Cell<bool> = const { Cell::new(false) };
-    /// Whether a dialog or a menu holds Tab: the app's view notes it as each key comes (layer_key), and the root clears
-    /// it as each frame starts, which a page with no dialogs (signing in) keeps.
-    static HELD: Cell<bool> = const { Cell::new(false) };
     /// How many of the stops being painted have the keyboard's focus.
     static KEYED_IN: Cell<u32> = const { Cell::new(0) };
+    /// IsUsingKeyboard (bits-ui): a key sets it, and a press or a move of the pointer clears it.
+    static KEYS: Cell<bool> = const { Cell::new(false) };
+    /// Where the pointer was last: a move that leaves it there isn't one.
+    static POINTER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    /// The dialogs and menus open, the newest last (FocusScopeManager's stack).
+    static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
+    /// What had the focus as the root's frames started (`frame_starts`).
+    static STARTS: RefCell<Starts> = const { RefCell::new(Starts { window: None, before: None, last: None }) };
 }
 
 /// Whether what's being painted is inside a stop the keyboard put the focus on (:focus-visible), where a picture moves
@@ -49,12 +60,38 @@ pub fn tab_key(k: &Keystroke) -> Option<bool> {
 }
 
 /// Tab's move: the focus to the window's next tab stop, or with Shift (`back`) to the one before, going round, as the
-/// keyboard's, whose ring shows where it lands. None while a dialog or a menu holds Tab (`hold`).
-pub fn tab(back: bool, window: &mut Window) {
-    if HELD.with(Cell::get) {
-        return;
-    }
+/// keyboard's, whose ring shows where it lands. While a dialog is open, the newest's own stops alone, going round them
+/// past the window's stops round it (FocusScope's trap and loop); the dialog itself while it has none.
+pub fn tab(back: bool, window: &mut Window, cx: &App) {
     note(true, window);
+    step(back, window);
+    let id = window.window_handle().window_id();
+    let Some(trap) = OPEN.with(|o| o.borrow().iter().rev().filter(|o| o.window == id && o.trap).find_map(|o| o.scope.upgrade())) else {
+        return;
+    };
+    let Some(at) = window.focused(cx) else { return };
+    let next = |window: &mut Window| {
+        step(back, window);
+        window.focused(cx)
+    };
+    if land(window, at, next, |window: &Window, stop: &FocusHandle| trap.contains(stop, window)).is_none() {
+        trap.focus(window);
+    }
+}
+
+/// Tab in a menu (MenuContent's handleTabKeyDown): as the menu closes, the stop after what had the focus before the
+/// menu `content` opened, or with Shift (`back`) the one before.
+pub fn tab_from(content: &FocusHandle, back: bool, window: &mut Window, cx: &App) {
+    let content = content.downgrade();
+    let from = OPEN.with(|o| o.borrow().iter().find(|o| o.scope == content).and_then(|o| o.backs.iter().find_map(WeakFocusHandle::upgrade)));
+    if let Some(from) = from {
+        window.focus(&from);
+    }
+    tab(back, window, cx);
+}
+
+/// The window's own step: to its next tab stop, or the one before (`back`), going round.
+fn step(back: bool, window: &mut Window) {
     if back {
         window.focus_prev();
     } else {
@@ -62,11 +99,240 @@ pub fn tab(back: bool, window: &mut Window) {
     }
 }
 
-/// Tab and Shift+Tab move the focus nowhere while `held`, a dialog or a menu open, as before the window had tab stops:
-/// a Tab there would leave it for the stops behind. A box's Tab still picks the suggestion its menu has. Until step 4
-/// keeps the focus inside them.
-pub fn hold(held: bool) {
-    HELD.with(|h| h.set(held));
+/// Where Tab lands in an open dialog: from where the window's own step put the focus (`at`), on through `step` while
+/// it's outside the dialog (`inside`), the window's stops round it passed by. None once the steps come round to `at`
+/// again, the dialog having no stop.
+fn land<W, H: PartialEq + Clone>(w: &mut W, at: H, step: impl Fn(&mut W) -> Option<H>, inside: impl Fn(&W, &H) -> bool) -> Option<H> {
+    let mut now = at.clone();
+    while !inside(w, &now) {
+        now = step(w)?;
+        if now == at {
+            return None;
+        }
+    }
+    Some(now)
+}
+
+/// IsUsingKeyboard (bits-ui): whether a key came after the pointer's last press or move, as a menu opens on its first
+/// item then.
+pub fn using_keys() -> bool {
+    KEYS.with(Cell::get)
+}
+
+/// A key came: the root hears each one first (its capture phase).
+pub fn keys_used() {
+    KEYS.with(|k| k.set(true));
+}
+
+/// What a dialog or a menu does with the focus as it opens (FocusScope's onOpenAutoFocus), unless what opened it put
+/// the focus inside already (a field of its own, as the source's own onOpenAutoFocus does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    /// Its first stop, else itself: a Dialog's or a Popover's content.
+    First,
+    /// Itself: an AlertDialog's content.
+    Itself,
+    /// Itself, or its first item while the keys are in use: a menu's content.
+    Menu,
+    /// Its first item while the keys are in use, else nothing: a submenu's content.
+    Sub,
+}
+
+/// A dialog or a menu open: its content's focus handle, which only its element keeps, so that it's gone once the
+/// content isn't drawn; whether Tab stays inside it; and what had the focus before it opened, where the focus goes back
+/// to as it closes, the first of them still drawn.
+struct Open {
+    window: WindowId,
+    scope: WeakFocusHandle,
+    trap: bool,
+    backs: Vec<WeakFocusHandle>,
+}
+
+/// What had the focus as the root's frames started, in its window: as the last one did, and before it last moved.
+struct Starts {
+    window: Option<WindowId>,
+    before: Option<WeakFocusHandle>,
+    last: Option<WeakFocusHandle>,
+}
+
+/// As the root's frame starts: what has the focus is kept, with what had it before it last moved, for a dialog that
+/// opens to hand it back to (`placed`); and the dialogs and menus that closed since with the focus elsewhere are let go,
+/// those of the voice controls' window too, which hands the focus back to nothing.
+pub fn frame_starts(window: &Window, cx: &App) {
+    let id = window.window_handle().window_id();
+    OPEN.with(|o| take_dead(&mut o.borrow_mut(), |o| o.scope.upgrade().is_none()));
+    let now = window.focused(cx).map(|f| f.downgrade());
+    STARTS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.window != Some(id) {
+            *s = Starts { window: Some(id), before: None, last: None };
+        }
+        if s.last != now {
+            s.before = s.last.take();
+            s.last = now;
+        }
+    });
+}
+
+/// What a menu's content gives as its first item, once it's laid out.
+pub type First = Box<dyn Fn() -> Option<FocusHandle>>;
+
+/// A dialog or a menu drawn for the first time (`content`, its content's focus handle, which its element alone keeps):
+/// the newest open, Tab staying inside it while `trap`. Once the frame is drawn, the focus goes into it as `opens` says,
+/// a menu's `first` item being its first, and what had it before is kept to go back to while it `returns` (`placed`).
+pub fn opened(content: &FocusHandle, opens: Opens, trap: bool, returns: bool, first: Option<First>, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let scope = content.downgrade();
+    OPEN.with(|o| o.borrow_mut().push(Open { window: id, scope: scope.clone(), trap, backs: Vec::new() }));
+    window.defer(cx, move |window, cx| placed(scope, opens, returns, first, window, cx));
+}
+
+/// After a dialog's or a menu's first frame: what had the focus before it opened is kept, the first not inside it of
+/// the focus now (where a menu it was opened from handed it back), what had it as the frame started, and what had it
+/// before it last moved there (an opener that put it on a field of its own); then what had it before the dialogs and
+/// menus that closed as it opened. None is kept unless it `returns`. The focus then goes into it as `opens` says,
+/// unless it's inside already: a menu's items aren't tab stops (tabindex -1), so its first is the one `first` gives, a
+/// dialog's the window's next stop.
+fn placed(scope: WeakFocusHandle, opens: Opens, returns: bool, first: Option<First>, window: &mut Window, cx: &mut App) {
+    let Some(content) = scope.upgrade() else { return };
+    let id = window.window_handle().window_id();
+    let (last, before) = STARTS.with(|s| {
+        let s = s.borrow();
+        if s.window == Some(id) { (s.last.clone(), s.before.clone()) } else { (None, None) }
+    });
+    let mut backs: Vec<WeakFocusHandle> = [window.focused(cx).map(|f| f.downgrade()), last, before]
+        .into_iter()
+        .flatten()
+        .filter(|b| b.upgrade().is_some_and(|b| !content.contains(&b, window)))
+        .take(1)
+        .collect();
+    backs.extend(gone(id));
+    if !returns {
+        backs.clear();
+    }
+    OPEN.with(|o| {
+        if let Some(open) = o.borrow_mut().iter_mut().find(|o| o.scope == scope) {
+            open.backs = backs;
+        }
+    });
+    if content.contains_focused(window, cx) {
+        return;
+    }
+    match opens {
+        Opens::Itself => content.focus(window),
+        Opens::Menu if !using_keys() => content.focus(window),
+        Opens::Sub if !using_keys() => {}
+        Opens::Menu | Opens::Sub => first.and_then(|first| first()).unwrap_or(content).focus(window),
+        Opens::First => {
+            // Its first stop: the window's next one after the content, which comes before all it holds.
+            content.focus(window);
+            window.focus_next();
+            if !content.contains_focused(window, cx) {
+                content.focus(window);
+            }
+        }
+    }
+}
+
+/// This window's dialogs and menus that closed (their content's handle gone with it), let go: what each had the focus
+/// before, the newest's first.
+fn gone(id: WindowId) -> Vec<WeakFocusHandle> {
+    OPEN.with(|o| take_dead(&mut o.borrow_mut(), |o| o.window == id && o.scope.upgrade().is_none())).into_iter().flat_map(|o| o.backs).collect()
+}
+
+/// The entries `dead` takes off `open`, the newest first; the others stay in their order.
+fn take_dead<E>(open: &mut Vec<E>, dead: impl Fn(&E) -> bool) -> Vec<E> {
+    let (mut gone, kept): (Vec<E>, Vec<E>) = open.drain(..).partition(|e| dead(e));
+    *open = kept;
+    gone.reverse();
+    gone
+}
+
+/// The focus a dialog or a menu had as it closed goes back (FocusScope's onCloseAutoFocus): to what had it before it
+/// opened, the first of its backs still drawn under `root` (the app's view), the newest's first when several closed at
+/// once. The app's view asks as the focus goes from everything (GPUI's focus lost); false when none closed with it, or
+/// none of their backs is drawn, for the root to take it.
+pub fn lost(root: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+    let Some(back) = gone(window.window_handle().window_id()).iter().filter_map(WeakFocusHandle::upgrade).find(|b| root.contains(b, window)) else {
+        return false;
+    };
+    window.focus(&back);
+    // Moved as the frame is drawn, which draws none again by itself.
+    window.defer(cx, |window, _| window.refresh());
+    true
+}
+
+/// A dialog's content as bits-ui's Dialog and Popover keep theirs (`scope`).
+pub struct Scope<E> {
+    element: Option<E>,
+    opens: Opens,
+    returns: bool,
+}
+
+/// `content`, which has an id, as bits-ui's Dialog and Popover keep theirs (FocusScope, with its trap and loop): the
+/// focus goes into it as it opens (`opens`), Tab and Shift+Tab walk its own stops alone while it's the newest open,
+/// going round (`tab`), and the focus goes back as it closes to what had it before (`lost`). A press on it outside its
+/// stops gives it the focus, as one on a dialog's content does (tabindex -1).
+pub fn scope<E: Element + InteractiveElement>(content: E, opens: Opens) -> Scope<E> {
+    Scope { element: Some(content), opens, returns: true }
+}
+
+impl<E> Scope<E> {
+    /// Whether the focus goes back as it closes: not for a popover beside an anchor (MemberProfilePopover's
+    /// onCloseAutoFocus), where the focus would act on what it was opened from (a message's text edits on Enter). The
+    /// root takes it then, as the page's body has it.
+    pub fn returns(mut self, returns: bool) -> Self {
+        self.returns = returns;
+        self
+    }
+}
+
+/// What a dialog's content keeps from frame to frame, in its element's state: its focus handle, which goes with it.
+struct Scoped(FocusHandle);
+
+impl<E: Element + InteractiveElement> Element for Scope<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.element.as_ref().and_then(Element::id)
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.element.as_ref().and_then(Element::source_location)
+    }
+
+    fn request_layout(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+        let mut element = self.element.take().expect("an element is laid out once a frame");
+        if let Some(id) = id {
+            let (content, fresh) = window.with_element_state(id, |kept: Option<Scoped>, _| {
+                let fresh = kept.is_none();
+                let Scoped(content) = kept.unwrap_or_else(|| Scoped(cx.focus_handle()));
+                ((content.clone(), fresh), Scoped(content))
+            });
+            if fresh {
+                opened(&content, self.opens, true, self.returns, None, window, cx);
+            }
+            element = element.track_focus(&content);
+        }
+        Element::request_layout(self.element.insert(element), id, inspector_id, window, cx)
+    }
+
+    fn prepaint(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, bounds: Bounds<Pixels>, request_layout: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+        Element::prepaint(self.element.as_mut().expect("laid out"), id, inspector_id, bounds, request_layout, window, cx)
+    }
+
+    fn paint(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, bounds: Bounds<Pixels>, request_layout: &mut Self::RequestLayoutState, prepaint: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        Element::paint(self.element.as_mut().expect("laid out"), id, inspector_id, bounds, request_layout, prepaint, window, cx);
+    }
+}
+
+impl<E: Element + InteractiveElement> IntoElement for Scope<E> {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
 }
 
 /// Whether the keyboard moved the focus last, which a focused stop shows its ring for.
@@ -97,16 +363,23 @@ fn noted(keyboard: bool) -> bool {
 }
 
 /// The root's ear for presses: any press in the window clears the keyboard's note, before anything can stop it (the
-/// capture phase, first of all its listeners), wherever it lands, a menu or a dialog that keeps it included.
+/// capture phase, first of all its listeners), wherever it lands, a menu or a dialog that keeps it included. A press,
+/// or a move of the pointer, also ends the keys' use (`using_keys`).
 pub fn presses() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
             window.on_mouse_event(|_: &MouseDownEvent, phase, window, _| {
                 if phase == DispatchPhase::Capture {
+                    KEYS.with(|k| k.set(false));
                     note(false, window);
                 }
-            })
+            });
+            window.on_mouse_event(|ev: &MouseMoveEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture && POINTER.with(|p| p.replace(Some(ev.position))) != Some(ev.position) {
+                    KEYS.with(|k| k.set(false));
+                }
+            });
         },
     )
     .absolute()
@@ -313,16 +586,14 @@ mod tests {
     }
 
     // #338's basics, which the next steps build on: the window's buttons and rows become stops with `focus_stop` (steps
-    // 2 and 3), the dialogs keep Tab inside them and the menus take the arrows (step 4), and mute's and deafen's menus
-    // open from the menu key through `focus_stop`'s menu (step 5, #267). Tab and Shift+Tab walk the stops, from the
-    // root on every page once nothing under the focus took them; Ctrl+Tab and Ctrl+Shift+Tab stay the tabs' own. They
-    // put the ring on the stop they land on, a press takes it off, and only a change draws the window again. A text
-    // field and a message box are stops (a disabled field isn't one, as a disabled <input> isn't), the box's Shift+Tab
-    // its own as its Tab is; and a stop's Enter and Space are GPUI's own, which runs a focused element's click as
-    // they're released. While a dialog, a sheet, a picker or a menu is open, Tab and Shift+Tab move the focus nowhere,
-    // as before the window had stops, a box's Tab still picking its menu's suggestion: the app's view notes it with
-    // each key, before anything hears the key, and the root clears it with each frame, so a page with no dialogs
-    // (signing in) is never held. Step 4 replaces this with keeping the focus inside them.
+    // 2 and 3), the dialogs keep Tab inside them and the menus take their keys (step 4, below and ui::menu), and mute's
+    // and deafen's menus open from the menu key through `focus_stop`'s menu (step 5, #267). Tab and Shift+Tab walk the
+    // stops, from the root on every page once nothing under the focus took them; Ctrl+Tab and Ctrl+Shift+Tab stay the
+    // tabs' own. They put the ring on the stop they land on, a press takes it off, and only a change draws the window
+    // again. A text field and a message box are stops (a disabled field isn't one, as a disabled <input> isn't), the
+    // box's Shift+Tab its own as its Tab is; and a stop's Enter and Space are GPUI's own, which runs a focused element's
+    // click as they're released. The root hears every key first, as the keys are in use from then on, and notes what has
+    // the focus as each frame starts, for a dialog or a menu opening to hand it back to.
     #[test]
     fn tab_walks_the_stops_and_the_keyboards_focus_shows_the_ring() {
         assert_eq!(tab_key(&key("tab")), Some(false));
@@ -335,20 +606,16 @@ mod tests {
         assert!(keyed() && !noted(true), "Tab again changes nothing");
         assert!(noted(false), "a press");
         assert!(!keyed() && !noted(false));
-        hold(true);
-        assert!(HELD.with(Cell::get), "a dialog or a menu open");
-        hold(false);
-        assert!(!HELD.with(Cell::get));
+        keys_used();
+        assert!(using_keys());
+        KEYS.with(|k| k.set(false));
         let me = source(include_str!("focus.rs"));
-        assert!(me.contains("pub fn tab(back: bool, window: &mut Window) {\n    if HELD.with(Cell::get) {\n        return;\n    }\n    note(true, window);"));
-        let keyboard = source(include_str!("../shell/keyboard.rs"));
-        let layer = &keyboard[keyboard.find("fn layer_key(").unwrap()..];
-        let held = layer.find("crate::ui::focus::hold(self.dialog_or_menu_open(cx));").unwrap();
-        assert!(layer.find("self.close_message_menu(window, cx);").unwrap() < held);
-        assert!(held < layer.find("if !self.layout.keyboard_navigation || typing(context) || self.dialog_or_menu_open(cx) {").unwrap());
+        assert!(me.contains("pub fn tab(back: bool, window: &mut Window, cx: &App) {\n    note(true, window);\n    step(back, window);"));
+        assert!(!source(include_str!("../shell/keyboard.rs")).contains("focus::hold("));
         let app = source(include_str!("../app.rs"));
-        assert!(app.contains("crate::ui::focus::hold(false);\n        div()"));
-        assert!(app.contains("if let Some(back) = crate::ui::focus::tab_key(&ev.keystroke) {\n                    cx.stop_propagation();\n                    crate::ui::focus::tab(back, window);"));
+        assert!(app.contains("crate::ui::focus::frame_starts(window, cx);\n        div()"));
+        assert!(app.contains(".capture_key_down(|_: &gpui::KeyDownEvent, _, _| crate::ui::focus::keys_used())"));
+        assert!(app.contains("if let Some(back) = crate::ui::focus::tab_key(&ev.keystroke) {\n                    cx.stop_propagation();\n                    crate::ui::focus::tab(back, window, cx);"));
         assert!(app.contains(".child(crate::ui::focus::presses())\n            .child(self.page.clone())"));
         let input = source(include_str!("text_input.rs"));
         assert!(input.contains("focus_handle: cx.focus_handle().tab_stop(true),"));
@@ -356,10 +623,91 @@ mod tests {
         let message_box = source(include_str!("message_box.rs"));
         assert!(message_box.contains("focus_handle: cx.focus_handle().tab_stop(true),"));
         assert!(message_box.contains("KeyBinding::new(\"shift-tab\", ShiftTab, ctx),"));
-        assert!(message_box.contains("crate::ui::focus::tab(false, window);") && message_box.contains("crate::ui::focus::tab(true, window);"));
+        assert!(message_box.contains("crate::ui::focus::tab(false, window, cx);") && message_box.contains("crate::ui::focus::tab(true, window, cx);"));
         let div = source(include_str!("../../vendor/gpui/src/elements/div.rs"));
         let keys = &div[div.find("// Press enter, space to trigger click, when the element is focused.").unwrap()..];
         assert!(keys.contains("stroke.key.eq(\"enter\")") && keys.contains("stroke.key.eq(\"space\")") && keys.contains("!stroke.modifiers.modified()"));
+    }
+
+    // FocusScope's trap and loop (#267): Tab in an open dialog goes on from where the window's own step put the focus,
+    // past the window's stops round the dialog, to the dialog's own, going round them both ways; a dialog with no stop
+    // has none (it takes the focus itself).
+    #[test]
+    fn tab_in_a_dialog_lands_on_its_own_stops_going_round() {
+        // The window's six stops in its order, going round; the dialog holds 3 and 4.
+        let next = |at: &mut usize| {
+            *at = (*at + 1) % 6;
+            Some(*at)
+        };
+        let back = |at: &mut usize| {
+            *at = (*at + 5) % 6;
+            Some(*at)
+        };
+        let inside = |_: &usize, stop: &usize| (3..=4).contains(stop);
+        let mut at = 5;
+        assert_eq!(land(&mut at, 5, next, inside), Some(3), "Tab from its last stop goes round to its first");
+        let mut at = 4;
+        assert_eq!(land(&mut at, 4, next, inside), Some(4), "a step that lands inside it stays");
+        let mut at = 2;
+        assert_eq!(land(&mut at, 2, back, inside), Some(4), "Shift+Tab from its first stop goes round to its last");
+        let mut at = 0;
+        assert_eq!(land(&mut at, 0, next, |_: &usize, _: &usize| false), None, "no stop of its own");
+        let mut at = 0;
+        assert_eq!(land(&mut at, 0, |_: &mut usize| None, inside), None, "nothing has the focus");
+    }
+
+    // The dialogs and menus that closed are let go, the newest first, which a focus lost goes back from; the others stay
+    // open in their order.
+    #[test]
+    fn closed_dialogs_are_let_go_the_newest_first() {
+        let mut open = vec![1, 2, 3, 4, 5];
+        assert_eq!(take_dead(&mut open, |e| e % 2 == 0), vec![4, 2]);
+        assert_eq!(open, vec![1, 3, 5]);
+        assert!(take_dead(&mut open, |_| false).is_empty());
+        assert_eq!(open, vec![1, 3, 5]);
+    }
+
+    // bits-ui's Dialog, AlertDialog and Popover keep the focus (#267): a sheet's card, the settings' card, the switcher,
+    // a picture's and a stream's viewer, and the popovers (the picker, the pins, a profile, the members, the calls) go
+    // through `scope`. A Dialog's content takes its first stop as it opens, an AlertDialog's itself (Dialog.svelte, which
+    // ConfirmDialog, Sign out, a device's removal, the account's deletion, a bucket's files and the recovery key draw as
+    // the sheet), and a profile beside an anchor hands the focus back to nothing. The app's view hands the focus back as
+    // it goes from everything (`lost`), before taking it itself; a menu's content keeps no trap.
+    #[test]
+    fn dialogs_and_popovers_keep_the_focus_and_hand_it_back() {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
+        let sheet = read("src/ui/sheet.rs");
+        for (f, opens) in [("pub fn sheet(", "Opens::First"), ("pub fn dialog(", "Opens::Itself"), ("pub fn alert(", "Opens::Itself"), ("pub fn sheet_in_place(", "Opens::First")] {
+            let body = &sheet[sheet.find(f).unwrap()..];
+            assert!(body[..body.find("\n}\n").unwrap()].contains(opens), "{f}");
+        }
+        assert!(sheet.contains(".child(surface(Surface::Sheet, \"sheet-card\", scope(card, opens)))"));
+        for (path, scoped) in [
+            ("src/settings/frame.rs", "crate::ui::focus::scope(card, crate::ui::focus::Opens::First)"),
+            ("src/shell/switcher.rs", "crate::ui::focus::scope(panel, crate::ui::focus::Opens::First)"),
+            ("src/chat/image_preview.rs", "crate::ui::focus::scope(scope, crate::ui::focus::Opens::First)"),
+            ("src/shell/stream_window.rs", "crate::ui::focus::scope(div().id(\"stream-full-screen-scope\").absolute().inset_0().child(viewer), crate::ui::focus::Opens::First)"),
+            ("src/chat/picker.rs", "crate::ui::focus::scope(picker, crate::ui::focus::Opens::First)"),
+            ("src/chat/pins.rs", "crate::ui::focus::scope(panel, crate::ui::focus::Opens::First)"),
+            ("src/chat/profile.rs", "crate::ui::focus::scope(card, crate::ui::focus::Opens::First).returns(!anchored)"),
+            ("src/chat/members.rs", "crate::ui::focus::scope(popover, crate::ui::focus::Opens::First)"),
+            ("src/chat/calls.rs", "crate::ui::focus::scope(panel, crate::ui::focus::Opens::First)"),
+        ] {
+            assert!(read(path).contains(scoped), "{path}");
+        }
+        for path in ["src/chat/actions.rs", "src/settings/mod.rs", "src/settings/devices.rs", "src/settings/delete_account.rs", "src/settings/files.rs", "src/shell/e2e_gate.rs"] {
+            assert!(read(path).contains("ui::sheet::dialog("), "{path}");
+        }
+        let profile = read("src/chat/profile.rs");
+        assert_eq!(profile.matches("anchored: true").count(), 1, "open_profile: beside an anchor");
+        assert!(profile.contains("for_request: None, anchored: false });"), "open_profile_below: a friend's row");
+        assert!(read("src/chat/members.rs").contains("if let Some(p) = this.profile.as_mut() {\n                                    p.anchored = false;"), "a member's row");
+        let me = read("src/ui/focus.rs");
+        let code = &me[..me.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("opened(&content, self.opens, true, self.returns, None, window, cx);"));
+        assert!(code.contains("if !returns {\n        backs.clear();\n    }"));
+        assert!(read("src/ui/menu.rs").contains("focus::opened(&kept.handle, opens, false, true, "));
+        assert!(read("src/shell/mod.rs").contains("if !crate::ui::focus::lost(&this.focus, window, cx) {\n                this.focus.focus(window);\n            }"));
     }
 
     // The menu key and Shift+F10 on a stop open its right-click menu as a press of the right button at its bottom left,

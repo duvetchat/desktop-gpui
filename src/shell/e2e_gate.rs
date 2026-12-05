@@ -472,7 +472,7 @@ impl AppView {
                 }))
                 .into_any_element(),
         );
-        ui::sheet::sheet(
+        ui::sheet::dialog(
             ui::sheet::SheetParts { title: SharedString::from(t("e2e_recovery_title")), description: Some(if crate::e2e::app::state().name() == "ready" { t("e2e_rotation_why") } else { t("e2e_recovery_why") }.into()), body, foot, width: 440., lead: None, close_outside: false },
             |_, _| {},
             window,

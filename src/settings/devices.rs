@@ -422,7 +422,7 @@ impl AppView {
         let go = ui::button("device-remove-go", t("e2e_device_remove"), Variant::Danger, Size::Md, busy, cx).when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.remove_asked(cx))));
         let view = cx.entity().downgrade();
         Some(
-            ui::sheet::sheet(
+            ui::sheet::dialog(
                 ui::sheet::SheetParts {
                     title: tv("e2e_device_remove_title", &[("name", s(&device, "name").into())]).into(),
                     description: None,

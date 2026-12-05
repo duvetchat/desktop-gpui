@@ -509,28 +509,28 @@ impl AppView {
         let (w, h) = (px(372.), px(if for_box { 440. + 30. + 8. } else { 440. }));
         let left = (at.x - w).max(px(10.)).min(size.width - w - px(10.));
         let top = (at.y - h).max(px(10.)).min(size.height - h - px(10.));
-        Some(
-            div()
-                .id("picker")
-                .absolute()
-                .left(left)
-                .top(top)
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                    // A menu over it (a sticker's, a GIF's) takes the press first.
-                    if !this.a_menu_is_open() {
-                        this.close_picker(window, cx);
-                    }
-                }))
-                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    if ev.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.close_picker(window, cx);
-                    }
-                }))
-                .child(col)
-                .into_any_element(),
-        )
+        let picker = div()
+            .id("picker")
+            .absolute()
+            .left(left)
+            .top(top)
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                // A menu over it (a sticker's, a GIF's) takes the press first.
+                if !this.a_menu_is_open() {
+                    this.close_picker(window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.close_picker(window, cx);
+                }
+            }))
+            .child(col);
+        // Its Popover keeps the focus (#267): Tab goes round its own stops, and the focus goes back as it closes to what
+        // had it before.
+        Some(crate::ui::focus::scope(picker, crate::ui::focus::Opens::First).into_any_element())
     }
 
     fn emoji_panel(&mut self, emoji_groups: &[PickerGroup<CustomEmoji>], th: &Theme, cx: &mut Context<Self>) -> AnyElement {

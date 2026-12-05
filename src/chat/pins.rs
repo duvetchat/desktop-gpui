@@ -320,50 +320,54 @@ impl AppView {
         let left = (p.at.x - w).max(px(10.));
         let top = p.at.y + px(8.);
         let count = p.list.len();
-        // float-in and fade-in, and float-out once it's closed (#400).
-        Some(crate::motion::surface(
-            crate::motion::Surface::Float,
-            "pins-panel-shown",
-            div()
-                .id("pins-panel")
-                .absolute()
-                .left(left)
-                .top(top)
-                .w(w)
-                .max_h(max_h)
-                .occlude()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(px(20.))
-                // FLOATING_CARD (#808), its edge a border inside its box: what's in it takes 1 px less padding (#800).
-                .bg(th.c.card)
-                .shadow(th.shadow.float.clone())
-                .border_1()
-                .border_color(th.c.line)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    // A menu over the list takes the press first.
-                    if this.a_menu_is_open() {
-                        return;
-                    }
+        let panel = div()
+            .id("pins-panel")
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(w)
+            .max_h(max_h)
+            .occlude()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(20.))
+            // FLOATING_CARD (#808), its edge a border inside its box: what's in it takes 1 px less padding (#800).
+            .bg(th.c.card)
+            .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.line)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // A menu over the list takes the press first.
+                if this.a_menu_is_open() {
+                    return;
+                }
+                this.pins_panel = None;
+                cx.notify();
+            }))
+            // Esc closes it, as a Popover's does.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     this.pins_panel = None;
                     cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(8.))
-                        .px(px(15.))
-                        .pt(px(13.))
-                        .pb(px(6.))
-                        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("chat_pins_title")))
-                        .when(count > 0, |d| d.child(div().text_size(px(12.)).text_color(th.c.ink2).child(count.to_string()))),
-                )
-                .child(list)
-                .into_any_element(),
-        ))
+                }
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .px(px(15.))
+                    .pt(px(13.))
+                    .pb(px(6.))
+                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("chat_pins_title")))
+                    .when(count > 0, |d| d.child(div().text_size(px(12.)).text_color(th.c.ink2).child(count.to_string()))),
+            )
+            .child(list);
+        // float-in and fade-in, and float-out once it's closed (#400). Its Popover keeps the focus (#267).
+        Some(crate::motion::surface(crate::motion::Surface::Float, "pins-panel-shown", crate::ui::focus::scope(panel, crate::ui::focus::Opens::First)))
     }
 }
 

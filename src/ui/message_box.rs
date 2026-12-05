@@ -1020,7 +1020,7 @@ impl MessageBox {
         if self.menu_open {
             cx.emit(MessageBoxEvent::MenuKey(MenuKey::Pick));
         } else {
-            crate::ui::focus::tab(false, window);
+            crate::ui::focus::tab(false, window, cx);
         }
     }
 
@@ -1030,7 +1030,7 @@ impl MessageBox {
         if self.menu_open {
             cx.emit(MessageBoxEvent::MenuKey(MenuKey::Pick));
         } else {
-            crate::ui::focus::tab(true, window);
+            crate::ui::focus::tab(true, window, cx);
         }
     }
 

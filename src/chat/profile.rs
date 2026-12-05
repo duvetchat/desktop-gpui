@@ -31,6 +31,9 @@ pub struct ProfileOpen {
     /// The friend request whose menu's Profile opened it (#753): it shows beside the request's card in the Now section
     /// while the card is there.
     pub for_request: Option<String>,
+    /// Beside an anchor (a mention's chip, a message's author, a card) rather than its row's own button: the focus isn't
+    /// handed back as it closes (MemberProfilePopover's onCloseAutoFocus, #267).
+    pub anchored: bool,
 }
 
 /// A person as the card shows them.
@@ -179,7 +182,7 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default(), for_request: None });    observe_contact(user, cx);
+            self.profile = Some(ProfileOpen { user: user.to_string(), space, at, right, below: false, show_permissions: false, request: "idle", height: Default::default(), for_request: None, anchored: true });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -189,7 +192,7 @@ impl AppView {
         if self.profile.as_ref().is_some_and(|p| p.user == user) {
             self.profile = None;
         } else {
-            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default(), for_request: None });    observe_contact(user, cx);
+            self.profile = Some(ProfileOpen { user: user.to_string(), space: None, at, right: false, below: true, show_permissions: false, request: "idle", height: Default::default(), for_request: None, anchored: false });    observe_contact(user, cx);
         }
         cx.notify();
     }
@@ -612,53 +615,59 @@ impl AppView {
         // inside the window.
         let drawn = if height.get() > 0. { height.get() } else { 620. };
         let top = (f32::from(open.at.y)).min(f32::from(vp.height) - drawn - 10.).max(10.);
-        // float-in and fade-in, and float-out once it's closed (#400).
-        Some(crate::motion::surface(
-            crate::motion::Surface::Float,
-            "profile-shown",
-            div()
-                .id("profile")
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(w))
-                .occlude()
-                .rounded(radius::CARD)
-                .bg(th.c.card)
-                // FLOATING_CARD's edge (#808), the card's outer pixel, under the banner, which covers it on three sides
-                // as the source's banner covers the card's border (#800): GPUI paints an element's border over its
-                // children, so the edge is a line of its own, drawn before them where the border would lie, its corners
-                // the card's (a ring rounds its width more than the radius it's given). The card's paddings stay as
-                // they are: with the source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
-                .child(ui::ring(1., th.c.line, radius::CARD - px(1.)).inset_0())
-                .shadow(th.shadow.float.clone())
-                .text_color(th.c.ink)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    // A link's menu over it (the bio's) takes the press first.
-                    if this.a_menu_is_open() {
-                        return;
-                    }
+        let anchored = open.anchored;
+        let card = div()
+            .id("profile")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(w))
+            .occlude()
+            .rounded(radius::CARD)
+            .bg(th.c.card)
+            // FLOATING_CARD's edge (#808), the card's outer pixel, under the banner, which covers it on three sides
+            // as the source's banner covers the card's border (#800): GPUI paints an element's border over its
+            // children, so the edge is a line of its own, drawn before them where the border would lie, its corners
+            // the card's (a ring rounds its width more than the radius it's given). The card's paddings stay as
+            // they are: with the source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
+            .child(ui::ring(1., th.c.line, radius::CARD - px(1.)).inset_0())
+            .shadow(th.shadow.float.clone())
+            .text_color(th.c.ink)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // A link's menu over it (the bio's) takes the press first.
+                if this.a_menu_is_open() {
+                    return;
+                }
+                this.profile = None;
+                cx.notify();
+            }))
+            // Esc closes it, as a Popover's does.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     this.profile = None;
                     cx.notify();
-                }))
-                .child(
-                    gpui::canvas(
-                        move |b, window, _| {
-                            let h = f32::from(b.size.height);
-                            if (h - height.get()).abs() > 0.5 {
-                                height.set(h);
-                                window.refresh();
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
+                }
+            }))
+            .child(
+                gpui::canvas(
+                    move |b, window, _| {
+                        let h = f32::from(b.size.height);
+                        if (h - height.get()).abs() > 0.5 {
+                            height.set(h);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
                 )
-                .child(banner)
-                .child(body)
-                .into_any_element(),
-        ))
+                .absolute()
+                .size_full(),
+            )
+            .child(banner)
+            .child(body);
+        // float-in and fade-in, and float-out once it's closed (#400). Its Popover keeps the focus, which goes back as it
+        // closes only to its row's button, not beside an anchor (#267).
+        Some(crate::motion::surface(crate::motion::Surface::Float, "profile-shown", crate::ui::focus::scope(card, crate::ui::focus::Opens::First).returns(!anchored)))
     }
 }
 
