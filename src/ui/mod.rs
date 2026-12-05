@@ -218,9 +218,7 @@ pub fn icon_button_in(
         Size::Md => (30., radius::TILE, 16.),
         Size::Sm => (26., px(8.), 14.),
     };
-    let hover_ink = ink.unwrap_or(t.c.ink);
-    let ink = ink.unwrap_or(if active { t.c.accent_text } else { t.c.ink2 });
-    let hover = t.c.hover;
+    let (ink, hover, hover_ink) = icon_button_inks(active, ink, &t.c);
     lit(div().id(id))
         .size(px(bx))
         .flex()
@@ -235,6 +233,14 @@ pub fn icon_button_in(
             d.cursor_pointer().lit_hover(move |s| s.bg(hover).text_color(hover_ink)).on_click(on_click)
         })
         .child(lit_lucide(name, glyph, ink, if disabled { ink } else { hover_ink }))
+}
+
+/// An icon button's glyph at rest, then its fill and its glyph under the pointer. The picked look (`active`) is the
+/// same under the pointer: the source's recipe gives it no hover of its own, so the accent's tint and ink stay. A
+/// caller's ink wins over the button's own at rest and under the pointer.
+pub fn icon_button_inks(active: bool, ink: Option<Hsla>, c: &crate::theme::Palette) -> (Hsla, Hsla, Hsla) {
+    let rest = ink.unwrap_or(if active { c.accent_text } else { c.ink2 });
+    if active { (rest, c.accent_tint, rest) } else { (rest, c.hover, ink.unwrap_or(c.ink)) }
 }
 
 /// A Lucide icon at `size`, in `color`.
@@ -368,5 +374,17 @@ mod tests {
         }
         green.sort();
         assert_eq!(green, ["emojis.rs", "webhooks.rs"]);
+    }
+
+    /// The picked look is the same under the pointer: an active icon button keeps the accent's tint and ink there, as
+    /// the source's recipe gives it no hover of its own (#307). Another lights to the hover's fill and the first ink,
+    /// and a caller's ink holds at rest and under the pointer in both.
+    #[test]
+    fn an_active_icon_button_keeps_its_accent_under_the_pointer() {
+        let c = crate::theme::Theme::new(crate::theme::Mode::Dark).c;
+        assert_eq!(super::icon_button_inks(true, None, &c), (c.accent_text, c.accent_tint, c.accent_text));
+        assert_eq!(super::icon_button_inks(false, None, &c), (c.ink2, c.hover, c.ink));
+        assert_eq!(super::icon_button_inks(true, Some(c.alive_text), &c), (c.alive_text, c.accent_tint, c.alive_text));
+        assert_eq!(super::icon_button_inks(false, Some(c.alive_text), &c), (c.alive_text, c.hover, c.alive_text));
     }
 }
