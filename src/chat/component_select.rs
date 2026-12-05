@@ -329,6 +329,8 @@ impl AppView {
         panel = panel.child(list);
         // Under its field, or above it where there's no room below (the popover's collision flip).
         let under = ui::floating::Anchor::new(s.field, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
+        // float-in and fade-in, and float-out once it's closed (#400).
+        let panel = crate::motion::surface(crate::motion::Surface::Float, "select-panel-shown", panel);
         Some(deferred(ui::floating::floating(under).child(panel)).with_priority(1000).into_any_element())
     }
 }

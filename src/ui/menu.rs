@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::floating::{Align, Anchor, Side, floating};
+use crate::motion::{Surface, surface};
 use crate::theme::{radius, theme};
 
 /// MENU_PANEL, beside what opens it (`at`): on the other side where its own has no room, as bits-ui places it. bits-ui's
@@ -34,7 +35,7 @@ pub fn menu_panel(
     )
     .absolute()
     .size_0();
-    deferred(div().absolute().child(outside).child(floating(at).child(panel(items, cx))))
+    deferred(div().absolute().child(outside).child(floating(at).child(surface(Surface::Float, "menu-panel", panel(items, cx)))))
         // Above sheets (900): a menu opens from inside one (a thread's, Who reacted's).
         .with_priority(1000)
 }
@@ -49,14 +50,21 @@ pub enum Place {
 /// MENU_PANEL's look for what isn't a bits-ui menu and locks nothing: a Popover (ComponentSelect's, the Audio output
 /// popover), a select's list (Chromium's own popup, which a press outside closes and goes on, and which opens above
 /// its field where there's no room below), Chromium's media menu. A press outside it runs `on_dismiss` and goes on to
-/// what's under it.
+/// what's under it. It comes and goes as `moves` says (#400).
 pub fn popover_panel(
     at: Place,
     items: Vec<AnyElement>,
+    moves: Option<Surface>,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     let popover = panel(items, cx).on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx));
+    // A Popover's and a bits-ui Select's come and go as `moves` says; Chromium's own popups, a native select's list and
+    // the media menu, neither.
+    let popover = match moves {
+        Some(kind) => surface(kind, "popover-panel", popover),
+        None => popover.into_any_element(),
+    };
     let placed = match at {
         Place::Beside(anchor) => floating(anchor).child(popover).into_any_element(),
         Place::At(position, corner) => anchored().position(position).anchor(corner).snap_to_window_with_margin(px(10.)).child(popover).into_any_element(),
@@ -322,7 +330,7 @@ pub fn sub_trigger(
         item = item
             .child(canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().size_full())
             // No deferred of its own: the menu is deferred already, and GPUI can't defer within a deferred draw.
-            .child(div().absolute().child(floating(beside).beside_drawn(drawn).child(sub)));
+            .child(div().absolute().child(floating(beside).beside_drawn(drawn).child(surface(Surface::Float, "menu-sub-panel", sub))));
     }
     item.into_any_element()
 }

@@ -5,10 +5,11 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Animation, AnyElement, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
 };
 
+use crate::motion::Moving;
 use crate::theme::faces;
 use crate::ui::svg_image::svg_image;
 
@@ -71,9 +72,11 @@ pub fn facehash(id: impl Into<ElementId>, name: &str, size: f32) -> AnyElement {
 }
 
 /// The face in voice (our patch's `mouthOpen` and `eyeOffset`): open past 0, a dark ellipse in the initial's place
-/// opens with the voice; the eyes move 5 px toward `eye` (each -1 to 1).
+/// opens with the voice; the eyes move 5 px toward `eye` (each -1 to 1). With motion reduced its eyes stay open and look
+/// ahead (UserAvatar's motion-reduce rules, #399).
 pub fn live_face(id: impl Into<ElementId>, name: &str, size: f32, mouth: f32, eye: (f32, f32)) -> AnyElement {
     let f = face_of(name);
+    let eye = if crate::motion::reduced() { (0., 0.) } else { eye };
     let id: ElementId = id.into();
     // The lean: rotateX/Y of 15° under a 300 px perspective, as an offset of the face toward its tilt.
     let (lx, ly) = (f.lean.1 * size * 0.045, -f.lean.0 * size * 0.045);
@@ -109,7 +112,7 @@ pub fn live_face(id: impl Into<ElementId>, name: &str, size: f32, mouth: f32, ey
                 .left(px(eye.0 * 5.))
                 .top(px(eye.1 * 5.))
                 .child(svg_image(&eyes_svg(f.eyes)).w(px(eyes_w)).h(px(eyes_h)))
-                .with_animation(
+                .moving(
                     SharedString::from(format!("blink-{id:?}")),
                     Animation::new(every).repeat(),
                     move |d, t| {

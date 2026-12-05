@@ -223,7 +223,8 @@ pub fn danger_quiet_button(id: impl Into<ElementId>, label: impl Into<gpui::Shar
 
 /// SKELETON: a row's place while it loads, the secondary fill pulsing.
 pub fn skeleton(id: impl Into<ElementId>, height: f32, cx: &App) -> AnyElement {
-    use gpui::{Animation, AnimationExt};
+    use crate::motion::Moving;
+    use gpui::Animation;
     let th = theme(cx);
     div()
         .id(id)
@@ -232,11 +233,10 @@ pub fn skeleton(id: impl Into<ElementId>, height: f32, cx: &App) -> AnyElement {
         .rounded(radius::ROW)
         .bg(th.c.secondary_fill)
         // animate-pulse: half its opacity and back, every 2 s.
-        .with_animation("pulse", Animation::new(std::time::Duration::from_secs(2)).repeat(), |d, delta| {
+        .moving("pulse", Animation::new(std::time::Duration::from_secs(2)).repeat(), |d, delta| {
             let wave = (delta * std::f32::consts::TAU).cos() * 0.25 + 0.75;
             d.opacity(wave)
         })
-        .into_any_element()
 }
 
 #[cfg(test)]

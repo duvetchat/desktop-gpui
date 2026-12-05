@@ -12,7 +12,8 @@
 //! failed fetch is tried again 2, 5 and 15 seconds later; then the sticker shows its dashed "Sticker" box.
 //!
 //! The source draws a sticker's SVG, which plays its own CSS animation; resvg plays none, so the port draws the API's
-//! animated WebP of it, the same animation (as the mobile app does).
+//! animated WebP of it, the same animation (as the mobile app does). With motion reduced (#399) it draws the sticker's
+//! still picture, and its animated WebP while the pointer is on it (stickerFile).
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -236,17 +237,20 @@ fn resolve(id: &str) -> anyhow::Result<DefaultSticker> {
     Ok(by_name(id))
 }
 
-/// The file of a sticker the port draws for a background: its animated WebP (see the module's comment).
-fn drawn_file(sticker: &DefaultSticker, dark: bool) -> &str {
-    if dark { &sticker.files.webp.dark } else { &sticker.files.webp.light }
+/// The file of a sticker the port draws for a background: its animated WebP (see the module's comment), or its still
+/// picture (`still`).
+fn drawn_file(sticker: &DefaultSticker, dark: bool, still: bool) -> &str {
+    let files = if still { &sticker.files.still } else { &sticker.files.webp };
+    if dark { &files.dark } else { &files.light }
 }
 
-/// One attempt at a sticker: resolved, then both themes' pictures fetched into ui::picture's bytes.
-fn attempt(id: &str) -> anyhow::Result<Draw> {
+/// One attempt at a sticker's animation or its still picture: resolved, then both themes' pictures fetched into
+/// ui::picture's bytes.
+fn attempt(id: &str, still: bool) -> anyhow::Result<Draw> {
     let sticker = resolve(id)?;
     let mut urls = vec![];
     for dark in [false, true] {
-        let path = drawn_file(&sticker, dark);
+        let path = drawn_file(&sticker, dark, still);
         let url: SharedString = format!("{}{path}", crate::common::host_url()).into();
         if !crate::ui::picture::is_fetched(&url) {
             crate::ui::picture::keep_fetched(url.clone(), Arc::new(fetch(path)?));
@@ -258,20 +262,27 @@ fn attempt(id: &str) -> anyhow::Result<Draw> {
     Ok(Draw::Ready { name: sticker.name, light, dark })
 }
 
-/// A sticker's drawing, asked for the first time it's drawn: tried, and again after each of RETRY, then given up.
-fn draw_of(id: &str) -> Draw {
+/// Where a sticker's still picture is kept among the drawings: apart from its animation's, under its ID.
+fn still_key(id: &str) -> String {
+    format!("{id} still")
+}
+
+/// A sticker's drawing, its animation's or its still picture's (`still`), asked for the first time it's drawn: tried,
+/// and again after each of RETRY, then given up.
+fn draw_of(id: &str, still: bool) -> Draw {
+    let key = if still { still_key(id) } else { id.to_string() };
     {
         let mut s = stickers();
-        if let Some(d) = s.draws.get(id) {
+        if let Some(d) = s.draws.get(&key) {
             return d.clone();
         }
-        s.draws.insert(id.to_string(), Draw::Loading);
+        s.draws.insert(key.clone(), Draw::Loading);
     }
     let id = id.to_string();
     std::thread::spawn(move || {
         let mut tries = 0;
         let draw = loop {
-            match attempt(&id) {
+            match attempt(&id, still) {
                 Ok(d) => break d,
                 Err(e) => match RETRY.get(tries) {
                     Some(wait) => {
@@ -285,7 +296,7 @@ fn draw_of(id: &str) -> Draw {
                 },
             }
         };
-        stickers().draws.insert(id, draw);
+        stickers().draws.insert(key, draw);
         redraw();
     });
     Draw::Loading
@@ -299,28 +310,39 @@ pub fn forget_failed() {
 /// The name of a default sticker drawn as its picture (`found.name`), which its menu copies: "" for one drawn by its
 /// files' names alone; none while it's on its way or once it's given up, when no picture shows.
 pub fn drawn_name(id: &str) -> Option<String> {
-    match stickers().draws.get(id) {
-        Some(Draw::Ready { name, .. }) => Some(name.clone()),
+    let s = stickers();
+    [s.draws.get(id), s.draws.get(&still_key(id))].into_iter().flatten().find_map(|d| match d {
+        Draw::Ready { name, .. } => Some(name.clone()),
         _ => None,
-    }
+    })
 }
 
-/// DefaultStickerImage: a default sticker's picture for the theme, `size` a side, with its name as its tooltip. While
-/// it loads, an empty box; given up, a dashed box that says "Sticker".
+/// DefaultStickerImage: a default sticker's picture for the theme, `size` a side, with its name as its tooltip. With
+/// motion reduced, its still picture, and its animation while the pointer is on it; the animation alone, as any picture
+/// that moves, while the still picture is on its way. While it loads, an empty box; given up, a dashed box that says
+/// "Sticker".
 pub fn sticker_image(id: &str, size: f32, th: &Theme) -> AnyElement {
-    match draw_of(id) {
-        Draw::Ready { name, light, dark } => {
-            let src = if th.mode == crate::theme::Mode::Dark { dark } else { light };
-            let name: SharedString = if name.is_empty() { t("chat_sticker_alt").into() } else { name.into() };
-            div()
-                .id(SharedString::from(format!("dstk-{id}-{size}")))
-                .size(px(size))
-                .flex_none()
-                .child(crate::ui::picture::picture(src, size, size, ObjectFit::Contain).size_full().object_fit(ObjectFit::Contain))
-                .tooltip(crate::ui::tooltip::tip(name, None))
+    let on_dark = th.mode == crate::theme::Mode::Dark;
+    let animation = draw_of(id, false);
+    let still = if crate::motion::reduced() { draw_of(id, true) } else { Draw::Failed };
+    let ready = |d: &Draw| match d {
+        Draw::Ready { name, light, dark } => Some((name.clone(), if on_dark { dark.clone() } else { light.clone() })),
+        _ => None,
+    };
+    let picture = |src: SharedString| crate::ui::picture::picture(src, size, size, ObjectFit::Contain).size_full().object_fit(ObjectFit::Contain);
+    let tip = |name: String| crate::ui::tooltip::tip(if name.is_empty() { t("chat_sticker_alt") } else { name }, None);
+    let boxed = div().id(SharedString::from(format!("dstk-{id}-{size}"))).size(px(size)).flex_none();
+    match (ready(&still), ready(&animation)) {
+        // Its own motion: the still picture at rest, the animation (once it came) under the pointer.
+        (Some((name, rest)), moving) => {
+            let pointed = moving.map_or(rest.clone(), |(_, src)| src);
+            crate::ui::lit(boxed)
+                .child(crate::ui::lit_part(picture(rest).own_motion(), picture(pointed).own_motion()))
+                .tooltip(tip(name))
                 .into_any_element()
         }
-        Draw::Failed => div()
+        (None, Some((name, src))) => boxed.child(picture(src)).tooltip(tip(name)).into_any_element(),
+        (None, None) if animation == Draw::Failed && still == Draw::Failed => div()
             .size(px(size))
             .flex_none()
             .flex()
@@ -335,7 +357,7 @@ pub fn sticker_image(id: &str, size: f32, th: &Theme) -> AnyElement {
             .text_color(th.c.ink2)
             .child(t("chat_sticker_alt"))
             .into_any_element(),
-        Draw::Loading => div().size(px(size)).flex_none().into_any_element(),
+        (None, None) => div().size(px(size)).flex_none().into_any_element(),
     }
 }
 
@@ -375,8 +397,11 @@ mod tests {
         assert!(find(&m, "ghost/none").is_none());
         // The files with their ?v=, the animated WebP drawn.
         let wave = find(&m, "ghost/wave").unwrap();
-        assert_eq!(drawn_file(wave, true), "/stickers/ghost/wave/dark.webp?v=1");
-        assert_eq!(drawn_file(wave, false), "/stickers/ghost/wave/light.webp?v=1");
+        assert_eq!(drawn_file(wave, true, false), "/stickers/ghost/wave/dark.webp?v=1");
+        assert_eq!(drawn_file(wave, false, false), "/stickers/ghost/wave/light.webp?v=1");
+        // With motion reduced, its still picture (stickerFile, #399).
+        assert_eq!(drawn_file(wave, true, true), "/stickers/ghost/wave/dark.still.webp?v=1");
+        assert_eq!(drawn_file(wave, false, true), "/stickers/ghost/wave/light.still.webp?v=1");
     }
 
     #[test]

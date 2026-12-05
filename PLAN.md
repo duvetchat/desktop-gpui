@@ -35,7 +35,14 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   accent's spacing form, which a key typed outside the fields put in the message box, taking the key from
   TranslateMessage, so Windows made nothing of it with the next key (#323). `HitboxId::is_hovered_at` says, while
   painting, whether a hitbox would be hovered with the mouse at any point, as `is_hovered` says at the mouse's: a jump
-  mark goes only where its row shows, not under what's drawn over it (#343).
+  mark goes only where its row shows, not under what's drawn over it (#343). `Window::paint_moving` paints a surface
+  moved (its opacity, a scale and a move, which the scene applies to each primitive as it's inserted), and keeps what
+  it painted last: once a frame no longer paints it, that goes on showing over the frame for its exit, with no hitbox,
+  listener or focus of its own (`motion::surface`, #400). A picture such a surface shows stays in the atlas while it
+  does: `Window::drop_image` holds the drop of one that a surface painted last frame or leaving shows, and takes it out
+  once none does (`drop_held_images`), as its exit would otherwise draw a tile that's gone. A surface's pictures are
+  those the frame painted in it (`Frame::images`), a cached view's replayed in it included; a change of the window's
+  scale ends the exits, whose paint is in the old scale's pixels.
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

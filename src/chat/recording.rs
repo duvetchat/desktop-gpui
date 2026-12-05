@@ -5,8 +5,9 @@
 //! catch does.
 use std::time::{Duration, Instant};
 
-use gpui::{Animation, AnimationExt, AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
+use gpui::{Animation, AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 
+use crate::motion::Moving;
 use crate::audio::record::Recorder;
 use crate::i18n::t;
 use crate::shell::AppView;
@@ -151,8 +152,7 @@ impl AppView {
         let dot: AnyElement = if paused {
             dot.into_any_element()
         } else {
-            dot.with_animation("rec-dot", Animation::new(Duration::from_millis(1200)).repeat(), |d, t| d.opacity(1. - 0.65 * (1. - (2. * t - 1.).abs())))
-                .into_any_element()
+            dot.moving("rec-dot", Animation::new(Duration::from_millis(1200)).repeat(), |d, t| d.opacity(1. - 0.65 * (1. - (2. * t - 1.).abs())))
         };
         let time = div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(crate::audio::decode::format_duration(seconds as f64));
         // rec-bar: each bar grows from 6 to 22 px and back over 1.4 s, nine phases 80 ms apart.
@@ -163,13 +163,12 @@ impl AppView {
                 bar.into_any_element()
             } else {
                 let phase = (i % 9) as f32 * 0.08 / 1.4;
-                bar.with_animation(SharedString::from(format!("rec-bar-{i}")), Animation::new(Duration::from_millis(1400)).repeat(), move |d, t| {
+                bar.moving(SharedString::from(format!("rec-bar-{i}")), Animation::new(Duration::from_millis(1400)).repeat(), move |d, t| {
                     let t = (t + phase).fract();
                     let up = 1. - (2. * t - 1.).abs();
                     let eased = up * up * (3. - 2. * up);
                     d.h(px(6. + 16. * eased))
                 })
-                .into_any_element()
             });
         }
         let state = div().flex_none().text_size(px(12.)).text_color(th.c.ink2).child(if paused { t("chat_recording_paused") } else { t("chat_recording_on") });

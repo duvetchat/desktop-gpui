@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{AnimationExt, AnyElement, Context, FontWeight, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, prelude::*, px, relative};
+use gpui::{AnyElement, Context, FontWeight, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, prelude::*, px, relative};
 
+use crate::motion::Moving;
 use crate::chat::voice_stage::{self, Choice, Tile, TileKind};
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -188,7 +189,7 @@ impl AppView {
                 .rounded_full()
                 .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.18), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.) }])
                 .when(speaking, |d| {
-                    d.child(div().absolute().inset_0().with_animation(SharedString::from(format!("breath-{key}")), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
+                    d.child(div().absolute().inset_0().moving(SharedString::from(format!("breath-{key}")), gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(), move |d, t| {
                         let w = 3. + 9. * super::voice_room::breath(t);
                         d.child(div().absolute().top(px(-w)).left(px(-w)).size(px(px_size + 2. * w)).rounded_full().bg(crate::theme::mix_alpha(alive, 0.08 * super::voice_room::breath(t))))
                     }))

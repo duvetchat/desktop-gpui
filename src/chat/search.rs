@@ -1049,7 +1049,10 @@ impl AppView {
         let left = (bounds.right() - w).max(px(10.));
         let top = bounds.bottom() + px(8.);
         let k = leaf.to_string();
-        Some(
+        // float-in and fade-in, and float-out once it's closed (#400).
+        Some(crate::motion::surface(
+            crate::motion::Surface::Float,
+            SharedString::from(format!("search-panel-shown-{leaf}")),
             panel
                 .left(left)
                 .top(top)
@@ -1069,7 +1072,7 @@ impl AppView {
                     }
                 }))
                 .into_any_element(),
-        )
+        ))
     }
 }
 

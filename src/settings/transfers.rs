@@ -953,7 +953,7 @@ impl AppView {
                     })
                     .collect();
                 let view = cx.entity().downgrade();
-                out.push(ui::select::select_menu(d.target_bounds.get(), items, move |_, cx| {
+                out.push(ui::select::select_menu(d.target_bounds.get(), items, None, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if let Some(d) = this.transfers.move_dialog.as_mut() {
                             d.target_open = false;

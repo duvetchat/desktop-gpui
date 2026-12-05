@@ -286,6 +286,23 @@ impl AppView {
         ];
         out.push(recipes::group(Some(t("settings_layout_title")), None, false, rows, cx));
 
+        // Accessibility: reduced motion, saved on this device (#399): as the system asks, or on or off whatever it asks.
+        let motion = {
+            use crate::motion::Pref;
+            const PREFS: [Pref; 3] = [Pref::System, Pref::Reduce, Pref::Full];
+            let picked = crate::motion::pref();
+            let labels: Vec<String> = ["settings_motion_system", "settings_motion_on", "settings_motion_off"].iter().map(|k| t(k)).collect();
+            let width = segmented_width(&labels);
+            let opts: Vec<(String, bool)> = labels.into_iter().zip(PREFS).map(|(label, pref)| (label, pref == picked)).collect();
+            let v = cx.entity().downgrade();
+            segmented("seg-motion", &opts, width, move |i, _, cx| {
+                crate::motion::set_pref(PREFS[i], cx);
+                let _ = v.update(cx, |_, cx| cx.notify());
+            }, cx)
+        };
+        let rows = vec![recipes::row(None, t("settings_motion_label"), Some(t("settings_motion_line")), false, vec![motion], cx)];
+        out.push(recipes::group(Some(t("settings_accessibility_title")), None, false, rows, cx));
+
         // Code blocks: a VS Code theme's URL, and a preview.
         if let Some(f) = self.settings.as_ref().map(|s| &s.app_media) {
             let typed = !f.code_theme.read(cx).text().is_empty();
@@ -454,7 +471,7 @@ impl AppView {
         let _ = window;
         // The list scrolls past 20rem, as the source's Select.Content.
         let options = vec![div().id("lang-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().children(options).into_any_element()];
-        Some(ui::select::select_menu(f.language.get(), options, move |_, cx| {
+        Some(ui::select::select_menu(f.language.get(), options, Some(crate::motion::Surface::Float), move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.media_form() {
                     f.language_open = false;

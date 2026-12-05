@@ -198,7 +198,10 @@ impl AppView {
                         vec![items]
                     })
                 };
-                list = list.child(
+                // A call comes with fade-in and goes with its `out:fade` (#400).
+                list = list.child(crate::motion::surface(
+                    crate::motion::Surface::Fade,
+                    SharedString::from(format!("now-call-shown-{id}")),
                     card(&th)
                         .on_mouse_down(gpui::MouseButton::Right, menu)
                         .child(
@@ -232,7 +235,7 @@ impl AppView {
                                 });
                             }))
                         })),
-                );
+                ));
             }
             for req in &requests {
                 let other = req.other(me.as_deref());

@@ -35,12 +35,12 @@ pub fn select_field(id: impl Into<ElementId>, text: impl Into<SharedString>, bou
 
 /// The options' menu under the field, or over it where there's no room below, as Chromium opens a select's popup: each a
 /// check item, the chosen one ticked; a press outside closes it.
-pub fn select_menu(field: Bounds<Pixels>, options: Vec<AnyElement>, on_dismiss: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+pub fn select_menu(field: Bounds<Pixels>, options: Vec<AnyElement>, moves: Option<crate::motion::Surface>, on_dismiss: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     // As wide as its field, as a native select's list is: a strut inside the panel's 6 px padding.
     let mut items = vec![div().w(field.size.width - px(12.)).h(px(0.)).into_any_element()];
     items.extend(options);
     let under = super::floating::Anchor::new(field, super::floating::Side::Bottom, super::floating::Align::Start, px(4.));
-    super::menu::popover_panel(super::menu::Place::Beside(under), items, on_dismiss, cx).into_any_element()
+    super::menu::popover_panel(super::menu::Place::Beside(under), items, moves, on_dismiss, cx).into_any_element()
 }
 
 /// pillClass: a 28 px chip, the chosen one in the chosen fill and its ink, the others raised.

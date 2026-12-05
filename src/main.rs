@@ -34,6 +34,7 @@ mod licenses;
 mod local_time;
 mod media;
 mod memory;
+mod motion;
 mod storage;
 mod theme;
 mod toasts;
@@ -69,6 +70,7 @@ fn main() {
     }
     Application::new().with_assets(assets::Assets).with_http_client(http::UreqClient::new()).run(|cx: &mut App| {
         fonts::load(cx);
+        motion::init(cx);
         // Dark until the window says what the system's appearance is (theme::apply, as it opens).
         cx.set_global(Theme::new(Mode::Dark));
         app::init(cx);

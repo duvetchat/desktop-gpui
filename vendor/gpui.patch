@@ -480,6 +480,211 @@
      }
  }
  
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -32,10 +32,16 @@
+     pub(crate) monochrome_sprites: Vec<MonochromeSprite>,
+     pub(crate) polychrome_sprites: Vec<PolychromeSprite>,
+     pub(crate) surfaces: Vec<PaintSurface>,
++    /// How what's painted now is moved: the motion of the surfaces being painted (`Window::paint_moving`).
++    pub(crate) motion: SceneMotion,
++    /// What the surfaces being painted that can leave painted, the innermost last, which keeps what it paints.
++    pub(crate) captures: Vec<Capture>,
+ }
+ 
+ impl Scene {
+     pub fn clear(&mut self) {
++        self.motion = SceneMotion::NONE;
++        self.captures.clear();
+         self.paint_operations.clear();
+         self.primitive_bounds.clear();
+         self.layer_stack.clear();
+@@ -53,6 +59,10 @@
+     }
+ 
+     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
++        self.push_moved_layer(self.motion.bounds(bounds));
++    }
++
++    fn push_moved_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+         let order = self.primitive_bounds.insert(bounds);
+         self.layer_stack.push(order);
+         self.paint_operations
+@@ -66,6 +76,13 @@
+ 
+     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+         let mut primitive = primitive.into();
++        self.motion.apply(&mut primitive);
++        self.insert_moved(primitive);
++    }
++
++    /// Inserts a primitive already moved as it's to be drawn: one painted (`insert_primitive`), one painted in an
++    /// earlier frame (`replay`), or a leaving surface's (`Window::paint_moving`).
++    pub(crate) fn insert_moved(&mut self, mut primitive: Primitive) {
+         let clipped_bounds = primitive
+             .bounds()
+             .intersect(&primitive.content_mask().bounds);
+@@ -110,15 +127,19 @@
+                 self.surfaces.push(surface.clone());
+             }
+         }
++        if let Some(capture) = self.captures.last_mut() {
++            capture.primitives.push(primitive.clone());
++        }
+         self.paint_operations
+             .push(PaintOperation::Primitive(primitive));
+     }
+ 
++    // What an earlier frame painted, as it was drawn then: moved already.
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+         for operation in &prev_scene.paint_operations[range] {
+             match operation {
+-                PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+-                PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
++                PaintOperation::Primitive(primitive) => self.insert_moved(primitive.clone()),
++                PaintOperation::StartLayer(bounds) => self.push_moved_layer(*bounds),
+                 PaintOperation::EndLayer => self.pop_layer(),
+             }
+         }
+@@ -206,6 +227,138 @@
+     Surface(PaintSurface),
+ }
+ 
++/// What a surface that can leave painted (`Window::paint_moving`): its primitives, as they're drawn, and the pictures
++/// they show, which stay in the atlas while they show (`Window::drop_image`).
++#[derive(Default)]
++pub(crate) struct Capture {
++    pub(crate) primitives: Vec<Primitive>,
++    pub(crate) images: Vec<crate::ImageId>,
++}
++
++/// What a surface's paint is moved by as it comes or goes (`Window::paint_moving`), in the scene's pixels: its
++/// opacity, and each point `p` taken to `p * scale + translate`.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct SceneMotion {
++    pub(crate) opacity: f32,
++    pub(crate) scale: f32,
++    pub(crate) translate: Point<f32>,
++}
++
++impl Default for SceneMotion {
++    fn default() -> Self {
++        Self::NONE
++    }
++}
++
++impl SceneMotion {
++    pub(crate) const NONE: SceneMotion = SceneMotion { opacity: 1., scale: 1., translate: Point { x: 0., y: 0. } };
++
++    /// This motion, then `outer`'s: what a surface inside another paints is moved by both.
++    pub(crate) fn then(self, outer: SceneMotion) -> SceneMotion {
++        SceneMotion {
++            opacity: self.opacity * outer.opacity,
++            scale: self.scale * outer.scale,
++            translate: Point {
++                x: self.translate.x * outer.scale + outer.translate.x,
++                y: self.translate.y * outer.scale + outer.translate.y,
++            },
++        }
++    }
++
++    fn len(&self, len: ScaledPixels) -> ScaledPixels {
++        ScaledPixels(len.0 * self.scale)
++    }
++
++    fn point(&self, p: Point<ScaledPixels>) -> Point<ScaledPixels> {
++        point(ScaledPixels(p.x.0 * self.scale + self.translate.x), ScaledPixels(p.y.0 * self.scale + self.translate.y))
++    }
++
++    pub(crate) fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++        if *self == Self::NONE {
++            return bounds;
++        }
++        Bounds {
++            origin: self.point(bounds.origin),
++            size: Size { width: self.len(bounds.size.width), height: self.len(bounds.size.height) },
++        }
++    }
++
++    fn corners(&self, corners: &mut Corners<ScaledPixels>) {
++        corners.top_left = self.len(corners.top_left);
++        corners.top_right = self.len(corners.top_right);
++        corners.bottom_right = self.len(corners.bottom_right);
++        corners.bottom_left = self.len(corners.bottom_left);
++    }
++
++    /// Moves `primitive` as this motion says: where it's drawn and clipped, its corners, edges and blur, and its
++    /// opacity.
++    pub(crate) fn apply(&self, primitive: &mut Primitive) {
++        if *self == Self::NONE {
++            return;
++        }
++        let opacity = self.opacity;
++        match primitive {
++            Primitive::Shadow(shadow) => {
++                shadow.bounds = self.bounds(shadow.bounds);
++                shadow.content_mask.bounds = self.bounds(shadow.content_mask.bounds);
++                self.corners(&mut shadow.corner_radii);
++                shadow.blur_radius = self.len(shadow.blur_radius);
++                shadow.color = shadow.color.opacity(opacity);
++            }
++            Primitive::Quad(quad) => {
++                quad.bounds = self.bounds(quad.bounds);
++                quad.content_mask.bounds = self.bounds(quad.content_mask.bounds);
++                self.corners(&mut quad.corner_radii);
++                let widths = &mut quad.border_widths;
++                (widths.top, widths.right, widths.bottom, widths.left) =
++                    (self.len(widths.top), self.len(widths.right), self.len(widths.bottom), self.len(widths.left));
++                quad.background = quad.background.opacity(opacity);
++                quad.border_color = quad.border_color.opacity(opacity);
++            }
++            Primitive::Path(path) => {
++                path.bounds = self.bounds(path.bounds);
++                path.content_mask.bounds = self.bounds(path.content_mask.bounds);
++                for vertex in &mut path.vertices {
++                    vertex.xy_position = self.point(vertex.xy_position);
++                    vertex.content_mask.bounds = self.bounds(vertex.content_mask.bounds);
++                }
++                path.color = path.color.opacity(opacity);
++            }
++            Primitive::Underline(underline) => {
++                underline.bounds = self.bounds(underline.bounds);
++                underline.content_mask.bounds = self.bounds(underline.content_mask.bounds);
++                underline.thickness = self.len(underline.thickness);
++                underline.color = underline.color.opacity(opacity);
++            }
++            Primitive::MonochromeSprite(sprite) => {
++                // A sprite drawn turned (an icon's transformation) is moved by its matrix, which the shader applies
++                // after placing it in its bounds; any other by its bounds.
++                if sprite.transformation == TransformationMatrix::unit() {
++                    sprite.bounds = self.bounds(sprite.bounds);
++                } else {
++                    let moved = TransformationMatrix {
++                        rotation_scale: [[self.scale, 0.0], [0.0, self.scale]],
++                        translation: [self.translate.x, self.translate.y],
++                    };
++                    sprite.transformation = moved.compose(sprite.transformation);
++                }
++                sprite.content_mask.bounds = self.bounds(sprite.content_mask.bounds);
++                sprite.color = sprite.color.opacity(opacity);
++            }
++            Primitive::PolychromeSprite(sprite) => {
++                sprite.bounds = self.bounds(sprite.bounds);
++                sprite.content_mask.bounds = self.bounds(sprite.content_mask.bounds);
++                self.corners(&mut sprite.corner_radii);
++                sprite.opacity *= opacity;
++            }
++            Primitive::Surface(surface) => {
++                surface.bounds = self.bounds(surface.bounds);
++                surface.content_mask.bounds = self.bounds(surface.content_mask.bounds);
++            }
++        }
++    }
++}
++
+ impl Primitive {
+     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
+         match self {
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -515,6 +515,15 @@
@@ -498,3 +703,346 @@
      fn next(mut self) -> HitboxId {
          HitboxId(self.0.wrapping_add(1))
      }
+@@ -678,6 +687,10 @@
+     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
+     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
++    /// The surfaces painted (`Window::paint_moving`), and where in the scene each started.
++    pub(crate) surfaces: Vec<(SmallVec<[ElementId; 32]>, usize)>,
++    /// The pictures painted (`Window::paint_image`), and where in the scene each is, in the scene's order.
++    pub(crate) images: Vec<(usize, crate::ImageId)>,
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -724,6 +737,8 @@
+             input_handlers: Vec::new(),
+             tooltip_requests: Vec::new(),
+             cursor_styles: Vec::new(),
++            surfaces: Vec::new(),
++            images: Vec::new(),
+ 
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds: FxHashMap::default(),
+@@ -746,6 +761,8 @@
+         self.input_handlers.clear();
+         self.tooltip_requests.clear();
+         self.cursor_styles.clear();
++        self.surfaces.clear();
++        self.images.clear();
+         self.hitboxes.clear();
+         self.window_control_hitboxes.clear();
+         self.deferred_draws.clear();
+@@ -815,6 +832,90 @@
+     }
+ }
+ 
++/// How a surface (`Window::paint_moving`) is moved as it comes or goes: its opacity, a scale about `origin`, a
++/// fraction of its bounds (`point(0.5, 0.5)` its middle), then a move by `offset`.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct SurfaceMotion {
++    /// What its opacity is multiplied by.
++    pub opacity: f32,
++    /// Its size, as a fraction of its own.
++    pub scale: f32,
++    /// Where in its bounds it scales about, as fractions of its width and height.
++    pub origin: Point<f32>,
++    /// How far it's moved.
++    pub offset: Point<Pixels>,
++}
++
++impl SurfaceMotion {
++    /// No motion: the surface as it's laid out.
++    pub const NONE: SurfaceMotion = SurfaceMotion {
++        opacity: 1.,
++        scale: 1.,
++        origin: Point { x: 0.5, y: 0.5 },
++        offset: Point { x: Pixels(0.), y: Pixels(0.) },
++    };
++
++    /// The motion `progress` of the way from none to this one.
++    pub fn at(&self, progress: f32) -> SurfaceMotion {
++        SurfaceMotion {
++            opacity: 1. + (self.opacity - 1.) * progress,
++            scale: 1. + (self.scale - 1.) * progress,
++            origin: self.origin,
++            offset: Point { x: Pixels(self.offset.x.0 * progress), y: Pixels(self.offset.y.0 * progress) },
++        }
++    }
++
++    fn in_scene(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> crate::scene::SceneMotion {
++        let about = |start: Pixels, len: Pixels, at: f32| (start.0 + len.0 * at) * scale_factor;
++        let x = about(bounds.origin.x, bounds.size.width, self.origin.x);
++        let y = about(bounds.origin.y, bounds.size.height, self.origin.y);
++        crate::scene::SceneMotion {
++            opacity: self.opacity,
++            scale: self.scale,
++            translate: Point {
++                x: x * (1. - self.scale) + self.offset.x.0 * scale_factor,
++                y: y * (1. - self.scale) + self.offset.y.0 * scale_factor,
++            },
++        }
++    }
++}
++
++/// How a surface leaves (`Window::paint_moving`): what it painted last goes on showing for `duration`, moved from no
++/// motion to `to` along `easing`.
++#[derive(Clone)]
++pub struct SurfaceLeave {
++    /// How long it takes to go.
++    pub duration: Duration,
++    /// Its progress, from 0 to 1, at each fraction of `duration`.
++    pub easing: Rc<dyn Fn(f32) -> f32>,
++    /// Where it ends.
++    pub to: SurfaceMotion,
++}
++
++/// A surface that can leave, as it painted last (`Window::paint_moving`).
++struct Leaving {
++    key: SmallVec<[ElementId; 32]>,
++    bounds: Bounds<Pixels>,
++    /// Where in its frame it was painted, which orders the surfaces leaving together.
++    order: usize,
++    capture: crate::scene::Capture,
++    leave: SurfaceLeave,
++    /// The first frame that didn't paint it.
++    started: Option<Instant>,
++}
++
++/// Takes a picture's frames out of `atlas`.
++fn remove_image(atlas: &dyn PlatformAtlas, data: &RenderImage) {
++    for frame_index in 0..data.frame_count() {
++        let params = RenderImageParams {
++            image_id: data.id,
++            frame_index,
++        };
++
++        atlas.remove(&params.into());
++    }
++}
++
+ /// Holds the state for a specific window.
+ pub struct Window {
+     pub(crate) handle: AnyWindowHandle,
+@@ -846,6 +947,9 @@
+     next_hitbox_id: HitboxId,
+     pub(crate) next_tooltip_id: TooltipId,
+     pub(crate) tooltip_bounds: Option<TooltipBounds>,
++    leaving: Vec<Leaving>,
++    /// The pictures dropped while a surface still showed them (`drop_image`), which go once none does.
++    held_images: Vec<Arc<RenderImage>>,
+     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+     pub(crate) dirty_views: FxHashSet<EntityId>,
+     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
+@@ -1230,6 +1334,8 @@
+             next_hitbox_id: HitboxId(0),
+             next_tooltip_id: TooltipId::default(),
+             tooltip_bounds: None,
++            leaving: Vec::new(),
++            held_images: Vec::new(),
+             dirty_views: FxHashSet::default(),
+             focus_listeners: SubscriberSet::new(),
+             focus_lost_listeners: SubscriberSet::new(),
+@@ -1673,7 +1779,13 @@
+     }
+ 
+     fn bounds_changed(&mut self, cx: &mut App) {
+-        self.scale_factor = self.platform_window.scale_factor();
++        let scale_factor = self.platform_window.scale_factor();
++        // duvet: what the surfaces leaving painted is in the old scale's pixels, so they go now; the refresh paints the
++        // live ones again, and the pictures held for them go after it (`drop_held_images`).
++        if scale_factor != self.scale_factor {
++            self.leaving.clear();
++        }
++        self.scale_factor = scale_factor;
+         self.viewport_size = self.platform_window.content_size();
+         self.display_id = self.platform_window.display().map(|display| display.id());
+ 
+@@ -2081,10 +2193,120 @@
+             tooltip_element.paint(self, cx);
+         }
+ 
++        self.paint_leaving();
++        self.drop_held_images();
++
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         self.paint_inspector_hitbox(cx);
+     }
+ 
++    /// Paints what `f` paints as a surface that comes and goes (a menu, a dialog, a toast), `id` being its element's
++    /// and `bounds` its bounds: moved by `motion`, as its caller animates its arrival. With `leave`, what it painted
++    /// last is kept: once a frame paints no surface `id`, that goes on showing for `leave`'s time, moved as `leave`
++    /// says, over the frame, and takes no input, as nothing of it is in the frame but its look. A surface inside
++    /// another moves with it, and leaves on its own.
++    pub fn paint_moving(
++        &mut self,
++        id: &GlobalElementId,
++        bounds: Bounds<Pixels>,
++        motion: SurfaceMotion,
++        leave: Option<SurfaceLeave>,
++        f: impl FnOnce(&mut Self),
++    ) {
++        self.invalidator.debug_assert_paint();
++        let key = id.0.clone();
++        let order = self.next_frame.scene.len();
++        self.next_frame.surfaces.push((key.clone(), order));
++        let outer = self.next_frame.scene.motion;
++        self.next_frame.scene.motion = motion.in_scene(bounds, self.scale_factor).then(outer);
++        let images = self.next_frame.images.len();
++        if leave.is_some() {
++            // It paints about what it painted last: a Settings sheet is thousands of primitives a draw.
++            let last = self.leaving.iter().find(|l| l.key == key).map_or(0, |l| l.capture.primitives.len());
++            self.next_frame.scene.captures.push(crate::scene::Capture {
++                primitives: Vec::with_capacity(last),
++                ..Default::default()
++            });
++        }
++        f(self);
++        let mut capture = leave
++            .as_ref()
++            .and_then(|_| self.next_frame.scene.captures.pop());
++        if let Some(capture) = &mut capture {
++            // The pictures it shows: those painted in it, a cached view's replayed in it too (`reuse_paint`).
++            capture.images = self.next_frame.images[images..].iter().map(|(_, id)| *id).collect();
++        }
++        self.next_frame.scene.motion = outer;
++        let at = self.leaving.iter().position(|l| l.key == key);
++        match (leave, capture) {
++            (Some(leave), Some(capture)) => {
++                let leaving = Leaving { key, bounds, order, capture, leave, started: None };
++                match at {
++                    Some(at) => self.leaving[at] = leaving,
++                    None => self.leaving.push(leaving),
++                }
++            }
++            _ => {
++                if let Some(at) = at {
++                    self.leaving.remove(at);
++                }
++            }
++        }
++    }
++
++    /// Paints the surfaces leaving (`paint_moving`): those this frame didn't paint, as they painted last, over
++    /// the frame, until their time is up.
++    fn paint_leaving(&mut self) {
++        if self.leaving.is_empty() {
++            return;
++        }
++        let now = Instant::now();
++        let mut leaving = mem::take(&mut self.leaving);
++        let painted = &self.next_frame.surfaces;
++        let elapsed = |l: &Leaving| {
++            l.started.map_or(0., |started| {
++                now.duration_since(started).as_secs_f32() / l.leave.duration.as_secs_f32()
++            })
++        };
++        leaving.retain_mut(|l| {
++            if painted.iter().any(|(key, _)| *key == l.key) {
++                l.started = None;
++                return true;
++            }
++            l.started.get_or_insert(now);
++            elapsed(l) < 1.
++        });
++        leaving.sort_by_key(|l| l.order);
++        let mut going = false;
++        for l in leaving.iter().filter(|l| l.started.is_some()) {
++            let progress = (l.leave.easing)(elapsed(l).clamp(0., 1.));
++            let motion = l.leave.to.at(progress).in_scene(l.bounds, self.scale_factor);
++            for primitive in &l.capture.primitives {
++                let mut primitive = primitive.clone();
++                motion.apply(&mut primitive);
++                self.next_frame.scene.insert_moved(primitive);
++            }
++            going = true;
++        }
++        self.leaving = leaving;
++        if going {
++            self.on_next_frame(|window, _| window.invalidator.set_dirty(true));
++        }
++    }
++
++    /// Takes out of the atlas the pictures whose drop waited for the surfaces showing them (`drop_image`), once none
++    /// of the surfaces painted or leaving (`paint_leaving`) shows them.
++    fn drop_held_images(&mut self) {
++        let (leaving, atlas) = (&self.leaving, &*self.sprite_atlas);
++        self.held_images.retain(|data| {
++            let shown = leaving.iter().any(|l| l.capture.images.contains(&data.id));
++            if !shown {
++                remove_image(atlas, data);
++            }
++            shown
++        });
++    }
++
+     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
+         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
+@@ -2322,10 +2544,28 @@
+ 
+         self.text_system
+             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
++        let start = self.next_frame.scene.len();
+         self.next_frame.scene.replay(
+             range.start.scene_index..range.end.scene_index,
+             &self.rendered_frame.scene,
+         );
++        // The surfaces painted in what's reused are painted again with it.
++        for (key, index) in &self.rendered_frame.surfaces {
++            if (range.start.scene_index..range.end.scene_index).contains(index) {
++                self.next_frame
++                    .surfaces
++                    .push((key.clone(), start + index - range.start.scene_index));
++            }
++        }
++        // And so are its pictures, which a surface it's reused in shows (`paint_moving`).
++        let images = &self.rendered_frame.images;
++        let from = images.partition_point(|(index, _)| *index < range.start.scene_index);
++        let to = images.partition_point(|(index, _)| *index < range.end.scene_index);
++        self.next_frame.images.extend(
++            images[from..to]
++                .iter()
++                .map(|(index, id)| (start + index - range.start.scene_index, *id)),
++        );
+     }
+ 
+     /// Push a text style onto the stack, and call a function with that style active.
+@@ -3159,6 +3399,12 @@
+         let corner_radii = corner_radii.scale(scale_factor);
+         let opacity = self.element_opacity();
+ 
++        // duvet: a surface that can leave keeps the pictures painted in it in the atlas while it shows them
++        // (`paint_moving`, `drop_image`); one dropped while a surface showed it, drawn again, stays, as GPUI keeps one
++        // drawn again after its drop.
++        self.next_frame.images.push((self.next_frame.scene.len(), data.id));
++        self.held_images.retain(|held| held.id != data.id);
++
+         self.next_frame.scene.insert_primitive(PolychromeSprite {
+             order: 0,
+             pad: 0,
+@@ -3194,17 +3440,16 @@
+         });
+     }
+ 
+-    /// Removes an image from the sprite atlas.
++    /// Removes an image from the sprite atlas: at once, or once no surface leaving (`paint_moving`) shows it.
+     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+-        for frame_index in 0..data.frame_count() {
+-            let params = RenderImageParams {
+-                image_id: data.id,
+-                frame_index,
+-            };
+-
+-            self.sprite_atlas.remove(&params.clone().into());
++        // duvet: a surface leaving draws what it painted last, its pictures' tiles too, until it's gone: a picture it
++        // shows goes then (`drop_held_images`), or a frame would draw a tile that's gone. A drop comes before the paint
++        // that makes the surfaces' new captures, so this looks at what they painted last, which `leaving` holds.
++        if self.leaving.iter().any(|l| l.capture.images.contains(&data.id)) {
++            self.held_images.push(data);
++            return Ok(());
+         }
+-
++        remove_image(&*self.sprite_atlas, &data);
+         Ok(())
+     }
+ 

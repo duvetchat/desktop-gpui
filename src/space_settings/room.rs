@@ -567,7 +567,12 @@ impl AppView {
                             cx.notify();
                         });
                     })
-                    .child(menu.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                    // float-in and fade-in, and its `out:scale` from 0.97 (#400).
+                    .child(crate::motion::surface(
+                        crate::motion::Surface::AddRole,
+                        "room-ow-add-shown",
+                        menu.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    )),
             )
             .with_priority(3)
             .into_any_element(),

@@ -319,7 +319,10 @@ impl AppView {
                 .w(vp.width)
                 .flex()
                 .justify_center()
-                .child(
+                // toast-in, and its `out:fly` 14 px down (#400).
+                .child(crate::motion::surface(
+                    crate::motion::Surface::Toast,
+                    "e2e-gate-shown",
                     div()
                         .id("e2e-gate")
                         .occlude()
@@ -347,7 +350,7 @@ impl AppView {
                             this.gate.hidden_for = Some(hide_key.clone());
                             cx.notify();
                         }), cx).tooltip(ui::tooltip::tip(t("e2e_dismiss"), None))),
-                )
+                ))
                 .into_any_element(),
         )
     }

@@ -415,9 +415,10 @@ impl AppView {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .bg(th.c.scrim)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close_switcher(cx)))
-                    .child(panel),
+                    // SCRIM's scrim-in and scrim-out, and the switcher's pop and pop-out about its top, each its own.
+                    .child(crate::motion::surface(crate::motion::Surface::Scrim, "switcher-shade", div().absolute().inset_0().size_full().bg(th.c.scrim)))
+                    .child(crate::motion::surface(crate::motion::Surface::Pop, "switcher-panel", panel)),
             )
             .with_priority(2)
             .into_any_element(),

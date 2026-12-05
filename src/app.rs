@@ -60,6 +60,13 @@ impl Router {
             }));
         })
         .detach();
+        // The system's reduced motion, read again as the window comes forward (motion::read_system).
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::motion::read_system(cx);
+            }
+        })
+        .detach();
         window.on_window_should_close(cx, |window, _| {
             crate::window_place::keep_now(window);
             true

@@ -3,9 +3,10 @@
 //! while all of them record a voice note; and the sentence a chat's row and tooltips say it with.
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{Animation, AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 use crate::i18n::tv;
+use crate::motion::Moving;
 use crate::shell::AppView;
 use crate::store::state::{State, TYPING_TIMEOUT_MS, Typer};
 use crate::ui;
@@ -52,11 +53,11 @@ pub fn typing_mark(key: &str, typers: &[Typer], size: f32, ink: Hsla, danger: Hs
     let mark = div().size(px(size)).flex_none().flex().items_center().justify_center().gap(px(1.));
     if all_recording {
         return mark
-            .child(div().child(ui::lucide("mic", size, danger)).with_animation(SharedString::from(format!("typing-mic-{key}")), Animation::new(Duration::from_millis(2000)).repeat(), move |d, t| d.opacity(0.5 + 0.5 * (std::f32::consts::TAU * t).cos().abs())))
+            .child(div().child(ui::lucide("mic", size, danger)).moving(SharedString::from(format!("typing-mic-{key}")), Animation::new(Duration::from_millis(2000)).repeat(), move |d, t| d.opacity(0.5 + 0.5 * (std::f32::consts::TAU * t).cos().abs())))
             .into_any_element();
     }
     let dot = |i: usize| {
-        div().size(px(4.)).rounded_full().bg(ink).with_animation(SharedString::from(format!("typing-dot-{key}-{i}")), Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
+        div().size(px(4.)).rounded_full().bg(ink).moving(SharedString::from(format!("typing-dot-{key}-{i}")), Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
             // ease-in-out up to -4 px at 30 %, back by 60 %, resting after; each dot 0.2 s later.
             let p = (t + 1. - i as f32 / 6.) % 1.;
             let up = if p < 0.3 { p / 0.3 } else if p < 0.6 { 1. - (p - 0.3) / 0.3 } else { 0. };

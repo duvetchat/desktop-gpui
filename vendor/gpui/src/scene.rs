@@ -32,10 +32,16 @@ pub(crate) struct Scene {
     pub(crate) monochrome_sprites: Vec<MonochromeSprite>,
     pub(crate) polychrome_sprites: Vec<PolychromeSprite>,
     pub(crate) surfaces: Vec<PaintSurface>,
+    /// How what's painted now is moved: the motion of the surfaces being painted (`Window::paint_moving`).
+    pub(crate) motion: SceneMotion,
+    /// What the surfaces being painted that can leave painted, the innermost last, which keeps what it paints.
+    pub(crate) captures: Vec<Capture>,
 }
 
 impl Scene {
     pub fn clear(&mut self) {
+        self.motion = SceneMotion::NONE;
+        self.captures.clear();
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
@@ -53,6 +59,10 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+        self.push_moved_layer(self.motion.bounds(bounds));
+    }
+
+    fn push_moved_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert(bounds);
         self.layer_stack.push(order);
         self.paint_operations
@@ -66,6 +76,13 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
+        self.motion.apply(&mut primitive);
+        self.insert_moved(primitive);
+    }
+
+    /// Inserts a primitive already moved as it's to be drawn: one painted (`insert_primitive`), one painted in an
+    /// earlier frame (`replay`), or a leaving surface's (`Window::paint_moving`).
+    pub(crate) fn insert_moved(&mut self, mut primitive: Primitive) {
         let clipped_bounds = primitive
             .bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -110,15 +127,19 @@ impl Scene {
                 self.surfaces.push(surface.clone());
             }
         }
+        if let Some(capture) = self.captures.last_mut() {
+            capture.primitives.push(primitive.clone());
+        }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
     }
 
+    // What an earlier frame painted, as it was drawn then: moved already.
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
-                PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
+                PaintOperation::Primitive(primitive) => self.insert_moved(primitive.clone()),
+                PaintOperation::StartLayer(bounds) => self.push_moved_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
         }
@@ -204,6 +225,138 @@ pub(crate) enum Primitive {
     MonochromeSprite(MonochromeSprite),
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
+}
+
+/// What a surface that can leave painted (`Window::paint_moving`): its primitives, as they're drawn, and the pictures
+/// they show, which stay in the atlas while they show (`Window::drop_image`).
+#[derive(Default)]
+pub(crate) struct Capture {
+    pub(crate) primitives: Vec<Primitive>,
+    pub(crate) images: Vec<crate::ImageId>,
+}
+
+/// What a surface's paint is moved by as it comes or goes (`Window::paint_moving`), in the scene's pixels: its
+/// opacity, and each point `p` taken to `p * scale + translate`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SceneMotion {
+    pub(crate) opacity: f32,
+    pub(crate) scale: f32,
+    pub(crate) translate: Point<f32>,
+}
+
+impl Default for SceneMotion {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl SceneMotion {
+    pub(crate) const NONE: SceneMotion = SceneMotion { opacity: 1., scale: 1., translate: Point { x: 0., y: 0. } };
+
+    /// This motion, then `outer`'s: what a surface inside another paints is moved by both.
+    pub(crate) fn then(self, outer: SceneMotion) -> SceneMotion {
+        SceneMotion {
+            opacity: self.opacity * outer.opacity,
+            scale: self.scale * outer.scale,
+            translate: Point {
+                x: self.translate.x * outer.scale + outer.translate.x,
+                y: self.translate.y * outer.scale + outer.translate.y,
+            },
+        }
+    }
+
+    fn len(&self, len: ScaledPixels) -> ScaledPixels {
+        ScaledPixels(len.0 * self.scale)
+    }
+
+    fn point(&self, p: Point<ScaledPixels>) -> Point<ScaledPixels> {
+        point(ScaledPixels(p.x.0 * self.scale + self.translate.x), ScaledPixels(p.y.0 * self.scale + self.translate.y))
+    }
+
+    pub(crate) fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        if *self == Self::NONE {
+            return bounds;
+        }
+        Bounds {
+            origin: self.point(bounds.origin),
+            size: Size { width: self.len(bounds.size.width), height: self.len(bounds.size.height) },
+        }
+    }
+
+    fn corners(&self, corners: &mut Corners<ScaledPixels>) {
+        corners.top_left = self.len(corners.top_left);
+        corners.top_right = self.len(corners.top_right);
+        corners.bottom_right = self.len(corners.bottom_right);
+        corners.bottom_left = self.len(corners.bottom_left);
+    }
+
+    /// Moves `primitive` as this motion says: where it's drawn and clipped, its corners, edges and blur, and its
+    /// opacity.
+    pub(crate) fn apply(&self, primitive: &mut Primitive) {
+        if *self == Self::NONE {
+            return;
+        }
+        let opacity = self.opacity;
+        match primitive {
+            Primitive::Shadow(shadow) => {
+                shadow.bounds = self.bounds(shadow.bounds);
+                shadow.content_mask.bounds = self.bounds(shadow.content_mask.bounds);
+                self.corners(&mut shadow.corner_radii);
+                shadow.blur_radius = self.len(shadow.blur_radius);
+                shadow.color = shadow.color.opacity(opacity);
+            }
+            Primitive::Quad(quad) => {
+                quad.bounds = self.bounds(quad.bounds);
+                quad.content_mask.bounds = self.bounds(quad.content_mask.bounds);
+                self.corners(&mut quad.corner_radii);
+                let widths = &mut quad.border_widths;
+                (widths.top, widths.right, widths.bottom, widths.left) =
+                    (self.len(widths.top), self.len(widths.right), self.len(widths.bottom), self.len(widths.left));
+                quad.background = quad.background.opacity(opacity);
+                quad.border_color = quad.border_color.opacity(opacity);
+            }
+            Primitive::Path(path) => {
+                path.bounds = self.bounds(path.bounds);
+                path.content_mask.bounds = self.bounds(path.content_mask.bounds);
+                for vertex in &mut path.vertices {
+                    vertex.xy_position = self.point(vertex.xy_position);
+                    vertex.content_mask.bounds = self.bounds(vertex.content_mask.bounds);
+                }
+                path.color = path.color.opacity(opacity);
+            }
+            Primitive::Underline(underline) => {
+                underline.bounds = self.bounds(underline.bounds);
+                underline.content_mask.bounds = self.bounds(underline.content_mask.bounds);
+                underline.thickness = self.len(underline.thickness);
+                underline.color = underline.color.opacity(opacity);
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                // A sprite drawn turned (an icon's transformation) is moved by its matrix, which the shader applies
+                // after placing it in its bounds; any other by its bounds.
+                if sprite.transformation == TransformationMatrix::unit() {
+                    sprite.bounds = self.bounds(sprite.bounds);
+                } else {
+                    let moved = TransformationMatrix {
+                        rotation_scale: [[self.scale, 0.0], [0.0, self.scale]],
+                        translation: [self.translate.x, self.translate.y],
+                    };
+                    sprite.transformation = moved.compose(sprite.transformation);
+                }
+                sprite.content_mask.bounds = self.bounds(sprite.content_mask.bounds);
+                sprite.color = sprite.color.opacity(opacity);
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                sprite.bounds = self.bounds(sprite.bounds);
+                sprite.content_mask.bounds = self.bounds(sprite.content_mask.bounds);
+                self.corners(&mut sprite.corner_radii);
+                sprite.opacity *= opacity;
+            }
+            Primitive::Surface(surface) => {
+                surface.bounds = self.bounds(surface.bounds);
+                surface.content_mask.bounds = self.bounds(surface.content_mask.bounds);
+            }
+        }
+    }
 }
 
 impl Primitive {

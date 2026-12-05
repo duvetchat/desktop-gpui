@@ -478,7 +478,7 @@ impl AppView {
                 // ComponentSelect's Popover: under the field, its start at the field's, 6 px down; over it where the box
                 // leaves no room below.
                 let under = ui::floating::Anchor::new(at, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
-                col = col.child(menu::popover_panel(menu::Place::Beside(under), rows, move |_, cx| {
+                col = col.child(menu::popover_panel(menu::Place::Beside(under), rows, Some(crate::motion::Surface::Float), move |_, cx| {
                     let _ = entity.update(cx, |this, cx| {
                         if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
                             m.choosing = None;

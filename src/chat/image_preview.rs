@@ -112,20 +112,25 @@ impl AppView {
         let fit = (max_w / w).min(max_h / h).min(1.);
         let (bw, bh) = (w * fit * p.scale, h * fit * p.scale);
         let (fw, fh) = (w * fit, h * fit);
-        let picture = match (&p.turned, p.turns) {
-            (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())).id("preview-turned"),
+        // The viewer's picture moves whatever motion is picked (data-own-motion, #399).
+        let picture: crate::ui::picture::Picture = match (&p.turned, p.turns) {
+            (Some((t, image)), turns) if *t == turns && turns != 0 => img(ImageSource::Render(image.clone())).id("preview-turned").into(),
             // A conversation's picture: the bytes this device's core opened.
             _ if p.src.starts_with("sealed:") => match crate::e2e::decrypted::image_of_src(&p.src) {
                 Some(image) => crate::ui::picture::picture_bytes(image, fw, fh, ObjectFit::Contain),
-                None => img(ImageSource::from(SharedString::from(""))).id("preview-sealed"),
+                None => img(ImageSource::from(SharedString::from(""))).id("preview-sealed").into(),
             },
             // Zoomed past the fitted box, the picture whole; the fitted one shows while it loads.
             _ if p.scale > 1. => {
                 let src = p.src.clone();
-                img(ImageSource::from(SharedString::from(p.src.clone()))).with_loading(move || crate::ui::picture::picture(src.clone(), fw, fh, ObjectFit::Contain).size_full().into_any_element()).id("preview-whole")
+                img(ImageSource::from(SharedString::from(p.src.clone())))
+                    .with_loading(move || crate::ui::picture::picture(src.clone(), fw, fh, ObjectFit::Contain).own_motion().size_full().into_any_element())
+                    .id("preview-whole")
+                    .into()
             }
             _ => crate::ui::picture::picture(p.src.clone(), fw, fh, ObjectFit::Contain),
         };
+        let picture = picture.own_motion();
         let left = (f32::from(vp.width) - bw) / 2. + f32::from(p.offset.x);
         let top = (f32::from(vp.height) - bh) / 2. + f32::from(p.offset.y);
         let ink = rgba(0xf2f1eeff);
@@ -175,8 +180,11 @@ impl AppView {
             focus.focus(window);
         }
         let _ = th;
-        // Over every sheet (Settings' Attachments open it too), under the toasts.
-        Some(gpui::deferred(
+        // Over every sheet (Settings' Attachments open it too), under the toasts; the whole viewer comes and goes as its
+        // backdrop does (scrim-in, scrim-out).
+        Some(gpui::deferred(crate::motion::surface(
+            crate::motion::Surface::Scrim,
+            "image-preview-shown",
             div()
                 .id("image-preview")
                 .track_focus(&focus)
@@ -245,7 +253,7 @@ impl AppView {
                 )
                 .child(toolbar)
                 .children(label),
-        )
+        ))
         .with_priority(1050)
         .into_any_element())
     }
