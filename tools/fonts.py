@@ -12,7 +12,8 @@ src/mainview/src/lib/fonts), with fontTools and Google's woff2_decompress (fontT
   advances and side bearings stay the upright's.
 - Fraunces is one variable font, split by script as the others are. Each place the source draws it in gets a static
   cut, a family of its own at that place's axes, made of every subset cut there (#297); GPUI sets no axes, and has no
-  letter-spacing, so the wordmark's tracking is set into its advances.
+  letter-spacing, so the wordmark's tracking is set into its advances. A title's family has a medium face beside its
+  regular one, for the titles the source sets at weight 500 (#359).
 
 It checks what it makes: each subset's glyphs drawn as the subset draws them in the merged face, and each slanted glyph
 the upright's sheared.
@@ -35,8 +36,10 @@ FONTS = "src/mainview/src/lib/fonts"
 FACES = {"inter": (400, 500, 600, 700), "roboto": (400, 500, 700), "fira-mono": (400, 500, 700)}
 # Fraunces' cuts, each a family (theme::faces) at the optical size the source sets for a place: app.css's font-serif-sm,
 # font-serif and font-serif-lg, and AuthScene's wordmark; each with SOFT 50 and WONK 0, as both set them, at font-normal's
-# weight (400).
-FRAUNCES = {"sm": ("Fraunces 24", 24), "md": ("Fraunces 36", 36), "lg": ("Fraunces 72", 72), "wordmark": ("Fraunces Wordmark", 144)}
+# weight (400), and the titles' also at font-medium's (500), which the source sets some in (#359).
+FRAUNCES = {"sm": ("Fraunces 24", 24, (400, 500)), "md": ("Fraunces 36", 36, (400, 500)), "lg": ("Fraunces 72", 72, (400, 500)), "wordmark": ("Fraunces Wordmark", 144, (400,))}
+# Each weight's style, as a face's names say it.
+STYLES = {400: "Regular", 500: "Medium"}
 # The wordmark's tracking-[-0.03em].
 TRACKING = -0.03
 # The browser's synthetic oblique: x moves by a quarter of y.
@@ -115,11 +118,17 @@ def merged(repo, commit, name, location=None):
     return font
 
 
-def fraunces(repo, commit, family, opsz):
-    """A cut of Fraunces under its own family, Regular, the name GPUI asks for (theme::faces)."""
-    font = merged(repo, commit, "fraunces", {"wght": 400, "opsz": opsz, "SOFT": 50, "WONK": 0})
+def fraunces(repo, commit, family, opsz, weight):
+    """A cut of Fraunces under its own family, the name GPUI asks for (theme::faces), named by its weight's style. A
+    family's regular and medium faces share its name and are told apart by their OS/2 weight, which the cut sets: GPUI
+    groups a family's faces by that name on every system, then takes the one nearest the weight asked for (#359)."""
+    style = STYLES[weight]
+    font = merged(repo, commit, "fraunces", {"wght": weight, "opsz": opsz, "SOFT": 50, "WONK": 0})
     for record in font["name"].names:
-        record.string = {1: family, 4: f"{family} Regular", 6: f"{family.replace(' ', '')}-Regular"}.get(record.nameID, record.toUnicode())
+        record.string = {1: family, 2: style, 4: f"{family} {style}", 6: f"{family.replace(' ', '')}-{style}"}.get(record.nameID, record.toUnicode())
+    if style != "Regular":
+        # The family's medium face isn't its regular one (OS/2's REGULAR bit).
+        font["OS/2"].fsSelection &= ~0x40
     return font
 
 
@@ -187,9 +196,10 @@ def main(repo, commit):
             write(font, f"{face}-{weight}.ttf")
             if face == "roboto":
                 write(slanted(font), f"{face}-{weight}-italic.ttf")
-    for cut, (family, opsz) in FRAUNCES.items():
-        font = fraunces(repo, commit, family, opsz)
-        write(tracked(font, TRACKING) if cut == "wordmark" else font, f"fraunces-{cut}.ttf")
+    for cut, (family, opsz, weights) in FRAUNCES.items():
+        for weight in weights:
+            font = fraunces(repo, commit, family, opsz, weight)
+            write(tracked(font, TRACKING) if cut == "wordmark" else font, f"fraunces-{cut}.ttf" if weight == 400 else f"fraunces-{cut}-{weight}.ttf")
 
 
 if __name__ == "__main__":
