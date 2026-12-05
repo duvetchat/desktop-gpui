@@ -1,13 +1,15 @@
 //! StatusMenu: the user panel's menu of the statuses the user can choose (lib/status.ts's STATUS_CHOICES), above its
 //! trigger (side top, align start, 6 px away), 288 px wide. The chosen one carries the check, and choosing it again
 //! does nothing; every item is disabled while a choice is on its way. Every session hears of a change
-//! (USER_STATUS_UPDATE), this one too; the menu shows it at once. Its right-click has the user's own menu (#753), the
-//! same statuses as a choice among its items (sidebar_menus.rs: MenuOf::Me).
+//! (USER_STATUS_UPDATE), this one too; the menu shows it at once. Below the statuses and Set a custom status, the
+//! accounts saved on this device, to switch to, then Add account (#809). Its right-click has the user's own menu
+//! (#753), the same statuses as a choice among its items (sidebar_menus.rs: MenuOf::Me), and no accounts.
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, AppContext, Bounds, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder, px, relative};
 
+use crate::accounts::{self, AccountSwitcherRow, StoredAccount};
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::store::store;
@@ -18,9 +20,10 @@ use crate::ui::{self, menu, toast::Kind};
 /// STATUS_CHOICES: online and do not disturb, each with its note.
 pub const STATUS_CHOICES: [(u8, &str, &str); 2] = [(1, "status_online", "status_online_note"), (2, "status_dnd", "status_dnd_note")];
 
-/// The menu, open: where its trigger is.
+/// The menu, open: where its trigger is, and the accounts saved on this device, as it opened (#809).
 pub struct StatusMenuOpen {
     pub trigger: Bounds<Pixels>,
+    pub accounts: Vec<StoredAccount>,
 }
 
 /// chosenStatus: do not disturb, or else online.
@@ -49,8 +52,9 @@ pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chos
         .text_color(th.c.ink)
         .when(saving, |d| d.opacity(0.45))
         .when(!saving, |d| d.cursor_pointer().hover(move |s| s.bg(tint)).on_click(on_pick))
-        // The dot that stands alone, do not disturb's bar in the colour the menu's glass looks.
-        .child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot(status, false, None, th.c.pop_ring, th)))
+        // The menu's dot, alone (14 px, #773), centred on the status's name and the line under it, do not disturb's bar
+        // in the menu's colour, the pop ring's, the card's (#808).
+        .child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot(status, false, crate::shell::sidebar::Dot::Menu, th.c.pop_ring, th)))
         .child(
             div()
                 .min_w_0()
@@ -65,11 +69,15 @@ pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chos
 }
 
 impl AppView {
-    /// Opens (or closes) the menu above the trigger whose box `trigger` holds.
+    /// Opens (or closes) the menu above the trigger whose box `trigger` holds. The accounts saved on this device are
+    /// read as it opens, as Settings lists them, the one in use saved first as it is now (listAccounts, #809).
     pub(crate) fn toggle_status_menu(&mut self, trigger: &Rc<Cell<Bounds<Pixels>>>, cx: &mut Context<Self>) {
         self.status_menu = match self.status_menu {
             Some(_) => None,
-            None => Some(StatusMenuOpen { trigger: trigger.get() }),
+            None => {
+                let me = store(cx).read(cx).state.current_user.clone();
+                Some(StatusMenuOpen { trigger: trigger.get(), accounts: me.as_ref().map(accounts::remember_current).unwrap_or_default() })
+            }
         };
         cx.notify();
     }
@@ -108,7 +116,8 @@ impl AppView {
     }
 
     pub(crate) fn status_menu_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let trigger = self.status_menu.as_ref()?.trigger;
+        let open = self.status_menu.as_ref()?;
+        let (trigger, saved) = (open.trigger, open.accounts.clone());
         let saving = self.status_saving;
         let th = theme(cx).clone();
         let current = chosen_status(store(cx).read(cx).state.current_user.as_ref().and_then(|u| u.status));
@@ -129,6 +138,29 @@ impl AppView {
                 }), cx))
                 .into_any_element(),
         );
+        // The accounts saved on this device (#809), the one in use with the check: a press on another switches to it as
+        // Settings' list does. Then Add account, alone while there's only the one, which opens Settings' own form for it.
+        items.push(menu::menu_separator(cx));
+        let me = store(cx).read(cx).state.me().map(str::to_string);
+        for row in accounts::account_switcher(&saved, me.as_deref()) {
+            let item = match row {
+                AccountSwitcherRow::Account { account, current: in_use } => {
+                    let face = ui::avatar::avatar(SharedString::from(format!("status-account-av-{}", account.id)), crate::common::avatar_url(account.avatar.as_deref()), &account.name, 18.);
+                    let (id, name) = (SharedString::from(format!("status-account-{}", account.id)), account.name.clone());
+                    menu::face_item(id, face, name, in_use, cx.listener(move |this, _, _, cx| {
+                        this.status_menu = None;
+                        let user = store(cx).read(cx).state.current_user.clone();
+                        accounts::switch_to_account(&account, user.as_ref(), || this.switch_account(cx));
+                        cx.notify();
+                    }), cx)
+                }
+                AccountSwitcherRow::Add => menu::menu_item("status-add-account", Some("plus"), t("status_add_account"), None, false, false, cx.listener(|this, _, _, cx| {
+                    this.status_menu = None;
+                    this.open_settings_to_add_account(cx);
+                }), cx),
+            };
+            items.push(div().w(px(276.)).child(item).into_any_element());
+        }
         let view = cx.entity().downgrade();
         Some(
             menu::menu_panel(Anchor::new(trigger, Side::Top, Align::Start, px(6.)), items, move |_, cx| {
@@ -378,5 +410,84 @@ mod tests {
         assert_eq!(chosen_status(None), 1);
         assert_eq!(chosen_status(Some(0)), 1);
         assert_eq!(chosen_status(Some(2)), 2);
+    }
+
+    // #809: the menu the profile row opens has the account switcher right below its status section (the statuses, then
+    // Set a custom status), after a separator, as the panel's last part: each saved account with its face and name, the
+    // one in use checked, then Add account, which accounts::account_switcher lists. The right-click menu has none.
+    #[test]
+    fn the_account_switcher_is_right_below_the_status_section() {
+        // The code before these tests, which name what they look for.
+        let src = include_str!("status_menu.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("mod tests {").unwrap()];
+        let view = &src[src.find("pub(crate) fn status_menu_view(").unwrap()..];
+        let view = &view[..view.find("\n    }\n").unwrap()];
+        let statuses = view.find("for (status, label, note) in STATUS_CHOICES {").unwrap();
+        let custom = view.find("this.open_custom_status(window, cx);").unwrap();
+        let switcher = view.find("for row in accounts::account_switcher(&saved, me.as_deref()) {").unwrap();
+        assert!(statuses < custom && custom < switcher);
+        // Between Set a custom status and the accounts, the hairline alone; after them, nothing more.
+        let between = &view[custom..switcher];
+        assert_eq!(between.matches("items.push(").count(), 1);
+        assert!(between.contains("items.push(menu::menu_separator(cx));"));
+        let rows = &view[switcher..];
+        assert_eq!(rows.matches("items.push(").count(), 1);
+        // Each as wide as the statuses, so a long name doesn't widen the menu.
+        assert!(rows.contains("items.push(div().w(px(276.)).child(item).into_any_element());"));
+        assert!(rows.contains("ui::avatar::avatar(SharedString::from(format!(\"status-account-av-{}\", account.id)), crate::common::avatar_url(account.avatar.as_deref()), &account.name, 18.)"));
+        assert!(rows.contains("menu::face_item(id, face, name, in_use, "));
+        assert!(rows.contains("AccountSwitcherRow::Add => menu::menu_item(\"status-add-account\", Some(\"plus\"), t(\"status_add_account\"), None, false, false, "));
+        // The face in the icon's slot, the tick after the name.
+        let menu = include_str!("../ui/menu.rs").replace("\r\n", "\n");
+        let item = &menu[menu.find("pub fn face_item(").unwrap()..menu.find("pub fn sub_trigger(").unwrap()];
+        assert!(item.contains(".child(div().w(px(18.)).flex_none().flex().justify_center().child(face))\n        .child(div().flex_1().min_w_0().truncate().child(label.into()))\n        .when(checked, |d| d.child(super::lucide(\"check\", 15., th.c.accent_text).flex_none()))"));
+        // The accounts are read as the menu opens, the one in use saved first as it is now.
+        assert!(src.contains("Some(StatusMenuOpen { trigger: trigger.get(), accounts: me.as_ref().map(accounts::remember_current).unwrap_or_default() })"));
+        assert!(!include_str!("sidebar_menus.rs").contains("account_switcher"));
+    }
+
+    // A press on another account switches as Settings' list does: both go through accounts::switch_to_account, the only
+    // way the app takes a saved account's session, which saves the one in use first and loads the app again as the
+    // other. Add account opens Settings on My account with its form for another account shown. Both close the menu.
+    #[test]
+    fn the_switcher_switches_as_settings_does_and_add_account_opens_its_form() {
+        let menu = include_str!("status_menu.rs").replace("\r\n", "\n");
+        let menu = &menu[..menu.find("mod tests {").unwrap()];
+        let settings = include_str!("../settings/account.rs").replace("\r\n", "\n");
+        assert!(menu.contains("this.status_menu = None;\n                        let user = store(cx).read(cx).state.current_user.clone();\n                        accounts::switch_to_account(&account, user.as_ref(), || this.switch_account(cx));"));
+        assert!(settings.contains("let user = store(cx).read(cx).state.current_user.clone();\n                        accounts::switch_to_account(&a1, user.as_ref(), || this.switch_account(cx));"));
+        let mut files = vec![];
+        crate::ui::menu::tests::sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut takes = vec![];
+        for (path, text) in &files {
+            let code = text.split("mod tests {").next().unwrap_or_default();
+            for name in ["activate_account(", ".switch_account(cx)"] {
+                takes.extend(code.match_indices(name).filter(|(at, _)| !code[..*at].ends_with("fn ")).map(|_| (path.file_name().unwrap().to_string_lossy().to_string(), name)));
+            }
+        }
+        takes.sort();
+        assert_eq!(takes, [("account.rs".to_string(), ".switch_account(cx)"), ("accounts.rs".to_string(), "activate_account("), ("status_menu.rs".to_string(), ".switch_account(cx)")]);
+        assert!(menu.contains("this.status_menu = None;\n                    this.open_settings_to_add_account(cx);"));
+        let open = &settings[settings.find("pub(crate) fn open_settings_to_add_account(").unwrap()..];
+        let open = &open[..open.find("\n    }\n").unwrap()];
+        assert!(open.contains("if self.settings.is_none() {\n            self.open_settings(cx);\n        }\n        self.settings_section = super::Section::Account;\n        if self.form().is_some_and(|f| f.add.is_none()) {\n            self.show_add_account(cx);\n        }"));
+    }
+
+    // Add account says what Settings' button says, in every language the app has, from the source's own files.
+    #[test]
+    fn add_account_is_in_every_language() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("messages");
+        let mut languages = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let table: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let word = table.get("status_add_account").and_then(|w| w.as_str()).unwrap_or_default();
+            assert!(!word.is_empty(), "{}", path.display());
+            if path.ends_with("en.json") {
+                assert_eq!(word, "Add account");
+            }
+            languages += 1;
+        }
+        assert_eq!(languages, 18);
     }
 }

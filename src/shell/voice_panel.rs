@@ -13,15 +13,17 @@ use crate::theme::{Theme, theme};
 use crate::ui;
 use crate::voice::Conn;
 
-/// MediaButton's panel shape: 30 tall, as wide as its cell; pressed mute and deafen in the call red.
 thread_local! {
     /// The panel's share button, which its menu opens over.
     static PANEL_SHARE: std::cell::Cell<gpui::Bounds<gpui::Pixels>> = std::cell::Cell::new(gpui::Bounds::default());
 }
 
+/// MediaButton's panel shape: 30 tall, as wide as its cell. Held, mute and deafen are the red's tint under its red
+/// glyph, deeper under the pointer unless disabled (`ui::held_red`, desktop#807); another switch held is the ink's fill.
 fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+    let (red_fill, red, deeper) = ui::held_red(false, &th.c);
     let (bg, ink) = if pressed && danger {
-        (th.c.call_red, gpui::white())
+        (red_fill, red)
     } else if pressed {
         (th.c.ink, th.c.bg)
     } else {
@@ -44,6 +46,7 @@ fn panel_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
         .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
         .when(!disabled, |d| d.cursor_pointer())
         .when(!disabled && !pressed, |d| d.child(div().absolute().inset_0().rounded(px(10.)).invisible().group_hover(group, move |s| s.visible().bg(hover))))
+        .when(!disabled && pressed && danger, |d| d.hover(move |s| s.bg(deeper)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lucide(icon, 16., ink))
 }

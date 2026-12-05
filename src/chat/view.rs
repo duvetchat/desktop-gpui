@@ -1252,6 +1252,12 @@ impl AppView {
         let suggest_menu = suggest.as_ref().and_then(|s| crate::chat::composer::menu(s, room_id, &cx.entity().downgrade(), &th, cx));
         let command_menu = self.command_menu_view(room_id, &th, cx);
         let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));
+        // The field has no edge of its own (desktop#803), so the bar's padding round it and the strip under it show as
+        // the field's room: a press there goes into the box's text, as one on the field's own room does, while the
+        // field is there (no command's row or recording in its place). The bar's bounds, as it's drawn, say where.
+        let field_shown = command_row.is_none();
+        let bar_at = Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let (noted, bar_input) = (bar_at.clone(), input.clone());
         let key_room = room_id.to_string();
         div()
             .size_full()
@@ -1274,14 +1280,21 @@ impl AppView {
                     .relative()
                     .flex_none()
                     .px(px(28.))
+                    .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().inset_0())
+                    .when(field_shown, |d| {
+                        d.on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {
+                            if crate::chat::composer::on_padding(e.position, bar_at.get(), BAR_ROOM) {
+                                crate::chat::composer::take_press(&bar_input, e.position, window, cx);
+                            }
+                        })
+                    })
                     .children(key_notices)
                     .children(state_bar)
                     .children(offers)
                     .children(reply_bar)
                     .children(crate::chat::composer::files_tray(room_id, &draft_files, &th, cx))
                     .children(self.box_error.get(room_id).cloned().map(|e| div().px(px(2.)).pb(px(8.)).text_size(px(12.5)).text_color(th.c.danger).child(e)))
-                    // A flex column, as the source's box is a flex item: the field's -1 px margins (#800) pull it out over
-                    // its place instead of collapsing through this block, whose top the menus over the box go by.
+                    // The box's place, whose top the menus over the box go by.
                     .child(div().relative().flex().flex_col().children(suggest_menu).children(command_menu).map(|d| match command_row {
                         Some(row) => d.child(row),
                         None => d.child(crate::chat::composer::field(&input, room_id, has_files, picker_open, false, &th, cx)),
@@ -1329,9 +1342,9 @@ fn keyboard_marks(row: &Row, radius: Option<f32>, th: &Theme) -> Vec<AnyElement>
     marks
 }
 
-/// cursorHint: what the keys do here while the cursor is on this message, in a glass chip over the row's bottom right
-/// (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply, and e to edit the
-/// user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
+/// cursorHint: what the keys do here while the cursor is on this message, in a chip on the floating card over the
+/// row's bottom right (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply,
+/// and e to edit the user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
 fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
     if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {
         return None;
@@ -1350,13 +1363,13 @@ fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
         .flex()
         .items_center()
         .gap(px(8.))
-        // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+        // FLOATING_CARD (#808), its edge a border inside its box and its padding 1 px less (#800).
         .px(px(7.))
         .py(px(1.))
         .rounded(px(8.))
-        .bg(ui::glass_fill(th.c.glass, &th.c))
+        .bg(th.c.card)
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .shadow(th.shadow.float.clone())
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
@@ -1565,6 +1578,10 @@ fn ghost_mark(size: f32, th: &Theme) -> AnyElement {
 /// TYPING_STRIP: the height of the strip that says who's typing under the message box, whether or not anyone does: the
 /// room under the box's field, as much as the sidebar's foot keeps under the profile row, so the two stay level.
 pub(crate) const TYPING_STRIP: f32 = 20.;
+
+/// The composer bar's room round the field, from which a press goes into the box's text (desktop#803): its padding
+/// beside the field (it has none over it) and the strip under it, its last row.
+const BAR_ROOM: gpui::Edges<gpui::Pixels> = gpui::Edges { top: px(0.), right: px(28.), bottom: px(TYPING_STRIP), left: px(28.) };
 
 /// TypingIndicator: the strip under the message box (#769), the composer bar's last row and as wide as the box. It has
 /// no surface of its own: the bar's ground, with the ghost, its violet dots and who's typing on it while someone types,
@@ -2963,23 +2980,43 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
         let bar = &chat[chat.find(".child(body)").unwrap()..];
-        assert!(bar.contains(".flex_none()\n                    .px(px(28.))\n                    .children(key_notices)"), "the composer bar keeps no padding under the field");
+        let padding = &bar[bar.find(".flex_none()\n                    .px(px(28.))\n").unwrap()..bar.find(".children(key_notices)").unwrap()];
+        assert!(![".p(", ".py(", ".pb("].iter().any(|p| padding.contains(p)), "the composer bar keeps no padding under the field");
         let field = bar.find("crate::chat::composer::field(").unwrap();
         assert!(bar[field..].contains(".child(typing_line(&typers, &th)),\n            )"), "the strip is the bar's last row");
         assert!(!chat.contains("(!typers.is_empty()).then(|| typing_line"), "the strip is there while nobody types too");
         let line = &view[view.find("fn typing_line(").unwrap()..view.find("/// ChatIntro").unwrap()];
         assert!(line.contains("let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);"));
-        assert!(!line.contains(".absolute()") && !line.contains("th.c.glass"), "no pill over the list");
+        assert!(!line.contains(".absolute()"), "no pill over the list");
         // The list leaves 14 px over the bar, as it holds no typing line any more.
         assert!(chat.contains("None => div().h(px(14.)).into_any_element(),"));
         // The sidebar's foot keeps the strip's height under the profile row.
         assert!(source(include_str!("../shell/sidebar.rs")).contains(".pt(px(8.))\n            .pb(px(crate::chat::view::TYPING_STRIP))"));
-        // One line round the field, focused or not: its border round the 48 px, pulled back by as much (#800).
+        // The field looks the same focused or not (its own look, flush with the bar, is composer.rs's to check).
         let composer = source(include_str!("composer.rs"));
         let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
-        assert!(field.contains(".m(px(-1.))\n        .min_h(px(50.))"));
-        assert!(field.contains(".border_1()\n        .border_color(th.c.line)\n        .child(ui::padding_fill(th.c.card, px(16.)))"));
         assert!(!field.contains("focused") && !field.contains("th.c.accent_tint, px(16.)"));
+    }
+
+    // desktop#803: with no edge round the field, the bar's padding beside it and the strip under it show as the field's
+    // room, and a press there goes into the box's text, while the field is there; the command's row and the recording
+    // that take its place are flush with the bar too, the recording keeping the field's 48 px.
+    #[test]
+    fn a_press_on_the_bar_round_the_field_goes_into_its_text() {
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        assert!(chat.contains("let field_shown = command_row.is_none();"));
+        assert!(chat.contains(".px(px(28.))\n                    .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().inset_0())\n                    .when(field_shown, |d| {\n                        d.on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {\n                            if crate::chat::composer::on_padding(e.position, bar_at.get(), BAR_ROOM) {\n                                crate::chat::composer::take_press(&bar_input, e.position, window, cx);"));
+        assert_eq!(super::BAR_ROOM, gpui::Edges { top: gpui::px(0.), right: gpui::px(28.), bottom: gpui::px(super::TYPING_STRIP), left: gpui::px(28.) });
+        let command = source(include_str!("command_mode.rs"));
+        let row = &command[command.find("pub(crate) fn command_row(").unwrap()..];
+        let row = &row[..row.find(".on_key_down(").unwrap()];
+        assert!(row.contains(".gap(px(8.))\n            .px(px(12.))\n            .py(px(8.))\n            "));
+        assert!(![".bg(", ".shadow(", ".rounded(", ".border_1()"].iter().any(|card| row.contains(card)));
+        let recording = source(include_str!("recording.rs"));
+        let rec = &recording[recording.find("pub(crate) fn recording_row(").unwrap()..recording.find("#[cfg(test)]").unwrap()];
+        assert!(rec.contains("            div()\n                .min_h(px(48.))\n                .flex()\n                .items_center()\n                .gap(px(8.))\n                .px(px(4.))\n                .child(discard)"));
+        assert!(!["padding_fill", ".border_1()", ".m(px(-1.))", "th.c.card"].iter().any(|card| rec.contains(card)));
     }
 
     // desktop#780: a mention's wash is one gradient straight across its row, from the mention's violet at its left to

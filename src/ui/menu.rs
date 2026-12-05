@@ -1,5 +1,5 @@
-//! ui/Menu.svelte and recipes.ts's MENU_PANEL and menuItemClass: a glass panel, 224 to 320 wide, of 32 px items that
-//! take the accent's tint under the pointer. GPUI has no backdrop blur: the glass is its fill alone, with its 1 px edge.
+//! ui/Menu.svelte and recipes.ts's MENU_PANEL and menuItemClass: the floating card, 224 to 320 wide, of 32 px items
+//! that take the accent's tint under the pointer.
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Corner, DispatchPhase, ElementId, FontWeight, HitboxBehavior, InteractiveElement,
     IntoElement, MouseDownEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -65,7 +65,8 @@ pub fn popover_panel(
     deferred(placed).with_priority(1000)
 }
 
-/// The glass panel, 224 to 320 wide, of its items: its edge a border inside its box, its padding 1 px less (#800).
+/// MENU_PANEL: the floating card (#808), 224 to 320 wide, of its items: its edge a border inside its box, its padding
+/// 1 px less (#800).
 fn panel(items: Vec<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
     let th = theme(cx);
     div()
@@ -76,10 +77,10 @@ fn panel(items: Vec<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
         .max_w(px(320.))
         .p(px(5.))
         .rounded(radius::PANEL)
-        .bg(super::glass_fill(th.c.glass_strong, &th.c))
+        .bg(th.c.card)
         .shadow(th.shadow.float.clone())
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .flex()
         .flex_col()
         .children(items)
@@ -211,6 +212,42 @@ pub fn check_item_hint(
         .into_any_element()
 }
 
+/// An item with a face (an 18 px avatar) in its icon's slot, then its label, and the tick (15 px, accent text) after the
+/// label while `checked`: StatusMenu's saved accounts, the one in use checked (#809).
+pub fn face_item(
+    id: impl Into<ElementId>,
+    face: AnyElement,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let th = theme(cx);
+    let tint = th.c.accent_tint;
+    div()
+        .id(id)
+        .min_h(px(32.))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(6.))
+        .pl(px(8.))
+        .pr(px(10.))
+        .rounded(radius::TILE)
+        .text_size(px(13.))
+        .line_height(relative(1.2))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink)
+        .cursor_pointer()
+        .hover(move |s| s.bg(tint))
+        .on_click(on_click)
+        .child(div().w(px(18.)).flex_none().flex().justify_center().child(face))
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .when(checked, |d| d.child(super::lucide("check", 15., th.c.accent_text).flex_none()))
+        .into_any_element()
+}
+
 /// MenuSub's trigger: an item with a chevron, lit while its panel is open; the panel (`panel`, its items) opens beside
 /// the menu, 2 px away, its first item level with this one: to the right, or to the left where the right has no room.
 /// Hovering it opens it (`on_open`), as hovering another item of the menu closes it, which the caller does.
@@ -265,10 +302,10 @@ pub fn sub_trigger(
             .max_w(px(320.))
             .p(px(5.))
             .rounded(radius::PANEL)
-            .bg(super::glass_fill(th.c.glass_strong, &th.c))
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
             .border_1()
-            .border_color(th.c.glass_edge)
+            .border_color(th.c.line)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())

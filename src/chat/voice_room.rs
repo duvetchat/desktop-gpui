@@ -1,8 +1,9 @@
 //! VoiceChannelView: a voice room in a pane. Its people as tiles in a grid (one, two or three columns), each their face
 //! with the live ring and its glow while they speak, and a label of their name with their mute or deafen mark; no one
-//! there, the shy mascot and "No one connected". Over its foot floats a glass bar: before joining, the room's name, how
-//! many are there with their faces, and Join (locked without ViewChannels and JoinVoice); joined, the controls: the
-//! microphone, the sound, the camera and the screen (with their views, phase 6's video), and Leave.
+//! there, the shy mascot and "No one connected". Over its foot floats a bar on the floating card, as its tiles are the
+//! card: before joining, the room's name, how many are there with their faces, and Join (locked without ViewChannels
+//! and JoinVoice); joined, the controls: the microphone, the sound, the camera and the screen (with their views, phase
+//! 6's video), and Leave.
 use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
@@ -75,12 +76,15 @@ fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voic
     people
 }
 
-/// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the call red.
+/// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the red's tint
+/// under its red glyph, deeper under the pointer unless disabled (`ui::held_red`, desktop#807).
 fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+    let held = pressed && danger && !leave;
+    let (red_fill, red, deeper) = ui::held_red(false, &th.c);
     let (bg, ink) = if leave {
         (th.c.danger, th.c.on_danger)
-    } else if pressed && danger {
-        (th.c.call_red, gpui::white())
+    } else if held {
+        (red_fill, red)
     } else if pressed {
         (th.c.ink, th.c.bg)
     } else {
@@ -103,6 +107,7 @@ fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
         .relative()
         .group(SharedString::from(format!("{id}-group")))
         .when(!disabled && !pressed && !leave, |d| d.child(div().absolute().inset_0().rounded(px(12.)).invisible().group_hover(SharedString::from(format!("{id}-group")), move |s| s.visible().bg(hover))))
+        .when(!disabled && held, |d| d.hover(move |s| s.bg(deeper)))
         .when(leave, |d| d.hover(|s| s.opacity(0.94)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lucide(icon, 18., ink))
@@ -174,13 +179,14 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                // GLASS's edge is a border inside the box, its padding 1 px less, so what's inside stays (#800).
+                // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less, so what's inside
+                // stays (#800).
                 .p(px(5.))
                 .rounded(px(18.))
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .child(media_button("vr-mic", if muted { "mic-off" } else { "mic" }, if snap.server_muted { t("call_server_muted") } else if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
                     if can_speak {
                         crate::voice::toggle_mute();
@@ -294,15 +300,16 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(16.))
-                // GLASS's edge is a border inside the box, its padding 1 px less, so what's inside stays (#800).
+                // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less, so what's inside
+                // stays (#800).
                 .py(px(7.))
                 .pr(px(7.))
                 .pl(px(15.))
                 .rounded(px(18.))
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .child(div().relative().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().font_family(faces::SERIF).text_size(px(16.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room_name.to_string())).child(who))
                 .child(div().relative().child(join))
                 .into_any_element()
@@ -322,11 +329,16 @@ impl AppView {
 }
 
 /// MediaButton's stage tone and shape (42 × 36, Leave 52): white at 14 % on the dark stage, whatever the theme; pressed,
-/// the call red (mute, deafen) or the stage's light fill.
+/// the stage's light fill or, for mute and deafen, the call red's tint behind its light ink, the red at 35 % under the
+/// pointer unless disabled (`ui::held_red`, desktop#807). Leave is the call red itself.
 #[allow(clippy::too_many_arguments)]
 fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
-    let (bg, ink) = if leave || (pressed && danger) {
+    let held = pressed && danger && !leave;
+    let (red_fill, red, deeper) = ui::held_red(true, &th.c);
+    let (bg, ink) = if leave {
         (th.c.call_red, gpui::white())
+    } else if held {
+        (red_fill, red)
     } else if pressed {
         (th.c.media_ink, th.c.stage)
     } else {
@@ -345,6 +357,7 @@ fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
         .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
         .when(!disabled, |d| d.cursor_pointer())
         .when(!disabled && !pressed && !leave, |d| d.hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22))))
+        .when(!disabled && held, |d| d.hover(move |s| s.bg(deeper)))
         .when(leave, |d| d.hover(|s| s.opacity(0.94)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lucide(icon, 18., ink))

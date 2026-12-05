@@ -226,6 +226,20 @@ pub fn raw_of(pieces: &[Piece], shown: usize) -> usize {
     pieces.last().map(|p| p.raw.end).unwrap_or(0)
 }
 
+/// pressedPoint (lib/message-box.ts, desktop#803): for a press round a box's text, the point of the text's room nearest
+/// it, 1 px inside it, where the box (`shown`, its padding taken in) finds the place in the text for it; None for a
+/// press under the box, whose caret goes to the text's end.
+pub fn pressed_point(press: Point<Pixels>, shown: Bounds<Pixels>, padding: gpui::Edges<Pixels>) -> Option<Point<Pixels>> {
+    if press.y >= shown.bottom() {
+        return None;
+    }
+    let inside = |at: Pixels, from: Pixels, to: Pixels| at.min(to - px(1.)).max(from + px(1.));
+    Some(point(
+        inside(press.x, shown.left() + padding.left, shown.right() - padding.right),
+        inside(press.y, shown.top() + padding.top, shown.bottom() - padding.bottom),
+    ))
+}
+
 // ── Formatting (#731) ────────────────────────────────────────────────────────
 // The box holds raw text, and what a message keeps is its Markdown (chat/markdown.rs): a formatting key writes the
 // Markdown's marks around the selection, as text the person sees and can edit. Offsets are the raw text's bytes, as the
@@ -1155,6 +1169,23 @@ impl MessageBox {
         }
     }
 
+    /// ChatInput's takePress (desktop#803): a press round the text, on the room that shows as the field's own, from
+    /// what holds the box, whose text has `padding` round it there. Unless something under the press took it first,
+    /// the box takes the focus and the caret goes to the place in the text nearest the press (beside a chip, as a press
+    /// on the text puts it), or to the text's end for a press under the box. It starts no selection, and nothing over
+    /// the box takes the press for a focus of its own (`prevent_default`).
+    pub fn take_press(&mut self, position: Point<Pixels>, padding: gpui::Edges<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if window.default_prevented() {
+            return;
+        }
+        window.prevent_default();
+        window.focus(&self.focus_handle);
+        self.goal_x = None;
+        let at = self.last_bounds.and_then(|shown| pressed_point(position, shown.extend(padding), padding));
+        let offset = at.map_or(self.content.len(), |p| self.index_for_mouse_position(p));
+        self.move_to(offset, cx);
+    }
+
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_selecting = false;
     }
@@ -1934,5 +1965,45 @@ mod tests {
         // Alt+Shift+↑ with text goes on as a key no binding has, as before the box bound it.
         assert!(handler("alt_shift_up").contains("cx.emit(MessageBoxEvent::EditLast);\n        } else {\n            cx.propagate();\n        }"));
         assert!(code.contains(".on_action(cx.listener(Self::alt_shift_up))"));
+    }
+
+    // desktop#803: the field has no edge, so a press on the room round the box's text is one on the text. The box of
+    // one line, as the field draws it: 48 px tall, 12.4 px over and under its line and 6 px beside it, between the +
+    // button and the pickers' button.
+    #[test]
+    fn a_press_beside_the_boxs_text_goes_to_the_point_of_the_text_nearest_it() {
+        let shown = Bounds::from_corners(point(px(100.), px(500.)), point(px(700.), px(548.)));
+        let padding = gpui::Edges { top: px(12.4), right: px(6.), bottom: px(12.4), left: px(6.) };
+        let press = |x: f32, y: f32| pressed_point(point(px(x), px(y)), shown, padding).map(|p| (f32::from(p.x), f32::from(p.y)));
+        let near = |at: Option<(f32, f32)>, x: f32, y: f32| at.is_some_and(|(ax, ay)| (ax - x).abs() < 1e-3 && (ay - y).abs() < 1e-3);
+        // Over the box (a thread's box's padding over the field): the first line, where it was pressed along it.
+        assert!(near(press(300., 495.), 300., 513.4));
+        // Left of it (the bar's padding, the + button's room): the line's start; right of it, its end.
+        assert!(near(press(20., 520.), 107., 520.));
+        assert!(near(press(760., 530.), 693., 530.));
+        // Over and beside it at once: the corner of the text's room; on the box's own padding, 1 px in from its edge.
+        assert!(near(press(20., 490.), 107., 513.4));
+        assert!(near(press(103., 503.), 107., 513.4));
+        // Under the box (the strip under the field, a thread's box's padding under it) is past the text: its end.
+        assert_eq!(press(300., 548.), None);
+        assert_eq!(press(20., 560.), None);
+        // It never leaves the text's room, however far from it.
+        assert!(near(press(-5000., -5000.), 107., 513.4));
+        assert!(near(press(5000., 547.), 693., 534.6));
+    }
+
+    // takePress: a press round the text that nothing under it took is one on the text, which starts no selection and
+    // leaves nothing over the box a focus of its own to take; the caret goes where pressedPoint finds, or to the end.
+    #[test]
+    fn a_press_round_the_text_is_taken_as_one_on_it() {
+        let file = include_str!("message_box.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let at = &code[code.find("    pub fn take_press(").unwrap()..];
+        let take = &at[..at.find("\n    }\n").unwrap()];
+        assert!(take.contains("if window.default_prevented() {\n            return;\n        }\n        window.prevent_default();\n        window.focus(&self.focus_handle);"));
+        assert!(take.contains("self.last_bounds.and_then(|shown| pressed_point(position, shown.extend(padding), padding))"));
+        assert!(take.contains("at.map_or(self.content.len(), |p| self.index_for_mouse_position(p))"));
+        assert!(take.contains("self.move_to(offset, cx);"));
+        assert!(!take.contains("is_selecting"));
     }
 }

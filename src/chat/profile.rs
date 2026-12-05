@@ -534,7 +534,9 @@ impl AppView {
                 .p(px(4.))
                 .bg(th.c.pop_ring)
                 .child(avatar(SharedString::from(format!("pf-av-{}", p.id)), p.avatar.clone(), &p.name, 80.))
-                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, Some(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))),
+                // The dot ringed in the page's colour (`text-duvet-bg`), inside the frame's card colour, as the source's
+                // MemberProfilePopover and Settings' preview ring it (#387).
+                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))),
         );
         body = body.child(actions).child(sunk);
         if can_message {
@@ -607,13 +609,13 @@ impl AppView {
                 .w(px(w))
                 .occlude()
                 .rounded(radius::CARD)
-                .bg(ui::glass_fill(th.c.glass, &th.c))
-                // GLASS's edge, the card's outer pixel, under the banner, which covers it on three sides as the source's
-                // banner covers the card's border (#800): GPUI paints an element's border over its children, so the edge
-                // is a line of its own, drawn before them where the border would lie, its corners the card's (a ring
-                // rounds its width more than the radius it's given). The card's paddings stay as they are: with the
-                // source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
-                .child(ui::ring(1., th.c.glass_edge, radius::CARD - px(1.)).inset_0())
+                .bg(th.c.card)
+                // FLOATING_CARD's edge (#808), the card's outer pixel, under the banner, which covers it on three sides
+                // as the source's banner covers the card's border (#800): GPUI paints an element's border over its
+                // children, so the edge is a line of its own, drawn before them where the border would lie, its corners
+                // the card's (a ring rounds its width more than the radius it's given). The card's paddings stay as
+                // they are: with the source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
+                .child(ui::ring(1., th.c.line, radius::CARD - px(1.)).inset_0())
                 .shadow(th.shadow.float.clone())
                 .text_color(th.c.ink)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

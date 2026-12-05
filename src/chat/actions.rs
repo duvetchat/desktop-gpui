@@ -297,7 +297,7 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
         BarPlace::Flat => bar.top(px(-16.)).right(px(14.)),
         BarPlace::Beside { mine: true, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).right(gpui::relative(1.)).mr(px(8.)).flex_row_reverse(),
         BarPlace::Beside { mine: false, .. } => bar.top(gpui::relative(0.5)).mt(px(-17.)).left(gpui::relative(1.)).ml(px(8.)),
-        // top-1/2 right-1 -translate-y-1/2: the 32 px glass of one button, 4 px in from the box's right edge.
+        // top-1/2 right-1 -translate-y-1/2: the 32 px card of one button, 4 px in from the box's right edge.
         BarPlace::Notice => bar.top(gpui::relative(0.5)).mt(px(-16.)).right(px(4.)),
     };
     if let BarPlace::Beside { time: Some(time), .. } = &place {
@@ -309,13 +309,13 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
         .flex()
         .items_center()
         .gap(px(1.))
-        // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+        // FLOATING_CARD (#808), its edge a border inside its box and its padding 1 px less (#800).
         .p(px(2.))
         .rounded(px(12.))
-        .bg(th.c.glass_strong)
+        .bg(th.c.card)
         .shadow(th.shadow.float.clone())
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .children(bar_probe(&place, focus, &m.id));
     // Where each button was drawn: the stop's into its list's record, any other bar's its own, for More's menu.
     let keys = focus.filter(|f| f.stop);

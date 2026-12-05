@@ -155,8 +155,8 @@ fn card_menu(place: &Place, mark: String, url: String) -> impl Fn(&gpui::MouseDo
 /// The group a card's floating buttons show over (group/embed).
 const CARD_GROUP: &str = "embed";
 
-/// EmbedCard's floating buttons, on the glass over the card's right edge while the card is pointed at: Copy link, a
-/// check for 1.2 s after a copy, and Open link.
+/// EmbedCard's floating buttons, on the floating card over the embed's right edge while the embed is pointed at: Copy
+/// link, a check for 1.2 s after a copy, and Open link.
 fn card_actions(place: &Place, mark: &str, url: String, th: &Theme) -> AnyElement {
     let (ink, ink_hover, hover) = (th.c.ink2, th.c.ink, th.c.hover);
     let button = |id: String, icon: &'static str, tip: String| {
@@ -194,13 +194,13 @@ fn card_actions(place: &Place, mark: &str, url: String, th: &Theme) -> AnyElemen
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+                // FLOATING_CARD (#808), its edge a border inside its box and its padding 1 px less (#800).
                 .p(px(1.))
                 .rounded_full()
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .child(button(copy_id, if copied { "check" } else { "copy" }, t("shell_menu_copy_link")).on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = entity.update(cx, |this, cx| this.copy_card_link(mark.clone(), copy.clone(), cx));

@@ -840,11 +840,11 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(18.))
-            // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
-            .bg(ui::glass_fill(th.c.glass, &th.c))
+            // FLOATING_CARD (#808), its edge a border inside its box: what's in it takes 1 px less padding (#800).
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
             .border_1()
-            .border_color(th.c.glass_edge);
+            .border_color(th.c.line);
         if !suggestions.is_empty() {
             let mut list = div().flex_none().flex().flex_col().gap(px(2.)).px(px(5.)).pt(px(5.)).when(showing, |d| d.border_b_1().border_color(th.c.line).pb(px(6.))).when(!showing, |d| d.pb(px(5.)));
             for (i, s) in suggestions.iter().enumerate() {

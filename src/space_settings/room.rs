@@ -515,13 +515,13 @@ impl AppView {
             .w(px(192.))
             .max_h(px(192.))
             .overflow_y_scroll()
-            // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+            // The floating card (#808), its edge a border inside its box and its padding 1 px less (#800).
             .p(px(5.))
             .rounded(radius::PANEL)
-            .bg(th.c.glass)
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
             .border_1()
-            .border_color(th.c.glass_edge)
+            .border_color(th.c.line)
             .text_color(th.c.ink);
         if roles.is_empty() {
             menu = menu.child(div().px(px(8.)).py(px(6.)).text_size(px(12.)).text_color(th.c.ink2).child(t("room_overwrite_all_added")));

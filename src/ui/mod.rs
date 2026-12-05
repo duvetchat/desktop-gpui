@@ -71,13 +71,6 @@ pub fn padding_fill(color: Hsla, radius: gpui::Pixels) -> Div {
     div().absolute().inset_0().rounded(radius).bg(color)
 }
 
-/// GLASS's fill, `tint` (the glass or the strong glass) over the page's colour: GPUI has no backdrop blur, and blurred
-/// content reads as the page. One colour, the element's own background, which lies under its border as the source's
-/// glass does, and which no clip of the element's children cuts.
-pub fn glass_fill(tint: Hsla, c: &crate::theme::Palette) -> Hsla {
-    crate::theme::mix(Hsla { a: 1., ..tint }, c.bg, tint.a)
-}
-
 /// :focus-visible's ring (app.css): the accent's 2 px outline, 2 px out of an element of corner radius `radius`, which
 /// must be `relative`; square round a square element, as an outline is.
 pub fn focus_ring(radius: gpui::Pixels, color: Hsla) -> Div {
@@ -263,6 +256,18 @@ pub fn icon_button_in(
 pub fn icon_button_inks(active: bool, ink: Option<Hsla>, c: &crate::theme::Palette) -> (Hsla, Hsla, Hsla) {
     let rest = ink.unwrap_or(if active { c.accent_text } else { c.ink2 });
     if active { (rest, c.accent_tint, rest) } else { (rest, c.hover, ink.unwrap_or(c.ink)) }
+}
+
+/// MediaButton's held mute or deafen (its `pressedTone` danger, desktop#807): its fill, its glyph, then its fill under
+/// the pointer. A tint of the destructive colour under that colour, deeper under the pointer. The call stage is dark in
+/// either theme, where the destructive colour, dark in the light theme, would be dim: there it's the call red's tint
+/// behind its light ink, and the call red at 35 % under the pointer.
+pub fn held_red(stage: bool, c: &crate::theme::Palette) -> (Hsla, Hsla, Hsla) {
+    if stage {
+        (c.call_red_tint, c.call_red_ink, crate::theme::mix_alpha(c.call_red, 0.35))
+    } else {
+        (crate::theme::mix_alpha(c.danger, 0.15), c.danger, crate::theme::mix_alpha(c.danger, 0.25))
+    }
 }
 
 /// A Lucide icon at `size`, in `color`.
@@ -492,11 +497,11 @@ mod tests {
             ),
             (
                 "chat/profile.rs",
-                "(1., th.c.glass_edge, radius::CARD - px(1.))",
-                "A profile card's glass edge, where its border would lie: its banner covers it on three sides, as the source's \
+                "(1., th.c.line, radius::CARD - px(1.))",
+                "A profile card's edge, where its border would lie: its banner covers it on three sides, as the source's \
                  banner covers the card's border, and GPUI paints an element's border over its children.",
             ),
-            ("settings/account.rs", "(1., th.c.glass_edge, radius::CARD - px(1.))", "The same card, Settings' preview of one's own profile."),
+            ("settings/account.rs", "(1., th.c.line, radius::CARD - px(1.))", "The same card, Settings' preview of one's own profile."),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![];
@@ -527,23 +532,57 @@ mod tests {
         }
     }
 
-    /// GLASS's fill: the glass over the page's colour, one opaque colour, as the layer over the page's colour drew it
-    /// before (#800), so it lies under the element's border. In the light theme the glass is the page's own colour.
+    /// #808: nothing the port draws is glass, as the source's glass.test.ts has it. What floats over the page is the
+    /// card, opaque (FLOATING_CARD: the card's fill, the float shadow, its edge a border in the line's colour): no
+    /// file's code reads a glass token, declares or sets one, or fills with the glass, comments left out, which may
+    /// name what was drawn before. And the pop ring, the colour of what floats for what cuts into a floating surface or
+    /// heads its list, is the card's in both themes.
     #[test]
-    fn glass_lies_over_the_pages_colour() {
-        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
-            let c = crate::theme::Theme::new(mode).c;
-            for tint in [c.glass, c.glass_strong] {
-                let (fill, glass, page) = (super::glass_fill(tint, &c).to_rgb(), tint.to_rgb(), c.bg.to_rgb());
-                assert!((fill.a - 1.).abs() < 1e-4, "{mode:?}: an opaque fill");
-                for (f, g, p) in [(fill.r, glass.r, page.r), (fill.g, glass.g, page.g), (fill.b, glass.b, page.b)] {
-                    assert!((f - (g * tint.a + p * (1. - tint.a))).abs() < 1e-4, "{mode:?}: the glass over the page");
-                }
+    fn what_floats_is_the_card_and_nothing_is_glass() {
+        // A glass token read (th.c.glass, its strong one, its edge), declared or set (tokens.rs), the glass's fill, or
+        // a GLASS recipe.
+        let glass = regex::Regex::new(r"\.glass(?:_strong|_edge)?\b|\bglass(?:_strong|_edge)?:\s*(?:Hsla\b|rgba_u\()|\bglass_fill\b|\bGLASS(?:_STRONG)?\b").unwrap();
+        for read in [
+            ".bg(th.c.glass)",
+            ".bg(ui::glass_fill(th.c.glass_strong, &th.c))",
+            ".border_color(th.c.glass_edge)",
+            "pub glass: Hsla,",
+            "glass_strong: rgba_u(0x111116, 0.92),",
+            "pub fn glass_fill(tint: Hsla, c: &Palette) -> Hsla {",
+            "const GLASS: &str = \"\";",
+            "GLASS_STRONG",
+        ] {
+            assert!(glass.is_match(read), "reads as glass: {read}");
+        }
+        for other in [
+            ".bg(th.c.card)",
+            ".border_color(th.c.line)",
+            ".shadow(th.shadow.float.clone())",
+            ".bg(th.c.pop_ring)",
+            ".bg(th.c.media_scrim)",
+            "ui::lucide(\"glasses\", 16., ink)",
+            "\"a magnifying glass\"",
+            "glass: true",
+        ] {
+            assert!(!glass.is_match(other), "isn't glass: {other}");
+        }
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![];
+        sources(&src, &mut files);
+        let mut found = vec![];
+        for (path, text) in &files {
+            let file = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+            // This file's own tests name what they look for.
+            let text = if file == "ui/mod.rs" { &text[..text.find("#[cfg(test)]").unwrap()] } else { text.as_str() };
+            for line in text.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                found.extend(glass.find_iter(line).map(|m| format!("{file}: {}", m.as_str())));
             }
         }
-        let c = crate::theme::Theme::new(crate::theme::Mode::Light).c;
-        let (fill, page) = (super::glass_fill(c.glass, &c).to_rgb(), c.bg.to_rgb());
-        assert!((fill.r - page.r).abs() < 1e-3 && (fill.g - page.g).abs() < 1e-3 && (fill.b - page.b).abs() < 1e-3);
+        assert!(found.is_empty(), "glass, where what floats is the card: {found:?}");
+        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
+            let c = crate::theme::Theme::new(mode).c;
+            assert_eq!(c.pop_ring, c.card, "{mode:?}: the pop ring is the card's colour");
+        }
     }
 
     /// The picked look is the same under the pointer: an active icon button keeps the accent's tint and ink there, as
@@ -556,5 +595,54 @@ mod tests {
         assert_eq!(super::icon_button_inks(false, None, &c), (c.ink2, c.hover, c.ink));
         assert_eq!(super::icon_button_inks(true, Some(c.alive_text), &c), (c.alive_text, c.accent_tint, c.alive_text));
         assert_eq!(super::icon_button_inks(false, Some(c.alive_text), &c), (c.alive_text, c.hover, c.alive_text));
+    }
+
+    /// A held mute or deafen is no longer the solid call red under white (desktop#807): on the app's surfaces it's the
+    /// destructive colour at 15 % under that colour, at 25 % under the pointer, in either theme, as that colour turns
+    /// over with the theme; on the call stage, dark in both, the call red's tint behind its light ink, the red at 35 %
+    /// under the pointer.
+    #[test]
+    fn a_held_mute_or_deafen_is_a_tint_of_the_red_under_its_red_glyph() {
+        for mode in [crate::theme::Mode::Dark, crate::theme::Mode::Light] {
+            let c = crate::theme::Theme::new(mode).c;
+            let danger = |a: f32| gpui::Hsla { a, ..c.danger };
+            assert_eq!(super::held_red(false, &c), (danger(0.15), c.danger, danger(0.25)));
+            assert_eq!(super::held_red(true, &c), (c.call_red_tint, c.call_red_ink, gpui::Hsla { a: 0.35, ..c.call_red }));
+        }
+    }
+
+    /// MediaButton's four places (the sidebar's foot, the call panel, a voice room's bar, the call stage) take their
+    /// held mute and deafen from `held_red`, the stage its own, and deepen it under the pointer only while they aren't
+    /// disabled, as a moderator's mute or deafen holds them, faded. Only the stage's Leave keeps the solid call red.
+    #[test]
+    fn every_media_button_holds_its_mute_and_deafen_the_same_way() {
+        let body = |text: &str, name: &str| {
+            let text = text.replace("\r\n", "\n");
+            let at = text.find(&format!("fn {name}(")).unwrap();
+            let end = at + text[at..].find("\n}\n").unwrap();
+            text[at..end].to_string()
+        };
+        let quiet = body(include_str!("../shell/sidebar.rs"), "quiet_square");
+        let panel = body(include_str!("../shell/voice_panel.rs"), "panel_button");
+        let bar = body(include_str!("../chat/voice_room.rs"), "media_button");
+        let stage = body(include_str!("../chat/voice_room.rs"), "stage_button");
+        assert!(quiet.contains("ui::held_red(false, &th.c)"));
+        assert!(quiet.contains(".when(!disabled, |d| d.hover(move |s| s.bg(hover)))"));
+        assert!(panel.contains("ui::held_red(false, &th.c)"));
+        assert!(panel.contains(".when(!disabled && pressed && danger, |d| d.hover(move |s| s.bg(deeper)))"));
+        assert!(bar.contains("ui::held_red(false, &th.c)"));
+        assert!(stage.contains("ui::held_red(true, &th.c)"));
+        for held in [&bar, &stage] {
+            assert!(held.contains("let held = pressed && danger && !leave;"));
+            assert!(held.contains(".when(!disabled && held, |d| d.hover(move |s| s.bg(deeper)))"));
+        }
+        for drawn in [&quiet, &panel, &bar, &stage] {
+            assert!(drawn.contains(".when(disabled, |d| d.opacity(0.45).cursor_not_allowed())"));
+        }
+        for held in [&quiet, &panel, &bar] {
+            assert!(!held.contains("call_red"));
+        }
+        assert_eq!(stage.matches("(th.c.call_red, gpui::white())").count(), 1);
+        assert!(stage.contains("if leave {\n        (th.c.call_red, gpui::white())"));
     }
 }

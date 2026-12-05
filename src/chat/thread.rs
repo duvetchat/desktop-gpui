@@ -15,6 +15,10 @@ use crate::store::store;
 use crate::theme::{radius, theme};
 use crate::ui::{self, message_box::MessageBox};
 
+/// The thread's box's padding round its field (pt-2 pb-3 px-4), whose bottom reaches the dialog's edge inside its
+/// border: a press there goes into the box's text (desktop#803).
+const FOOT_ROOM: gpui::Edges<gpui::Pixels> = gpui::Edges { top: px(8.), right: px(16.), bottom: px(11.), left: px(16.) };
+
 pub struct ThreadView {
     pub room: String,
     pub root: GatewayMessage,
@@ -191,9 +195,29 @@ impl AppView {
         // The thread's own box, which replies in it, and the reply bar of a message picked.
         let picked = tv_.reply_to.as_ref().and_then(|(id, mention)| shown.iter().find(|m| &m.id == id).map(|m| (m.clone(), *mention)));
         // threadComposer: under a line across the dialog (border-t), 8 px over the box and 12 px under it (pt-2 pb-3).
-        // Only once the thread is loaded, as the box shows only then.
+        // Only once the thread is loaded, as the box shows only then. Its padding round the field is the field's room,
+        // as the chat's bar's is (desktop#803): a press there goes into the box's text. It reaches the dialog's edge,
+        // so the room under the box is its own.
         let ready = !tv_.loading && tv_.error.is_none();
-        let mut foot = div().flex().flex_col().when(ready, |d| d.mx(px(-16.)).mt(px(5.)).mb(px(-4.)).px(px(16.)).pt(px(8.)).border_t_1().border_color(th.c.line));
+        let foot_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let (noted, foot_input) = (foot_at.clone(), tv_.input.clone());
+        let mut foot = div().flex().flex_col().when(ready, |d| {
+            d.relative()
+                .mx(px(-16.))
+                .mt(px(5.))
+                .mb(px(-15.))
+                .px(FOOT_ROOM.left)
+                .pt(FOOT_ROOM.top)
+                .pb(FOOT_ROOM.bottom)
+                .border_t_1()
+                .border_color(th.c.line)
+                .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().inset_0())
+                .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {
+                    if crate::chat::composer::on_padding(e.position, foot_at.get(), FOOT_ROOM) {
+                        crate::chat::composer::take_press(&foot_input, e.position, window, cx);
+                    }
+                })
+        });
         if let Some((m, mention)) = picked {
             let (name, _, _) = crate::chat::view::author_of(&m, space.as_ref());
             // Its menu (#445): the message it replies to, its @ while the reply may mention its author, Cancel reply.
@@ -333,5 +357,17 @@ mod tests {
         let loaded = vec![root.clone(), msg("b", "2026-11-29T10:01:00Z", Some("a"))];
         let shown: Vec<String> = thread_now(&loaded, &loaded).into_iter().map(|m| m.id).collect();
         assert_eq!(shown, vec!["a", "b"]);
+    }
+
+    // desktop#803: the thread's box's padding round its field is the field's room, as the chat's bar's is: a press there
+    // goes into the box's text. Its foot reaches the dialog's edge inside its border (the card's 15 px padding), its
+    // own 11 px under the box, so the box stays 4 px past the card's content, where it was.
+    #[test]
+    fn a_press_on_the_threads_box_padding_goes_into_its_text() {
+        assert_eq!(FOOT_ROOM, gpui::Edges { top: px(8.), right: px(16.), bottom: px(11.), left: px(16.) });
+        let thread = include_str!("thread.rs").replace("\r\n", "\n");
+        let view = &thread[thread.find("pub(crate) fn thread_view(").unwrap()..thread.find("#[cfg(test)]").unwrap()];
+        assert!(view.contains(".mx(px(-16.))\n                .mt(px(5.))\n                .mb(px(-15.))\n                .px(FOOT_ROOM.left)\n                .pt(FOOT_ROOM.top)\n                .pb(FOOT_ROOM.bottom)"));
+        assert!(view.contains(".child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().inset_0())\n                .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| {\n                    if crate::chat::composer::on_padding(e.position, foot_at.get(), FOOT_ROOM) {\n                        crate::chat::composer::take_press(&foot_input, e.position, window, cx);"));
     }
 }

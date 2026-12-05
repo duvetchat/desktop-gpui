@@ -196,20 +196,13 @@ impl AppView {
             .child(ui::lucide("arrow-up", 18., th.c.on_accent))
             .focus_stop(px(17.), None);
         Some(
-            // The message box's field while it records: its hairline a border round its 48 px, 1 px out on each side
-            // and pulled back by as much, its fill inside the line (#800).
+            // The message box's field while it records, its 48 px flush with the bar as the field is (desktop#803).
             div()
-                .relative()
-                .m(px(-1.))
-                .min_h(px(50.))
+                .min_h(px(48.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(17.))
                 .px(px(4.))
-                .border_1()
-                .border_color(th.c.line)
-                .child(ui::padding_fill(th.c.card, px(16.)))
                 .child(discard)
                 .child(dot)
                 .child(time)

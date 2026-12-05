@@ -201,6 +201,23 @@ pub fn menu(s: &Suggest, room: &str, entity: &WeakEntity<AppView>, th: &Theme, c
     Some(list.into_any_element())
 }
 
+/// The box's text's padding in the field (the source's contenteditable's own): 12.4 px over and under its line, 6 px
+/// beside it.
+pub(crate) const TEXT_PADDING: gpui::Edges<gpui::Pixels> = gpui::Edges { top: px(12.4), right: px(6.), bottom: px(12.4), left: px(6.) };
+
+/// ChatInput's takePress (desktop#803), from what holds the box: a press on the room round its text, which shows as the
+/// field's own with no edge round it, goes into the text (MessageBox::take_press).
+pub(crate) fn take_press(input: &Entity<MessageBox>, at: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut App) {
+    input.update(cx, |b, cx| b.take_press(at, TEXT_PADDING, window, cx));
+}
+
+/// Whether a press is on a box's padding, its `room` round what it holds: in its `bounds`, but not in what's inside
+/// that room, as a press on the box itself rather than on what it holds.
+pub(crate) fn on_padding(at: gpui::Point<gpui::Pixels>, bounds: gpui::Bounds<gpui::Pixels>, room: gpui::Edges<gpui::Pixels>) -> bool {
+    bounds.contains(&at)
+        && (at.x < bounds.left() + room.left || at.x > bounds.right() - room.right || at.y < bounds.top() + room.top || at.y > bounds.bottom() - room.bottom)
+}
+
 /// The field: +, the text, the pickers' button, then the microphone while the box is empty, or send.
 /// The chat's box: +, the text, the emoji picker, then send (or, empty, a voice note). A thread's box (`thread`) has no
 /// voice note: its send shows dim while there's nothing to send.
@@ -221,13 +238,27 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             .child(ui::lucide(glyph, 18., th.c.ink2))
             .tooltip(ui::tooltip::tip(label, None))
     };
-    let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
     let empty = input.read(cx).text().trim().is_empty() && !has_files;
+    // A press on a button is the button's, not one round the text (takePress's `defaultPrevented`).
     let last: AnyElement = if empty && thread {
-        div().id("send").my(px(7.)).size(px(34.)).flex_none().flex().items_center().justify_center().rounded_full().child(ui::lucide("arrow-up", 18., th.c.ink2)).into_any_element()
+        div()
+            .id("send")
+            .my(px(7.))
+            .size(px(34.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(ui::lucide("arrow-up", 18., th.c.ink2))
+            .into_any_element()
     } else if empty {
         let room = room.to_string();
-        button("voice-note", "mic", t("chat_recording_start"), th).on_click(cx.listener(move |this, _, _, cx| this.start_recording(&room, cx))).into_any_element()
+        button("voice-note", "mic", t("chat_recording_start"), th)
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, _, cx| this.start_recording(&room, cx)))
+            .into_any_element()
     } else {
         let room = room.to_string();
         div()
@@ -275,25 +306,21 @@ pub fn field(input: &Entity<MessageBox>, room: &str, has_files: bool, picker_ope
             this.plus_menu = Some((r2.clone(), plus_at.get()));
             cx.notify();
         }));
-    // With one line it is 48 px tall, as the profile row it stands beside across the sidebar's edge: a line of its text
-    // (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7. It shows no mark of the focus (#769):
-    // its edges look the same whether or not it has it, and the caret alone says where the focus is. Its hairline is a
-    // border around those 48 px, the field 1 px bigger on each side and pulled back by as much (-m-px), its corners 1 px
-    // rounder and its fill inside the line, so the line and what's inside stay where they were (#800).
+    // The field is flush with what holds it (desktop#803): no fill, shadow or line of its own, its buttons and its text
+    // on the bar. With no edge, the room round its text shows as its own, so a press there goes into the text
+    // (take_press): its own room by its buttons and its text's padding here, and the bar's padding and the strip under
+    // it from the bar (a thread's box's padding from the thread). It shows no mark of the focus (#769): the caret alone
+    // says where the focus is. With one line it is 48 px tall, as the profile row it stands beside across the sidebar's
+    // edge: a line of its text (16 px at 1.45) with 12.4 px over and under, and its 34 px buttons with 7.
+    let box_input = input.clone();
     div()
-        .relative()
-        .m(px(-1.))
-        .min_h(px(50.))
+        .min_h(px(48.))
         .flex()
         .items_end()
         .px(px(4.))
-        .rounded(px(17.))
-        .border_1()
-        .border_color(th.c.line)
-        .child(ui::padding_fill(th.c.card, px(16.)))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+        .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| take_press(&box_input, e.position, window, cx))
         .child(plus)
-        .child(div().min_w_0().flex_1().px(px(6.)).py(px(12.4)).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
+        .child(div().min_w_0().flex_1().px(TEXT_PADDING.left).py(TEXT_PADDING.top).font_family(faces::CONTENT).text_size(px(16.)).line_height(relative(1.45)).text_color(th.c.ink).child(input.clone()))
         .child(smile)
         .child(last)
         .into_any_element()
@@ -468,5 +495,38 @@ mod tests {
         let rooms = vec![("r1".into(), "releases".into(), false), ("r2".into(), "general".into(), false), ("r3".into(), "pre-release".into(), false)];
         let s = compute("see #rel", &[], &rooms, &[], None).unwrap();
         assert_eq!(s.items.iter().map(|i| match i { Item::Room { name, .. } => name.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["releases", "pre-release"]);
+    }
+
+    // desktop#803: a box's padding is the room round what it holds. A press there is on the box itself, one inside
+    // what's left is on what it holds, and one outside it isn't the box's.
+    #[test]
+    fn a_press_on_a_boxs_padding_is_on_the_box_itself() {
+        let bounds = gpui::Bounds::from_corners(gpui::point(px(0.), px(0.)), gpui::point(px(400.), px(120.)));
+        let room = gpui::Edges { top: px(0.), right: px(28.), bottom: px(20.), left: px(28.) };
+        let on = |x: f32, y: f32| on_padding(gpui::point(px(x), px(y)), bounds, room);
+        assert!(on(10., 50.) && on(390., 50.), "beside what it holds");
+        assert!(on(200., 110.) && on(5., 115.), "under it, the strip and the corners");
+        assert!(!on(200., 50.) && !on(28., 100.), "on what it holds");
+        assert!(!on(200., 130.) && !on(-5., 50.), "outside the box");
+        assert_eq!(TEXT_PADDING, gpui::Edges { top: px(12.4), right: px(6.), bottom: px(12.4), left: px(6.) });
+    }
+
+    // desktop#803: the field is flush with what holds it, no fill, well or line of its own, and keeps its 48 px. A
+    // press on its own room or its text's padding goes into the text; one on a button is the button's: + and the
+    // picker's stop it, and send, the microphone and a thread's dim send keep it from the text's room.
+    #[test]
+    fn the_field_is_flush_and_a_press_round_its_text_goes_into_it() {
+        let composer = include_str!("composer.rs").replace("\r\n", "\n");
+        let field = &composer[composer.find("pub fn field(").unwrap()..composer.find("impl AppView").unwrap()];
+        assert!(field.contains("    div()\n        .min_h(px(48.))\n        .flex()\n        .items_end()\n        .px(px(4.))\n        .on_mouse_down(gpui::MouseButton::Left, move |e, window, cx| take_press(&box_input, e.position, window, cx))\n        .child(plus)"));
+        for card in ["padding_fill", ".border_1()", ".rounded(px(17.))", ".m(px(-1.))", "th.c.card", "th.c.line"] {
+            assert!(!field.contains(card), "{card}");
+        }
+        assert!(field.contains(".child(div().min_w_0().flex_1().px(TEXT_PADDING.left).py(TEXT_PADDING.top)"));
+        assert_eq!(field.matches(".on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())").count(), 2);
+        assert_eq!(field.matches(".on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())").count(), 2);
+        assert!(field.contains("window.prevent_default();\n                cx.stop_propagation();"));
+        let take = &composer[composer.find("pub(crate) fn take_press(").unwrap()..composer.find("pub(crate) fn on_padding(").unwrap()];
+        assert!(take.contains("input.update(cx, |b, cx| b.take_press(at, TEXT_PADDING, window, cx));"));
     }
 }

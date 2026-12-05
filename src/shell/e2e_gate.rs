@@ -328,15 +328,16 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        // GLASS's edge is a border inside the box, its padding 1 px less, so what's inside stays (#800).
+                        // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less, so what's
+                        // inside stays (#800).
                         .py(px(7.))
                         .pr(px(7.))
                         .pl(px(13.))
                         .rounded(px(18.))
-                        .bg(ui::glass_fill(th.c.glass_strong, &th.c))
+                        .bg(th.c.card)
                         .shadow(th.shadow.float.clone())
                         .border_1()
-                        .border_color(th.c.glass_edge)
+                        .border_color(th.c.line)
                         .text_size(px(13.))
                         .line_height(relative(1.35))
                         .text_color(th.c.ink)

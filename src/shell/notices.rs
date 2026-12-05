@@ -517,8 +517,8 @@ impl AppView {
         )
     }
 
-    /// A notice (Notice.svelte's glass, 18 px corners): the author's picture, who and where, and the text on two lines
-    /// at most as a reply's quote draws it; its × shows under the pointer.
+    /// A notice (Notice.svelte's floating card, 18 px corners): the author's picture, who and where, and the text on
+    /// two lines at most as a reply's quote draws it; its × shows under the pointer.
     fn notice_card(&mut self, notice: MentionNotice, i: usize, st: &crate::store::state::State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let group = SharedString::from(format!("notice-{}", notice.id));
         let place = if notice.dm { "dm" } else { "named" };
@@ -567,11 +567,12 @@ impl AppView {
             .flex()
             .items_start()
             .rounded(px(18.))
-            .bg(ui::glass_fill(th.c.glass, &th.c))
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
-            // GLASS's edge, a border inside the box: what's in it takes 1 px less padding, so it stays put (#800).
+            // FLOATING_CARD's edge (#808), a border inside the box: what's in it takes 1 px less padding, so it stays
+            // put (#800).
             .border_1()
-            .border_color(th.c.glass_edge)
+            .border_color(th.c.line)
             .text_color(th.c.ink)
             .child(
                 div()

@@ -12,7 +12,7 @@ use crate::common::avatar_url;
 use crate::i18n::{t, tv};
 use crate::model::{GatewayRole, Space};
 use crate::shell::AppView;
-use crate::shell::sidebar::status_dot;
+use crate::shell::sidebar::{Dot, status_dot};
 use crate::store::state::State;
 use crate::theme::{Theme, radius, theme};
 use crate::ui::{self, avatar::avatar};
@@ -373,7 +373,7 @@ impl AppView {
                                         .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
                                         .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
                                         .into_any_element(),
-                                    None => status_dot(m.status, m.mobile, Some(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                    None => status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
                                 })
                         })
                         .child({
@@ -493,7 +493,9 @@ impl AppView {
         let w = (f32::from(vp.width) - 20.).min(340.);
         let h = (f32::from(vp.height) * 0.72).min(560.);
         let left = (f32::from(anchor.origin.x + anchor.size.width) - w).max(10.);
-        let panel = self.members_panel(members, space, room, "popover", title, th.c.bg, cx);
+        // MemberList's surface="popover": its status rings, offline names and banners' fade take the pop ring, the
+        // card's colour (#808).
+        let panel = self.members_panel(members, space, room, "popover", title, th.c.pop_ring, cx);
         Some(
             div()
                 .id("members-popover")
@@ -508,12 +510,12 @@ impl AppView {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(20.))
-                // GLASS, its edge a border inside its box, as the source's popover has it since #800, whose list keeps
-                // its own padding.
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                // FLOATING_CARD (#808), its edge a border inside its box, as the source's popover has it since #800,
+                // whose list keeps its own padding.
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     // A member's menu over it takes the press first.
                     if this.a_menu_is_open() {
