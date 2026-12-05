@@ -53,7 +53,7 @@ pub fn now_ms() -> u128 {
 }
 
 /// The app's version, the source's root package.json at the pinned commit.
-pub const APP_VERSION: &str = "1.2.22";
+pub const APP_VERSION: &str = "1.2.23";
 
 /// duvetClient (lib/e2e/client.ts): `<platform>/<version>`, the desktop app by its system.
 pub fn duvet_client() -> String {

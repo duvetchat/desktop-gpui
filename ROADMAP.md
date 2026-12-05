@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `c16c0a9` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `d2e5e73` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `c16c0a9` (version 1.2.22), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `d2e5e73` (version 1.2.23), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -140,6 +140,7 @@ The source's commits from `4844d6f` to `c16c0a9` (version 1.2.22), each checked 
 - ✅ The status dots' sizes from a table: 16 px on the profile row, 14 px in the members list and the status menu (desktop#773) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
 - ✅ The status menu switches between the accounts saved on this device, or adds one (desktop#809) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
 - ✅ What floats over the page is the opaque card, with no glass (desktop#808) ([#390](https://github.com/duvetchat/desktop-gpui/pull/390))
+- ✅ Version 1.2.23 in `X-Duvet-Client` and the identify, and the port's own 0.2.21 ([#392](https://github.com/duvetchat/desktop-gpui/pull/392))
 
 ## Found by using it
 

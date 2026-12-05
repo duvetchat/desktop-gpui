@@ -1,6 +1,6 @@
 # Port of desktop-electrobun to GPUI
 
-Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `c16c0a9e301d7d640bcd90204944031ceccd2d82` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show c16c0a9e301d7d640bcd90204944031ceccd2d82:<path>`).
+Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `d2e5e735bf21282d12b3297164b92c868fa884fe` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show d2e5e735bf21282d12b3297164b92c868fa884fe:<path>`).
 
 ## Phases
 
@@ -229,7 +229,6 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
 - [ ] src/mainview/src/lib/components/ui/ContextMenu.svelte
 - [ ] src/mainview/src/lib/components/ui/Dialog.svelte
 - [ ] src/mainview/src/lib/components/ui/Disclosure.svelte
-- [ ] src/mainview/src/lib/components/ui/Glass.svelte
 - [ ] src/mainview/src/lib/components/ui/IconButton.svelte
 - [ ] src/mainview/src/lib/components/ui/Kbd.svelte
 - [ ] src/mainview/src/lib/components/ui/Menu.svelte
