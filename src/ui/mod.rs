@@ -343,10 +343,77 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> g
         )
 }
 
+/// CSS's `truncate`: one line, in the text style the box inherits, that ends in «…» where the box leaves it no more
+/// room. The box takes the whole line's width, which a flex row can shrink, as `min-w-0 truncate` lets it.
+///
+/// GPUI's own `truncate` cuts nothing in a box sized by its text: a flex row measures an item's text at its widest
+/// first, a text that doesn't wrap keeps that first measure whatever width it gets after, and the box only clips it.
+/// Its cut also sums each character's width alone, without the kerning the line is drawn with, so a name that just
+/// fits its box would lose its end. Here the whole line, never painted, sizes the box, and the line is drawn cut at
+/// the width the box gets, where its shaped glyphs fall.
+pub fn ellipsis(text: impl Into<SharedString>) -> Div {
+    use unicode_segmentation::UnicodeSegmentation;
+    let text: SharedString = text.into();
+    // One line, a line break read as a space, as CSS's nowrap collapses it.
+    let text: SharedString = if text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ").into() } else { text };
+    div().relative().overflow_hidden().child(div().invisible().whitespace_nowrap().child(text.clone())).child(
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let style = window.text_style();
+                let font_size = style.font_size.to_pixels(window.rem_size());
+                let line_height = style.line_height.to_pixels(font_size.into(), window.rem_size());
+                let shape = |text: SharedString, window: &mut Window| {
+                    let runs = [style.to_run(text.len())];
+                    window.text_system().shape_line(text, font_size, &runs, None)
+                };
+                let mut line = shape(text.clone(), window);
+                let suffix = shape(SharedString::new_static("…"), window).width;
+                if let Some(cut) = ellipsis_cut(text.grapheme_indices(true).map(|(at, _)| (at, line.x_for_index(at))), line.width, bounds.size.width, suffix) {
+                    line = shape(format!("{}…", &text[..cut]).into(), window);
+                }
+                if let Err(err) = line.paint(bounds.origin, line_height, window, cx) {
+                    eprintln!("ellipsis: {err:#}");
+                }
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
+/// Where a line too long for `width` is cut to end in a `suffix` wide «…»: after the last of its points (a character's
+/// byte index, with the x the shaped line reaches there) that leaves the «…» room, or at its start when none does.
+/// None when the whole line fits.
+fn ellipsis_cut(points: impl IntoIterator<Item = (usize, gpui::Pixels)>, line_width: gpui::Pixels, width: gpui::Pixels, suffix: gpui::Pixels) -> Option<usize> {
+    if line_width <= width {
+        return None;
+    }
+    Some(points.into_iter().take_while(|&(_, x)| x + suffix <= width).last().map_or(0, |(at, _)| at))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::ui::menu::tests::{call_at, sources};
     use std::path::Path;
+
+    // MessageList's authorName (#303): a name too long for its row ends in «…», cut after the last character whose
+    // start, where the shaped line puts it (its kerning in), leaves the «…» room; a name that fits, even to the pixel,
+    // is drawn whole, and a box too narrow for the «…» keeps the «…» alone.
+    #[test]
+    fn a_line_too_long_for_its_box_ends_in_an_ellipsis() {
+        use super::ellipsis_cut;
+        use gpui::px;
+        // "Tony Wayfarer", 91 px: where each character starts.
+        let starts = [0., 8., 16., 24., 31., 35., 47., 54., 61., 66., 73., 80., 85.];
+        let name = || starts.iter().enumerate().map(|(at, x)| (at, px(*x)));
+        let (line, suffix) = (px(91.), px(10.));
+        assert_eq!(ellipsis_cut(name(), line, px(91.), suffix), None);
+        assert_eq!(ellipsis_cut(name(), line, px(120.), suffix), None);
+        assert_eq!(ellipsis_cut(name(), line, px(90.), suffix), Some(11));
+        assert_eq!(ellipsis_cut(name(), line, px(40.), suffix), Some(3));
+        assert_eq!(ellipsis_cut(name(), line, px(5.), suffix), Some(0));
+    }
 
     /// An icon button's glyph is an `svg`, which paints in its own colour: no `.text_color` on an icon button, which
     /// reaches no glyph, and a caller's ink goes in by `icon_button_in`, at rest and under the pointer (#279). A
