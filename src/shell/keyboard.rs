@@ -262,9 +262,9 @@ pub(crate) fn chat_drawn_anew() {
     LAID_OUT.with(|l| l.borrow_mut().drawn.clear());
 }
 
-/// Whether the focused pane's chat's list drew the message `id` whole inside `viewport`.
-pub(crate) fn drawn_whole(id: &str, viewport: Bounds<Pixels>) -> bool {
-    LAID_OUT.with(|l| l.borrow().drawn.iter().any(|(at, b)| at == id && b.top() >= viewport.top() && b.bottom() <= viewport.bottom()))
+/// Where the focused pane's chat's list drew the message `id` last, if it drew it.
+pub(crate) fn drawn_at(id: &str) -> Option<Bounds<Pixels>> {
+    LAID_OUT.with(|l| l.borrow().drawn.iter().find(|(at, _)| at == id).map(|(_, b)| *b))
 }
 
 /// KeyboardLayer listens before the chats do (the window's keydown, in its capture phase): this window's keys come to

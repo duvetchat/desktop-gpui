@@ -93,12 +93,53 @@ impl PaneList {
         self.rows.iter().find(|r| r.message.id == id).map(|r| (&r.message, r.mine))
     }
 
-    /// placeCursor's scrollIntoView({block: "nearest"}): the list scrolls to show the row of `id` whole, unless it shows
-    /// it so already, which leaves a list following its newest messages as it is.
+    /// placeCursor's scrollIntoView({block: "nearest"}): the list scrolls to show the row of `id` whole, with its hint's
+    /// room under it (bring), unless it shows them so already, which leaves a list following its newest messages as it
+    /// is.
     pub(crate) fn reveal(&self, id: &str) {
         let Some(i) = self.rows.iter().position(|r| r.message.id == id) else { return };
-        if !crate::shell::keyboard::drawn_whole(id, self.list.viewport_bounds()) {
-            self.list.scroll_to_reveal_item(i + usize::from(self.with_intro));
+        let ix = i + usize::from(self.with_intro);
+        let below = ix > self.list.logical_scroll_top().item_ix;
+        match bring(crate::shell::keyboard::drawn_at(id), self.list.viewport_bounds(), below) {
+            Bring::Stay => {}
+            Bring::ToRow(then) => {
+                self.list.scroll_to_reveal_item(ix);
+                self.list.scroll_by(then);
+            }
+            Bring::Down(by) => self.list.scroll_by(by),
+        }
+    }
+}
+
+/// How far the cursor's hint reaches under its row (-bottom-3).
+const HINT_BELOW: f32 = 12.;
+
+/// How placeCursor moves a list to bring the cursor's row into view with the room its hint takes under it (#344): a row
+/// only just in view at the list's bottom would have its hint cut there, by the list's clip. A row without a hint (a
+/// notice, a message being sent) gets the room too.
+#[derive(Debug, PartialEq)]
+enum Bring {
+    /// The row shows whole, its hint's room under it.
+    Stay,
+    /// The list scrolls to the row (scroll_to_reveal_item: a row above what shows to the list's top, one below to its
+    /// bottom), then down by this much more.
+    ToRow(gpui::Pixels),
+    /// The list scrolls down by this much: the row's bottom comes up to the hint's room over the list's bottom, its top
+    /// no higher than the list's.
+    Down(gpui::Pixels),
+}
+
+/// `drawn`: where the list drew the row last, if it did; `viewport`: the list's bounds; `below`: whether the row comes
+/// after the first one the list shows, so that a row it didn't draw is under what shows. A row whose top shows comes up
+/// by what the list cuts of it and of its room, its top no higher than the list's; one above goes to the list's top,
+/// its hint under it; one below what shows to the list's bottom, then up by the room.
+fn bring(drawn: Option<gpui::Bounds<gpui::Pixels>>, viewport: gpui::Bounds<gpui::Pixels>, below: bool) -> Bring {
+    match drawn {
+        None => Bring::ToRow(if below { px(HINT_BELOW) } else { px(0.) }),
+        Some(row) if row.top() < viewport.top() => Bring::ToRow(px(0.)),
+        Some(row) => {
+            let by = (row.bottom() + px(HINT_BELOW) - viewport.bottom()).min(row.top() - viewport.top());
+            if by > px(0.) { Bring::Down(by) } else { Bring::Stay }
         }
     }
 }
@@ -223,6 +264,10 @@ pub struct Drawn {
     /// The message whose bar the stop drew, and its buttons' bounds, in their order.
     pub bar_of: String,
     pub bar: Vec<gpui::Bounds<gpui::Pixels>>,
+    /// What its rows draw over the rows after them (OverRows, #344), each with the clip it was laid out in: handed over
+    /// as the list paints its rows, for paint_over_rows to paint once it painted them all. room_chat's take of the last
+    /// frame's Drawn drops whatever a frame left, as an element lasts its frame alone.
+    above: Vec<(AnyElement, gpui::ContentMask<gpui::Pixels>)>,
 }
 
 impl Drawn {
@@ -810,6 +855,8 @@ impl AppView {
             row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None } });
         }
         let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());
+        // What its rows draw over the rows after them, painted after the list (#344).
+        let over_rows = lf.drawn.clone();
         // The app's view drew the menus of this frame already: the menu shows in the next.
         if let Some(menu) = key_menu_now.filter(|_| !menu_open) {
             self.message_menu = Some(menu);
@@ -1037,7 +1084,7 @@ impl AppView {
         } else if loading && rows.is_empty() {
             skeleton(&th).into_any_element()
         } else {
-            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = &rows.iter().find(|r| r.message.id == id)?.message;
@@ -1176,30 +1223,93 @@ fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
             crate::i18n::Piece::Plain(s) => div().child(s.replace(' ', "\u{a0}")),
         }))
     };
-    Some(
-        div()
-            .absolute()
-            .right(px(right))
-            .bottom(px(-12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(px(8.))
-            // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
-            // its edge (shadow-duvet-glass).
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
-            .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
-            .shadow(th.shadow.float.clone())
-            .text_size(px(11.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(th.c.ink2)
-            .child(sentence("chat_cursor_reply", "r"))
-            .when(row.mine, |d| d.child(sentence("chat_cursor_edit", "e")))
-            .into_any_element(),
+    let hint = div()
+        .absolute()
+        .right(px(right))
+        .bottom(px(-HINT_BELOW))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(8.))
+        // GLASS: GPUI has no backdrop blur, so the glass lies over the page's colour, as blurred content reads, inside
+        // its edge (shadow-duvet-glass).
+        .bg(th.c.bg)
+        .child(div().absolute().inset_0().rounded(px(8.)).bg(th.c.glass))
+        .child(ui::ring(1., th.c.glass_edge, px(8.)).top_0().left_0().right_0().bottom_0())
+        .shadow(th.shadow.float.clone())
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(th.c.ink2)
+        .child(sentence("chat_cursor_reply", "r"))
+        .when(row.mine, |d| d.child(sentence("chat_cursor_edit", "e")))
+        .into_any_element();
+    // Over the rows after its own, as z-10 lifts the source's (#344): its list paints it once it painted them all.
+    Some(match &row.focus {
+        Some(f) => OverRows { child: Some(hint), drawn: f.drawn.clone() }.into_any_element(),
+        None => hint,
+    })
+}
+
+/// What a row draws over the rows after it (#344). GPUI paints in the tree's order, with no z-index, so the next row
+/// would paint over it: laid out and prepainted in its place in the row, it isn't painted there, but handed to its
+/// list's Drawn with the clip it was laid out in, for paint_over_rows. Not a deferred draw, which nothing clips to the
+/// list and which would paint over the popovers the window draws over the chat (the pins, the picker).
+struct OverRows {
+    child: Option<AnyElement>,
+    drawn: Rc<RefCell<Drawn>>,
+}
+
+impl IntoElement for OverRows {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for OverRows {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<gpui::ContentMask<gpui::Pixels>>;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        (self.child.as_mut().expect("laid out once, before its paint").request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+        self.child.as_mut()?.prepaint(window, cx);
+        Some(window.content_mask())
+    }
+
+    fn paint(&mut self, _: Option<&gpui::GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: gpui::Bounds<gpui::Pixels>, _: &mut (), mask: &mut Self::PrepaintState, _: &mut Window, _: &mut App) {
+        if let (Some(child), Some(mask)) = (self.child.take(), mask.take()) {
+            self.drawn.borrow_mut().above.push((child, mask));
+        }
+    }
+}
+
+/// What the list's rows handed over to be drawn over the rows after them (OverRows), each in its clip, once the list
+/// painted every row: the list's next sibling paints right after it, before anything the window draws over the chat.
+fn paint_over_rows(drawn: Rc<RefCell<Drawn>>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let above = std::mem::take(&mut drawn.borrow_mut().above);
+            for (mut element, mask) in above {
+                window.with_content_mask(Some(mask), |window| element.paint(window, cx));
+            }
+        },
     )
+    .absolute()
 }
 
 /// GhostMark: the Duvet ghost, small, its eyes open.
@@ -3103,6 +3213,39 @@ mod tests {
         drawn.place("b".into(), at(140.));
         drawn.place("a".into(), at(300.));
         assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
+    }
+
+    // #344: the cursor's hint shows whole, as the source's, over the rows after its own (-bottom-3 under z-10). Its row
+    // hands it over to be painted after the list, in the list's clip; and placeCursor brings the row into view with the
+    // hint's room under it, which the list's clip would cut at its bottom: a row that shows with the room stays, one whose
+    // room is cut comes up by what's cut, its top no higher than the list's; a row above goes to the list's top, and one
+    // the list didn't draw below what shows to its bottom, then up by the room.
+    #[test]
+    fn the_cursors_hint_shows_whole_over_the_rows_after_it() {
+        use super::{Bring, HINT_BELOW, bring};
+        use gpui::{bounds, point, px, size};
+        let list = bounds(point(px(0.), px(100.)), size(px(900.), px(500.)));
+        let row = |y: f32, h: f32| Some(bounds(point(px(0.), px(y)), size(px(900.), px(h))));
+        // The newest message of a list that follows its end, with the 14 px the list leaves under it.
+        assert_eq!(bring(row(546., 40.), list, false), Bring::Stay);
+        // Its bottom at the list's: up by the hint's room. Cut at the list's bottom: up by what's cut, and the room.
+        assert_eq!(bring(row(560., 40.), list, false), Bring::Down(px(HINT_BELOW)));
+        assert_eq!(bring(row(580., 40.), list, false), Bring::Down(px(32.)));
+        // A row taller than what shows with its room: its top goes no higher than the list's.
+        assert_eq!(bring(row(110., 600.), list, false), Bring::Down(px(10.)));
+        assert_eq!(bring(row(100., 600.), list, false), Bring::Stay);
+        // Above the list's top, drawn or not: to the list's top, its hint under it.
+        assert_eq!(bring(row(80., 40.), list, false), Bring::ToRow(px(0.)));
+        assert_eq!(bring(None, list, false), Bring::ToRow(px(0.)));
+        // Below what shows, not drawn: to the list's bottom, then up by the room.
+        assert_eq!(bring(None, list, true), Bring::ToRow(px(HINT_BELOW)));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains(".bottom(px(-HINT_BELOW))"));
+        assert!(code.contains("Some(f) => OverRows { child: Some(hint), drawn: f.drawn.clone() }.into_any_element(),"));
+        assert!(code.contains("self.drawn.borrow_mut().above.push((child, mask));"));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows))"));
+        assert!(code.contains("window.with_content_mask(Some(mask), |window| element.paint(window, cx));"));
     }
 
     // MessageText's note (#335): in the list, that the message was edited and when, as formatTimestamp says it, in
