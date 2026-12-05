@@ -12,7 +12,7 @@ use gpui::{
 use crate::i18n::t;
 use crate::shell::AppView;
 use crate::theme::theme;
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -123,7 +123,8 @@ impl AppView {
                                     run(this, cx);
                                     this.dismiss_toast(id, cx);
                                 }))
-                                .child(label),
+                                .child(label)
+                                .focus_stop(px(6.), None),
                         )
                     })
                     .child(
@@ -139,7 +140,8 @@ impl AppView {
                             .hover(move |s| s.bg(hover))
                             .tooltip(ui::tooltip::tip(t("dialog_dismiss"), None))
                             .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(id, cx)))
-                            .child(ui::lucide("x", 13., th.c.ink2)),
+                            .child(ui::lucide("x", 13., th.c.ink2))
+                            .focus_stop(px(6.), None),
                     ),
             ));
         }

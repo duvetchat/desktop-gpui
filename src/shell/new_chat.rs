@@ -15,7 +15,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::theme;
-use crate::ui::{self, Size, Variant, avatar::avatar, text_input::TextInput};
+use crate::ui::{self, Size, Variant, avatar::avatar, focus::FocusStop, text_input::TextInput};
 
 /// MAX_MEMBERS (decision 17): a group's members, its owner among them.
 pub const MAX_MEMBERS: usize = 20;
@@ -180,7 +180,9 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_picked(&uid, cx)))
                     .child(avatar(SharedString::from(format!("new-chat-av-{}", other.id)), crate::common::avatar_url(other.avatar.as_deref()), &name, 32.))
                     .child(div().min_w_0().flex_1().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(name))
-                    .when(selected, |d| d.child(ui::lucide("check", 16., th.c.accent_text).flex_none())),
+                    .when(selected, |d| d.child(ui::lucide("check", 16., th.c.accent_text).flex_none()))
+                    // A button (FOCUS_RING), rounded-lg.
+                    .focus_stop(px(8.), None),
             );
         }
         let head = div()

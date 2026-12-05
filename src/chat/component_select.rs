@@ -16,7 +16,7 @@ use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::state::State;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 pub const STRING_SELECT: u64 = 3;
 pub const USER_SELECT: u64 = 5;
@@ -313,6 +313,12 @@ impl AppView {
                     .rounded(radius::TILE)
                     .when(disabled, |d| d.opacity(0.45))
                     .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(tint)).on_click(cx.listener(move |this, _, _, cx| this.pick_choice(&key, cx))))
+                    // A <button> (role="option"), lit as under the pointer while the keys put the focus there, its ring
+                    // inside its edge (-outline-offset-2).
+                    .when(ui::focus::keyed(), |d| d.focus(move |s| s.bg(tint)))
+                    .focus_stop(radius::TILE, None)
+                    .ring_inside(px(0.))
+                    .skip(disabled)
                     .children(choice_icon(&ch, 20., &th))
                     .child(
                         div()
@@ -395,6 +401,10 @@ fn field_inner(c: &Value, key: &str, room: Option<&str>, message: &str, entity: 
         return f.opacity(0.45).into_any_element();
     }
     let (room, message, key, component, entity) = (room.map(str::to_string), message.to_string(), key.to_string(), c.clone(), entity.clone());
+    // A modal's select is a tab stop: its trigger, a button, marked for the keys as it is open (focus-visible's accent
+    // border inside its 3 px tint). A message's is the message's, which the list walks with its own keys (#316).
+    let in_modal = modal.is_some();
+    let (accent, tint) = (th.c.accent, th.c.accent_tint);
     f.cursor_pointer()
         .on_click(move |_, window, cx| {
             let field = bounds.get();
@@ -406,6 +416,10 @@ fn field_inner(c: &Value, key: &str, room: Option<&str>, message: &str, entity: 
                 }
             });
         })
+        .when(ui::focus::keyed(), |d| d.focus(move |s| s.border_color(accent)))
+        .focus_stop(radius::CONTROL, None)
+        .mark(ui::ring(3., tint, radius::CONTROL).inset(px(-4.)))
+        .skip(!in_modal)
         .into_any_element()
 }
 

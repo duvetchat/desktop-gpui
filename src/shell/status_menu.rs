@@ -15,7 +15,7 @@ use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, radius, theme};
 use crate::ui::floating::{Align, Anchor, Side};
-use crate::ui::{self, menu, toast::Kind};
+use crate::ui::{self, focus::FocusStop, menu, toast::Kind};
 
 /// STATUS_CHOICES: online and do not disturb, each with its note.
 pub const STATUS_CHOICES: [(u8, &str, &str); 2] = [(1, "status_online", "status_online_note"), (2, "status_dnd", "status_dnd_note")];
@@ -313,7 +313,10 @@ impl AppView {
                         }))
                     })
                     .tooltip(ui::tooltip::tip(t("status_custom_emoji_pick"), None))
-                    .child(face),
+                    .child(face)
+                    // The picker's trigger, a button (the app's default ring, rounded-xl), disabled while it saves.
+                    .focus_stop(px(12.), None)
+                    .skip(saving.is_some()),
             )
             .when(emoji.is_some() && saving.is_none(), |d| {
                 d.child(
@@ -338,7 +341,9 @@ impl AppView {
                                 window.focus(&gpui::Focusable::focus_handle(c.text.read(cx), cx));
                             }
                             cx.notify();
-                        })),
+                        }))
+                        // A button, round.
+                        .focus_stop(px(9.), None),
                 )
             });
         let row = div().flex().items_center().gap(px(8.)).child(emoji_box).child(div().min_w_0().flex_1().child(ui::field(&input, false, too_long, None, window, cx)));

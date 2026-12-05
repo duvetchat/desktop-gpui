@@ -16,7 +16,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{radius, theme};
-use crate::ui::{self, avatar::avatar, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, avatar::avatar, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 /// What has: takes.
 pub const SEARCH_HAS: [&str; 7] = ["link", "embed", "file", "image", "video", "sound", "sticker"];
@@ -783,7 +783,8 @@ impl AppView {
                             }
                             cx.notify();
                         }))
-                        .child(ui::lucide("x", 14., th.c.ink2)),
+                        .child(ui::lucide("x", 14., th.c.ink2))
+                        .focus_stop(px(6.), None),
                 )
             })
             .tooltip(ui::tooltip::tip(t("chat_search_label"), None))
@@ -1015,7 +1016,11 @@ impl AppView {
                         .rounded(px(12.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        // role="button" tabindex="0": a tab stop, lit as under the pointer while the keys put the focus
+                        // there (focus-visible), whose menu the menu key opens too.
+                        .when(ui::focus::keyed(), |d| d.focus(move |s| s.bg(hover)))
+                        .focus_stop(px(12.), None)
+                        .menu(menu)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_search_result(&k, conv_target.clone(), &found_space, &r, &id, cx)))
                         .when(conv_here.is_none(), |d| d.child(div().flex().items_center().gap(px(2.)).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).when(!is_conv, |d| d.child(ui::lucide("hash", 12., th.c.ink2))).child(room_name)))
                         .child(crate::chat::pins::preview(m, result_space.as_ref(), &room_id, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx)),
@@ -1038,7 +1043,10 @@ impl AppView {
                         .hover(move |s| s.bg(hover))
                         .when(b.loading, |d| d.opacity(0.45))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_search(&k, true, cx)))
-                        .child(t(if b.loading { "chat_search_loading" } else { "chat_search_more" })),
+                        .child(t(if b.loading { "chat_search_loading" } else { "chat_search_more" }))
+                        // A <button>, disabled while the page is on its way.
+                        .focus_stop(px(12.), None)
+                        .skip(b.loading),
                 );
             }
             panel = panel.child(results);

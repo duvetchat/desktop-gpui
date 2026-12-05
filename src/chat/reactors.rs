@@ -13,7 +13,7 @@ use crate::i18n::t;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, avatar::avatar};
+use crate::ui::{self, avatar::avatar, focus::FocusStop};
 
 pub struct Reactors {
     pub room: String,
@@ -118,7 +118,8 @@ impl AppView {
                         cx.notify();
                     }))
                     .child(glyph)
-                    .child(div().font_weight(FontWeight::MEDIUM).child(x.count.to_string())),
+                    .child(div().font_weight(FontWeight::MEDIUM).child(x.count.to_string()))
+                    .focus_stop(radius::TILE, None),
             );
         }
         let mut list = div().id("reactors-list").min_w_0().flex_1().overflow_y_scroll().pl(px(8.)).flex().flex_col().gap(px(2.));

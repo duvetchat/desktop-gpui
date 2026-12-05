@@ -19,7 +19,7 @@ use crate::permissions;
 use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, color_picker::{self, Part, Picker}, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, Size, Variant, color_picker::{self, Part, Picker}, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// The colour a new role starts with, and a role without one shows in its editor (intToHex's default).
 pub const DEFAULT_COLOR: u32 = 0x7b83f5;
@@ -379,8 +379,10 @@ impl AppView {
                     .tooltip(ui::tooltip::tip(t(title), None))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_color_picker(editing, stop, cx)))
                     .child(
-                        // The browser's colour well: its swatch filling it, inside a 2 px line.
+                        // The browser's colour well: its swatch filling it, inside a 2 px line. The well is the stop, as
+                        // the label's input is; the label's click opens it from the mouse.
                         div()
+                            .id(SharedString::from(format!("well-swatch-{editing}-{stop:?}")))
                             .relative()
                             .size(px(28.))
                             .flex_none()
@@ -388,7 +390,10 @@ impl AppView {
                             .border_2()
                             .border_color(th.c.line)
                             .child(canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().size_full())
-                            .child(div().size_full().rounded(px(4.)).bg(color_picker::color(rgb))),
+                            .child(div().size_full().rounded(px(4.)).bg(color_picker::color(rgb)))
+                            .on_click(ui::keyed_click(cx.listener(move |this, _, _, cx| this.open_color_picker(editing, stop, cx))))
+                            .focus_stop(px(6.), None)
+                            .mark(ui::focus_ring(px(6.), th.c.accent).inset(px(-6.))),
                     )
                     .child(t(label)),
             );
@@ -462,7 +467,12 @@ impl AppView {
                 }
                 cx.notify();
             }))
-            .child(ui::checkbox(SharedString::from(format!("gradient-box-{editing}")), gradient, cx))
+            .child(ui::checkbox(SharedString::from(format!("gradient-box-{editing}")), gradient, cx).on_click(ui::keyed_click(cx.listener(move |this, _, _, cx| {
+                if let Some(d) = this.draft(editing) {
+                    d.gradient = !d.gradient;
+                }
+                cx.notify();
+            }))))
             .child(t("space_role_gradient"));
         let mut tools = div().flex().items_center().gap(px(8.));
         if editing {
@@ -486,7 +496,8 @@ impl AppView {
                         }
                         cx.notify();
                     }))
-                    .child(t("space_role_clear_color")),
+                    .child(t("space_role_clear_color"))
+                    .focus_stop(px(6.), None),
             );
             if !clear {
                 tools = tools.child(check);

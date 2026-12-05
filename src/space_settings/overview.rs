@@ -18,7 +18,7 @@ use crate::settings::image_crop::CropTarget;
 use crate::settings::recipes;
 use crate::shell::AppView;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, Size, Variant, focus::FocusStop, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}, toast::Kind};
 
 /// The description's limit, as the source's `maxlength`.
 const DESCRIPTION_MAX: usize = 256;
@@ -247,13 +247,15 @@ impl AppView {
     }
 
     /// An image slot: the banner or the icon, as picked, marked to go, as saved, or none yet.
-    fn image_slot(&mut self, banner: bool, saved: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn image_slot(&mut self, banner: bool, saved: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let Some(f) = self.space_settings.as_ref().map(|s| &s.overview) else { return div().into_any_element() };
         let staged = if banner { f.banner.clone() } else { f.icon.clone() };
         let kind = if banner { "banner" } else { "icon" };
         let (w, h, r) = if banner { (240., 96., px(16.)) } else { (80., 80., px(22.)) };
         let group = SharedString::from(format!("ov-{kind}"));
+        // Its tools show under the pointer, and while the keys put the focus in them (group-focus-within).
+        let (focus, within) = ui::focus::keyed_within(SharedString::from(format!("ov-{kind}-focus")), window, cx);
         let scrim = crate::theme::mix_alpha(gpui::black(), 0.5);
         let set = move |this: &mut AppView, staged: Option<Staged>| {
             if let Some(f) = this.overview() {
@@ -279,6 +281,7 @@ impl AppView {
                     cx.notify();
                 }))
                 .child(ui::lucide(icon, 16., ink))
+                .focus_stop(px(6.), None)
         };
         let tools = |cx: &mut Context<Self>, second: (&'static str, String, Rc<dyn Fn(&mut AppView, &mut Context<AppView>)>)| {
             div()
@@ -291,16 +294,19 @@ impl AppView {
                 .bg(scrim)
                 .opacity(0.)
                 .group_hover(group.clone(), |s| s.opacity(1.))
+                .when(within, |d| d.opacity(1.))
                 .child(tool(format!("ov-{kind}-edit"), "pencil", gpui::white(), t("space_item_edit"), Rc::new(edit), cx))
                 .child(tool(format!("ov-{kind}-second"), second.0, th.c.call_red_ink, second.1, second.2, cx))
         };
         let base = div().id(SharedString::from(format!("ov-{kind}-slot"))).group(group.clone()).relative().w(px(w)).h(px(h)).flex_none().rounded(r).overflow_hidden().bg(th.c.secondary_fill);
         match (staged, saved) {
             (Some(Staged::Picture { preview, .. }), _) => base
+                .track_focus(&focus)
                 .child(crate::ui::picture::picture_bytes(preview, w, h, ObjectFit::Cover).w(px(w)).h(px(h)))
                 .child(tools(cx, ("x", t("space_overview_image_discard"), Rc::new(move |this, _| set(this, None)))))
                 .into_any_element(),
             (Some(Staged::Remove), _) => base
+                .track_focus(&focus)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -317,6 +323,7 @@ impl AppView {
                         .bg(scrim)
                         .opacity(0.)
                         .group_hover(group.clone(), |s| s.opacity(1.))
+                        .when(within, |d| d.opacity(1.))
                         .child(
                             div()
                                 .id(SharedString::from(format!("ov-{kind}-undo")))
@@ -328,11 +335,13 @@ impl AppView {
                                     set(this, None);
                                     cx.notify();
                                 }))
-                                .child(t("space_overview_image_undo")),
+                                .child(t("space_overview_image_undo"))
+                                .focus_stop(px(0.), None),
                         ),
                 )
                 .into_any_element(),
             (None, Some(src)) => base
+                .track_focus(&focus)
                 .child(crate::ui::picture::picture(src, w, h, ObjectFit::Cover).w(px(w)).h(px(h)))
                 .child(tools(cx, ("trash-2", t("space_overview_image_remove"), Rc::new(move |this, _| set(this, Some(Staged::Remove))))))
                 .into_any_element(),
@@ -351,6 +360,8 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| edit(this, cx)))
                     .child(ui::lucide("plus", if banner { 16. } else { 20. }, th.c.accent_text))
                     .when(banner, |d| d.child(t("space_overview_banner_set")))
+                    // Its ring is clipped away, as the source's button's is by the slot round it.
+                    .focus_stop(r, None)
                     .into_any_element()
             }
         }
@@ -360,8 +371,8 @@ impl AppView {
         let th = theme(cx).clone();
         let mut out = vec![];
         // Banner and icon.
-        let banner = self.image_slot(true, crate::common::avatar_url(space.banner.as_deref()), cx);
-        let icon = self.image_slot(false, crate::common::avatar_url(space.icon.as_deref()), cx);
+        let banner = self.image_slot(true, crate::common::avatar_url(space.banner.as_deref()), window, cx);
+        let icon = self.image_slot(false, crate::common::avatar_url(space.icon.as_deref()), window, cx);
         let images = div()
             .flex()
             .flex_wrap()

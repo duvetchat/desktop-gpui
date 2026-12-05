@@ -10,12 +10,12 @@ use gpui::{Animation, AnyElement, Context, FontWeight, InteractiveElement, IntoE
 use crate::common::avatar_url;
 use crate::i18n::t;
 use crate::motion::Moving;
-use crate::shell::AppView;
+use crate::shell::{AppView, SharedMenu, menu_handler};
 use crate::store::calls::{ActiveCall, CallState};
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{faces, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// callCardFace: whose photo (None for a group, or a conversation this client doesn't know, drawn with the group's
 /// mark), the name, and the group a ringing call comes from.
@@ -94,40 +94,10 @@ impl AppView {
         } else {
             div().flex().items_center().gap(px(6.)).font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.35)).text_color(th.c.ink2).child(ui::lucide("phone-outgoing", 13., th.c.ink2).flex_none()).child(t("call_calling")).into_any_element()
         };
-        let conv = call.conversation_id.clone();
-        let button = |id: &'static str, icon: &'static str, bg: gpui::Hsla, ink: gpui::Hsla, tip: String| {
-            div().id(id).h(px(36.)).w(px(40.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).bg(bg).cursor_pointer().hover(|s| s.opacity(0.92)).tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(icon, 16., ink))
-        };
-        let mut buttons = div().flex_none().flex().items_center().gap(px(8.));
-        if ringing {
-            buttons = buttons
-                .child(button("call-decline", "phone-off", th.c.call_red, gpui::white(), t("call_decline")).on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
-                    s.decline_call();
-                    cx.notify();
-                }))))
-                .child({
-                    // animate-ring: the alive halo out to 6 px at 20 % at each beat's middle.
-                    let alive = th.c.alive;
-                    button("call-accept", "phone", th.c.alive, th.c.on_alive, t("call_accept"))
-                        .relative()
-                        .child(div().absolute().inset_0().moving("call-accept-ring", Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
-                            let b = if t < 0.5 { t * 2. } else { (1. - t) * 2. };
-                            d.child(ui::ring(6. * b, crate::theme::mix_alpha(alive, 0.2 * b), px(12.)))
-                        }))
-                        .on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
-                            s.accept_call();
-                            cx.notify();
-                        })))
-                });
-        } else {
-            buttons = buttons.child(button("call-cancel", "phone-off", th.c.call_red, gpui::white(), t("call_cancel")).on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
-                s.cancel_call();
-                cx.notify();
-            }))));
-        }
         // Its menu (#445): Accept and Decline, or Cancel, as its buttons, then Open the chat, as its name does. It goes
-        // with the card, once the call is answered or over.
-        let menu = crate::chat::context_menus::on_right_click(cx.entity().downgrade(), |_, _, cx| {
+        // with the card, once the call is answered or over. Its buttons open it from the menu key too, as the keyboard's
+        // contextmenu goes up to the card's ContextMenu.
+        let menu: SharedMenu = std::rc::Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), |_, _, cx| {
             use crate::chat::context_menus::Item;
             let Some(call) = store(cx).read(cx).state.active_call.clone().filter(|c| c.state != CallState::Connected) else { return vec![] };
             let own = if call.state == CallState::Ringing {
@@ -149,7 +119,40 @@ impl AppView {
             };
             let conv = call.conversation_id.clone();
             vec![own, vec![Item::new("message-circle", t("call_card_open_chat"), move |this, _, cx| this.open_conversation(&conv, crate::shell::pane::OpenHow::Here, cx))]]
-        });
+        }));
+        let conv = call.conversation_id.clone();
+        let button = |id: &'static str, icon: &'static str, bg: gpui::Hsla, ink: gpui::Hsla, tip: String| {
+            div().id(id).h(px(36.)).w(px(40.)).flex_none().flex().items_center().justify_center().rounded(px(12.)).bg(bg).cursor_pointer().hover(|s| s.opacity(0.92)).tooltip(ui::tooltip::tip(tip, None)).child(ui::lucide(icon, 16., ink))
+        };
+        let mut buttons = div().flex_none().flex().items_center().gap(px(8.));
+        if ringing {
+            buttons = buttons
+                .child(button("call-decline", "phone-off", th.c.call_red, gpui::white(), t("call_decline")).on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
+                    s.decline_call();
+                    cx.notify();
+                }))).focus_stop(px(12.), None).menu(menu_handler(menu.clone())))
+                .child({
+                    // animate-ring: the alive halo out to 6 px at 20 % at each beat's middle.
+                    let alive = th.c.alive;
+                    button("call-accept", "phone", th.c.alive, th.c.on_alive, t("call_accept"))
+                        .relative()
+                        .child(div().absolute().inset_0().moving("call-accept-ring", Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
+                            let b = if t < 0.5 { t * 2. } else { (1. - t) * 2. };
+                            d.child(ui::ring(6. * b, crate::theme::mix_alpha(alive, 0.2 * b), px(12.)))
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
+                            s.accept_call();
+                            cx.notify();
+                        })))
+                        .focus_stop(px(12.), None)
+                        .menu(menu_handler(menu.clone()))
+                });
+        } else {
+            buttons = buttons.child(button("call-cancel", "phone-off", th.c.call_red, gpui::white(), t("call_cancel")).on_click(cx.listener(|_, _, _, cx| store(cx).update(cx, |s, cx| {
+                s.cancel_call();
+                cx.notify();
+            }))).focus_stop(px(12.), None).menu(menu_handler(menu.clone())));
+        }
         Some(
             div()
                 .absolute()
@@ -162,7 +165,7 @@ impl AppView {
                     "call-card-shown",
                     div()
                         .id("call-card")
-                        .on_mouse_down(gpui::MouseButton::Right, menu)
+                        .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                         .occlude()
                         .relative()
                         .w_full()
@@ -193,7 +196,10 @@ impl AppView {
                                 .tooltip(ui::tooltip::tip(t("call_card_open_chat"), None))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_conversation(&conv, crate::shell::pane::OpenHow::Here, cx)))
                                 .child(face_el)
-                                .child(div().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).child(name)).child(line)),
+                                .child(div().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).child(name)).child(line))
+                                // A button, the app's default ring round its rounded-xl.
+                                .focus_stop(px(12.), None)
+                                .menu(menu_handler(menu)),
                         )
                         .child(div().relative().child(buttons)),
                 ))

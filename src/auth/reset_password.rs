@@ -151,7 +151,10 @@ impl Render for ResetPassword {
                                 this.remove_devices = !this.remove_devices;
                                 cx.notify();
                             }))
-                            .child(div().mt(px(2.)).child(ui::checkbox("remove-devices-box", remove, cx).size(px(16.))))
+                            .child(div().mt(px(2.)).child(ui::checkbox("remove-devices-box", remove, cx).size(px(16.)).on_click(ui::keyed_click(cx.listener(|this, _, _, cx| {
+                                this.remove_devices = !this.remove_devices;
+                                cx.notify();
+                            })))))
                             .child(
                                 div()
                                     .min_w_0()

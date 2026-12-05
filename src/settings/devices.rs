@@ -398,7 +398,12 @@ impl AppView {
                             cx.notify();
                         }))
                     })
-                    .child(div().mt(px(2.)).child(ui::checkbox("device-lost-box", lost, cx)))
+                    .child(div().mt(px(2.)).child(ui::checkbox("device-lost-box", lost, cx).skip(busy).on_click(ui::keyed_click(cx.listener(|this, _, _, cx| {
+                        if let Some(f) = this.devices_form() {
+                            f.lost = !f.lost;
+                        }
+                        cx.notify();
+                    })))))
                     .child(div().min_w_0().flex_1().child(t("e2e_device_lost")).child(div().text_color(th.c.ink2).child(t("e2e_device_lost_note"))))
                     .into_any_element(),
             );

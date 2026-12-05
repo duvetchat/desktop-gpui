@@ -16,7 +16,7 @@ use crate::i18n::{Piece, rich, t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, radius, theme};
-use crate::ui::{self, avatar::avatar, menu, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, avatar::avatar, focus::FocusStop, menu, text_input::{InputEvent, TextInput}};
 
 /// The "/" menu: what follows the slash, what matches, the one the arrows are on.
 #[derive(Clone)]
@@ -251,7 +251,7 @@ impl AppView {
         for (i, e) in list.iter().enumerate() {
             let lit = i == menu.selected;
             let bot = apps.iter().find(|a| a.id == e.command.application_id).map(|a| a.bot.clone());
-            let r = room.to_string();
+            let (r, r_key) = (room.to_string(), room.to_string());
             panel = panel.child(
                 div()
                     .id(SharedString::from(format!("cmd-{room}-{i}")))
@@ -283,7 +283,10 @@ impl AppView {
                             .text_color(th.c.ink2)
                             .child(avatar(SharedString::from(format!("cmd-bot-{i}")), crate::common::avatar_url(b.avatar.as_deref()), &name, 16.))
                             .child(name)
-                    })),
+                    }))
+                    // A button, its press kept off the box's focus; the keyboard's click picks it.
+                    .on_click(ui::keyed_click(cx.listener(move |this, _, window, cx| this.pick_command(&r_key, Some(i), window, cx))))
+                    .focus_stop(radius::TILE, None),
             );
         }
         Some(panel.into_any_element())
@@ -315,7 +318,15 @@ impl AppView {
                         cx.stop_propagation();
                         this.exit_command(&r, window, cx);
                     }
-                    "enter" => this.send_command(&r, cx),
+                    // Enter on one of its buttons is the button's (handleKeyDown's `target.tagName !== "BUTTON"`): it
+                    // sends from the row itself or a text field.
+                    "enter" => {
+                        let on_field = this.command_focus.is_focused(window)
+                            || this.room_views.get(&r).and_then(|v| v.command.as_ref()).is_some_and(|m| m.inputs.values().any(|i| i.read(cx).is_focused(window)));
+                        if on_field {
+                            this.send_command(&r, cx);
+                        }
+                    }
                     "backspace" => {
                         // Backspace in an empty first field goes back to the box.
                         let empty_first = this.room_views.get(&r).and_then(|v| v.command.as_ref()).is_some_and(|m| {
@@ -356,7 +367,8 @@ impl AppView {
                             .hover(|s| s.opacity(0.8))
                             .tooltip(ui::tooltip::tip(t("chat_command_cancel"), None))
                             .on_click(cx.listener(move |this, _, window, cx| this.exit_command(&r_exit, window, cx)))
-                            .child(ui::lucide("x", 14., th.c.chosen_ink)),
+                            .child(ui::lucide("x", 14., th.c.chosen_ink))
+                            .focus_stop(px(6.), None),
                     ),
             );
         for o in &mode.entry.options {
@@ -428,6 +440,11 @@ impl AppView {
                     .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)))
                     .child(div().truncate().child(shown.unwrap_or_else(|| o.description.clone())))
                     .child(ui::lucide("chevron-down", 16., th.c.ink2))
+                    // ComponentSelect's trigger, disabled while the bot answers; its own mark for the keyboard: the
+                    // accent's border inside the accent's 3 px tint.
+                    .focus_stop(radius::CONTROL, None)
+                    .mark(div().absolute().inset_0().child(div().absolute().inset(px(-1.)).rounded(radius::CONTROL).border_1().border_color(th.c.accent)).child(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.))))
+                    .skip(mode.sending)
                     .into_any_element()
             };
             row = row.child(div().flex().items_center().gap(px(6.)).child(label).child(field));

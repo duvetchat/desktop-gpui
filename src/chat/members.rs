@@ -15,7 +15,7 @@ use crate::shell::AppView;
 use crate::shell::sidebar::{Dot, status_dot};
 use crate::store::state::State;
 use crate::theme::{Theme, radius, theme};
-use crate::ui::{self, avatar::avatar};
+use crate::ui::{self, avatar::avatar, focus::FocusStop};
 
 /// MEMBERS_COLUMN_MIN_PANE: under it a pane's members open in a popover instead.
 pub const MEMBERS_COLUMN_MIN_PANE: f32 = 700.;
@@ -319,7 +319,10 @@ impl AppView {
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .when(open_profile.as_deref() == Some(m.user_id.as_str()), |d| d.bg(hover))
-                        .on_mouse_down(gpui::MouseButton::Right, {
+                        // MEMBER_ROW_TRIGGER: the profile's Popover.Trigger, a button, so a tab stop with the global
+                        // ring; its right-click menu opens from the menu key too.
+                        .focus_stop(radius::ROW, None)
+                        .menu({
                             let (b, m, space, room) = (bounds.clone(), m.clone(), space.clone(), room.clone());
                             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                                 let st = crate::store::store(cx).read(cx).state.clone();
@@ -337,13 +340,15 @@ impl AppView {
                             })
                         })
                         .relative()
-                        .overflow_hidden()
                         // MemberBanner: the member's banner faintly behind the row, fading in from its middle to its
-                        // right edge (the source's mask), the name's side on the row's own colour.
+                        // right edge (the source's mask), the name's side on the row's own colour. It clips itself:
+                        // the row's own clip would hide the ring the row's focus draws round it.
                         .children(m.banner.clone().map(|src| {
                             div()
                                 .absolute()
                                 .inset_0()
+                                .overflow_hidden()
+                                .rounded(radius::ROW)
                                 .child(crate::ui::picture::picture(src, BANNER_W, MEMBER_ROW_HEIGHT, gpui::ObjectFit::Cover).absolute().inset_0().w(px(BANNER_W)).h(px(MEMBER_ROW_HEIGHT)).opacity(if offline { 0.15 } else { 0.25 }))
                                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(90., gpui::linear_color_stop(ground, 0.4), gpui::linear_color_stop(crate::theme::mix_alpha(ground, 0.), 0.9))))
                         }))

@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Bounds, InteractiveElement, IntoElement, ObjectFit, 
 
 use super::player::{self, Load};
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// Where a video's element is.
 pub struct VideoSpec {
@@ -183,6 +183,8 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
                 }
             })
     };
+    // Chromium's control buttons take the keyboard's focus, as tab stops; only full screen's here, as a message's video
+    // lives in a list that walks its rows with keys of its own (#316).
     let button = |id: String, icon: &'static str| {
         div()
             .id(SharedString::from(id))
@@ -195,6 +197,8 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
             .cursor_pointer()
             .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.16)))
             .child(ui::lucide(icon, 18., ink))
+            .focus_stop(px(16.), None)
+            .skip(!full)
     };
     let play_icon = if v.ended { "rotate-ccw" } else if v.playing { "pause" } else { "play" };
     let play = {
@@ -226,12 +230,14 @@ pub fn video(spec: VideoSpec, full: bool, th: &Theme, _cx: &App) -> AnyElement {
             .items_center()
             .child(if silent {
                 // A video without sound: the button's there, greyed, and does nothing.
-                div().id(SharedString::from(format!("video-mute-{key}"))).size(px(32.)).flex_none().flex().items_center().justify_center().opacity(0.4).child(ui::lucide(volume_icon, 18., ink)).on_click(|_, _, cx| cx.stop_propagation())
+                div().id(SharedString::from(format!("video-mute-{key}"))).size(px(32.)).flex_none().flex().items_center().justify_center().opacity(0.4).child(ui::lucide(volume_icon, 18., ink)).on_click(|_, _, cx| cx.stop_propagation()).into_any_element()
             } else {
-                button(format!("video-mute-{key}"), volume_icon).on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    player::set_muted(&k, !muted);
-                })
+                button(format!("video-mute-{key}"), volume_icon)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        player::set_muted(&k, !muted);
+                    })
+                    .into_any_element()
             })
             // The slider, as wide as Chromium's while the pointer is on the volume.
             .child(

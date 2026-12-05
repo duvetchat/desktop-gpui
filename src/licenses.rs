@@ -16,7 +16,7 @@ use crate::app::{Navigate, Route};
 use crate::i18n::t;
 use crate::settings::recipes::{self, Tone};
 use crate::theme::{faces, radius, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Notice {
@@ -71,6 +71,8 @@ fn notice_row(n: &Notice, open: bool, on_toggle: Rc<dyn Fn(String, &mut Window, 
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(move |_, w, cx| on_toggle(toggle_key.clone(), w, cx))
+        // Disclosure's button: a tab stop, its ring square.
+        .focus_stop(px(0.), None)
         .child(
             div()
                 .min_w_0()
@@ -201,7 +203,8 @@ impl Render for LicensesPage {
                                 .cursor_pointer()
                                 .child(ui::lucide("arrow-left", 14., th.c.accent_text))
                                 .child(div().underline().child(t("public_licenses_back")))
-                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(back.clone())))),
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(back.clone()))))
+                                .focus_stop(px(0.), None),
                         ),
                     )
                     .child(div().text_size(px(32.)).line_height(relative(1.1)).font_weight(FontWeight::BOLD).child(t("public_licenses_title")))

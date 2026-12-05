@@ -13,7 +13,7 @@ use crate::common::avatar_url;
 use crate::i18n::{Piece, rich, t, tv};
 use crate::model::GatewayUser;
 use crate::shell::sidebar::{Dot, status_dot};
-use crate::shell::{AppView, FriendsTab};
+use crate::shell::{AppView, FriendsTab, SharedMenu, menu_handler};
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
@@ -86,7 +86,7 @@ fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtit
         )
 }
 
-fn empty(id: &'static str, mood: Mood, title: String, line: String, action: Option<(String, gpui::Stateful<Div>)>, th: &Theme) -> Div {
+fn empty(id: &'static str, mood: Mood, title: String, line: String, action: Option<(String, ui::focus::Stop<gpui::Stateful<Div>>)>, th: &Theme) -> Div {
     let _ = id;
     let mut d = div()
         .flex()
@@ -103,7 +103,7 @@ fn empty(id: &'static str, mood: Mood, title: String, line: String, action: Opti
     d
 }
 
-fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Theme) -> gpui::Stateful<Div> {
+fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Theme) -> ui::focus::Stop<gpui::Stateful<Div>> {
     div()
         .id(id)
         .h(px(36.))
@@ -121,6 +121,19 @@ fn accent_button(id: &'static str, glyph: &'static str, label: String, th: &Them
         .hover(|s| s.opacity(0.94))
         .child(ui::lucide(glyph, 16., th.c.on_accent))
         .child(label)
+        .focus_stop(px(12.), None)
+}
+
+/// Where a person's profile opens below them (side bottom, align start): from the pointer, as a click left it, or, from
+/// the keyboard, 10 px under the trigger's left edge (sideOffset 10).
+fn profile_at(ev: &gpui::ClickEvent) -> gpui::Point<gpui::Pixels> {
+    match ev {
+        gpui::ClickEvent::Keyboard(k) => gpui::point(k.bounds.left(), k.bounds.bottom() + px(10.)),
+        _ => {
+            let at = ev.position();
+            gpui::point(at.x - px(40.), at.y + px(24.))
+        }
+    }
 }
 
 /// FriendsMenuItems: Friends' menu, on its row in the spaces column (#753): Open, as its click does, the Friends page's
@@ -181,7 +194,8 @@ impl AppView {
                     .when(count > 0, |d| {
                         let (bg, ink) = if alert { (th.c.accent, th.c.on_accent) } else { (th.c.secondary_fill, th.c.ink2) };
                         d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded_full().bg(bg).text_color(ink).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(crate::i18n::format("{n, number}", &[("n", count.into())], None)))
-                    }),
+                    })
+                    .focus_stop(px(8.), None),
             );
         }
         let adding = self.friends_tab == FriendsTab::Add;
@@ -335,9 +349,9 @@ impl AppView {
                 let (dm_user, profile_user) = (user_id.clone(), user_id.clone());
                 // Its menu (#445): the friend's member menu, which holds the row's Message and Remove, their Profile below
                 // them as their name's click opens it.
-                let menu = {
+                let menu: SharedMenu = {
                     let (user, name, bot) = (user_id.clone(), name.clone(), u.is_bot);
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    std::rc::Rc::new(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         let at = ev.position;
                         let person = crate::chat::member_menu::person_of(&user, None, &name, bot, None);
@@ -345,10 +359,10 @@ impl AppView {
                         let profile_user = user.clone();
                         state.on_profile = Some(std::rc::Rc::new(move |this: &mut AppView, cx: &mut Context<AppView>| this.open_profile_below(&profile_user, gpui::point(at.x - px(40.), at.y + px(24.)), cx)));
                         this.open_member_menu(state, at, cx);
-                    })
+                    }))
                 };
                 row = row
-                    .on_mouse_down(gpui::MouseButton::Right, menu)
+                    .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                     .child(
                         // PersonButton: their profile opens below them (side bottom).
                         div()
@@ -356,20 +370,22 @@ impl AppView {
                             .min_w_0()
                             .flex_1()
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                let at = ev.position();
-                                this.open_profile_below(&profile_user, gpui::point(at.x - px(40.), at.y + px(24.)), cx);
-                            }))
-                            .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th)),
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_profile_below(&profile_user, profile_at(ev), cx)))
+                            .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th))
+                            // FRIEND_ROW_TRIGGER: the popover's trigger, a button, rounded-row.
+                            .focus_stop(radius::ROW, None)
+                            .menu(menu_handler(menu.clone())),
                     )
                     .child(
                         card_icon_button(SharedString::from(format!("message-{fid}")), "message-square", false, &th)
                             .tooltip(ui_tooltip(t("people_friends_message")))
+                            .menu(menu_handler(menu.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_friend_dm(&dm_user, crate::shell::pane::OpenHow::Here, cx))),
                     )
                     .child(
                         card_icon_button(SharedString::from(format!("unfriend-{fid}")), "user-x", true, &th)
                             .tooltip(ui_tooltip(t("people_friends_remove")))
+                            .menu(menu_handler(menu))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 // Removing a friend can't be undone from here: it asks first.
                                 let id = user_id.clone();
@@ -399,9 +415,9 @@ impl AppView {
             let decline_hover = th.c.danger;
             let hover_bg = th.c.bg;
             // Its menu (#445): Accept and Decline, as its buttons, then the person's Profile and their ID.
-            let menu = {
+            let menu: SharedMenu = {
                 let (id, user) = (req.id.clone(), other.id.clone());
-                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
+                std::rc::Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |this, _, cx| {
                     use crate::chat::context_menus::Item;
                     if !crate::store::store(cx).read(cx).state.pending.iter().any(|r| r.id == id) {
                         return vec![];
@@ -416,11 +432,11 @@ impl AppView {
                             Item::copy("copy", t("people_menu_copy_id"), user.clone()),
                         ],
                     ]
-                })
+                }))
             };
             ul = ul.child(
                 div()
-                    .on_mouse_down(gpui::MouseButton::Right, menu)
+                    .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -436,11 +452,10 @@ impl AppView {
                             .min_w_0()
                             .flex_1()
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                let at = ev.position();
-                                this.open_profile_below(&uid, gpui::point(at.x - px(40.), at.y + px(24.)), cx);
-                            }))
+                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_profile_below(&uid, profile_at(ev), cx)))
                             .child(person(&req.id, &other, None, false, None, 12., &th))
+                            .focus_stop(radius::ROW, None)
+                            .menu(menu_handler(menu.clone()))
                     })
                     .children(crate::i18n::format_date(&req.created_at).map(|d| div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(d)))
                     .child(
@@ -461,7 +476,9 @@ impl AppView {
                             .hover(|s| s.opacity(0.94))
                             .on_click(move |_, _, cx| accept_request(&accept_id, cx))
                             .child(ui::lucide("user-check", 16., th.c.on_accent))
-                            .child(t("people_requests_accept")),
+                            .child(t("people_requests_accept"))
+                            .focus_stop(px(12.), None)
+                            .menu(menu_handler(menu.clone())),
                     )
                     .child(
                         div()
@@ -476,7 +493,9 @@ impl AppView {
                             .lit_hover(move |s| s.bg(hover_bg).text_color(decline_hover))
                             .tooltip(ui_tooltip(t("people_requests_decline")))
                             .on_click(move |_, _, cx| delete_request(&reject_id, "decline", cx))
-                            .child(ui::lit_lucide("x", 16., th.c.ink2, decline_hover)),
+                            .child(ui::lit_lucide("x", 16., th.c.ink2, decline_hover))
+                            .focus_stop(px(12.), None)
+                            .menu(menu_handler(menu)),
                     ),
             );
         }
@@ -500,20 +519,20 @@ impl AppView {
             let hover_bg = th.c.bg;
             let danger = th.c.danger;
             // Its menu (#445): Cancel request, as its button, and the person's ID.
-            let menu = {
+            let menu: SharedMenu = {
                 let (id, user) = (req.id.clone(), other.id.clone());
-                crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
+                std::rc::Rc::new(crate::chat::context_menus::on_right_click(cx.entity().downgrade(), move |_, _, cx| {
                     use crate::chat::context_menus::Item;
                     if !crate::store::store(cx).read(cx).state.sent.iter().any(|r| r.id == id) {
                         return vec![];
                     }
                     let c = id.clone();
                     vec![vec![Item::new("x", t("people_requests_cancel"), move |_, _, cx| delete_request(&c, "cancel", cx)), Item::copy("copy", t("people_menu_copy_id"), user.clone())]]
-                })
+                }))
             };
             ul = ul.child(
                 div()
-                    .on_mouse_down(gpui::MouseButton::Right, menu)
+                    .on_mouse_down(gpui::MouseButton::Right, menu_handler(menu.clone()))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -537,7 +556,9 @@ impl AppView {
                             .cursor_pointer()
                             .lit_hover(move |s| s.bg(hover_bg).text_color(danger))
                             .on_click(move |_, _, cx| delete_request(&id, "cancel", cx))
-                            .child(t("dialog_cancel")),
+                            .child(t("dialog_cancel"))
+                            .focus_stop(px(12.), None)
+                            .menu(menu_handler(menu)),
                     ),
             );
         }
@@ -567,7 +588,9 @@ impl AppView {
             .when(!loading, |d| d.cursor_pointer().hover(|s| s.opacity(0.94)))
             .on_click(cx.listener(|this, _, _, cx| this.send_request(cx)))
             .when(loading, |d| d.child(t("people_friends_sending")))
-            .when(!loading, |d| d.child(ui::lucide("send", 16., th.c.on_accent)).child(t("people_friends_send_request")));
+            .when(!loading, |d| d.child(ui::lucide("send", 16., th.c.on_accent)).child(t("people_friends_send_request")))
+            .focus_stop(px(12.), None)
+            .skip(loading);
         let mut card = div()
             .relative()
             .mx_auto()

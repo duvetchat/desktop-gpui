@@ -27,7 +27,7 @@ use crate::shell::{conversation_quiet, room_quiet};
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 use crate::ui::toast::Kind;
 
 /// KeyboardLayer's state, and keyboard.svelte.ts's: whether the sheet of shortcuts shows (`help`); the message the
@@ -699,7 +699,9 @@ impl AppView {
             .cursor_pointer()
             .lit_hover(move |s| s.bg(bg).text_color(ink))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx)))
-            .child(ui::lit_lucide("x", 16., th.c.ink2, th.c.ink));
+            .child(ui::lit_lucide("x", 16., th.c.ink2, th.c.ink))
+            // A button with the app's default ring, rounded-lg.
+            .focus_stop(px(8.), None);
         let card = div()
             .id("keys-sheet")
             .occlude()

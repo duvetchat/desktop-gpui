@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, BoxShadow, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Styled, Window, canvas, div, hsla, point, px, relative};
 
+use super::focus::FocusStop;
 use crate::theme::theme;
 
 /// Whether a slider is being dragged.
@@ -37,14 +38,33 @@ pub fn key_value(key: &str, value: f32, min: f32, max: f32) -> Option<f32> {
     Some(to.clamp(min, max))
 }
 
-/// The slider, keyed by `id` (its drag lasts across frames); `on_change` gets each new value.
+/// The slider, keyed by `id` (its drag lasts across frames); `on_change` gets each new value. A tab stop, as the range
+/// input is, its keys its own (`key_value`), :focus-visible's ring round its 4 px track.
 pub fn slider(id: impl Into<ElementId>, value: f32, min: f32, max: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
-    slider_wide(id, value, min, max, 150., on_change, window, cx)
+    let keys = on_change.clone();
+    let accent = theme(cx).c.accent;
+    track(id, value, min, max, 150., on_change, window, cx)
+        .focus_stop(px(2.), None)
+        .mark(div().absolute().left(px(-4.)).right(px(-4.)).top(px(3.)).bottom(px(3.)).rounded(px(6.)).border(px(2.)).border_color(accent))
+        .on_key_down(move |ev, window, cx| {
+            if let Some(v) = key_value(ev.keystroke.key.as_str(), value, min, max) {
+                cx.stop_propagation();
+                keys(v, window, cx);
+            }
+        })
+        .into_any_element()
 }
 
-/// The slider `width` wide (Slider's `w-full!` where its place sets it).
+/// The slider `width` wide (Slider's `w-full!` where its place sets it), with no tab stop: the deafen menu's bar takes
+/// the keyboard through its menu's own focus.
 #[allow(clippy::too_many_arguments)]
 pub fn slider_wide(id: impl Into<ElementId>, value: f32, min: f32, max: f32, width: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+    track(id, value, min, max, width, on_change, window, cx).into_any_element()
+}
+
+/// The slider's element: its track, its thumb and the press that drags it.
+#[allow(clippy::too_many_arguments)]
+fn track(id: impl Into<ElementId>, value: f32, min: f32, max: f32, width: f32, on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
     let id: ElementId = id.into();
     let th = theme(cx).clone();
     let state = window.use_keyed_state(id.clone(), cx, |_, _| Dragging(false));
@@ -110,7 +130,6 @@ pub fn slider_wide(id: impl Into<ElementId>, value: f32, min: f32, max: f32, wid
                 .child(crate::ui::padding_fill(gpui::white(), px(9.)))
                 .shadow(thumb_shadow),
         )
-        .into_any_element()
 }
 
 #[cfg(test)]

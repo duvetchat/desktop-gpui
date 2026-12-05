@@ -12,7 +12,7 @@ use crate::model::Space;
 use crate::permissions::{flag, has_permission};
 use crate::shell::AppView;
 use crate::theme::{Theme, faces, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 
 /// gridColumns.
 pub fn grid_columns(count: usize) -> usize {
@@ -78,7 +78,7 @@ fn room_people(space: &Space, room_id: &str, connected: bool, snap: &crate::voic
 
 /// MediaButton in a room's bar: 44 × 38 (Leave 54), its pressed look the ink's or, for mute and deafen, the red's tint
 /// under its red glyph, deeper under the pointer unless disabled (`ui::held_red`, desktop#807).
-fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> crate::ui::focus::Stop<gpui::Stateful<gpui::Div>> {
     let held = pressed && danger && !leave;
     let (red_fill, red, deeper) = ui::held_red(false, &th.c);
     let (bg, ink) = if leave {
@@ -111,6 +111,8 @@ fn media_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
         .when(leave, |d| d.hover(|s| s.opacity(0.94)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lucide(icon, 18., ink))
+        // A <button> marked aria-disabled: Tab still reaches it, and its tooltip says why a press does nothing.
+        .focus_stop(px(12.), None)
 }
 
 impl AppView {
@@ -201,6 +203,7 @@ impl AppView {
                         .child(
                             media_button("vr-camera", if camera_on { "video" } else { "video-off" }, camera_tip.clone(), camera_on, false, false, !video_ready, &th)
                                 .rounded_r(px(3.))
+                                .mark(ui::focus_ring(px(12.), th.c.accent).rounded_r(px(7.)))
                                 .on_click(move |_, _, _| {
                                     if video_ready {
                                         crate::voice::toggle_camera();
@@ -228,6 +231,8 @@ impl AppView {
                                 .tooltip(ui::tooltip::tip(t("call_camera_options"), None))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_camera_menu(cx)))
                                 .child(ui::lucide("chevron-up", 12., th.c.ink))
+                                .focus_stop(px(12.), None)
+                                .mark(ui::focus_ring(px(12.), th.c.accent).rounded_l(px(7.)))
                         }),
                 )
                 .child(if sharing && video_ready {
@@ -293,7 +298,9 @@ impl AppView {
                     }
                 })
                 .child(ui::lucide(if can_join { "phone" } else { "lock" }, 15., th.c.on_accent))
-                .child(t("call_join_room"));
+                .child(t("call_join_room"))
+                .focus_stop(px(12.), None)
+                .skip(!can_join);
             div()
                 .relative()
                 .max_w_full()
@@ -311,7 +318,9 @@ impl AppView {
                 .border_1()
                 .border_color(th.c.line)
                 .child(div().relative().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().font_family(faces::SERIF).text_size(px(16.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room_name.to_string())).child(who))
-                .child(div().relative().child(join))
+                // The tooltip's <span> round Join is a stop of its own (bits-ui's trigger gives it tabindex 0), before
+                // the Button, which a disabled one isn't.
+                .child(div().id("vr-join-tip").relative().child(join).focus_stop(px(0.), None))
                 .into_any_element()
         };
         div()
@@ -332,7 +341,7 @@ impl AppView {
 /// the stage's light fill or, for mute and deafen, the call red's tint behind its light ink, the red at 35 % under the
 /// pointer unless disabled (`ui::held_red`, desktop#807). Leave is the call red itself.
 #[allow(clippy::too_many_arguments)]
-fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> gpui::Stateful<gpui::Div> {
+fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger: bool, leave: bool, disabled: bool, th: &Theme) -> crate::ui::focus::Stop<gpui::Stateful<gpui::Div>> {
     let held = pressed && danger && !leave;
     let (red_fill, red, deeper) = ui::held_red(true, &th.c);
     let (bg, ink) = if leave {
@@ -361,6 +370,8 @@ fn stage_button(id: &str, icon: &'static str, tip: String, pressed: bool, danger
         .when(leave, |d| d.hover(|s| s.opacity(0.94)))
         .tooltip(ui::tooltip::tip(tip, None))
         .child(ui::lucide(icon, 18., ink))
+        // A <button> marked aria-disabled: Tab still reaches it, and its tooltip says why a press does nothing.
+        .focus_stop(px(12.), None)
 }
 
 /// A person in a call's voice: their ID, picture, name, and their mute and deafen.
@@ -435,7 +446,7 @@ impl AppView {
                 div()
                     .flex()
                     .gap(px(1.))
-                    .child(stage_button("cs-camera", if snap.camera { "video" } else { "video-off" }, video_tip.clone().unwrap_or_else(|| if snap.camera { t("call_camera_turn_off") } else { t("call_camera_turn_on") }), voice_live && snap.camera, false, false, !voice_live, &th).rounded_r(px(3.)).on_click(move |_, _, _| {
+                    .child(stage_button("cs-camera", if snap.camera { "video" } else { "video-off" }, video_tip.clone().unwrap_or_else(|| if snap.camera { t("call_camera_turn_off") } else { t("call_camera_turn_on") }), voice_live && snap.camera, false, false, !voice_live, &th).rounded_r(px(3.)).mark(ui::focus_ring(px(12.), th.c.accent).rounded_r(px(7.))).on_click(move |_, _, _| {
                         if voice_live {
                             crate::voice::toggle_camera();
                         }
@@ -458,7 +469,9 @@ impl AppView {
                             .child(gpui::canvas(|b, _, _| CAMERA_OPTIONS.set(b), |_, _, _, _| {}).absolute().size_full())
                             .tooltip(ui::tooltip::tip(t("call_camera_options"), None))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_camera_menu(cx)))
-                            .child(ui::lucide("chevron-up", 12., th.c.media_ink)),
+                            .child(ui::lucide("chevron-up", 12., th.c.media_ink))
+                            .focus_stop(px(12.), None)
+                            .mark(ui::focus_ring(px(12.), th.c.accent).rounded_l(px(7.))),
                     ),
             )
             .child(if snap.screen && voice_live {
@@ -519,7 +532,8 @@ impl AppView {
                             this.call_folded = !this.call_folded;
                             cx.notify();
                         }))
-                        .child(ui::lucide(if folded { "chevron-down" } else { "chevron-up" }, 15., th.c.media_ink)),
+                        .child(ui::lucide(if folded { "chevron-down" } else { "chevron-up" }, 15., th.c.media_ink))
+                        .focus_stop(px(10.), None),
                 ),
             );
         // The stage's own height as drawn, which a drag of the edge starts from.
@@ -555,6 +569,21 @@ impl AppView {
                     cx.notify();
                 }))
                 .child(div().w(px(40.)).h(px(4.)).rounded_full().map(|d| if resizing { d.bg(th.c.accent) } else { d.bg(gpui::hsla(0., 0., 1., 0.2)).group_hover("call-edge", |s| s.bg(gpui::hsla(0., 0., 1., 0.45))) }))
+                // A separator Tab reaches (tabindex 0), whose arrows make the stage 16 px taller or shorter
+                // (keyStageResize); for the keyboard's focus, the accent at 60 % over the edge and the handle in the accent.
+                .on_key_down(cx.listener(|_, e: &gpui::KeyDownEvent, _, cx| {
+                    let step = match e.keystroke.key.as_str() {
+                        "up" => -crate::shell::stream_window::SIZE_STEP,
+                        "down" => crate::shell::stream_window::SIZE_STEP,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    let height = crate::shell::stream_window::clamp_call_stage_height(STAGE_DRAWN.with(|c| c.get()) + step);
+                    crate::shell::stream_window::save_stream_sizes(crate::shell::stream_window::StreamSizes { call_stage: Some(height), ..crate::shell::stream_window::stream_sizes() });
+                    cx.notify();
+                }))
+                .focus_stop(px(0.), None)
+                .mark(div().absolute().inset_0().flex().items_end().justify_center().pb(px(2.)).bg(crate::theme::mix_alpha(th.c.accent, 0.6)).child(div().w(px(40.)).h(px(4.)).rounded_full().bg(th.c.accent)))
                 // While the edge is held, the stage follows the pointer; its release saves the height the stage has,
                 // which the pane may have held under the drag's.
                 .when(resizing, |d| {

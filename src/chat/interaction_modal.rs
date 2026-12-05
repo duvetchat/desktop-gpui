@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, Size, Variant, focus::FocusStop, message_box::{MessageBox, MessageBoxEvent}, text_input::{InputEvent, TextInput}};
 
 pub const TEXT_DISPLAY: u64 = 10;
 pub const TEXT_INPUT: u64 = 4;
@@ -362,7 +362,7 @@ impl AppView {
             let label_text = c["label"].as_str().unwrap_or("").to_string();
             if kind(&input) == CHECKBOX {
                 let on = matches!(value, Some(ModalValue::Check(true)));
-                let key = id.clone();
+                let (key, box_key) = (id.clone(), id.clone());
                 field = field.child(
                     div()
                         .id(SharedString::from(format!("modal-check-{i}")))
@@ -371,7 +371,7 @@ impl AppView {
                         .gap(px(10.))
                         .text_size(px(13.5))
                         .when(!sending, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set_modal_value(&key, ModalValue::Check(!on), cx))))
-                        .child(div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("modal-check-box-{i}")), on, cx)))
+                        .child(div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("modal-check-box-{i}")), on, cx).skip(sending).on_click(ui::keyed_click(cx.listener(move |this, _, _, cx| this.set_modal_value(&box_key, ModalValue::Check(!on), cx))))))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label_text)),
                 );
             } else {
@@ -429,16 +429,37 @@ impl AppView {
                         .bg(th.c.card)
                         .border_1()
                         .border_color(if problem.is_some() { th.c.danger } else { th.c.line });
-                    for (j, o) in input["options"].as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+                    let options = input["options"].as_array().cloned().unwrap_or_default();
+                    // A radio group is one tab stop, as a browser's: its checked radio, else its first.
+                    let radio_stop = options.iter().position(|o| matches!(&value, Some(ModalValue::One(Some(x))) if o["value"].as_str() == Some(x.as_str()))).unwrap_or(0);
+                    for (j, o) in options.into_iter().enumerate() {
                         let v = o["value"].as_str().unwrap_or("").to_string();
                         let checked = match &value {
                             Some(ModalValue::One(Some(x))) => *x == v,
                             Some(ModalValue::Many(xs)) => xs.contains(&v),
                             _ => false,
                         };
-                        let (key, chosen) = (id.clone(), value.clone());
+                        // What a press on the option's row sets, and the keyboard's click on its radio or its box.
+                        let next = if radio {
+                            ModalValue::One(Some(v.clone()))
+                        } else {
+                            let mut xs = match &value {
+                                Some(ModalValue::Many(xs)) => xs.clone(),
+                                _ => vec![],
+                            };
+                            if checked {
+                                xs.retain(|x| x != &v);
+                            } else {
+                                xs.push(v.clone());
+                            }
+                            ModalValue::Many(xs)
+                        };
+                        let set = |key: String, next: ModalValue, cx: &mut Context<Self>| -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> {
+                            Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.set_modal_value(&key, next.clone(), cx)))
+                        };
                         let mark = if radio {
                             div()
+                                .id(SharedString::from(format!("modal-opt-radio-{i}-{j}")))
                                 .mt(px(2.))
                                 .size(px(16.))
                                 .flex_none()
@@ -449,9 +470,15 @@ impl AppView {
                                 .items_center()
                                 .justify_center()
                                 .when(checked, |d| d.child(div().size(px(8.)).rounded_full().bg(th.c.accent)))
+                                // The radio input's ring, round its border; the group's other radios out of Tab's order.
+                                .focus_stop(px(8.), None)
+                                .mark(ui::focus_ring(px(8.), th.c.accent).inset(px(-5.)))
+                                .tab_stop(j == radio_stop)
+                                .skip(sending)
+                                .on_click(ui::keyed_click(set(id.clone(), next.clone(), cx)))
                                 .into_any_element()
                         } else {
-                            div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("modal-opt-box-{i}-{j}")), checked, cx)).into_any_element()
+                            div().mt(px(2.)).child(ui::checkbox(SharedString::from(format!("modal-opt-box-{i}-{j}")), checked, cx).skip(sending).on_click(ui::keyed_click(set(id.clone(), next.clone(), cx)))).into_any_element()
                         };
                         group = group.child(
                             div()
@@ -464,25 +491,7 @@ impl AppView {
                                 .rounded(radius::TILE)
                                 .when(checked, |d| d.bg(tint))
                                 .when(!checked, |d| d.hover(move |s| s.bg(hover)))
-                                .when(!sending, |d| {
-                                    d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                        let next = if radio {
-                                            ModalValue::One(Some(v.clone()))
-                                        } else {
-                                            let mut xs = match &chosen {
-                                                Some(ModalValue::Many(xs)) => xs.clone(),
-                                                _ => vec![],
-                                            };
-                                            if checked {
-                                                xs.retain(|x| x != &v);
-                                            } else {
-                                                xs.push(v.clone());
-                                            }
-                                            ModalValue::Many(xs)
-                                        };
-                                        this.set_modal_value(&key, next, cx);
-                                    }))
-                                })
+                                .when(!sending, |d| d.cursor_pointer().on_click(set(id.clone(), next, cx)))
                                 .child(mark)
                                 .child(
                                     div()

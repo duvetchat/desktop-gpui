@@ -14,7 +14,7 @@ use crate::model::Space;
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, LitHover, avatar::avatar};
+use crate::ui::{self, LitHover, avatar::avatar, focus::FocusStop};
 
 pub struct PinsPanel {
     pub room: String,
@@ -85,7 +85,9 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
             );
             if long {
                 let (e, id, ink) = (entity.clone(), m.id.clone(), th.c.ink);
-                body = body.child(
+                // A <button>, as wide as its words (self-start): the row round it leaves it its own width, and its ring
+                // round them.
+                body = body.child(div().flex().child(
                     div()
                         .id(SharedString::from(format!("more-{}", m.id)))
                         .mt(px(2.))
@@ -102,8 +104,9 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                                 cx.notify();
                             });
                         })
-                        .child(t(if expanded { "chat_message_show_less" } else { "chat_message_show_more" })),
-                );
+                        .child(t(if expanded { "chat_message_show_less" } else { "chat_message_show_more" }))
+                        .focus_stop(px(0.), None),
+                ));
             }
         }
         for (i, e) in m.embeds.iter().flatten().enumerate() {
@@ -243,10 +246,14 @@ impl AppView {
                     vec![own, unpin]
                 })
             };
+            // Its buttons show while the keys put the focus in the row too (group-focus-within), so Tab goes on from its
+            // Show more to them.
+            let (row_focus, focus_in) = ui::focus::keyed_within(SharedString::from(format!("pin-focus-{}", m.id)), window, cx);
             list = list.child(
                 div()
                     .id(group.clone())
                     .group(group.clone())
+                    .track_focus(&row_focus)
                     .relative()
                     .flex_none()
                     .flex()
@@ -254,6 +261,7 @@ impl AppView {
                     .p(px(8.))
                     .rounded(px(12.))
                     .hover(move |s| s.bg(hover))
+                    .when(focus_in, |d| d.bg(hover))
                     .on_mouse_down(gpui::MouseButton::Right, menu)
                     .child(preview(m, space.as_ref(), &room, &names, self.expanded_previews.contains(&m.id), &seen, &entity, &th, cx))
                     .child(
@@ -266,6 +274,7 @@ impl AppView {
                             .gap(px(4.))
                             .invisible()
                             .group_hover(group.clone(), |s| s.visible())
+                            .when(focus_in, |d| d.visible())
                             .child(
                                 div()
                                     .id(SharedString::from(format!("jump-{}", m.id)))
@@ -281,7 +290,8 @@ impl AppView {
                                     .text_color(th.c.accent_text)
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| this.jump_to_pin(&r1, &id1, cx)))
-                                    .child(t("chat_pins_jump")),
+                                    .child(t("chat_pins_jump"))
+                                    .focus_stop(radius::CHIP, None),
                             )
                             .when(can_pin, |d| {
                                 d.child(
@@ -297,7 +307,8 @@ impl AppView {
                                         .cursor_pointer()
                                         .tooltip(ui::tooltip::tip(t("chat_unpin"), None))
                                         .on_click(cx.listener(move |this, _, _, cx| this.unpin(&r2, &id2, cx)))
-                                        .child(ui::lucide("x", 14., th.c.ink2)),
+                                        .child(ui::lucide("x", 14., th.c.ink2))
+                                        .focus_stop(radius::CHIP, None),
                                 )
                             }),
                     ),

@@ -291,8 +291,9 @@ pub fn lit_lucide(name: &str, size: f32, rest: Hsla, lit: Hsla) -> LitPart {
     lit_part(lucide(name, size, rest), lucide(name, size, lit))
 }
 
-/// `.auth-link`: the accent's text, bold and underlined (an `<a>`'s own line, which the class leaves).
-pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> gpui::Stateful<Div> {
+/// `.auth-link`: the accent's text, bold and underlined (an `<a>`'s own line, which the class leaves). A tab stop, as a
+/// link is, its ring square (:focus-visible's accent outline wins over the class's own, by its weight).
+pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> focus::Stop<gpui::Stateful<Div>> {
     let t = theme(cx);
     div()
         .id(id)
@@ -301,6 +302,7 @@ pub fn link(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) 
         .cursor_pointer()
         .underline()
         .child(label.into())
+        .focus_stop(px(0.), None)
 }
 
 /// OVERLINE: the small uppercase label over a group.
@@ -341,8 +343,11 @@ pub fn button_spinner(color: Hsla) -> impl IntoElement {
 
 /// Checkbox.Root: a 20 px well; checked, the accent's fill with its check. Its hairline is a border round those 20
 /// px: the box is 22, pulled back by as much (-m-px), its corners 1 px rounder and its fill inside the border, so the
-/// line lies where its ring did; checked, the border is transparent round the accent's 20 px (#800).
-pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stateful<Div> {
+/// line lies where its ring did; checked, the border is transparent round the accent's 20 px (#800). A tab stop, as a
+/// checkbox is: :focus-visible's ring goes round its border, 2 px out, as an outline goes round an input's border box
+/// (an absolute child is placed inside the border, so 5 px out of it). A checkbox inside a row that toggles it (a
+/// `<label>`) runs the row's toggle on its own keyboard click, which GPUI gives the focused element alone.
+pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> focus::Stop<gpui::Stateful<Div>> {
     let t = theme(cx);
     div()
         .id(id)
@@ -359,10 +364,24 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &App) -> gpui::Stat
         .child(padding_fill(if checked { t.c.accent } else { t.c.card }, px(6.)))
         .cursor_pointer()
         .when(checked, |d| d.child(lucide("check", 14., t.c.on_accent)))
+        .focus_stop(px(7.), None)
+        .mark(focus_ring(px(7.), t.c.accent).inset(px(-5.)))
 }
 
-/// ui/Toggle: a 40 × 24 switch, the accent when on, its thumb sliding to the right.
-pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> gpui::Stateful<Div> {
+/// The click of a checkbox inside a row that toggles it (a `<label>`): `toggle`, the row's own, for its keyboard click
+/// alone, as the pointer's press reaches the row. GPUI runs Enter and Space on the focused element's own click, never on
+/// its row's.
+pub fn keyed_click(toggle: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |ev, window, cx| {
+        if ev.is_keyboard() {
+            toggle(ev, window, cx);
+        }
+    }
+}
+
+/// ui/Toggle: a 40 × 24 switch, the accent when on, its thumb sliding to the right. A tab stop, as Switch.Root's button
+/// is, but a disabled one.
+pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> focus::Stop<gpui::Stateful<Div>> {
     let t = theme(cx);
     div()
         .id(id)
@@ -384,6 +403,8 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool, cx: &App) -> g
                 .bg(gpui::white())
                 .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.22), offset: gpui::point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]),
         )
+        .focus_stop(px(12.), None)
+        .skip(disabled)
 }
 
 /// CSS's `truncate`: one line, in the text style the box inherits, that ends in «…» where the box leaves it no more

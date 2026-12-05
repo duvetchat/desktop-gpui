@@ -11,7 +11,7 @@ use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, LitHover, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, LitHover, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -192,9 +192,11 @@ fn cell(id: String, glyph: AnyElement, title: String, on_pick: impl Fn(&mut Wind
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(move |_, window, cx| on_pick(window, cx))
-        .on_mouse_down(gpui::MouseButton::Right, on_menu)
         .child(glyph)
         .tooltip(ui::tooltip::tip(title, None))
+        // A button: a tab stop, its menu from the menu key too (the grid's contextmenu reads the focused cell).
+        .focus_stop(radius::TILE, None)
+        .menu(on_menu)
         .into_any_element()
 }
 
@@ -492,7 +494,10 @@ impl AppView {
                         .when(chosen, |d| d.bg(th.c.seg_thumb).shadow(th.shadow.control.clone()))
                         .lit_hover(move |s| if chosen { s } else { s.text_color(hover_ink) })
                         .on_click(cx.listener(move |this, _, window, cx| this.switch_picker_tab(tab, window, cx)))
-                        .child(label),
+                        .child(label)
+                        // A radio group (RadioGroup): its picked option is its one stop, its ring square as its item's box.
+                        .focus_stop(px(0.), None)
+                        .tab_stop(chosen),
                 );
             }
             col = col.child(track);
@@ -608,6 +613,7 @@ impl AppView {
                     }))
                     .child(glyph)
                     .tooltip(ui::tooltip::tip(title, None))
+                    .focus_stop(px(8.), None)
             };
             if recent_tabs > 0 {
                 tabs = tabs.child(tab("pk-tab-recent".into(), 0, ui::lucide("clock", 17., th.c.ink).into_any_element(), t("media_emoji_recent"), cx));
@@ -704,16 +710,19 @@ impl AppView {
                     .overflow_hidden()
                     .cursor_pointer()
                     .hover(move |s| s.border_2().border_color(accent))
-                    // Its right-click offers Send first, as its click, then its picture's items (the default menu's, #445).
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        crate::chat::default_menu::target_menu(
-                            cx.entity().downgrade(),
-                            crate::chat::default_menu::MenuTarget { lead: Some(crate::chat::default_menu::Lead::Send(url.clone())), media: Some(crate::chat::default_menu::Media { video: false, src: g.preview.clone(), decrypted: false }), ..Default::default() },
-                        ),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick_gif(url.clone(), window, cx)))
-                    .child(crate::ui::picture::picture(g.preview.clone(), col_w, h, ObjectFit::Cover).w(px(col_w)).h(px(h)).rounded(px(12.)));
+                    .on_click(cx.listener({
+                        let url = url.clone();
+                        move |this, _, window, cx| this.pick_gif(url.clone(), window, cx)
+                    }))
+                    .child(crate::ui::picture::picture(g.preview.clone(), col_w, h, ObjectFit::Cover).w(px(col_w)).h(px(h)).rounded(px(12.)))
+                    // A button, its ring the accent's outline inside its edge, as its hover's; its right-click offers Send
+                    // first, as its click, then its picture's items (the default menu's, #445), from the menu key too.
+                    .focus_stop(px(12.), None)
+                    .ring_inside(px(0.))
+                    .menu(crate::chat::default_menu::target_menu(
+                        cx.entity().downgrade(),
+                        crate::chat::default_menu::MenuTarget { lead: Some(crate::chat::default_menu::Lead::Send(url.clone())), media: Some(crate::chat::default_menu::Media { video: false, src: g.preview.clone(), decrypted: false }), ..Default::default() },
+                    ));
                 if lh <= rh {
                     left = left.child(tile);
                     lh += h + 6.;
@@ -782,9 +791,10 @@ impl AppView {
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
-                            .on_mouse_down(gpui::MouseButton::Right, sticker_menu(cx.entity().downgrade(), s.id.clone(), None))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(id.clone(), window, cx)))
                             .child(defaults::sticker_image(&s.id, 100., th))
+                            .focus_stop(px(12.), None)
+                            .menu(sticker_menu(cx.entity().downgrade(), s.id.clone(), None))
                             .into_any_element()
                     })
                     .collect();
@@ -807,10 +817,11 @@ impl AppView {
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(move |st| st.bg(hover))
-                            .on_mouse_down(gpui::MouseButton::Right, sticker_menu(cx.entity().downgrade(), s.attachment_id.clone(), Some(space.id.clone())))
                             .on_click(cx.listener(move |this, _, window, cx| this.pick_sticker(att.clone(), window, cx)))
                             .child(crate::ui::picture::picture(attachment_src(&s.attachment_id), 100., 100., ObjectFit::Contain).size_full())
                             .tooltip(ui::tooltip::tip(s.name.clone(), None))
+                            .focus_stop(px(12.), None)
+                            .menu(sticker_menu(cx.entity().downgrade(), s.attachment_id.clone(), Some(space.id.clone())))
                             .into_any_element()
                     })
                     .collect();

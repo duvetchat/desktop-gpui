@@ -135,9 +135,18 @@ fn shell_keys_on(mac: bool, key: ShellKey) -> String {
 use crate::i18n::t;
 use crate::store::{StoreEvent, store};
 use crate::theme::{Mode, faces, theme};
-use crate::ui::{self, Size, text_input::TextInput};
+use crate::ui::{self, Size, focus::FocusStop, text_input::TextInput};
 use pane::{OpenHow, PaneLeaf, PaneNode, SpaceLanding, Tab};
 use prefs::{Pins, SpaceTree, SidebarPrefs};
+
+/// A right-click menu that several handlers open: a card's or a row's own, and its stops' `menu`, as the keyboard's
+/// contextmenu goes up from a focused button to its card's or its row's ContextMenu in the source.
+pub(crate) type SharedMenu = std::rc::Rc<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App)>;
+
+/// `menu` as one more handler, for a right-click or a stop's `menu`.
+pub(crate) fn menu_handler(menu: SharedMenu) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+    move |ev, window, cx| menu(ev, window, cx)
+}
 
 const LOGO_ON_LIGHT: &str = include_str!("../../assets/brand/logo/app-icon-rounded.svg");
 const LOGO_ON_DARK: &str = include_str!("../../assets/brand/logo/app-icon-colored.svg");
@@ -1139,6 +1148,21 @@ impl Render for AppView {
                             .hover(move |s| s.bg(accent_tint))
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                                 this.resizing = Some((f32::from(ev.position.x), this.sidebar_prefs.width));
+                                cx.notify();
+                            }))
+                            // A separator with tabindex 0: its focus turns it the accent (outline-none), and the arrows
+                            // move it 16 px (keySidebarResize).
+                            .focus_stop(px(0.), None)
+                            .mark(div().absolute().inset_0().bg(th.c.accent))
+                            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                                let by = match ev.keystroke.key.as_str() {
+                                    "left" => -16.,
+                                    "right" => 16.,
+                                    _ => return,
+                                };
+                                cx.stop_propagation();
+                                this.sidebar_prefs.width = prefs::clamp_sidebar(this.sidebar_prefs.width + by);
+                                prefs::save_sidebar(&this.sidebar_prefs);
                                 cx.notify();
                             })),
                     ),

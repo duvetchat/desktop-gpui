@@ -3,14 +3,16 @@
 //! (or how far the connection is) over the room and its Space, which opens it, the faces of who's there, and
 //! Disconnect. Under it the controls: the microphone with its picker's chevron, the sound, noise suppression, the camera
 //! and the screen.
+use std::rc::Rc;
+
 use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
 use crate::i18n::t;
-use crate::shell::AppView;
+use crate::shell::{AppView, SharedMenu, menu_handler};
 use crate::store::state::State;
 use crate::theme::{Theme, theme};
-use crate::ui;
+use crate::ui::{self, focus::FocusStop};
 use crate::voice::Conn;
 
 thread_local! {
@@ -138,7 +140,9 @@ impl AppView {
             .rounded(px(10.))
             .bg(if live { tint } else { th.c.secondary_fill })
             .tooltip(ui::tooltip::tip(if call.is_some() { t("call_status_in_call") } else { crate::voice::ping_label() }, None))
-            .child(ui::lucide(glyph, 16., if live { ink } else { th.c.ink2 }));
+            .child(ui::lucide(glyph, 16., if live { ink } else { th.c.ink2 }))
+            // A tab stop, as its Tooltip's trigger is (bits-ui's tabindex 0).
+            .focus_stop(px(10.), None);
         // Who's there, three faces at most.
         let people: Vec<(String, Option<String>, String)> = match (space, call) {
             (Some(s), _) => s.voice_states.iter().filter(|v| v.room_id == room_id).filter_map(|v| s.users.iter().find(|u| u.id == v.user_id)).map(|u| (u.id.clone(), u.avatar.clone(), u.name().to_string())).collect(),
@@ -154,14 +158,15 @@ impl AppView {
         let (space_id, open_room, is_call) = (space.map(|s| s.id.clone()).unwrap_or_default(), room_id.clone(), call.is_some());
         let hover_ink = th.c.ink;
         // Its menu on a right-click (PlaceMenuItems), in the main window alone: the pop-out draws this view's panel, and
-        // this view's menus draw in the main window.
-        let menu = framed.then(|| place_menu(cx.entity().downgrade(), space_id.clone(), room_id.clone(), place.clone(), is_call));
+        // this view's menus draw in the main window. The row's stops open it from the menu key too, as the keyboard's
+        // contextmenu goes up to the row's ContextMenu.
+        let menu: Option<SharedMenu> = framed.then(|| Rc::new(place_menu(cx.entity().downgrade(), space_id.clone(), room_id.clone(), place.clone(), is_call)) as SharedMenu);
         let status = div()
-            .when_some(menu, |d, menu| d.on_mouse_down(gpui::MouseButton::Right, menu))
+            .when_some(menu.clone(), |d, m| d.on_mouse_down(gpui::MouseButton::Right, menu_handler(m)))
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(signal)
+            .child(signal.when_some(menu.clone(), |d, m| d.menu(menu_handler(m))))
             .child(
                 ui::lit(div().id("vp-place"))
                     .min_w_0()
@@ -200,12 +205,15 @@ impl AppView {
                                 let line = |ink: gpui::Hsla| div().w_full().h(px(14.4)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(14.4)).text_color(ink).child(place.clone());
                                 ui::lit_part(line(th.c.ink2), line(hover_ink).underline())
                             }),
-                    ),
+                    )
+                    // Its button, rounded-lg.
+                    .focus_stop(px(8.), None)
+                    .when_some(menu.clone(), |d, m| d.menu(menu_handler(m))),
             )
             .when(!people.is_empty(), |d| d.child(faces))
             // Pop out, before Disconnect, in the sidebar.
             .when(framed, |d| {
-                d.child(ui::icon_button("vp-pop-out", "picture-in-picture-2", ui::Size::Md, false, false, cx.listener(|this, _, _, cx| this.pop_out_media(cx)), cx).tooltip(ui::tooltip::tip(t("call_pop_out"), None)))
+                d.child(ui::icon_button("vp-pop-out", "picture-in-picture-2", ui::Size::Md, false, false, cx.listener(|this, _, _, cx| this.pop_out_media(cx)), cx).tooltip(ui::tooltip::tip(t("call_pop_out"), None)).when_some(menu.clone(), |d, m| d.menu(menu_handler(m))))
             })
             .child(
                 div()
@@ -224,7 +232,10 @@ impl AppView {
                         s.disconnect_voice();
                         cx.notify();
                     }))
-                    .child(ui::lucide("phone-off", 15., th.c.on_danger)),
+                    .child(ui::lucide("phone-off", 15., th.c.on_danger))
+                    // MediaButton's square: a plain button, rounded-[10px].
+                    .focus_stop(px(10.), None)
+                    .when_some(menu, |d, m| d.menu(menu_handler(m))),
             );
         // A moderator's mute or deafen (desktop#672): held, locked, and in the button's name.
         let muted = snap.muted || snap.server_muted;
@@ -254,7 +265,11 @@ impl AppView {
                             crate::voice::toggle_mute();
                         }
                     })
-                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    // MediaButton: a tab stop, a held one too (aria-disabled), its ring round its corners, 10 px on the
+                    // left and 3 on the right; its right-click menu from the menu key too.
+                    .focus_stop(px(10.), None)
+                    .mark(ui::focus_ring(px(10.), th.c.accent).rounded_r(px(7.)))
+                    .menu(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.open_mic_menu(ui::floating::Anchor::pointer(e.position), cx);
                     })),
@@ -288,21 +303,25 @@ impl AppView {
                         this.open_mic_menu(ui::floating::Anchor::new(MIC_PICK.get(), ui::floating::Side::Top, ui::floating::Align::Start, px(6.)), cx);
                     }))
                     .child(ui::lucide("chevron-down", 12., th.c.ink))
+                    // Its button: the ring round its corners, 3 px on the left and 10 on the right.
+                    .focus_stop(px(10.), None)
+                    .mark(ui::focus_ring(px(10.), th.c.accent).rounded_l(px(7.)))
             });
         // grid-cols-[1.5fr_1fr_1fr_1fr_1fr]
         let controls = div()
             .flex()
             .gap(px(6.))
             .child(div().flex().min_w_0().flex_grow().flex_basis(relative(0.)).w(relative(1.5 / 5.5)).child(mic))
-            .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, snap.server_deafened, &th).on_click(|_, _, _| crate::voice::toggle_deafen()))
-            .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()))
+            .child(panel_button("vp-deafen", if deafened { "headphone-off" } else { "headphones" }, if snap.server_deafened { t("call_server_deafened") } else if deafened { t("call_undeafen") } else { t("call_deafen") }, deafened, true, snap.server_deafened, &th).on_click(|_, _, _| crate::voice::toggle_deafen()).focus_stop(px(10.), None))
+            // MediaButton's plain buttons, each a tab stop, a disabled one too (aria-disabled).
+            .child(panel_button("vp-noise", "audio-lines", if noise { t("call_noise_suppression_on") } else { t("call_noise_suppression_off") }, noise, false, false, &th).on_click(|_, _, _| crate::voice::toggle_noise_suppression()).focus_stop(px(10.), None))
             .child(panel_button("vp-camera", if snap_camera { "video" } else { "video-off" }, camera_tip.clone(), snap_camera, false, !video_ready, &th).on_click(move |_, _, _| {
                 if video_ready {
                     crate::voice::toggle_camera();
                 }
-            }))
+            }).focus_stop(px(10.), None))
             .child(if snap.screen {
-                panel_button("vp-screen", "screen-share-off", t("call_stop_sharing"), true, false, false, &th).on_click(|_, _, _| crate::voice::screen::stop())
+                panel_button("vp-screen", "screen-share-off", t("call_stop_sharing"), true, false, false, &th).on_click(|_, _, _| crate::voice::screen::stop()).focus_stop(px(10.), None)
             } else {
                 // The system's own picker follows the menu: Duvet draws none.
                 panel_button("vp-screen", "screen-share", if video_ready { t("call_share_screen") } else { camera_tip.clone() }, false, false, !video_ready, &th)
@@ -312,6 +331,7 @@ impl AppView {
                             this.open_share_menu(PANEL_SHARE.get(), false, cx);
                         }
                     }))
+                    .focus_stop(px(10.), None)
             });
         let block = div().flex().flex_col().gap(px(8.)).child(status).child(controls);
         Some(if framed { block.p(px(8.)).rounded(px(14.)).bg(th.c.sb_card).shadow(th.shadow.raised.clone()) } else { block }.into_any_element())

@@ -17,7 +17,7 @@ use super::recipes::{self, Tone};
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
 use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::ui::{self, Size, Variant, focus::FocusStop, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -594,12 +594,13 @@ impl AppView {
                         .size(px(40.))
                         .flex_none()
                         .rounded(radius::TILE)
-                        .overflow_hidden()
                         .bg(th.c.secondary_fill)
                         .cursor_pointer()
                         .tooltip(ui::tooltip::tip(t("settings_attachment_preview"), None))
                         .on_click(cx.listener(move |this, _, _, cx| p(this, cx)))
-                        .child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)))
+                        // The picture rounds itself, so that the button clips nothing, its ring included.
+                        .child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)).rounded(radius::TILE))
+                        .focus_stop(radius::TILE, None)
                         .into_any_element()
                 } else {
                     let tile = div().size(px(40.)).flex_none().rounded(radius::TILE).bg(th.c.secondary_fill).flex().items_center().justify_center().child(ui::lucide(if audio { "mic" } else { "paperclip" }, 16., th.c.ink2));
@@ -611,6 +612,7 @@ impl AppView {
                             .hover(move |s| s.bg(strong))
                             .tooltip(ui::tooltip::tip(t("settings_attachment_preview"), None))
                             .on_click(cx.listener(move |this, _, _, cx| p(this, cx)))
+                            .focus_stop(radius::TILE, None)
                             .into_any_element()
                     } else {
                         tile.into_any_element()
@@ -1013,7 +1015,12 @@ impl AppView {
                             }
                             cx.notify();
                         }))
-                        .child(ui::checkbox("bucket-path-style-box", path_style, cx))
+                        .child(ui::checkbox("bucket-path-style-box", path_style, cx).on_click(ui::keyed_click(cx.listener(|this, _, _, cx| {
+                            if let Some(form) = this.files_of(&Owner::Me).and_then(|f| f.form.as_mut()) {
+                                form.path_style = !form.path_style;
+                            }
+                            cx.notify();
+                        }))))
                         .child(note),
                 )
                 .child(pair(labelled("settings_bucket_total_limit", &form.max_mb, window, cx), labelled("settings_bucket_file_limit_label", &form.upload_mb, window, cx)))
