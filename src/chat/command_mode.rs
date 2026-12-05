@@ -35,6 +35,9 @@ pub struct CommandMode {
     pub notice: Option<String>,
     /// The picker of an option's choices that's open, and where.
     pub choosing: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// Held while the command is its box's: its send's answer holds it weakly, so the answer to a command that ended
+    /// before it came (its chat left) closes nothing (CommandOptions' `gone`, #328).
+    pub mark: std::rc::Rc<()>,
 }
 
 const COMMANDS_KEPT: Duration = Duration::from_secs(5 * 60);
@@ -140,7 +143,7 @@ impl AppView {
             self.command_focus.focus(window);
         }
         let view = self.room_views.get_mut(room).expect("read above");
-        view.command = Some(CommandMode { entry, app, inputs, picked: HashMap::new(), switches: HashMap::new(), sending: false, notice: None, choosing: None });
+        view.command = Some(CommandMode { entry, app, inputs, picked: HashMap::new(), switches: HashMap::new(), sending: false, notice: None, choosing: None, mark: std::rc::Rc::new(()) });
         cx.notify();
     }
 
@@ -179,6 +182,7 @@ impl AppView {
         };
         mode.sending = true;
         mode.notice = None;
+        let mark = std::rc::Rc::downgrade(&mode.mark);
         let data = commands::command_use(&mode.entry, used);
         let body = json!({ "type": 2, "room_id": room, "application_id": mode.app.id, "data": data });
         let bot = &mode.app.bot;
@@ -191,6 +195,10 @@ impl AppView {
                 // A modal it answers with opens, from the command's bot.
                 if let Ok(answer) = &res {
                     this.modal_answer(answer, &room, None, from.clone(), cx);
+                }
+                // A command gone before its answer, as leaving its chat ends it, leaves alone whatever the box has now.
+                if mark.upgrade().is_none() {
+                    return;
                 }
                 let Some(view) = this.room_views.get_mut(&room) else { return };
                 match res {

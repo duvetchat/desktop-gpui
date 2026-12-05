@@ -440,22 +440,24 @@ impl AppView {
 
     /// The chats no pane shows any more let go of their box and their list's state, as the source unmounts a chat's
     /// ChatInput when the chat goes (`{#key channelId}`) and places each visit of its MessageList anew (placeVisit: at
-    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files, reply or
-    /// command), as the draft is the box's own here, and so does one the file dialog is open for; a thread's box
-    /// stays while its thread is open, or while it holds a draft, which lasts while the app runs as the source's
-    /// threadDraft does. A chat shown again gets a new box, its list placed as a first visit's.
+    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files or reply), as the
+    /// draft is the box's own here, and so does one the file dialog is open for; a thread's box stays while its thread
+    /// is open, or while it holds a draft, which lasts while the app runs as the source's threadDraft does. A command
+    /// being filled in is no draft, and ends with the chat it started in (#328). A chat shown again gets a new box, its
+    /// list placed as a first visit's.
     pub(crate) fn let_go_of_boxes(&mut self, held: &std::collections::HashSet<String>, cx: &App) {
         let open_thread = self.thread.as_ref().map(|t| format!("thread:{}", t.root.id));
         self.room_views.retain(|key, v| {
-            let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.command.is_some() || v.picking;
+            let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;
             box_stays(key, held, open_thread.as_deref(), draft)
         });
-        // shownChat's effect: a chat left forgets where its steps were, and its rows.
+        // shownChat's effect: a chat left forgets where its steps were, its rows and its command.
         for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
             v.reply_step = None;
             v.edit_step = None;
             v.reveal_edit = None;
             v.rows = Rc::default();
+            v.command = None;
         }
         // And its edit, but one the chat keeps from its first save (#325, #326).
         self.editing.retain(|chat, e| edit_stays(chat, held, e.hold.kept));
@@ -2659,6 +2661,27 @@ mod tests {
         let actions = source(include_str!("actions.rs"));
         assert!(actions.contains("self.editing.insert(room.to_string(), Editing {"));
         assert!(!actions.contains("self.editing = ") && !actions.contains("this.editing = "));
+    }
+
+    // #328, shownChat's effect: a command being filled in is the chat's it started in, no draft that keeps the chat's
+    // box, and leaving the chat ends it; the answer to its send, come after, touches no command picked since
+    // (CommandOptions' `gone`).
+    #[test]
+    fn leaving_a_chat_ends_its_command() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let let_go = &code[code.find("pub(crate) fn let_go_of_boxes(").unwrap()..];
+        let let_go = &let_go[..let_go.find("\n    }\n").unwrap()];
+        assert!(let_go.contains("let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;"));
+        assert!(!let_go.contains("v.command.is_some()"));
+        let left = &let_go[let_go.find("for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {").unwrap()..];
+        assert!(left.contains("v.command = None;"));
+        let commands = source(include_str!("command_mode.rs"));
+        assert!(commands.contains("choosing: None, mark: std::rc::Rc::new(()) });"));
+        let send = &commands[commands.find("pub(crate) fn send_command(").unwrap()..commands.find("/// The \"/\" menu over the box: what matches").unwrap()];
+        assert!(send.contains("let mark = std::rc::Rc::downgrade(&mode.mark);"));
+        let gone = send.find("if mark.upgrade().is_none() {\n                    return;\n                }").unwrap();
+        assert!(send.find("this.modal_answer(").unwrap() < gone && gone < send.find("Ok(_) => view.command = None,").unwrap());
     }
 
     // MessageList's authorName under the pointer (#278): a flat row's, 14 px on the 1.2 leading, lays out a 16.8 px line
