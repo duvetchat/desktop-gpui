@@ -3,8 +3,9 @@
 //!
 //! A voice note plays in the app (chat/voice_notes.rs); an audio file's and a video's play buttons still hand the file to
 //! the system.
-use gpui::{AppContext as _, AnimationExt, AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
+use gpui::{AppContext as _, AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,  prelude::FluentBuilder, px, relative};
 
+use crate::motion::Moving;
 use crate::chat::embeds::Place;
 use crate::chat::model::{Attachment, GatewayMessage, kind};
 use crate::i18n::{chat_file_size, t, tv};
@@ -635,7 +636,7 @@ pub fn attachments(m: &GatewayMessage, place: &Place, th: &Theme, cx: &App) -> O
         return Some(match atts.iter().find(|a| a.content_type.starts_with("audio/")) {
             // Its upload under way: the player's shape, pulsing, and "Sending…".
             Some(a) if a.pending => {
-                let pulse = |d: Div, id: &'static str| d.with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(2000)).repeat(), |d, t| d.opacity(1. - 0.5 * (1. - (2. * t - 1.).abs())));
+                let pulse = |d: Div, id: &'static str| d.moving(id, gpui::Animation::new(std::time::Duration::from_millis(2000)).repeat(), |d, t| d.opacity(1. - 0.5 * (1. - (2. * t - 1.).abs())));
                 div()
                     .w(px(300.))
                     .max_w_full()

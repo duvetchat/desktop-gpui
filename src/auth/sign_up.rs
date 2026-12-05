@@ -1,6 +1,6 @@
 //! routes/(auth)/sign-up: its steps show one after another (signUpSteps): the names, then the email once the username
 //! reads right, the password once the email does, the confirmation, the terms and the button once it's long enough.
-use gpui::{AnimationExt, App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 
 use crate::app::{Navigate, Route};
 use crate::auth::fields::{AuthNote, Hint, auth_field, eye_button, submit};
@@ -8,6 +8,7 @@ use crate::auth::scene::{Scene, scene};
 use crate::auth::{FormPage, input, text, watch};
 use crate::auth_form::{Focused, PASSWORD_MIN, can_sign_up, mascot_look, mascot_mood, sign_up_steps, username_valid};
 use crate::i18n::{Piece, rich, t, tv};
+use crate::motion::Moving;
 use crate::theme::theme;
 use crate::ui::{self, sheet::{SheetParts, sheet, sheet_text}, text_input::TextInput};
 
@@ -134,10 +135,9 @@ fn step(id: &'static str, shown: bool, el: impl IntoElement) -> gpui::AnyElement
     div()
         .relative()
         .child(el)
-        .with_animation(id, gpui::Animation::new(std::time::Duration::from_millis(260)).with_easing(gpui::ease_in_out), |d, t| {
+        .moving(id, gpui::Animation::new(std::time::Duration::from_millis(260)).with_easing(gpui::ease_in_out), |d, t| {
             d.opacity(t).top(px(8. * (1. - t)))
         })
-        .into_any_element()
 }
 
 impl Render for SignUp {

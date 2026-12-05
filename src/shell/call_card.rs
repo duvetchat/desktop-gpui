@@ -5,10 +5,11 @@
 //! not disturb, which shows without its ring.
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
+use gpui::{Animation, AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
 use crate::i18n::t;
+use crate::motion::Moving;
 use crate::shell::AppView;
 use crate::store::calls::{ActiveCall, CallState};
 use crate::store::state::State;
@@ -58,17 +59,25 @@ impl AppView {
             Some((id, avatar)) => ui::avatar::avatar(SharedString::from(format!("call-card-{id}")), avatar_url(avatar.as_deref()), &name, 36.),
             None => crate::shell::sidebar::group_mark(36., &th),
         };
+        let pulse_ring = move |d: gpui::Div, grow: f32, alpha: f32| {
+            let inset = 4. + 18. * (grow - 1.);
+            d.child(ui::ring(2., gpui::Hsla { a: alpha, ..pulse }, px(18. + inset)).top(px(-inset - 2.)).left(px(-inset - 2.)).right(px(-inset - 2.)).bottom(px(-inset - 2.)))
+        };
         let face_el = div()
             .relative()
             .flex_none()
             .size(px(36.))
-            .child(div().absolute().inset_0().with_animation("call-pulse", Animation::new(Duration::from_millis(1500)).repeat(), move |d, t| {
-                // call-pulse: from 0.95 at half its colour to 1.15 and gone, eased out.
-                let e = 1. - (1. - t).powi(2);
-                let grow = 0.95 + 0.2 * e;
-                let inset = 4. + 18. * (grow - 1.);
-                d.child(ui::ring(2., gpui::Hsla { a: pulse.a * (1. - e), ..pulse }, px(18. + inset)).top(px(-inset - 2.)).left(px(-inset - 2.)).right(px(-inset - 2.)).bottom(px(-inset - 2.)))
-            }))
+            .child(div().absolute().inset_0().moving_or(
+                "call-pulse",
+                Animation::new(Duration::from_millis(1500)).repeat(),
+                move |d, t| {
+                    // call-pulse: from 0.95 at half its colour to 1.15 and gone, eased out.
+                    let e = 1. - (1. - t).powi(2);
+                    pulse_ring(d, 0.95 + 0.2 * e, pulse.a * (1. - e))
+                },
+                // With motion reduced, the ring as it is without the pulse (motion-safe:animate-call-pulse).
+                move |d| pulse_ring(d, 1., pulse.a),
+            ))
             .child(photo);
         let line: AnyElement = if ringing {
             div()
@@ -101,7 +110,7 @@ impl AppView {
                     let alive = th.c.alive;
                     button("call-accept", "phone", th.c.alive, th.c.on_alive, t("call_accept"))
                         .relative()
-                        .child(div().absolute().inset_0().with_animation("call-accept-ring", Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
+                        .child(div().absolute().inset_0().moving("call-accept-ring", Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
                             let b = if t < 0.5 { t * 2. } else { (1. - t) * 2. };
                             d.child(ui::ring(6. * b, crate::theme::mix_alpha(alive, 0.2 * b), px(12.)))
                         }))

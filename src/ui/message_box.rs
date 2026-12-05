@@ -1628,12 +1628,16 @@ impl Element for BoxElement {
                 let _ = line.paint(o, layout.line_height, TextAlign::Left, None, window, cx);
                 y += line.size(layout.line_height).height;
             }
-            // The emojis' pictures, a square in each glyph's box (1.25 em at most: the source's 1.375 em, in its line).
-            for (at, width, url) in prepaint.emojis.drain(..) {
-                let side = width.min(layout.line_height);
-                let origin = point(bounds.left() + at.x + (width - side) / 2., bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
-                crate::ui::twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
-            }
+            // The emojis' pictures, a square in each glyph's box (1.25 em at most: the source's 1.375 em, in its line). A
+            // message being written moves its emojis whatever motion is picked, as the source keeps no picture of its
+            // contenteditable still (#399).
+            crate::ui::picture::moving_while(true, || {
+                for (at, width, url) in prepaint.emojis.drain(..) {
+                    let side = width.min(layout.line_height);
+                    let origin = point(bounds.left() + at.x + (width - side) / 2., bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
+                    crate::ui::twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
+                }
+            });
             // A box that takes no typing shows no caret, as a text the page can't edit has none.
             if focus_handle.is_focused(window) && !read_only {
                 if let Some(c) = prepaint.cursor.take() {

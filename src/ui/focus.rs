@@ -30,6 +30,14 @@ thread_local! {
     /// Whether a dialog or a menu holds Tab: the app's view notes it as each key comes (layer_key), and the root clears
     /// it as each frame starts, which a page with no dialogs (signing in) keeps.
     static HELD: Cell<bool> = const { Cell::new(false) };
+    /// How many of the stops being painted have the keyboard's focus.
+    static KEYED_IN: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether what's being painted is inside a stop the keyboard put the focus on (:focus-visible), where a picture moves
+/// while motion is reduced, as under the pointer (ui::picture's `Picture`, #399).
+pub fn keyed_focus_in() -> bool {
+    KEYED_IN.with(Cell::get) > 0
 }
 
 /// Tab (`Some(false)`) or Shift+Tab (`Some(true)`), with neither Ctrl, Alt nor the platform's key: Ctrl+Tab and
@@ -127,6 +135,8 @@ pub struct Stop<E> {
     tab: bool,
     /// Its border, while its ring goes inside its edge (`ring_inside`).
     inside: Option<Pixels>,
+    /// Whether the keyboard put the focus on it, as it was laid out: the pictures inside it move then (`keyed_focus_in`).
+    keyed: bool,
 }
 
 /// One small way to make an interactive element, one with an id, a tab stop.
@@ -137,7 +147,7 @@ pub trait FocusStop: Element + StatefulInteractiveElement + ParentElement {
     /// menu, at its bottom left (`menu_press`); and :focus-visible's ring goes round its corners of `radius` while the
     /// keyboard put the focus there. An element that clips what overflows it clips its ring.
     fn focus_stop(self, radius: Pixels, menu: Option<OpenMenu>) -> Stop<Self> {
-        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None }
+        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None, keyed: false }
     }
 }
 
@@ -194,7 +204,8 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E
                 (kept.clone(), kept)
             });
             element = element.track_focus(&kept.handle.clone().tab_stop(self.tab));
-            if kept.handle.is_focused(window) && keyed() {
+            self.keyed = kept.handle.is_focused(window) && keyed();
+            if self.keyed {
                 let accent = theme(cx).c.accent;
                 element.extend([match self.inside {
                     Some(border) => super::focus_ring_inside(self.radius, border, accent),
@@ -228,7 +239,9 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E
     }
 
     fn paint(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, bounds: Bounds<Pixels>, request_layout: &mut Self::RequestLayoutState, prepaint: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        KEYED_IN.with(|n| n.set(n.get() + u32::from(self.keyed)));
         Element::paint(self.element.as_mut().expect("laid out"), id, inspector_id, bounds, request_layout, prepaint, window, cx);
+        KEYED_IN.with(|n| n.set(n.get() - u32::from(self.keyed)));
     }
 }
 
@@ -352,7 +365,7 @@ mod tests {
         let code = &me[..me.find("#[cfg(test)]").unwrap()];
         assert!(code.contains("let kept = window.with_element_state(id, |kept: Option<Kept>, _| {"));
         assert!(code.contains("element = element.track_focus(&kept.handle.clone().tab_stop(self.tab));"));
-        assert!(code.contains("if kept.handle.is_focused(window) && keyed() {\n                let accent = theme(cx).c.accent;"));
+        assert!(code.contains("self.keyed = kept.handle.is_focused(window) && keyed();\n            if self.keyed {\n                let accent = theme(cx).c.accent;"));
         assert!(code.contains("if !handle.is_focused(window) {\n                        return;"));
     }
 

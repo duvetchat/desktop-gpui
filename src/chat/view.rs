@@ -6,11 +6,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, list, prelude::*, px,
     relative,
 };
 
+use crate::motion::Moving;
 use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
 use crate::chat::markdown::Tone;
 use crate::chat::model::{GatewayMessage, MessageReaction, kind};
@@ -883,10 +884,12 @@ impl AppView {
         }
         // The fade of what comes (#781): this list's rows of messages that just came, new to it, fade up into their place
         // as it draws them, each pane's list its own (the region it's drawn in), and the frames go on while one does.
+        // With motion reduced (#399) nothing fades: what comes is simply there.
         let now = crate::common::now_ms();
+        let reduced = crate::motion::reduced();
         let fades = self.row_fades.entry(window.current_view()).or_default();
         let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
-        fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));
+        fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| !reduced && st.just_came(id, now));
         for row in rows.iter_mut() {
             row.fade = fades.progress(&row.message.id, now);
         }
@@ -1599,7 +1602,7 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
     let typing = typers.iter().any(|t| !t.recording);
     let ink = th.c.chosen_ink;
     let dot = move |i: usize| {
-        div().size(px(6.)).rounded_full().bg(ink).with_animation(
+        div().size(px(6.)).rounded_full().bg(ink).moving_or(
             SharedString::from(format!("ghost-dot-{i}")),
             gpui::Animation::new(std::time::Duration::from_millis(1200)).repeat(),
             move |d, t| {
@@ -1608,6 +1611,8 @@ fn typing_line(typers: &[crate::store::state::Typer], th: &Theme) -> AnyElement 
                 let o = if phase < 0.25 { 0.35 + 0.65 * phase / 0.25 } else if phase < 0.5 { 1. - 0.65 * (phase - 0.25) / 0.25 } else { 0.35 };
                 d.opacity(o)
             },
+            // At rest, the dots' own opacities: full, 60% and 35%.
+            move |d| d.opacity([1., 0.6, 0.35][i.min(2)]),
         )
     };
     strip
@@ -2426,7 +2431,7 @@ fn deferred_response(m: &GatewayMessage, author: &str, th: &Theme) -> AnyElement
         return div().flex().items_center().gap(px(6.)).text_size(px(14.)).text_color(th.c.danger).child(ui::lucide("circle-alert", 16., th.c.danger)).child(t("chat_interaction_no_response")).into_any_element();
     }
     let dots = (0..3).map(|i| {
-        div().size(px(4.)).rounded_full().bg(th.c.ink2).with_animation(
+        div().size(px(4.)).rounded_full().bg(th.c.ink2).moving(
             SharedString::from(format!("think-{}-{i}", m.id)),
             gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
             move |d, delta| {
@@ -3188,8 +3193,25 @@ mod tests {
         let code = &view[..view.find("mod tests {").unwrap()];
         assert!(code.contains("Some(f) => div().w_full().relative().top(px(FADE_RISE * (1. - f))).opacity(f).child(inner).into_any_element(),"));
         assert!(code.contains("Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),"));
-        assert!(code.contains("fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| st.just_came(id, now));"));
+        assert!(code.contains("fades.step(room_id, &ids, !room_list.loading, !room_list.has_more_below && !room_list.loading_below, now, |id| !reduced && st.just_came(id, now));"));
         assert!(code.contains("if fades.running(now) {\n            window.request_animation_frame();"));
+    }
+
+    // With motion reduced (#399) what comes is simply there: a list that takes nothing for just come fades nothing,
+    // and a row it drew so doesn't fade later, once motion is full again.
+    #[test]
+    fn with_motion_reduced_nothing_fades() {
+        let list = page(1, 3);
+        let mut came = HashSet::new();
+        let mut fades = opened(&list, &came);
+        came.insert("m004".to_string());
+        let rows = with(&list, &["m004"]);
+        let ids: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let reduced = true;
+        assert!(fades.step("room", &ids, true, true, 1_000, |id| !reduced && came.contains(id)).is_empty());
+        assert_eq!(fades.progress("m004", 1_000), None);
+        assert!(!fades.running(1_000));
+        assert!(fades.step("room", &ids, true, true, 1_050, |id| came.contains(id)).is_empty(), "drawn already");
     }
 
     #[test]

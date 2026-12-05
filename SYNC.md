@@ -237,3 +237,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 194 | 662ef86 | merge #823 | merge | 8e4915a, 0ce4311 | ✅ #395 |
 | 195 | 7639ff3 | #824 | version | 1.2.24 | ✅ #398 (`APP_VERSION` 1.2.24) |
 | 196 | 1bb4574 | merge #825 | merge | 7639ff3 | ✅ #398, with the version |
+| 197 | 3c9573f | #821 | app, tests | Appearance's Accessibility group: Reduce motion, Same as system (the default), On or Off, saved on this device (`duvet.motion.v1`); with motion reduced nothing moves (the animations rest, a message that comes is simply there, a face's eyes stay open and look ahead), and a picture that moves (an avatar, a banner, an emoji, a sticker, a GIF) keeps its first frame until the pointer is on it or the keyboard's focus is in what holds it; a default sticker draws its still picture, its animated WebP under the pointer; the image viewer and the cropper keep their own motion | ✅ #401 (the system's setting is read as the app starts and as its window comes forward) |
+| 198 | c86ae5a | merge #827 | merge | 3c9573f | ✅ #401 |

@@ -755,17 +755,21 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
 }
 
 /// The emojis' pictures (Twemoji's, and custom ones from /emojis/{id}) over the room the text left them, where its
-/// layout put that room: centred on their line, `side` px square, an animated one's frames in turn.
+/// layout put that room: centred on their line, `side` px square, an animated one's frames in turn. With motion
+/// reduced, an animated one keeps its first frame but while the pointer is on the text, what holds them (#399).
 fn custom_emojis_layer(layout: gpui::TextLayout, customs: Vec<(Range<usize>, String)>, side: f32) -> impl IntoElement {
     gpui::canvas(
-        |_, _, _| {},
-        move |_, _, window, cx| {
+        |bounds, window, _| crate::motion::reduced().then(|| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)),
+        move |_, text, window, cx| {
             let line_height = layout.line_height();
-            for (range, url) in &customs {
-                let Some(at) = layout.position_for_index(range.start) else { continue };
-                let origin = gpui::point(at.x, at.y + (line_height - px(side)) / 2.);
-                crate::ui::twemoji::paint_picture(url, gpui::Bounds::new(origin, gpui::size(px(side), px(side))), window, cx);
-            }
+            let moving = crate::ui::focus::keyed_focus_in() || text.as_ref().is_some_and(|text| crate::ui::picture::pointed_at(text, window));
+            crate::ui::picture::moving_while(moving, || {
+                for (range, url) in &customs {
+                    let Some(at) = layout.position_for_index(range.start) else { continue };
+                    let origin = gpui::point(at.x, at.y + (line_height - px(side)) / 2.);
+                    crate::ui::twemoji::paint_picture(url, gpui::Bounds::new(origin, gpui::size(px(side), px(side))), window, cx);
+                }
+            });
         },
     )
     .absolute()

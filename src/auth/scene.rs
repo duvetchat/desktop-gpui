@@ -1,10 +1,11 @@
 //! AuthScene.svelte: the sign-in pages' frame. On a wide window, the wordmark with the tagline on the left; the form's
 //! column (400 wide, 480 for sign-up) with the mascot, the heading and its lead; Licenses at its foot.
-use gpui::{AnyElement, AnimationExt, App, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px, relative};
 
 use crate::auth::mascot::mascot;
 use crate::auth_form::Mood;
 use crate::i18n::t;
+use crate::motion::Moving;
 use crate::theme::{faces, theme};
 use crate::ui;
 
@@ -130,7 +131,7 @@ pub fn scene(s: Scene, body: Vec<AnyElement>, on_licenses: impl Fn(&mut Window, 
                 .w(px(fold_w))
                 .h(px(fold_h))
                 .child(crate::ui::svg_image::svg_image(&folds).size_full())
-                .with_animation(
+                .moving(
                     "auth-drift",
                     gpui::Animation::new(std::time::Duration::from_secs(18)).repeat().with_easing(gpui::ease_in_out),
                     |d, delta| {

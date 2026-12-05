@@ -8,7 +8,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::AsyncReadExt;
-use gpui::{App, Asset, ImageCacheError, ImageSource, Img, InteractiveElement as _, ObjectFit, RenderImage, SharedString, Window, img};
+use gpui::{
+    App, Asset, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, ImageCacheError, ImageSource,
+    ImageStyle, Img, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, MouseMoveEvent, ObjectFit, Pixels,
+    RenderImage, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, StyledImage, Window, img,
+};
 use image::{Frame, RgbaImage};
 use smallvec::SmallVec;
 
@@ -310,17 +314,26 @@ impl Frames {
         (frame, (wait > 0).then(|| (tick + wait).div_ceil(TICK_MS) * TICK_MS))
     }
 
-    /// The frame to draw now; for a picture of several, the window draws again on the tick its next one shows.
+    /// The frame shown at `ms`, as `on_ticks` has it, while the picture moves; kept still, its first, with none next.
+    fn shown_at(&self, ms: u64, moving: bool) -> (usize, Option<u64>) {
+        if moving { self.on_ticks(ms) } else { (0, None) }
+    }
+
+    /// The frame to draw now; for a picture of several, the window draws again on the tick its next one shows. With
+    /// motion reduced, its first frame, and nothing drawn again for it, unless what holds it lets it move (`may_move`).
     pub fn now(&self, window: &mut Window, cx: &mut App) -> Arc<RenderImage> {
-        let (frame, next) = self.on_ticks(START.elapsed().as_millis() as u64);
+        if self.images.len() < 2 {
+            return self.images[0].clone();
+        }
+        let (frame, next) = self.shown_at(START.elapsed().as_millis() as u64, may_move());
         if let Some(next) = next {
             wake_on(next, window, cx);
-            let id = window.window_handle().window_id();
-            let gone = shown(self.shown.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default(), frame);
-            if let Some(gone) = gone.and_then(|f| self.images.get(f)) {
-                if let Err(e) = window.drop_image(gone.clone()) {
-                    log::debug!("[picture] {e:#}");
-                }
+        }
+        let id = window.window_handle().window_id();
+        let gone = shown(self.shown.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default(), frame);
+        if let Some(gone) = gone.and_then(|f| self.images.get(f)) {
+            if let Err(e) = window.drop_image(gone.clone()) {
+                log::debug!("[picture] {e:#}");
             }
         }
         self.images[frame].clone()
@@ -373,17 +386,139 @@ fn wake_on(tick: u64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+thread_local! {
+    /// Whether what holds the pictures being drawn lets them move while motion is reduced, the innermost last: a
+    /// `Picture` under the pointer, a text's emojis under it (chat::markdown), the message box's.
+    static MOVING: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether a picture drawn now plays its frames: always while motion isn't reduced (#399); with it reduced, only as
+/// what holds it says, its first frame otherwise, as the source's still-images.ts keeps a picture that moves.
+fn may_move() -> bool {
+    moves(crate::motion::reduced(), held())
+}
+
+/// What the innermost holder of the pictures being drawn says, if any holds them.
+fn held() -> Option<bool> {
+    MOVING.with_borrow(|m| m.last().copied())
+}
+
+fn moves(reduced: bool, held: Option<bool>) -> bool {
+    !reduced || held.unwrap_or(false)
+}
+
+/// Draws what `draw` draws with its pictures moving or kept still (`may_move`), as `moving` says.
+pub fn moving_while<R>(moving: bool, draw: impl FnOnce() -> R) -> R {
+    MOVING.with_borrow_mut(|m| m.push(moving));
+    let out = draw();
+    MOVING.with_borrow_mut(|m| m.pop());
+    out
+}
+
+/// Whether the pointer is on what `hitbox` covers, which the pictures it holds move by while motion is reduced: the
+/// move that changes that draws the view again.
+pub fn pointed_at(hitbox: &Hitbox, window: &mut Window) -> bool {
+    let on = hitbox.is_hovered(window);
+    let (hitbox, view) = (hitbox.clone(), window.current_view());
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture && hitbox.is_hovered(window) != on {
+            cx.notify(view);
+        }
+    });
+    on
+}
+
+/// A picture as `picture`, `picture_bytes` and `poster` make it: an `img` which, while motion is reduced, keeps its
+/// first frame but while the pointer is on it or the keyboard's focus is in what holds it (ui::focus's stops), as the
+/// source shows a picture moving while its holder is pointed at or focused (#399). Nothing of that runs while motion
+/// isn't reduced. One whose motion is its own (the viewer's, a default sticker's) moves as it would.
+pub struct Picture {
+    inner: gpui::Stateful<Img>,
+    own_motion: bool,
+}
+
+impl Picture {
+    /// A picture whose motion is its own component's (OWN_MOTION): it plays whatever motion is picked.
+    pub fn own_motion(mut self) -> Self {
+        self.own_motion = true;
+        self
+    }
+}
+
+impl From<gpui::Stateful<Img>> for Picture {
+    fn from(inner: gpui::Stateful<Img>) -> Self {
+        Picture { inner, own_motion: false }
+    }
+}
+
+impl Element for Picture {
+    type RequestLayoutState = <gpui::Stateful<Img> as Element>::RequestLayoutState;
+    /// The img's own, and the hitbox the pointer is looked for in while motion is reduced.
+    type PrepaintState = (<gpui::Stateful<Img> as Element>::PrepaintState, Option<Hitbox>);
+
+    fn id(&self) -> Option<ElementId> {
+        Element::id(&self.inner)
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        Element::source_location(&self.inner)
+    }
+
+    fn request_layout(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+        Element::request_layout(&mut self.inner, id, inspector_id, window, cx)
+    }
+
+    fn prepaint(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, bounds: Bounds<Pixels>, request_layout: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) -> Self::PrepaintState {
+        let inner = Element::prepaint(&mut self.inner, id, inspector_id, bounds, request_layout, window, cx);
+        let pointer = (crate::motion::reduced() && !self.own_motion).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        (inner, pointer)
+    }
+
+    fn paint(&mut self, id: Option<&GlobalElementId>, inspector_id: Option<&InspectorElementId>, bounds: Bounds<Pixels>, request_layout: &mut Self::RequestLayoutState, prepaint: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        let moving = self.own_motion || crate::ui::focus::keyed_focus_in() || prepaint.1.as_ref().is_some_and(|hitbox| pointed_at(hitbox, window));
+        moving_while(moving, || Element::paint(&mut self.inner, id, inspector_id, bounds, request_layout, &mut prepaint.0, window, cx));
+    }
+}
+
+impl IntoElement for Picture {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Styled for Picture {
+    fn style(&mut self) -> &mut StyleRefinement {
+        Styled::style(&mut self.inner)
+    }
+}
+
+impl InteractiveElement for Picture {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inner.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Picture {}
+
+impl StyledImage for Picture {
+    fn image_style(&mut self) -> &mut ImageStyle {
+        StyledImage::image_style(&mut self.inner)
+    }
+}
+
 /// An `img` of a URL drawn in a `width`×`height` box (logical pixels), shrunk to it as it loads. A source that isn't
 /// a URL (an embedded asset) is drawn as `img` draws it.
 ///
 /// An animated picture (an avatar, banner, emoji or sticker, as in the source) plays at its own frames' pace
 /// (`Frames::now`), every picture shown on the same frame. It carries an id made of its source, under which GPUI keeps
 /// its loading state from one frame to the next.
-pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
+pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> Picture {
     let src: SharedString = src.into();
     let id = gpui::ElementId::Name(format!("picture:{}", kept_by(&src)).into());
     if !(src.starts_with("http://") || src.starts_with("https://")) {
-        return img(src).object_fit(fit).id(id);
+        return img(src).object_fit(fit).id(id).into();
     }
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
     let load = move |window: &mut Window, cx: &mut App| {
@@ -413,15 +548,13 @@ pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: Objec
         note_drawn::<PictureLoader>(window, &source, &out, cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
-    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id).into()
 }
 
 thread_local! {
     /// The address each picture that failed to load was last asked for at.
     static FAILED_AT: std::cell::RefCell<HashMap<u64, SharedString>> = std::cell::RefCell::new(HashMap::new());
 }
-
-use gpui::StyledImage;
 
 /// A picture picked on this device (its bytes, as the crop editor holds them) and the box it's drawn in.
 #[derive(Clone, Hash)]
@@ -448,7 +581,7 @@ impl Asset for BytesLoader {
 
 /// `picture` for a picture's bytes. While it's shrunk, nothing shows: drawing the bytes as `img` draws them meanwhile
 /// decoded the whole picture at its full size, which GPUI then kept for good (a decrypted photo, 48 MB).
-pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
+pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: ObjectFit) -> Picture {
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
     let id = gpui::ElementId::Name(format!("picture-bytes:{}", image.id()).into());
     let load = move |window: &mut Window, cx: &mut App| {
@@ -458,7 +591,7 @@ pub fn picture_bytes(image: Arc<gpui::Image>, width: f32, height: f32, fit: Obje
         note_drawn::<BytesLoader>(window, &source, &out, cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
-    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id).into()
 }
 
 pub enum PosterLoader {}
@@ -538,7 +671,7 @@ async fn load_poster(source: &Sized, client: std::sync::Arc<dyn gpui::http_clien
 /// A video's first picture as its poster, decoded at the box it's drawn in (logical pixels) from its file: a picture
 /// as any other here, kept, let go of and fetched again from the disk as `picture`'s are (media::player's facts
 /// keep what the controls show of it meanwhile).
-pub fn poster(url: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> gpui::Stateful<Img> {
+pub fn poster(url: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> Picture {
     let src: SharedString = url.into();
     let id = gpui::ElementId::Name(format!("poster:{}", kept_by(&src)).into());
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
@@ -549,7 +682,7 @@ pub fn poster(url: impl Into<SharedString>, width: f32, height: f32, fit: Object
         note_drawn::<PosterLoader>(window, &source, &out, cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
-    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id)
+    img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id).into()
 }
 
 /// How many bytes of pictures not drawn lately are kept, decoded, for when they show again (a scroll back up, a room
@@ -885,6 +1018,23 @@ mod tests {
             .map(|d| Frame::from_parts(RgbaImage::new(2, 2), 0, 0, image::Delay::from_numer_denom_ms(u32::from(*d), 1)))
             .collect();
         Frames::new(frames).unwrap()
+    }
+
+    /// With motion reduced (#399) a picture keeps its first frame, and asks for no frame after it, but where what
+    /// holds it lets it move (the pointer on it, the keyboard's focus in it, the message box's); while motion isn't
+    /// reduced it plays as ever. The innermost holder says.
+    #[test]
+    fn with_motion_reduced_a_picture_keeps_its_first_frame_unless_its_holder_lets_it_move() {
+        let f = frames_of(&[100, 200, 300]);
+        assert_eq!(f.shown_at(150, true), f.on_ticks(150));
+        assert_eq!(f.shown_at(150, true).0, 1);
+        assert_eq!(f.shown_at(150, false), (0, None));
+        assert!(moves(false, None) && moves(false, Some(false)));
+        assert!(!moves(true, None) && !moves(true, Some(false)) && moves(true, Some(true)));
+        assert_eq!(held(), None);
+        let inner = moving_while(true, || (held(), moving_while(false, held), held()));
+        assert_eq!(inner, (Some(true), Some(false), Some(true)));
+        assert_eq!(held(), None);
     }
 
     #[test]

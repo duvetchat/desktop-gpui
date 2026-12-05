@@ -4,11 +4,12 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnimationExt, AnyElement, App, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
+    AnyElement, App, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, div,  prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use serde_json::{Value, json};
 
+use crate::motion::Moving;
 use crate::chat::markdown::{Names, Tone, render_at};
 use crate::i18n::t;
 use crate::shell::AppView;
@@ -292,7 +293,7 @@ pub(crate) fn spoiler_cover(place: &Place, key: &str, round: gpui::Pixels) -> An
 }
 
 /// A picture of the card: its own corners, as GPUI clips an image only by its own radius.
-fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, f32)) -> gpui::Stateful<gpui::Img> {
+fn picture(src: String, fit_mode: ObjectFit, round: gpui::Pixels, (w, h): (f32, f32)) -> crate::ui::picture::Picture {
     crate::ui::picture::picture(src, w, h, fit_mode).rounded(round)
 }
 
@@ -472,7 +473,7 @@ fn button(c: &Value, key: &str, place: &Place, waits: &Waits, th: &Theme) -> Any
                 .size(px(6.))
                 .rounded_full()
                 .bg(ink)
-                .with_animation(
+                .moving(
                     SharedString::from(format!("cbtn-dot-{i}")),
                     gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
                     move |d, delta| {

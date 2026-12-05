@@ -1817,6 +1817,7 @@ dependencies = [
  "matroska-demuxer",
  "mp4",
  "nnnoiseless",
+ "objc",
  "openh264",
  "opus-pure",
  "picture-shrink",
