@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `1bb4574` (dev,
-2026-12-05, version 1.2.24): 196 in all, the 63 merges into `dev`, the 27 merges inside a pull request, and the 106
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `72b67b6` (dev,
+2026-12-05, version 1.2.25): 204 in all, the 67 merges into `dev`, the 27 merges inside a pull request, and the 110
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -241,3 +241,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 198 | c86ae5a | merge #827 | merge | 3c9573f | ✅ #401 |
 | 199 | 9507f6a | #822 | app, tests | what opens with an animation closes with one: the menus and their submenus, the popovers (the members, the pins, the search's results, a profile, call history, a bot's select and a command's, the volume, who's watching, the app's language), a dialog's or a sheet's card and its scrim, Settings, the quick switcher, the image viewer, the tooltips, the toasts and the encryption bar, the notices and the call card, the keyboard's help, the Now section's calls and a room's add-role menu come in as app.css has them and leave as the mirror of their arrival, in less time and accelerating away (`motion::Surface`); what a surface painted last goes on showing for its exit and takes no input (`Window::paint_moving`, vendor/gpui.patch), so the page under it takes presses at once and the focus goes where it went; reduced motion stills both | ✅ #401 (a popover scales about its middle, as GPUI places no origin by side; ➖ NotificationPermissionBar, the web's alone, and the message list's jump button, which the port doesn't have yet) |
 | 200 | 3a3651e | merge #828 | merge | 9507f6a | ✅ #401 |
+| 201 | cf54ddf | #831 | tests | the macOS signing test, which compiles and signs a bundle of real binaries, takes 60 s, as the other tests that run real tools do | ➖ the desktop's own test; no app code changes |
+| 202 | 9b4deb4 | merge #832 | merge | cf54ddf | ➖ with #201 |
+| 203 | 00a75cd | #829 | version | 1.2.25 | ✅ #404 (`APP_VERSION` 1.2.25) |
+| 204 | 72b67b6 | merge #830 | merge | 00a75cd | ✅ #404, with the version |

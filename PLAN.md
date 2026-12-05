@@ -1,6 +1,6 @@
 # Port of desktop-electrobun to GPUI
 
-Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `1bb457410ca1e00ac8e35ed58064cfb724f1a962` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 1bb457410ca1e00ac8e35ed58064cfb724f1a962:<path>`).
+Source: duvetchat/desktop-electrobun, branch `dev`, pinned at `72b67b684699013e506416b3520f92935e70c404` (moved from `4844d6f` on 2026-11-30, every commit between them checked in SYNC.md). Every port decision reads that commit, never a later one (`git show 72b67b684699013e506416b3520f92935e70c404:<path>`).
 
 ## Phases
 
