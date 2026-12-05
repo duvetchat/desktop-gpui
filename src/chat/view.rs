@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
+use crate::chat::markdown::Tone;
 use crate::chat::model::{GatewayMessage, MessageReaction, kind};
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -983,6 +984,8 @@ impl AppView {
             users: members.iter().map(|m| (m.user_id.clone(), m.name.clone())).collect(),
             rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
             emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+            // mentionStyles (#364): a mention of a member takes their name's colour, as their name above their messages.
+            colors: members.iter().filter_map(|m| Some((m.user_id.clone(), crate::chat::members::name_color(m)?))).collect(),
             hits: vec![],
             on_click: Some(text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             // Its parts' menus (#445): a member's Mention in this chat's own box.
@@ -1825,7 +1828,7 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     };
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
-        body = body.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
+        body = body.child(with_reference_menu(reference_line(r, names, flat_tone(row), th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
         body = body.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
@@ -1966,7 +1969,7 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     if let Some(r) = &m.referenced_message {
-        column = column.child(with_reference_menu(reference_line(r, names, th), m, space_id, room, entity));
+        column = column.child(with_reference_menu(reference_line(r, names, Tone::Page, th), m, space_id, room, entity));
     } else if let Some(used) = &m.interaction_metadata {
         column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
     }
@@ -2103,6 +2106,12 @@ fn message_body(body: gpui::Div, row: &Row, room: &str, entity: &WeakEntity<AppV
     })
 }
 
+/// The tone a flat row's text and its reply's quote sit on (#364): the lit one under the row's wash (PRISM_WASH, whose
+/// --mention-ink is the lit violet), drawn as message_row_inner draws it, else the page's.
+fn flat_tone(row: &Row) -> Tone {
+    if row.mention.is_some() && !row.failed && !row.highlighted { Tone::Lit } else { Tone::Page }
+}
+
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
 fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
@@ -2150,8 +2159,8 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
             // MessageText's note after the text: that it was edited, and when.
             let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));
             if crate::chat::markdown::large_emojis(&content) {
-                // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
-                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)), row, room, entity).into_any_element());
+                // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble, nothing that takes a tone.
+                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, Tone::Page, th, edited, cx)), row, room, entity).into_any_element());
             } else if row.bubbles {
                 // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
                 let own = row.mine;
@@ -2167,6 +2176,8 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                 if lit {
                     shadow.extend(th.shadow.prism.clone());
                 }
+                // Its text's tone (messageTextClass(own), and PRISM_BUBBLE's --mention-ink).
+                let tone = if own { Tone::Own } else if lit { Tone::Lit } else { Tone::Page };
                 body.push(
                     message_body(
                         div()
@@ -2184,7 +2195,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                             .text_size(px(16.))
                             .line_height(relative(1.45))
                             .text_color(ink)
-                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx)),
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, tone, th, edited, cx)),
                         row,
                         room,
                         entity,
@@ -2202,7 +2213,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                             .text_size(px(16.))
                             .line_height(relative(1.25))
                             .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx)),
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, flat_tone(row), th, edited, cx)),
                         row,
                         room,
                         entity,
@@ -2248,20 +2259,21 @@ pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &
 }
 
 /// MessageReference's quote of a reply: who, and the start of what they said, or that it was deleted.
-/// Its text through renderMarkdownLine, in the content face; one without text says so (chat_quote_without_text).
+/// Its text through renderMarkdownLine, in the content face, on `tone` (messageTextClass(), under a flat row's wash);
+/// one without text says so (chat_quote_without_text).
 /// It lights, but its author's name, under the pointer on its click (hover:text-duvet-ink).
-pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme) -> AnyElement {
-    ui::lit_part(quote(r, names, th, th.c.ink2), quote(r, names, th, th.c.ink)).into_any_element()
+pub(crate) fn reference_line(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, tone: Tone, th: &Theme) -> AnyElement {
+    ui::lit_part(quote(r, names, tone, th, th.c.ink2), quote(r, names, tone, th, th.c.ink)).into_any_element()
 }
 
 /// The quote in `ink`.
-fn quote(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, th: &Theme, ink: gpui::Hsla) -> AnyElement {
+fn quote(r: &crate::chat::model::ReferencedMessage, names: &crate::chat::markdown::Names, tone: Tone, th: &Theme, ink: gpui::Hsla) -> AnyElement {
     let deleted = r.created_at.is_none();
     let content = r.content.clone().filter(|c| !c.trim().is_empty());
     let text: AnyElement = if deleted {
         div().min_w_0().truncate().italic().child(t("chat_quote_deleted")).into_any_element()
     } else if let Some(c) = content {
-        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, ink, th, 0)).into_any_element()
+        div().min_w_0().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(&c, names, 12.5, ink, tone, th, 0)).into_any_element()
     } else {
         div().min_w_0().truncate().italic().child(t("chat_quote_without_text")).into_any_element()
     };
@@ -3564,7 +3576,7 @@ mod tests {
         assert!(chat.contains("if !self.list_clock {\n            self.list_clock = true;"));
         assert!(chat.contains("timer(std::time::Duration::from_secs(30)).await;\n                let _ = this.update(cx, |this, cx| {\n                    this.list_clock = false;\n                    cx.notify();"));
         let pins = source(include_str!("pins.rs"));
-        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)"));
+        assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, Tone::Page, th, m.edited().then(edited_marker), cx)"));
         assert!(pins.contains("tv(\"media_edited_marker\", &[(\"edited\", t(\"chat_message_edited\").into())])"));
     }
 

@@ -673,7 +673,7 @@ impl AppView {
             sunk = sunk
                 .child(div().my(px(12.)).h(px(1.)).w_full().bg(th.c.line))
                 .child(div().mb(px(6.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(t("people_profile_about").to_uppercase()))
-                .child(div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&bio, &md, 13.5, th.c.ink, &th)));
+                .child(div().font_family(faces::CONTENT).text_size(px(13.5)).line_height(relative(1.4)).child(crate::chat::markdown::render_at(&bio, &md, 13.5, th.c.ink, crate::chat::markdown::Tone::Page, &th)));
         }
         div()
             .w(px(320.))

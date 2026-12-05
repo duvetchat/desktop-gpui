@@ -55,15 +55,34 @@ pub struct Seg {
     pub atomic: bool,
     /// A link's URL, a mention's user ID, a room mention's room ID.
     pub data: Option<String>,
+    /// A known member's mention's name colour, where the text takes them (inline_named, renderMarkdown's
+    /// mentionStyles): an inline style, which wins over the tone's ink.
+    pub name_color: Option<gpui::Hsla>,
 }
 
 impl Seg {
     fn plain(text: impl Into<String>, style: u16) -> Self {
-        Seg { text: text.into(), style, atomic: false, data: None }
+        Seg { text: text.into(), style, atomic: false, data: None, name_color: None }
     }
     fn atom(text: impl Into<String>, style: u16, data: Option<String>) -> Self {
-        Seg { text: text.into(), style, atomic: true, data }
+        Seg { text: text.into(), style, atomic: true, data, name_color: None }
     }
+}
+
+/// What a message's text sits on, which some of its pieces take their look from (`messageTextClass`,
+/// lib/message-styles.ts, and the `--mention-ink` that lib/prism.ts sets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// The page, a card or someone else's bubble (MESSAGE_TEXT_PLAIN): previews, a bio, embeds and components too.
+    Page,
+    /// One's own bubble, on the azure (MESSAGE_TEXT_OWN): its pieces take the bubble's ink.
+    Own,
+    /// A lit bubble (PRISM_BUBBLE) or a flat row under its wash (PRISM_WASH): the page's, its mentions in the violet that
+    /// holds on that light (--duvet-mention-lit).
+    Lit,
+    /// A text drawn without the message text's classes (an interaction modal's, a notice's, a code theme's preview):
+    /// app.css's look alone, a mention its chip.
+    Bare,
 }
 
 /// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention. A
@@ -87,6 +106,9 @@ pub struct Names {
     pub users: HashMap<String, String>,
     pub rooms: HashMap<String, String>,
     pub emojis: HashMap<String, String>,
+    /// Each member's name colour by user ID (members::name_color, the source's nameColors), which their mentions take in
+    /// a message's text: MessageList passes them (mentionStyles), and nothing else does.
+    pub colors: HashMap<String, gpui::Hsla>,
     /// A search's words, folded, which a result's text marks where they start a word.
     pub hits: Vec<String>,
     /// Clicks on links and mentions; without it the text is inert (a preview's notification text, a bio's names).
@@ -269,6 +291,16 @@ fn bare_link_end(s: &str) -> usize {
 pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
     let segs = inline_raw(line, names);
     if names.hits.is_empty() { segs } else { mark_hits(segs, &names.hits) }
+}
+
+/// inline as renderMarkdown reads a message's text, with mentionStyles: each known member's mention in their name's
+/// colour, where the names have one. renderMarkdownLine (render_line, render_lines) takes none.
+fn inline_named(line: &str, names: &Names) -> Vec<Seg> {
+    let mut segs = inline(line, names);
+    for s in segs.iter_mut().filter(|s| s.style & MENTION != 0) {
+        s.name_color = s.data.as_ref().and_then(|id| names.colors.get(id)).copied();
+    }
+    segs
 }
 
 /// fold: a character lower-cased and stripped of its accents, one for one, as the API's search_fold.
@@ -497,21 +529,22 @@ pub fn emoji_pieces(text: &str) -> Vec<(&str, bool)> {
 
 /// How a piece that takes a click looks under the pointer, as MessageText's rules have it: a link, and a known member's
 /// mention, underlined in their ink (`[&_.msg-link:hover]:underline`, `[&_.msg-bare-link:hover]:underline`,
-/// `[&_.msg-mention[data-user-id]:hover]:underline`); a room's mention on the accent at 26% (`.msg-room-mention:hover`).
+/// `[&_.msg-mention[data-user-id]:hover]:underline`); a room's mention on the accent at 26% (`.msg-room-mention:hover`),
+/// as a mention's chip is without the message text's classes (app.css's `.msg-mention[data-user-id]:hover`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hover {
     Underline(gpui::Hsla),
     Fill(gpui::Hsla),
 }
 
-/// A piece's hover, by its style: none for a mention nobody knows or a room the reader can't view, which open nothing,
-/// nor for what a spoiler hides.
-fn hover_of(style: u16, th: &Theme) -> Option<Hover> {
+/// A piece's hover, by its style, the tone it sits on and its ink at rest, which its line takes (currentColor): none
+/// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides.
+fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
     if style & (UNKNOWN | SPOILER) != 0 {
         None
-    } else if style & (LINK | MENTION) != 0 {
-        Some(Hover::Underline(th.c.accent_text))
-    } else if style & ROOM != 0 {
+    } else if style & LINK != 0 || style & MENTION != 0 && tone != Tone::Bare {
+        Some(Hover::Underline(ink))
+    } else if style & (MENTION | ROOM) != 0 {
         Some(Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)))
     } else {
         None
@@ -538,11 +571,11 @@ fn lit_runs(runs: &[TextRun], range: &Range<usize>, hover: Hover) -> Vec<TextRun
         .collect()
 }
 
-/// The runs of a line's segments, on the content font at `size`: the text, what its clicks land on, the pictures drawn
-/// over it, where its custom emojis are (by their IDs), which only a right-click lands on, and, when some of its pieces
-/// show a hover, its runs and those pieces.
+/// The runs of a line's segments, on the content font at `size`, on `tone`: the text, what its clicks land on, the
+/// pictures drawn over it, where its custom emojis are (by their IDs), which only a right-click lands on, and, when some
+/// of its pieces show a hover, its runs and those pieces.
 #[allow(clippy::type_complexity)]
-fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>, Option<(Vec<TextRun>, Vec<(Range<usize>, Hover)>)>) {
+fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, tone: Tone, th: &Theme) -> (StyledText, Vec<(Range<usize>, Target)>, Vec<(Range<usize>, String)>, Vec<(Range<usize>, Target)>, Option<(Vec<TextRun>, Vec<(Range<usize>, Hover)>)>) {
     let mut text = String::new();
     let mut runs = vec![];
     let mut targets = vec![];
@@ -571,15 +604,27 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         }
         let start = text.len();
         let code = s.style & CODE != 0;
+        // A member's mention is their name in bold with no fill (MESSAGE_TEXT's .msg-mention), whether or not anyone
+        // knows them; without the message text's classes it stays app.css's chip, at 500 as a room's mention is.
+        let mention = s.style & MENTION != 0 && tone != Tone::Bare;
         let mut font = gpui::font(if code { faces::MONO } else { faces::CONTENT });
-        font.weight = if s.style & BOLD != 0 || s.style & MENTION != 0 && false { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
+        font.weight = if s.style & BOLD != 0 || mention { FontWeight::BOLD } else if s.style & (MENTION | ROOM) != 0 { FontWeight::MEDIUM } else { base_weight };
         font.style = if s.style & ITALIC != 0 { FontStyle::Italic } else { FontStyle::Normal };
         let mut color = ink;
         let mut background = None;
         if code {
             background = Some(th.c.field);
         }
-        if s.style & (MENTION | ROOM) != 0 {
+        if mention {
+            // Their name's colour where the message list gives one, else the tone's --mention-ink: the violet on the
+            // page, the bubble's own ink in one's own (which the list gives no name colours), the lit violet on Prism's
+            // light.
+            color = match tone {
+                Tone::Own => ink,
+                Tone::Lit => s.name_color.unwrap_or(th.c.mention_lit),
+                Tone::Page | Tone::Bare => s.name_color.unwrap_or(th.c.chosen_ink),
+            };
+        } else if s.style & (MENTION | ROOM) != 0 {
             if s.style & UNKNOWN != 0 && s.style & ROOM != 0 {
                 color = th.c.ink2;
                 background = Some(crate::theme::mix_alpha(th.c.ink2, 0.15));
@@ -591,6 +636,8 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
         if s.style & LINK != 0 {
             color = th.c.accent_text;
         }
+        // Its hover's line is in its ink at rest: a search's mark and a spoiler don't change what currentColor is.
+        let hover = hover_of(s.style, tone, color, th);
         if s.style & HIT != 0 {
             background = Some(th.c.mark);
             color = th.c.ink;
@@ -621,7 +668,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th:
             runs.push(TextRun { len: piece.len(), font: f, color, background_color: background, underline, strikethrough });
         }
         if let Some(target) = target_of(s) {
-            if let Some(hover) = hover_of(s.style, th) {
+            if let Some(hover) = hover {
                 // A link's segments (its emphasis, a search's word in it) are one piece, as its one <a> is.
                 // shortcut: two links to one URL that touch are one piece too; tell them apart if that ever shows.
                 let joins = targets.last().is_some_and(|(r, t): &(Range<usize>, Target)| r.end == start && *t == target);
@@ -720,10 +767,11 @@ fn target_of(s: &Seg) -> Option<Target> {
     None
 }
 
-/// The drawn text, its links and mentions taking clicks when the view hands it a handler, and right-clicks with its
-/// custom emojis when it hands one for them.
-fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, th: &Theme, names: &Names, key: usize) -> AnyElement {
-    let (text, targets, customs, emojis, lit) = styled(segs, size, base_weight, ink, th);
+/// The drawn text, on `tone`, its links and mentions taking clicks when the view hands it a handler, and right-clicks
+/// with its custom emojis when it hands one for them.
+#[allow(clippy::too_many_arguments)]
+fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, tone: Tone, th: &Theme, names: &Names, key: usize) -> AnyElement {
+    let (text, targets, customs, emojis, lit) = styled(segs, size, base_weight, ink, tone, th);
     let layout = text.layout().clone();
     // A text with custom emojis draws their pictures over it, from its own layout, and one with a note at its end the
     // note over the room it left it.
@@ -1059,14 +1107,15 @@ fn strip_block_marker(line: &str) -> &str {
 }
 
 /// renderMarkdownLine: a text on one line (a reply's quote), its inline markdown, mentions, rooms and emojis drawn,
-/// cut with an ellipsis where it doesn't fit.
-pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize) -> AnyElement {
-    div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+/// cut with an ellipsis where it doesn't fit. It takes no name colours, as renderMarkdownLine takes no mentionStyles.
+pub fn render_line(content: &str, names: &Names, size: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, key: usize) -> AnyElement {
+    div().min_w_0().truncate().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)).into_any_element()
 }
 
 /// The same text on `lines` lines at most (a notice's two, line-clamp-2), wrapping, then cut with an ellipsis.
-pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, th: &Theme, key: usize, lines: usize) -> AnyElement {
-    div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, th, names, key)).into_any_element()
+#[allow(clippy::too_many_arguments)]
+pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, key: usize, lines: usize) -> AnyElement {
+    div().min_w_0().line_clamp(lines).text_ellipsis().child(text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)).into_any_element()
 }
 
 /// CustomStatus (desktop#694): a user's custom status, its emoji then its text, the text's own emojis drawn and nothing
@@ -1118,7 +1167,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
             row = row.child(picture(face));
         }
         if let Some(text) = text {
-            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, th, &names, key);
+            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key);
             row = row.child(div().min_w_0().flex_1().overflow_hidden().line_clamp(1).text_ellipsis().child(line));
         }
         return Some(row.into_any_element());
@@ -1136,7 +1185,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
         }
         segs.push(Seg::plain(text, 0));
     }
-    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, th, &names, key)).into_any_element())
+    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key)).into_any_element())
 }
 
 /// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
@@ -1262,20 +1311,21 @@ fn code_block(lang: Option<&str>, code: &str, on_menu: Option<OnClick>, th: &The
         .into_any_element()
 }
 
-/// A message's text at another base size and colour (an embed's 13 px description, a text display's 15 px), its
-/// headings and subtext sized from it in em, as the source's CSS has them.
-pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme) -> AnyElement {
-    render_blocks(content, names, base, ink, th, None)
+/// A message's text at another base size and colour (an embed's 13 px description, a text display's 15 px), on `tone`,
+/// its headings and subtext sized from it in em, as the source's CSS has them.
+pub fn render_at(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme) -> AnyElement {
+    render_blocks(content, names, base, ink, tone, th, None)
 }
 
 /// render_at with MessageText's bracketed note after the text (`media_edited_marker`): inline after its last line when
 /// that's a line of text, as the source's span after the text, else on a line of its own below.
-pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, note: Option<String>, cx: &App) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, note: Option<String>, cx: &App) -> AnyElement {
     let note = note.map(|note| {
         let room = note_room(&note, base, cx);
         (note, room)
     });
-    render_blocks(content, names, base, ink, th, note)
+    render_blocks(content, names, base, ink, tone, th, note)
 }
 
 /// Whether the note goes inline after the text: when its last block is a line of text, which the source's span follows;
@@ -1284,8 +1334,9 @@ fn note_inline(all: &[Block]) -> bool {
     matches!(all.last(), Some(Block::Line(text)) if !text.is_empty())
 }
 
-/// The blocks, and the note with the room it takes (note_room), if any.
-fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &Theme, mut note: Option<(String, String)>) -> AnyElement {
+/// The blocks, on `tone`, their mentions in the names' colours (inline_named), and the note with the room it takes
+/// (note_room), if any.
+fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone: Tone, th: &Theme, mut note: Option<(String, String)>) -> AnyElement {
     let mut col: Div = div().flex().flex_col().max_w_full().min_w_0();
     let all = blocks(content);
     let last = all.len().saturating_sub(1);
@@ -1300,10 +1351,10 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                         2 => 1.25,
                         _ => 1.05,
                     };
-                div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline(&text, names), size, FontWeight::BOLD, ink, th, names, n)).into_any_element()
+                div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline_named(&text, names), size, FontWeight::BOLD, ink, tone, th, names, n)).into_any_element()
             }
-            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, th, names, n)).into_any_element(),
-            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(text_el(&inline(&text, names), base, FontWeight::NORMAL, ink, th, names, n)).into_any_element(),
+            Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, tone, th, names, n)).into_any_element(),
+            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(text_el(&inline_named(&text, names), base, FontWeight::NORMAL, ink, tone, th, names, n)).into_any_element(),
             Block::List(ordered, items) => {
                 let mut l = div().my(px(4.)).flex().flex_col();
                 for (i, (indent, item)) in items.iter().enumerate() {
@@ -1314,7 +1365,7 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                             .gap(px(8.))
                             .pl(px(8. + *indent as f32 * 8.))
                             .child(div().flex_none().min_w(px(14.)).child(mark))
-                            .child(div().min_w_0().flex_1().child(text_el(&inline(item, names), base, FontWeight::NORMAL, ink, th, names, n * 1000 + i))),
+                            .child(div().min_w_0().flex_1().child(text_el(&inline_named(item, names), base, FontWeight::NORMAL, ink, tone, th, names, n * 1000 + i))),
                     );
                 }
                 l.into_any_element()
@@ -1323,13 +1374,13 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, th: &
                 if text.is_empty() {
                     div().h(px(base * 1.25)).into_any_element()
                 } else {
-                    let mut segs = inline(&text, names);
+                    let mut segs = inline_named(&text, names);
                     if n == last {
                         if let Some((note, room)) = inline_note.take() {
                             segs.push(Seg::atom(room, NOTE, Some(note)));
                         }
                     }
-                    div().child(text_el(&segs, base, FontWeight::NORMAL, ink, th, names, n)).into_any_element()
+                    div().child(text_el(&segs, base, FontWeight::NORMAL, ink, tone, th, names, n)).into_any_element()
                 }
             }
         });
@@ -1411,21 +1462,21 @@ mod tests {
     fn the_piece_under_the_pointer_shows_its_hover() {
         let th = Theme::new(crate::theme::Mode::Dark);
         let (line, deeper) = (Hover::Underline(th.c.accent_text), Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)));
-        assert_eq!(hover_of(LINK, &th), Some(line));
-        assert_eq!(hover_of(LINK | BOLD, &th), Some(line));
-        assert_eq!(hover_of(MENTION, &th), Some(line));
-        assert_eq!(hover_of(ROOM, &th), Some(deeper));
+        assert_eq!(hover_of(LINK, Tone::Page, th.c.accent_text, &th), Some(line));
+        assert_eq!(hover_of(LINK | BOLD, Tone::Page, th.c.accent_text, &th), Some(line));
+        assert_eq!(hover_of(MENTION, Tone::Page, th.c.accent_text, &th), Some(line));
+        assert_eq!(hover_of(ROOM, Tone::Page, th.c.accent_text, &th), Some(deeper));
         for style in [MENTION | UNKNOWN, ROOM | UNKNOWN, LINK | SPOILER, BOLD, CODE] {
-            assert_eq!(hover_of(style, &th), None, "{style}");
+            assert_eq!(hover_of(style, Tone::Page, th.c.ink, &th), None, "{style}");
         }
         let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
         let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
         let segs = inline(&format!("[**see** it](https://a.example) <@{ana}> <#{news}> <@01920000-0000-7000-8000-00000000b0b0> <#01920000-0000-7000-8000-0000000000bb>"), &names);
         let text: String = segs.iter().map(|s| s.text.as_str()).collect();
         let at = |piece: &str| text.find(piece).map(|i| i..i + piece.len()).unwrap();
-        let (_, _, _, _, lit) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, &th);
+        let (_, _, _, _, lit) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th);
         let (runs, pieces) = lit.expect("the text has pieces that take a click");
-        assert_eq!(pieces, [(at("see it"), line), (at("@ana"), line), (at("#news"), deeper)]);
+        assert_eq!(pieces, [(at("see it"), line), (at("@ana"), Hover::Underline(th.c.chosen_ink)), (at("#news"), deeper)]);
         let starts: Vec<usize> = runs
             .iter()
             .scan(0, |offset, r| {
@@ -1444,7 +1495,7 @@ mod tests {
                 }
             }
         }
-        assert!(styled(&inline("just **text**", &names), 16., FontWeight::NORMAL, th.c.ink, &th).4.is_none());
+        assert!(styled(&inline("just **text**", &names), 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).4.is_none());
         // text_el draws the text through HoverText where its pieces take clicks.
         let file = include_str!("markdown.rs").replace("\r\n", "\n");
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
@@ -1456,6 +1507,55 @@ mod tests {
         assert!(segs.iter().any(|s| s.text == "@ana" && s.style == MENTION && s.data.is_none()));
         assert_eq!(segs.iter().filter_map(target_of).collect::<Vec<_>>(), [Target::Link("https://a.example".into())]);
         assert!(include_str!("profile.rs").replace("\r\n", "\n").contains("on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),\n                inert_mentions: true,"));
+    }
+
+    /// A member's mention is their name in bold with no fill (#364), in their name's colour where the message list gives
+    /// one, else in its tone's --mention-ink: the violet on the page, the bubble's own ink in one's own (which the list
+    /// gives no name colours), the lit violet in a lit bubble or under a flat row's wash. One nobody knows looks the same
+    /// and opens nothing. Under the pointer its line is in its ink. Without the message text's classes (an interaction
+    /// modal's text, a notice's) it stays app.css's chip, and a reply's quote (renderMarkdownLine) takes no name colours.
+    #[test]
+    fn a_members_mention_is_their_name_in_bold_in_its_tones_ink() {
+        let th = Theme::new(crate::theme::Mode::Light);
+        let (ana, bob) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-00000000b0b0");
+        let red: gpui::Hsla = gpui::rgb(0xe03131).into();
+        let names = Names { users: [(ana.to_string(), "ana".to_string()), (bob.to_string(), "bob".to_string())].into(), colors: [(ana.to_string(), red)].into(), ..Default::default() };
+        let line = format!("<@{ana}> <@{bob}> <@01920000-0000-7000-8000-00000000cafe>");
+        let named = inline_named(&line, &names);
+        assert_eq!(named.iter().filter(|s| s.style & MENTION != 0).map(|s| s.name_color).collect::<Vec<_>>(), [Some(red), None, None]);
+        assert!(inline(&line, &names).iter().all(|s| s.name_color.is_none()));
+        let text: String = named.iter().map(|s| s.text.as_str()).collect();
+        let at = |piece: &str| text.find(piece).map(|i| i..i + piece.len()).unwrap();
+        let white = gpui::white();
+        let deeper = Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26));
+        // Each tone: the three mentions' inks (Ana's, Bob's, the unknown one's), and Ana's and Bob's hovers.
+        for (tone, inks) in [(Tone::Page, [red, th.c.chosen_ink, th.c.chosen_ink]), (Tone::Lit, [red, th.c.mention_lit, th.c.mention_lit]), (Tone::Own, [white; 3])] {
+            let (runs, pieces) = styled(&named, 16., FontWeight::NORMAL, white, tone, &th).4.expect("known mentions show a hover");
+            let mentions = [&runs[0], &runs[2], &runs[4]];
+            assert_eq!(mentions.map(|r| r.color), inks, "{tone:?}");
+            assert!(mentions.iter().all(|r| r.font.weight == FontWeight::BOLD && r.background_color.is_none()), "{tone:?}");
+            assert_eq!(pieces, [(at("@ana"), Hover::Underline(inks[0])), (at("@bob"), Hover::Underline(inks[1]))], "{tone:?}");
+        }
+        let (runs, pieces) = styled(&named, 16., FontWeight::NORMAL, white, Tone::Bare, &th).4.expect("known mentions show a hover");
+        assert!([&runs[0], &runs[2], &runs[4]].iter().all(|r| r.color == th.c.accent_text && r.background_color == Some(th.c.accent_tint) && r.font.weight == FontWeight::MEDIUM));
+        assert_eq!(pieces, [(at("@ana"), deeper), (at("@bob"), deeper)]);
+        // The message list alone gives the name colours, and each text its tone; render_line and render_lines read none.
+        let code = |s: &str| {
+            let s = s.replace("\r\n", "\n");
+            s[..s.find("#[cfg(test)]").unwrap()].to_string()
+        };
+        assert_eq!(code(include_str!("markdown.rs")).matches("text_el(&inline(&line_text(content), names), size, FontWeight::NORMAL, ink, tone, th, names, key)").count(), 2);
+        let view = code(include_str!("view.rs"));
+        assert!(view.contains("colors: members.iter().filter_map(|m| Some((m.user_id.clone(), crate::chat::members::name_color(m)?))).collect(),"));
+        assert!(view.contains("let tone = if own { Tone::Own } else if lit { Tone::Lit } else { Tone::Page };"));
+        assert!(view.contains("render_noted(&content, names, 16., ink, tone, th, edited, cx)"));
+        assert!(view.contains("render_noted(&content, names, 16., th.c.ink, flat_tone(row), th, edited, cx)"));
+        assert!(view.contains("reference_line(r, names, flat_tone(row), th)") && view.contains("reference_line(r, names, Tone::Page, th)"));
+        // A flat row's tone is lit where its wash is.
+        assert!(view.contains("if row.mention.is_some() && !row.failed && !row.highlighted { Tone::Lit } else { Tone::Page }"));
+        assert!(view.contains(".when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))"));
+        assert!(code(include_str!("interaction_modal.rs")).contains("&md, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, &th)"));
+        assert!(code(include_str!("../shell/notices.rs")).contains("render_lines(&notice.text, &names, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, th, i, 2)"));
     }
 
     #[test]

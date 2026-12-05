@@ -944,6 +944,7 @@ impl AppView {
                 },
                 rooms: st.spaces.iter().flat_map(|sp| crate::permissions::mentionable_rooms(sp).into_iter().map(|r| (r.id.clone(), r.name.clone())).collect::<Vec<_>>()).collect(),
                 emojis: crate::chat::emoji_data::custom_emojis(&st).into_iter().map(|e| (e.id, e.name)).collect(),
+                colors: Default::default(),
                 hits: b.search.as_ref().map(|s| hit_words(&s.query)).unwrap_or_default(),
                 on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
                 // Everywhere, a part's menu goes by no Space or conversation, as its members are everyone's.

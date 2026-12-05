@@ -305,7 +305,7 @@ impl AppView {
                     })))
                 });
             let sample = "```go\npackage main\n\nimport \"fmt\"\n\nfunc main() {\n\tnames := []string{\"Alice\", \"Bob\"}\n\tfor _, name := range names {\n\t\tfmt.Printf(\"Hello, %s!\\n\", name)\n\t}\n}\n```";
-            let preview = crate::chat::markdown::render_at(sample, &Default::default(), 14.5, th.c.ink, &th);
+            let preview = crate::chat::markdown::render_at(sample, &Default::default(), 14.5, th.c.ink, crate::chat::markdown::Tone::Bare, &th);
             let inside = div()
                 .flex()
                 .flex_col()

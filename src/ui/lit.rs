@@ -222,7 +222,7 @@ mod tests {
         }
         assert_eq!(card, 1, "the link card's buttons light their glyphs as they paint");
         let view = include_str!("../chat/view.rs").replace("\r\n", "\n");
-        assert!(view.contains("ui::lit_part(quote(r, names, th, th.c.ink2), quote(r, names, th, th.c.ink))"));
+        assert!(view.contains("ui::lit_part(quote(r, names, tone, th, th.c.ink2), quote(r, names, tone, th, th.c.ink))"));
         assert!(view.contains("ui::lit(wrap.id(SharedString::from(format!(\"quote-{}\", m.id))))"));
     }
 
