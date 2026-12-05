@@ -394,7 +394,9 @@ impl AppView {
             );
         }
         let preview = color_strip(Some(from), if gradient { via } else { None }, if gradient { to } else { None }, 28., px(8.), th.c.ink2);
-        div().w_full().flex().items_center().justify_between().gap(px(12.)).child(row).child(div().flex_none().w(px(64.)).h(px(28.)).rounded(px(8.)).border_1().border_color(th.c.line).overflow_hidden().child(preview)).into_any_element()
+        // The preview swatch: 64 × 28 inside a hairline border 1 px outside it (-m-px), its colour inside the border (#800).
+        let swatch = div().flex_none().m(px(-1.)).w(px(66.)).h(px(30.)).rounded(px(9.)).border_1().border_color(th.c.line).overflow_hidden().child(preview);
+        div().w_full().flex().items_center().justify_between().gap(px(12.)).child(row).child(swatch).into_any_element()
     }
 
     /// permissionSwitches: every permission with what it allows; one the user can't grant is dimmed.
@@ -403,7 +405,8 @@ impl AppView {
         let granted = crate::permissions::space_permissions(space);
         let Some(d) = self.draft(editing) else { return div().into_any_element() };
         let perms = d.permissions;
-        let mut list = div().rounded(px(12.)).border_1().border_color(th.c.line).flex().flex_col();
+        // Its hairline is a border 1 px outside the rows' box (-m-px), its corners 1 px rounder (#800).
+        let mut list = div().m(px(-1.)).rounded(px(13.)).border_1().border_color(th.c.line).flex().flex_col();
         for (i, (flag, name, description)) in permissions::ALL.iter().enumerate() {
             let flag = *flag;
             let settable = permissions::can_set_permission(granted, saved, flag);

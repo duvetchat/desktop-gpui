@@ -475,7 +475,8 @@ impl AppView {
                 body = body.child(row);
             }
         }
-        Some(div().flex_none().max_h(relative(0.5)).flex().flex_col().border_t_1().border_color(th.c.sb_edge).child(body))
+        // Under a hairline, its top border, pulled 1 px up over the rows (-mt-px) so the section keeps its room (#800).
+        Some(div().mt(px(-1.)).flex_none().max_h(relative(0.5)).flex().flex_col().border_t_1().border_color(th.c.sb_edge).child(body))
     }
 
     /// A group's heading, the sidebar's section head as a button that folds the group to it and its count.

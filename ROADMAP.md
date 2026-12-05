@@ -131,6 +131,7 @@ The source's commits from `4844d6f` to `30fcbfc` (version 1.2.21), each checked 
 - ✅ Mute, deafen and Settings three buttons again, the microphones on mute's right-click and the output volume on deafen's; the open chats' third mode, hidden, from a tab's menu, Settings or ⌃⌘T and Ctrl Shift T, and Show tabs (desktop#792) ([#266](https://github.com/duvetchat/desktop-gpui/pull/266))
 - ✅ Version 1.2.20 in `X-Duvet-Client` and the identify, and the port's own 0.2.9 ([#272](https://github.com/duvetchat/desktop-gpui/pull/272))
 - ✅ The switch's picked option shows its words whole or its icon alone, by one rule at every width of the sidebar and in every language (desktop#796) ([#287](https://github.com/duvetchat/desktop-gpui/pull/287))
+- ✅ A 1 px line round an element, or along one of its sides, is its border inside its box, as the source draws it, where it was a ring over its edge: glass, fields, outset rings, 0.5 px hairlines, lines along one side and media (desktop#801) ([#378](https://github.com/duvetchat/desktop-gpui/pull/378))
 - ✅ Version 1.2.21 in `X-Duvet-Client` and the identify, and the port's own 0.2.11 ([#290](https://github.com/duvetchat/desktop-gpui/pull/290))
 - ✅ Add a Space: create one, or join one with an invite's code or link, from Create's Space row, the Spaces heading's «+» and Join or create (desktop#785's Space, desktop#746's Join or create) ([#298](https://github.com/duvetchat/desktop-gpui/pull/298))
 

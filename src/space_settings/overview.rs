@@ -376,17 +376,19 @@ impl AppView {
         // About: the name, the description, the locale.
         let focused = f.description.read(cx).is_focused(window);
         let handle = gpui::Focusable::focus_handle(f.description.read(cx), cx);
-        let rings = if focused { vec![ui::ring(4., th.c.accent_tint, radius::CONTROL), ui::ring(1., th.c.accent, radius::CONTROL)] } else { vec![ui::ring(1., th.c.line, radius::CONTROL)] };
-        // FIELD_AREA with rows=3, as the source measures 112 px tall.
+        // FIELD_AREA with rows=3, as the source measures 112 px tall: its hairline a border inside its box, its fill within
+        // it and its padding 1 px less; focused, the accent's border inside a 3 px tint, round the border (#800).
         let area = div()
             .relative()
             .w_full()
             .min_h(px(112.))
-            .px(px(14.))
-            .py(px(10.))
+            .px(px(13.))
+            .py(px(9.))
             .rounded(radius::CONTROL)
-            .bg(th.c.card)
-            .children(rings)
+            .border_1()
+            .border_color(if focused { th.c.accent } else { th.c.line })
+            .child(ui::padding_fill(th.c.card, radius::CONTROL - px(1.)))
+            .when(focused, |d| d.child(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.))))
             .font_family(faces::SANS)
             .text_size(px(14.5))
             .line_height(relative(1.5))
@@ -465,9 +467,20 @@ impl AppView {
                     .children(f.delete_error.clone().map(|e| div().mt(px(8.)).text_size(px(14.)).text_color(th.c.danger).child(e)))
                     .child(div().mt(px(12.)).flex().gap(px(8.)).child(confirm).child(cancel));
             }
-            // SettingsGroup plain with the danger's ring at 40%: a 1 px line inside the card's edge, as the card clips
-            // what lies outside it.
-            out.push(recipes::card(cx).p(px(20.)).border_1().border_color(crate::theme::mix_alpha(th.c.danger, 0.4)).child(body).into_any_element());
+            // SettingsGroup plain with the danger's line at 40%: a border 1 px outside the card's box (-m-px), its corners
+            // 1 px rounder and its fill inside the line (#800).
+            out.push(
+                recipes::card(cx)
+                    .m(px(-1.))
+                    .rounded(radius::CARD + px(1.))
+                    .p(px(20.))
+                    .border_1()
+                    .border_color(crate::theme::mix_alpha(th.c.danger, 0.4))
+                    .bg(gpui::transparent_black())
+                    .child(ui::padding_fill(th.c.card, radius::CARD))
+                    .child(body)
+                    .into_any_element(),
+            );
         }
         out
     }

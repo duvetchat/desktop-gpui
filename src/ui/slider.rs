@@ -1,6 +1,7 @@
-//! settings/Slider.svelte: a 150 px slider, a 4 px track in the accent up to its value under an 18 px white thumb, as
-//! the browser's range input draws it (DESIGN-MAP.md S-47). A press on it sets the value where it lands, and dragging
-//! from there follows the pointer anywhere in the window until the button is released; values are whole steps.
+//! settings/Slider.svelte: a 150 px slider, a 4 px track in the accent up to its value under an 18 px white thumb in a
+//! half-pixel border (a 19 px box, its fill inside the border: #800), as the browser's range input draws it
+//! (DESIGN-MAP.md S-47). A press on it sets the value where it lands, and dragging from there follows the pointer
+//! anywhere in the window until the button is released; values are whole steps.
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,11 +13,11 @@ use crate::theme::theme;
 #[derive(Default)]
 struct Dragging(bool);
 
-/// The value at a pointer's x: the thumb's centre travels from 9 px in to 9 px from the end, as a range input's does;
-/// whole steps between `min` and `max`.
+/// The value at a pointer's x: the 19 px thumb's centre travels from 9.5 px in to 9.5 px from the end, as a range
+/// input's does; whole steps between `min` and `max`.
 pub fn value_at(x: f32, left: f32, width: f32, min: f32, max: f32) -> f32 {
-    let travel = (width - 18.).max(1.);
-    let share = ((x - left - 9.) / travel).clamp(0., 1.);
+    let travel = (width - 19.).max(1.);
+    let share = ((x - left - 9.5) / travel).clamp(0., 1.);
     (min + share * (max - min)).round()
 }
 
@@ -78,10 +79,7 @@ pub fn slider_wide(id: impl Into<ElementId>, value: f32, min: f32, max: f32, wid
         .absolute()
         .size_full()
     };
-    let thumb_shadow = vec![
-        BoxShadow { color: hsla(0., 0., 0., 0.28), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) },
-        BoxShadow { color: hsla(0., 0., 0., 0.12), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(0.5) },
-    ];
+    let thumb_shadow = vec![BoxShadow { color: hsla(0., 0., 0., 0.28), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }];
     div()
         .id(id)
         .relative()
@@ -98,8 +96,19 @@ pub fn slider_wide(id: impl Into<ElementId>, value: f32, min: f32, max: f32, wid
         .child(watch)
         .child(div().w_full().h(px(4.)).rounded(px(2.)).bg(th.c.toggle_off).child(div().h_full().w(relative(fill)).rounded(px(2.)).bg(th.c.accent)))
         .child(
-            // The thumb's centre: 9 px in, plus its share of the travel.
-            div().absolute().top_0().left(relative(fill)).ml(px(-18. * fill)).size(px(18.)).rounded_full().bg(gpui::white()).shadow(thumb_shadow),
+            // The thumb's centre: 9.5 px in, plus its share of the travel; its 19 px box half a pixel over and under the
+            // 18 px it used to take, so its fill stays where it was.
+            div()
+                .absolute()
+                .top(px(-0.5))
+                .left(relative(fill))
+                .ml(px(-19. * fill))
+                .size(px(19.))
+                .rounded_full()
+                .border(px(0.5))
+                .border_color(hsla(0., 0., 0., 0.12))
+                .child(crate::ui::padding_fill(gpui::white(), px(9.)))
+                .shadow(thumb_shadow),
         )
         .into_any_element()
 }
@@ -110,9 +119,9 @@ mod tests {
 
     #[test]
     fn the_value_follows_the_thumbs_travel_in_whole_steps() {
-        // 150 px wide at x 100: the thumb's centre runs from 109 to 241.
-        assert_eq!(value_at(109., 100., 150., 0., 200.), 0.);
-        assert_eq!(value_at(241., 100., 150., 0., 200.), 200.);
+        // 150 px wide at x 100: the 19 px thumb's centre runs from 109.5 to 240.5.
+        assert_eq!(value_at(109.5, 100., 150., 0., 200.), 0.);
+        assert_eq!(value_at(240.5, 100., 150., 0., 200.), 200.);
         assert_eq!(value_at(175., 100., 150., 0., 200.), 100.);
         // Past either end, the end.
         assert_eq!(value_at(0., 100., 150., 0., 200.), 0.);

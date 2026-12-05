@@ -306,14 +306,19 @@ impl AppView {
                 .into_any_element(),
         };
         let height = PREVIEW_HEIGHT.with(Cell::get);
+        // The preview's hairline is a border outside its 16:9 (box-content), pulled back by as much (-m-px): the box is
+        // as wide as the group's inside and 2 px more, its 16:9 inside the border, its corners 1 px rounder and its fill
+        // within the line (#800).
         let preview_box = div().p(px(14.)).child(
             div()
                 .relative()
-                .w_full()
-                .h(px(height))
-                .rounded(radius::TILE)
+                .m(px(-1.))
+                .h(px(height + 2.))
+                .rounded(radius::TILE + px(1.))
                 .overflow_hidden()
-                .bg(th.c.sunk)
+                .border_1()
+                .border_color(th.c.line)
+                .child(ui::padding_fill(th.c.sunk, radius::TILE))
                 .child(
                     gpui::canvas(
                         |b, window, _| {
@@ -327,7 +332,6 @@ impl AppView {
                     .absolute()
                     .size_full(),
                 )
-                .child(ui::ring(1., th.c.line, radius::TILE).top_0().left_0().right_0().bottom_0())
                 .flex()
                 .flex_col()
                 .items_center()

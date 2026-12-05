@@ -230,10 +230,11 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(radius::PANEL)
-            .bg(th.c.bg)
-            .child(div().absolute().inset_0().rounded(radius::PANEL).bg(th.c.glass_strong))
+            // GLASS, its edge a border inside its box (#800).
+            .bg(ui::glass_fill(th.c.glass_strong, &th.c))
             .shadow(th.shadow.float.clone())
-            .child(ui::ring(1., th.c.glass_edge, radius::PANEL).top_0().left_0().right_0().bottom_0())
+            .border_1()
+            .border_color(th.c.glass_edge)
             .text_color(th.c.ink)
             // As over any popover: a menu over it takes the press first.
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -250,26 +251,31 @@ impl AppView {
         if searchable {
             let focused = s.query.read(cx).is_focused(window);
             let handle = gpui::Focusable::focus_handle(s.query.read(cx), cx);
+            // Its margins the panel's 6 px less the glass's border; its line a border always there, clear until the focus
+            // turns it to the accent inside a 2 px tint, its padding 1 px less inside it (#800).
             panel = panel.child(
                 div()
                     .relative()
-                    .m(px(6.))
+                    .m(px(5.))
                     .mb(px(0.))
                     .h(px(32.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .px(px(10.))
+                    .px(px(9.))
                     .rounded(radius::TILE)
                     .bg(th.c.field)
+                    .border_1()
+                    .border_color(if focused { th.c.accent } else { gpui::transparent_black() })
                     .text_size(px(13.))
-                    .when(focused, |d| d.child(ui::ring(3., th.c.accent_tint, radius::TILE)).child(ui::ring(1., th.c.accent, radius::TILE)))
+                    .when(focused, |d| d.child(ui::ring(2., th.c.accent_tint, radius::TILE).inset(px(-3.))))
                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
                     .child(div().min_w_0().flex_1().child(s.query.clone())),
             );
         }
         let tint = th.c.accent_tint;
-        let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().p(px(6.)).flex().flex_col();
+        // 1 px less padding round the options, inside the glass's border; under the search field the gap stays 6 px.
+        let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().px(px(5.)).pb(px(5.)).pt(px(if searchable { 6. } else { 5. })).flex().flex_col();
         if shown.is_empty() {
             list = list.child(div().px(px(8.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("chat_select_no_results")));
         }
@@ -370,10 +376,11 @@ fn field_inner(c: &Value, key: &str, room: Option<&str>, message: &str, entity: 
         .py(px(6.))
         .rounded(radius::CONTROL)
         .bg(th.c.card)
-        // shadow-duvet-well is an inset shadow, which GPUI doesn't draw: its edge, as a hairline; open, the focus rings.
+        // shadow-duvet-well is an inset shadow, which GPUI doesn't draw: its edge, as a hairline border; open, the border
+        // turns to the accent inside a 3 px tint (#800).
         .border_1()
-        .border_color(th.c.line)
-        .when(open, |d| d.child(ui::ring(4., th.c.accent_tint, radius::CONTROL)).child(ui::ring(1., th.c.accent, radius::CONTROL)))
+        .border_color(if open { th.c.accent } else { th.c.line })
+        .when(open, |d| d.child(ui::ring(3., th.c.accent_tint, radius::CONTROL).inset(px(-4.))))
         .text_size(px(13.))
         .child(gpui::canvas(move |bounds, _, _| b.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
         .child(text);

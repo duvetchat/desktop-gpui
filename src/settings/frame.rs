@@ -65,7 +65,9 @@ impl AppView {
         let width = (f32::from(vp.width) - 48.).min(1040.);
         let height = (f32::from(vp.height) - 48.).min(760.);
 
-        // The search, on the side panel's field.
+        // The search, on the side panel's field. Its hairline is a border inside its box, its fill within it and its
+        // padding 0.5 px less; focused, the fill reaches the edge again, under the border gone clear, inside the
+        // accent's ring (#800).
         let focused = f.query.read(cx).is_focused(window);
         let qhandle = gpui::Focusable::focus_handle(f.query.read(cx), cx);
         let search = div()
@@ -76,10 +78,11 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(10.))
+            .px(px(9.5))
             .rounded(radius::TILE)
-            .bg(th.c.sb_field)
-            .child(if focused { ui::ring(2., th.c.accent, radius::TILE) } else { ui::ring(0.5, th.c.sb_edge, radius::TILE) })
+            .border(px(0.5))
+            .when(focused, |d| d.border_color(gpui::transparent_black()).bg(th.c.sb_field).child(ui::ring(2., th.c.accent, radius::TILE).inset(px(-2.5))))
+            .when(!focused, |d| d.border_color(th.c.sb_edge).child(ui::padding_fill(th.c.sb_field, radius::TILE - px(0.5))))
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&qhandle))
             .child(ui::lucide("search", 15., th.c.ink2))
             .child(div().min_w_0().flex_1().text_size(px(13.5)).text_color(th.c.ink).child(f.query.clone()));

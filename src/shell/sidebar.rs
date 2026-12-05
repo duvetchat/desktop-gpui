@@ -204,9 +204,10 @@ fn switch_word_width(word: &str, window: &gpui::Window) -> f32 {
     f32::from(window.text_system().shape_line(SharedString::from(word.to_string()), px(12.5), &[run], None).width)
 }
 
-/// Kbd: a key, small, on the key fill.
+/// Kbd: a key, small, on the key fill. Its edge is a 1 px bottom border, and 1 px of padding over the text keeps the
+/// text centred in the 18 px (#800).
 pub fn kbd(text: &str, th: &Theme) -> Div {
-    div().h(px(18.)).flex_none().flex().items_center().px(px(5.)).rounded(px(5.)).bg(th.c.kbd).text_color(th.c.ink2).text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child(text.to_string())
+    div().h(px(18.)).flex_none().flex().items_center().px(px(5.)).pt(px(1.)).rounded(px(5.)).border_b_1().border_color(th.c.line).bg(th.c.kbd).text_color(th.c.ink2).text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child(text.to_string())
 }
 
 /// GroupMark: a group's mark, the users-round icon on the secondary fill, round.
@@ -259,7 +260,8 @@ impl AppView {
                     .child(ui::icon_button("hide-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)),
             );
         // The search field, which opens the quick switcher, right under the title line: Create took the New group button
-        // that stood over it to the title line (#771).
+        // that stood over it to the title line (#771). Its hairline is a border inside its box, its fill within it and its
+        // padding 0.5 px less (#800).
         let search = div().flex_none().flex().flex_col().gap(px(8.)).px(px(10.)).pb(px(8.)).child(
             div()
                 .id("switcher")
@@ -268,12 +270,13 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .pl(px(10.))
-                .pr(px(6.))
+                .pl(px(9.5))
+                .pr(px(5.5))
                 .rounded(px(10.))
-                .bg(th.c.sb_field)
+                .border(px(0.5))
+                .border_color(th.c.sb_edge)
                 .relative()
-                .child(ui::ring(0.5, th.c.sb_edge, px(10.)))
+                .child(ui::padding_fill(th.c.sb_field, px(9.5)))
                 .text_color(th.c.ink2)
                 .text_size(px(13.))
                 .cursor_pointer()
@@ -294,8 +297,10 @@ impl AppView {
         }
         // The foot: the playback bar, the call panel while in voice, and the profile row, the last, level with the message
         // box across the column's edge: the same room under each (under the field, the strip that says who's typing,
-        // #769), and the same 48 px.
+        // #769), and the same 48 px. The line over it is its top border, pulled 1 px up over the rows (-mt-px) so the
+        // block keeps its room (#800).
         let foot = div()
+            .mt(px(-1.))
             .flex_none()
             .flex()
             .flex_col()

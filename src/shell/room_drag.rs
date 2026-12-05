@@ -199,7 +199,7 @@ impl Render for RoomDragView {
 
 impl AppView {
     /// A row as a place to drag and drop rooms: it drags when the user may move it (Manage Channels), and shows where a
-    /// drop over it lands (a line above or below it, a ring round a category it would go into).
+    /// drop over it lands (a line above or below it, a line round a category it would go into).
     pub(crate) fn drag_row(&mut self, inner: gpui::AnyElement, space: &str, room: &GatewayRoom, index: usize, can_drag: bool, rows: Rc<Vec<Item>>, cx: &mut Context<Self>) -> gpui::AnyElement {
         use gpui::{InteractiveElement, StatefulInteractiveElement};
         let th = theme(cx).clone();
@@ -263,7 +263,9 @@ impl AppView {
             row = match o.pos {
                 DropPos::Above => row.child(bar(true)),
                 DropPos::Below => row.child(bar(false)),
-                DropPos::Into => row.child(crate::ui::ring(1., th.c.accent, px(6.)).top_0().left_0().right_0().bottom_0()),
+                // Into: a border outside the row's box, pulled back by as much (-m-px), its corners 1 px rounder, so
+                // nothing moves (#800).
+                DropPos::Into => row.m(px(-1.)).rounded(px(7.)).border_1().border_color(th.c.accent),
             };
         }
         row.into_any_element()
