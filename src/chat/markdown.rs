@@ -1328,6 +1328,17 @@ pub fn render_noted(content: &str, names: &Names, base: f32, ink: gpui::Hsla, to
     render_blocks(content, names, base, ink, tone, th, note)
 }
 
+/// A quote's fill (#365): MESSAGE_TEXT's quote is a filled block with no bar, whose utilities win over app.css's, on the
+/// field (MESSAGE_TEXT_PLAIN) or on white at 16% in one's own bubble (MESSAGE_TEXT_OWN). Without the message text's
+/// classes it keeps app.css's bar (None).
+fn quote_fill(tone: Tone, th: &Theme) -> Option<gpui::Hsla> {
+    match tone {
+        Tone::Page | Tone::Lit => Some(th.c.field),
+        Tone::Own => Some(crate::theme::mix_alpha(gpui::white(), 0.16)),
+        Tone::Bare => None,
+    }
+}
+
 /// Whether the note goes inline after the text: when its last block is a line of text, which the source's span follows;
 /// after a block element (code, a list, a quote, a heading, subtext) it starts a line of its own.
 fn note_inline(all: &[Block]) -> bool {
@@ -1354,7 +1365,15 @@ fn render_blocks(content: &str, names: &Names, base: f32, ink: gpui::Hsla, tone:
                 div().text_size(px(size)).line_height(relative(1.2)).child(text_el(&inline_named(&text, names), size, FontWeight::BOLD, ink, tone, th, names, n)).into_any_element()
             }
             Block::Subtext(text) => div().text_size(px(base * 0.75)).child(text_el(&inline_named(&text, names), base * 0.75, FontWeight::NORMAL, th.c.ink2, tone, th, names, n)).into_any_element(),
-            Block::Quote(text) => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(text_el(&inline_named(&text, names), base, FontWeight::NORMAL, ink, tone, th, names, n)).into_any_element(),
+            Block::Quote(text) => {
+                let quoted = text_el(&inline_named(&text, names), base, FontWeight::NORMAL, ink, tone, th, names, n);
+                match quote_fill(tone, th) {
+                    // Radius 10, 10 px across and 6 px down inside, 2 px above and below, in the text's ink.
+                    Some(fill) => div().my(px(2.)).rounded(px(10.)).px(px(10.)).py(px(6.)).bg(fill).child(quoted).into_any_element(),
+                    // app.css's: 4 px of the second ink at 50% down its left, the text 0.65 of its size in.
+                    None => div().border_l_4().border_color(crate::theme::mix_alpha(th.c.ink2, 0.5)).pl(px(base * 0.65)).child(quoted).into_any_element(),
+                }
+            }
             Block::List(ordered, items) => {
                 let mut l = div().my(px(4.)).flex().flex_col();
                 for (i, (indent, item)) in items.iter().enumerate() {
@@ -1556,6 +1575,24 @@ mod tests {
         assert!(view.contains(".when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))"));
         assert!(code(include_str!("interaction_modal.rs")).contains("&md, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, &th)"));
         assert!(code(include_str!("../shell/notices.rs")).contains("render_lines(&notice.text, &names, 13.5, th.c.ink, crate::chat::markdown::Tone::Bare, th, i, 2)"));
+    }
+
+    /// A quote is MESSAGE_TEXT's filled block with no bar (#365): on the field on the page, in someone else's bubble and
+    /// on Prism's light, on white at 16% in one's own bubble, with radius 10, 10 px across and 6 px down inside and 2 px
+    /// above and below. Without the message text's classes (an interaction modal's text) it keeps app.css's bar.
+    #[test]
+    fn a_quote_is_a_filled_block_with_no_bar() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        assert_eq!(quote_fill(Tone::Page, &th), Some(th.c.field));
+        assert_eq!(quote_fill(Tone::Lit, &th), Some(th.c.field));
+        assert_eq!(quote_fill(Tone::Own, &th), Some(crate::theme::mix_alpha(gpui::white(), 0.16)));
+        assert_eq!(quote_fill(Tone::Bare, &th), None);
+        assert!(matches!(&blocks("> quoted")[..], [Block::Quote(t)] if t == "quoted"));
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("match quote_fill(tone, th) {"));
+        assert!(code.contains("Some(fill) => div().my(px(2.)).rounded(px(10.)).px(px(10.)).py(px(6.)).bg(fill).child(quoted).into_any_element(),"));
+        assert_eq!(code.matches(".border_l_4()").count(), 1, "the bar is app.css's alone");
     }
 
     #[test]
