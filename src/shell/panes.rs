@@ -721,7 +721,7 @@ impl AppView {
             (Some(tab), Some(r)) if r.kind == crate::model::ROOM_TEXT => match st.space(&tab.space_id).cloned() {
                 Some(space) => {
                     let on_screen = focused && !self.show_friends;
-                    self.room_chat(Some(space), &r.id, &r.name, on_screen, window, cx)
+                    self.room_chat(leaf_id, Some(space), &r.id, &r.name, on_screen, window, cx)
                 }
                 None => self.room_start(&r.name, None, &th),
             },
@@ -733,7 +733,7 @@ impl AppView {
                     let stage = in_call.then(|| self.call_stage(c, window, cx));
                     let banner = self.call_banner(c, cx);
                     let on_screen = focused && !self.show_friends;
-                    let body = self.conversation_body(c, conv_column, on_screen, window, cx);
+                    let body = self.conversation_body(leaf_id, c, conv_column, on_screen, window, cx);
                     div().flex_1().min_h_0().flex().flex_col().children(banner).children(stage).child(div().flex_1().min_h_0().child(body)).into_any_element()
                 }
                 None => div().flex_1().into_any_element(),

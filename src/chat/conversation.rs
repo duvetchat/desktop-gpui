@@ -209,15 +209,16 @@ impl AppView {
         Some(banner.into_any_element())
     }
 
-    /// The conversation's body: ConversationUnavailable in place of its messages and box, and a group's members column.
-    pub(crate) fn conversation_body(&mut self, conv: &Conversation, column_open: bool, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The conversation's body in the pane `pane`: ConversationUnavailable in place of its messages and box, and a
+    /// group's members column.
+    pub(crate) fn conversation_body(&mut self, pane: &str, conv: &Conversation, column_open: bool, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         // A platform with encryption: its messages and box, read from and sent through the engine.
         if chats_here() {
             open_in_engine(&conv.id);
             let title = crate::shell::pane::conversation_title(conv, st.me());
-            let chat = self.room_chat(None, &conv.id, &title, focused, window, cx);
+            let chat = self.room_chat(pane, None, &conv.id, &title, focused, window, cx);
             let mut body = div().size_full().flex().overflow_hidden().bg(th.c.bg).child(div().min_w_0().flex_1().h_full().child(chat));
             if conv.kind == 2 && column_open {
                 let members = crate::chat::members::conversation_members(conv, &st);

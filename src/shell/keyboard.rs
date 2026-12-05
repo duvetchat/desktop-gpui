@@ -451,14 +451,14 @@ impl AppView {
         match command {
             Command::Message(step) => {
                 let Some(chat) = chat else { return };
-                let ids = self.room_views.get(&chat).map(|v| v.drawn_ids()).unwrap_or_default();
+                let ids = self.focused_list().map(|l| l.drawn_ids()).unwrap_or_default();
                 let at = self.keyboard.cursor.as_ref().and_then(|c| ids.iter().position(|id| id == c));
                 if let Some(next) = cursor_step(ids.len(), at, step) {
                     self.place_cursor(&chat, &ids[next], cx);
                 }
             }
             Command::Newest => {
-                if let Some((chat, newest)) = chat.and_then(|c| Some((c.clone(), self.room_views.get(&c)?.drawn_ids().pop()?))) {
+                if let Some((chat, newest)) = chat.and_then(|c| Some((c, self.focused_list()?.drawn_ids().pop()?))) {
                     self.place_cursor(&chat, &newest, cx);
                 }
             }
@@ -479,7 +479,7 @@ impl AppView {
             Command::Reply | Command::Edit => {
                 let Some(chat) = chat else { return };
                 let Some(id) = self.keyboard.cursor.take() else { return };
-                let asked = self.room_views.get(&chat).and_then(|v| v.drawn(&id)).filter(|(m, _)| takes_keys(m)).map(|(m, mine)| (m.clone(), mine));
+                let asked = self.focused_list().and_then(|l| l.drawn(&id)).filter(|(m, _)| takes_keys(m)).map(|(m, mine)| (m.clone(), mine));
                 match (command, asked) {
                     (Command::Reply, Some((m, _))) => self.start_reply(&chat, &m.id, window, cx),
                     (Command::Edit, Some((m, true))) => self.start_edit(&chat, &m, window, cx),
@@ -505,7 +505,7 @@ impl AppView {
 
     /// shownPane's chat: the focused pane's chat while it's on screen (the Friends view hides the panes), with its list.
     fn shown_chat(&self) -> Option<String> {
-        self.active_channel().filter(|id| self.room_views.contains_key(id))
+        self.active_channel().filter(|_| self.focused_list().is_some())
     }
 
     /// A chat opens from the keys: the cursor goes, and from navigation the chat that shows leaves the user navigating
@@ -517,10 +517,10 @@ impl AppView {
         }
     }
 
-    /// placeCursor: the cursor on a message of the focused pane's chat, scrolled into view.
+    /// placeCursor: the cursor on a message of the focused pane's chat, scrolled into view in that pane's list.
     fn place_cursor(&mut self, chat: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(v) = self.room_views.get(chat) {
-            v.reveal(id);
+        if let Some(l) = self.focused_list().filter(|l| l.chat == chat) {
+            l.reveal(id);
         }
         self.keyboard.cursor = Some(id.to_string());
         cx.notify();
@@ -530,7 +530,7 @@ impl AppView {
     /// cursor on the newest message of the focused pane's chat. The box blurs: the window's own focus has the keys.
     pub(crate) fn leave_message_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
-        if let Some((chat, newest)) = self.shown_chat().and_then(|c| Some((c.clone(), self.room_views.get(&c)?.drawn_ids().pop()?))) {
+        if let Some((chat, newest)) = self.shown_chat().and_then(|c| Some((c, self.focused_list()?.drawn_ids().pop()?))) {
             self.place_cursor(&chat, &newest, cx);
         }
     }

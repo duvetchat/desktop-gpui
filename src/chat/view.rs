@@ -21,14 +21,10 @@ use crate::store::store;
 use crate::theme::{Theme, faces, theme};
 use crate::ui::{self, LitHover, avatar::avatar, message_box::{MenuKey, MessageBox, MessageBoxEvent}};
 
-/// One room's list as the view keeps it: its GPUI list, and what it held at the last frame, to splice what changed.
+/// One chat's message box as the view keeps it, which every pane on the chat shares: its draft, its reply, its
+/// suggestions and its command, as the source's drafts are the chat's. Each pane's list of the chat is its own
+/// (PaneList).
 pub struct RoomView {
-    pub list: ListState,
-    first: Option<String>,
-    last: Option<String>,
-    count: usize,
-    /// The jump the list last scrolled to.
-    scrolled_to: Option<String>,
     pub input: Entity<MessageBox>,
     /// The message the box replies to, and whether the reply mentions its author (the reply bar's @).
     pub reply: Option<(String, bool)>,
@@ -49,17 +45,38 @@ pub struct RoomView {
     /// edit goes, and when no pane shows the chat (chat::shortcuts).
     pub(crate) reply_step: Option<usize>,
     pub(crate) edit_step: Option<usize>,
-    /// The message whose edit a step opened, brought into view as the list next draws.
-    pub(crate) reveal_edit: Option<String>,
     /// Its box's next change is a key typed outside it (focusAndInsert), which looks for no suggestions.
     pub(crate) quiet_change: bool,
+}
+
+/// A pane's list of the chat it shows, for the visit (#334): as each PaneView mounts a MessageList of its own, two panes
+/// on one chat scroll, place and mark it apart: its GPUI list, what it held at the last frame (to splice what changed),
+/// its jump and its "new messages" line. Placed as a first visit's is (placeVisit) when the pane comes to the chat.
+pub struct PaneList {
+    /// The chat it lists.
+    pub(crate) chat: String,
+    list: ListState,
+    first: Option<String>,
+    last: Option<String>,
+    count: usize,
+    /// The jump the list last scrolled to.
+    scrolled_to: Option<String>,
+    /// The "new messages" line sits above this message, kept for the visit (PaneView's channelUnreadAfter).
+    divider: Option<String>,
+    /// The message whose edit a step opened, brought into view as the list next draws.
+    pub(crate) reveal_edit: Option<String>,
     /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
     /// steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
     with_intro: bool,
 }
 
-impl RoomView {
+impl PaneList {
+    fn new(chat: &str) -> Self {
+        let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+        Self { chat: chat.to_string(), list, first: None, last: None, count: 0, scrolled_to: None, divider: None, reveal_edit: None, rows: Rc::default(), with_intro: false }
+    }
+
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
     /// device holds.
     pub(crate) fn shown(&self) -> impl DoubleEndedIterator<Item = &GatewayMessage> {
@@ -84,6 +101,22 @@ impl RoomView {
             self.list.scroll_to_reveal_item(i + usize::from(self.with_intro));
         }
     }
+}
+
+/// The list `pane` draws `chat` in (#334): the one it has while its visit goes on, else a new visit's.
+pub(crate) fn pane_list<'a>(lists: &'a mut std::collections::HashMap<String, PaneList>, pane: &str, chat: &str) -> &'a mut PaneList {
+    let list = lists.entry(pane.to_string()).or_insert_with(|| PaneList::new(chat));
+    if list.chat != chat {
+        *list = PaneList::new(chat);
+    }
+    list
+}
+
+/// As a frame starts: a pane's list ends its visit with its pane, and as the pane shows another chat or none (`shown`:
+/// each pane and the chat it shows). Under the Friends view the panes keep theirs, as the source keeps their chats.
+pub(crate) fn keep_visits<'a>(lists: &mut std::collections::HashMap<String, PaneList>, shown: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) {
+    let shown: std::collections::HashMap<&str, Option<&str>> = shown.into_iter().collect();
+    lists.retain(|pane, list| shown.get(pane.as_str()).copied().flatten() == Some(list.chat.as_str()));
 }
 
 /// What a row needs, read once a frame.
@@ -458,6 +491,22 @@ pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, O
 }
 
 impl AppView {
+    /// The focused pane's list of its chat while the panes show (the Friends view hides them): what keyboard
+    /// navigation goes by.
+    pub(crate) fn focused_list(&self) -> Option<&PaneList> {
+        let chat = self.active_channel()?;
+        self.pane_lists.get(&self.focused).filter(|l| l.chat == chat)
+    }
+
+    /// The list the steps in `chat` go by: the focused pane's while it shows the chat, else another pane's that does.
+    /// Every pane on a chat lists its same messages, each in its own place (#334).
+    pub(crate) fn list_of(&mut self, chat: &str) -> Option<&mut PaneList> {
+        if self.pane_lists.get(&self.focused).is_some_and(|l| l.chat == chat) {
+            return self.pane_lists.get_mut(&self.focused);
+        }
+        self.pane_lists.values_mut().find(|l| l.chat == chat)
+    }
+
     fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
         if !self.room_views.contains_key(room) {
             self.make_box(room, room, None, window, cx);
@@ -465,25 +514,22 @@ impl AppView {
         self.room_views.get_mut(room).expect("just made")
     }
 
-    /// The chats no pane shows any more let go of their box and their list's state, as the source unmounts a chat's
-    /// ChatInput when the chat goes (`{#key channelId}`) and places each visit of its MessageList anew (placeVisit: at
-    /// the unread divider, else at the newest messages). A box holding a draft stays (its text, files or reply), as the
-    /// draft is the box's own here, and so does one the file dialog is open for; a thread's box stays while its thread
-    /// is open, or while it holds a draft, which lasts while the app runs as the source's threadDraft does. A command
-    /// being filled in is no draft, and ends with the chat it started in (#328). A chat shown again gets a new box, its
-    /// list placed as a first visit's.
+    /// The chats no pane shows any more let go of their box, as the source unmounts a chat's ChatInput when the chat
+    /// goes (`{#key channelId}`); their lists went with each pane's visit (keep_visits). A box holding a draft stays (its
+    /// text, files or reply), as the draft is the box's own here, and so does one the file dialog is open for; a
+    /// thread's box stays while its thread is open, or while it holds a draft, which lasts while the app runs as the
+    /// source's threadDraft does. A command being filled in is no draft, and ends with the chat it started in (#328). A
+    /// chat shown again gets a new box.
     pub(crate) fn let_go_of_boxes(&mut self, held: &std::collections::HashSet<String>, cx: &App) {
         let open_thread = self.thread.as_ref().map(|t| format!("thread:{}", t.root.id));
         self.room_views.retain(|key, v| {
             let draft = !v.input.read(cx).text().is_empty() || !v.files.is_empty() || v.reply.is_some() || v.picking;
             box_stays(key, held, open_thread.as_deref(), draft)
         });
-        // shownChat's effect: a chat left forgets where its steps were, its rows and its command.
+        // shownChat's effect: a chat left forgets where its steps were and its command.
         for (_, v) in self.room_views.iter_mut().filter(|(key, _)| !held.contains(*key)) {
             v.reply_step = None;
             v.edit_step = None;
-            v.reveal_edit = None;
-            v.rows = Rc::default();
             v.command = None;
         }
         // And its edit, but one the chat keeps from its first save (#325, #326).
@@ -602,16 +648,16 @@ impl AppView {
                 MessageBoxEvent::Focused | MessageBoxEvent::Blurred => {}
             })
             .detach();
-            let list = ListState::new(0, ListAlignment::Bottom, px(800.));
             let thread = thread.map(|root| (room.to_string(), root));
-            self.room_views.insert(key.to_string(), RoomView { list, first: None, last: None, scrolled_to: None, count: 0, input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, reveal_edit: None, quiet_change: false, rows: Rc::default(), with_intro: false });
+            self.room_views.insert(key.to_string(), RoomView { input, reply: None, suggest: None, files: vec![], space: space_id, command_menu: None, command: None, thread, picking: false, reply_step: None, edit_step: None, quiet_change: false });
         }
     }
 
     /// The chat of a text room, in its pane.
     /// A room's chat (a Space's room), or a conversation's (`space` none): the same list and box, a conversation's
-    /// messages drawn from what this device holds of them (heldText).
-    pub(crate) fn room_chat(&mut self, space: Option<Space>, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// messages drawn from what this device holds of them (heldText). The list is the pane's own (`pane`, #334); the box
+    /// is the chat's.
+    pub(crate) fn room_chat(&mut self, pane: &str, space: Option<Space>, room_id: &str, room_name: &str, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         store(cx).update(cx, |s, cx| s.load_room(room_id, cx));
         let st = store(cx).read(cx).state.clone();
@@ -630,16 +676,17 @@ impl AppView {
         // start says why; the oldest numbered row loaded is where the pages go on from while the device holds older.
         let oldest_seq = room_list.messages.iter().filter_map(|m| m.seq).min().map(|s| s as i64);
         let before_joining = conversation.as_ref().is_some_and(|conv| crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref()));
-        // The "new messages" line sits above the first message after the read position, kept for the visit.
+        // The "new messages" line sits above the first message after the read position, kept for the pane's visit.
         let last_read = st.last_read_rooms.get(room_id).cloned();
         let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
-        let unread_from = if st.unread_rooms.contains(room_id) || self.kept_dividers.contains_key(room_id) {
-            self.kept_dividers.get(room_id).and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
+        let visit = pane_list(&mut self.pane_lists, pane, room_id);
+        let unread_from = if st.unread_rooms.contains(room_id) || visit.divider.is_some() {
+            visit.divider.as_ref().and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
         } else {
             None
         };
         if let Some(i) = unread_from {
-            self.kept_dividers.insert(room_id.to_string(), messages[i].id.clone());
+            visit.divider = Some(messages[i].id.clone());
         }
         let shapes = group_shapes(&messages, unread_from);
         let colors: std::collections::HashMap<String, Option<gpui::Hsla>> = members.iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
@@ -786,6 +833,12 @@ impl AppView {
         if !editing_here {
             view.edit_step = None;
         }
+        let input = view.input.clone();
+        let reply = view.reply.clone();
+        let suggest = view.suggest.clone();
+        let draft_files = view.files.clone();
+        // The box and its draft are the chat's, which every pane on it shares; the list is this pane's own (#334).
+        let view = pane_list(&mut self.pane_lists, pane, room_id);
         let first = rows.first().map(|r| r.message.id.clone());
         let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
         if view.count != count || view.first != first || view.last != last {
@@ -831,10 +884,6 @@ impl AppView {
             view.list.scroll_to_reveal_item(i + usize::from(with_intro));
         }
         let list_state = view.list.clone();
-        let input = view.input.clone();
-        let reply = view.reply.clone();
-        let suggest = view.suggest.clone();
-        let draft_files = view.files.clone();
         let has_files = !draft_files.is_empty();
         let picker_open = self.picker.as_ref().is_some_and(|p| p.target == crate::chat::picker::Target::Box(room_id.to_string()));
         // The names a message's mentions show: the Space's members, every room the user can view, every custom emoji.
@@ -909,7 +958,7 @@ impl AppView {
         let rows = Rc::new(rows);
         // What the steps and keyboard navigation go by: the rows as drawn, and in the focused pane where the list lays
         // them out.
-        if let Some(v) = self.room_views.get_mut(room_id) {
+        if let Some(v) = self.pane_lists.get_mut(pane) {
             v.rows = rows.clone();
             v.with_intro = with_intro;
         }
@@ -2737,6 +2786,35 @@ mod tests {
         assert!(super::box_stays("thread:0194", &held, open, true));
         assert!(!super::box_stays("thread:0194", &held, open, false));
         assert!(!super::box_stays("thread:0193", &held, None, false));
+    }
+
+    // #334: each pane lists the chat it shows apart, as each PaneView mounts a MessageList of its own: two panes on one
+    // chat scroll it, place it and mark its "new messages" line apart; the pane keeps its list while it shows the chat
+    // (under the Friends view too, which hides the panes, not their chats), and another chat or the pane's end starts a
+    // new visit, placed anew.
+    #[test]
+    fn each_pane_lists_its_chat_apart_for_the_visit() {
+        use super::{keep_visits, pane_list};
+        let mut lists = std::collections::HashMap::new();
+        pane_list(&mut lists, "left", "room").list.reset(5);
+        pane_list(&mut lists, "left", "room").divider = Some("m1".to_string());
+        let right = pane_list(&mut lists, "right", "room");
+        assert_eq!((right.list.item_count(), right.divider.as_deref()), (0, None));
+        right.list.reset(2);
+        keep_visits(&mut lists, [("left", Some("room")), ("right", Some("room"))]);
+        let left = pane_list(&mut lists, "left", "room");
+        assert_eq!((left.list.item_count(), left.divider.as_deref()), (5, Some("m1")));
+        assert_eq!(pane_list(&mut lists, "right", "room").list.item_count(), 2);
+        // The left pane goes to another chat and the right one closes: both visits end.
+        keep_visits(&mut lists, [("left", Some("other"))]);
+        assert!(lists.is_empty());
+        // A pane that draws another chat before a frame's keep starts that chat's visit there and then.
+        pane_list(&mut lists, "left", "room").list.reset(3);
+        let other = pane_list(&mut lists, "left", "other");
+        assert_eq!((other.chat.as_str(), other.list.item_count()), ("other", 0));
+        // Nothing shown in the pane (a voice room, an empty pane) ends its visit too.
+        keep_visits(&mut lists, [("left", None)]);
+        assert!(lists.is_empty());
     }
 
     // #325: an edit is its chat's (Chat's editingMessageId, one per chat view), under its chat's key, so an edit opened

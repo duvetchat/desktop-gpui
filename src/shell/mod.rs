@@ -192,12 +192,13 @@ pub struct AppView {
     /// Requests and invites being answered, so a second click doesn't send it again.
     pub(crate) answering: std::collections::HashSet<String>,
     pub(crate) switcher: Option<switcher::Switcher>,
-    /// Each room's list and message box, kept while the app runs.
+    /// Each chat's message box, which every pane on the chat shares.
     pub(crate) room_views: HashMap<String, crate::chat::view::RoomView>,
     /// The chats the panes show, whose lists the store keeps whole (keep): handed to it as they change.
     held_lists: std::collections::HashSet<String>,
-    /// The "new messages" line of each room, kept for the visit (PaneView's channelUnreadAfter).
-    pub(crate) kept_dividers: HashMap<String, String>,
+    /// Each pane's list of the chat it shows, by its pane, for the visit (#334): its scroll, its place, its "new messages"
+    /// line (PaneView's channelUnreadAfter), apart from another pane's on the same chat.
+    pub(crate) pane_lists: HashMap<String, crate::chat::view::PaneList>,
     /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
     /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
@@ -440,7 +441,7 @@ impl AppView {
             switcher: None,
             room_views: HashMap::new(),
             held_lists: Default::default(),
-            kept_dividers: HashMap::new(),
+            pane_lists: HashMap::new(),
             row_fades: HashMap::new(),
             list_focus: HashMap::new(),
             hovered_message: None,
@@ -863,8 +864,11 @@ impl Render for AppView {
         // go with the next frame (media::player::take_replaced).
         let gone = crate::media::player::let_go(crate::ui::picture::unseen_shown(window));
         crate::ui::picture::forget_shown(&gone);
-        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326).
-        let held: std::collections::HashSet<String> = pane::leaves_of(&self.root).into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
+        // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326). Each
+        // pane's own list of its chat lasts as long as it shows it (#334).
+        let leaves = pane::leaves_of(&self.root);
+        crate::chat::view::keep_visits(&mut self.pane_lists, leaves.iter().map(|l| (l.id.as_str(), l.active_channel_id.as_deref())));
+        let held: std::collections::HashSet<String> = leaves.into_iter().filter_map(|l| l.active_channel_id.clone()).collect();
         if held != self.held_lists {
             self.held_lists = held.clone();
             // The boxes of the chats the panes no longer show go too, but those holding a draft.
