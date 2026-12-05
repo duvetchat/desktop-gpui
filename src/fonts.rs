@@ -110,6 +110,44 @@ mod tests {
         }
     }
 
+    /// Whether it's italic, by OS/2's fsSelection (bit 0), as fontdb reads a face's style.
+    fn italic(font: &[u8]) -> bool {
+        let os2 = tables(font).into_iter().find(|(t, _)| t == "OS/2").expect("an OS/2 table").1;
+        font[os2 + 63] & 1 != 0
+    }
+
+    /// #363: GPUI gathers a family's faces by the family fontdb reads from their names (ID 16, else ID 1), and the port
+    /// asks only for the families theme::faces names. The source's medium and semibold files were families of their own
+    /// («Inter Medium»), so those weights drew at 400 or 700: each family has a face at each weight the source ships.
+    #[test]
+    fn each_family_has_a_face_at_each_weight_the_source_ships() {
+        use crate::theme::faces;
+        let files = [
+            include_bytes!("../assets/fonts/inter-400.ttf").as_slice(),
+            include_bytes!("../assets/fonts/inter-500.ttf").as_slice(),
+            include_bytes!("../assets/fonts/inter-600.ttf").as_slice(),
+            include_bytes!("../assets/fonts/inter-700.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-400.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-500.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-700.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-400-italic.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-500-italic.ttf").as_slice(),
+            include_bytes!("../assets/fonts/roboto-700-italic.ttf").as_slice(),
+            include_bytes!("../assets/fonts/fira-mono-400.ttf").as_slice(),
+            include_bytes!("../assets/fonts/fira-mono-500.ttf").as_slice(),
+            include_bytes!("../assets/fonts/fira-mono-700.ttf").as_slice(),
+        ];
+        // A family's faces, by weight and whether they're italic.
+        let faces_of = |family: &str| -> Vec<(u16, bool)> {
+            let mut got: Vec<(u16, bool)> = files.iter().filter(|f| name(f, 16).or_else(|| name(f, 1)).as_deref() == Some(family)).map(|f| (weight(f), italic(f))).collect();
+            got.sort();
+            got
+        };
+        assert_eq!(faces_of(faces::SANS), [(400, false), (500, false), (600, false), (700, false)]);
+        assert_eq!(faces_of(faces::CONTENT), [(400, false), (400, true), (500, false), (500, true), (700, false), (700, true)]);
+        assert_eq!(faces_of(faces::MONO), [(400, false), (500, false), (700, false)]);
+    }
+
     /// The glyph a character maps to in a font's Windows `cmap` subtables (formats 4 and 12), 0 for none.
     fn glyph(font: &[u8], c: char) -> u32 {
         let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as u32;
