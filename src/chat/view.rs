@@ -1400,6 +1400,12 @@ fn next_hover(was: Option<&str>, under: Option<&str>, held: bool) -> Option<Opti
     }
 }
 
+/// barShown's reactingMessageId (#331): whether a picker open for `target` is the message `id`'s reaction picker, which
+/// keeps the message's bar as its menu does, wherever the pointer and the focus go: onto the picker, drawn apart.
+fn reacting_to(target: &crate::chat::picker::Target, id: &str) -> bool {
+    matches!(target, crate::chat::picker::Target::Reaction { message, .. } if message == id)
+}
+
 impl AppView {
     /// The row of the list drawn in `region` that has the hover bar (#336).
     fn hover_in(&self, region: gpui::EntityId) -> Option<&str> {
@@ -1844,8 +1850,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .children(keyboard_marks(row, Some(0.), th))
         .children(cursor_hint(row, 12., th));
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
+    let picking_this = entity.upgrade().is_some_and(|e| e.read(cx).picker.as_ref().is_some_and(|p| reacting_to(&p.target, &m.id)));
     let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
-    if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
+    if (row.hovered || menu_on_this || picking_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
         r = r.child(crate::chat::actions::hover_bar(room, space_id, m, row.mine, crate::chat::actions::BarPlace::Flat, row.focus.as_ref(), entity, th, cx));
     }
     if row.failed {
@@ -1911,8 +1918,9 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
     }
     column = column.children(message_content(row, room, space_id, names, seen, entity, th, cx));
     let menu_on_this = entity.upgrade().is_some_and(|e| e.read(cx).message_menu.as_ref().is_some_and(|mm| mm.message.id == m.id));
+    let picking_this = entity.upgrade().is_some_and(|e| e.read(cx).picker.as_ref().is_some_and(|p| reacting_to(&p.target, &m.id)));
     let keyed = row.focus.as_ref().is_some_and(|f| f.keyed);
-    if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
+    if (row.hovered || menu_on_this || picking_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {
         let time = (!row.shape.last).then(|| crate::chat::groups::clock_time(&m.created_at));
         column = column.child(crate::chat::actions::hover_bar(room, space_id, m, mine, crate::chat::actions::BarPlace::Beside { mine, time }, row.focus.as_ref(), entity, th, cx));
     }
@@ -3240,7 +3248,7 @@ mod tests {
         assert!(code.contains("let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());"));
         assert!(code.contains("div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el)"));
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
-        assert_eq!(code.matches("if (row.hovered || menu_on_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
+        assert_eq!(code.matches("if (row.hovered || menu_on_this || picking_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
         assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 2);
         let row = &code[code.find("fn message_row(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
@@ -3351,6 +3359,22 @@ mod tests {
         assert!(code.contains("hovered: hovered_here.as_deref() == Some(m.id.as_str()),"));
         assert!(code.contains("self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())"));
         assert!(code.contains("if self.hover_in(region) != was {\n            return;\n        }"));
+    }
+
+    // #331: a row's bar stays while its message's reaction picker is open (barShown's reactingMessageId), as it does while
+    // its menu is (moreMenuFor), however it was opened: from the bar's Add reaction, or from the menu's own.
+    #[test]
+    fn a_messages_bar_stays_while_its_reaction_picker_is_open() {
+        use crate::chat::picker::Target;
+        let from_bar = Target::Reaction { room: "r".into(), message: "m1".into(), from: Some((gpui::EntityId::from(3u64), 5)) };
+        let from_menu = Target::Reaction { room: "r".into(), message: "m1".into(), from: None };
+        assert!(super::reacting_to(&from_bar, "m1") && super::reacting_to(&from_menu, "m1"));
+        assert!(!super::reacting_to(&from_bar, "m2"));
+        assert!(!super::reacting_to(&Target::Box("m1".into()), "m1") && !super::reacting_to(&Target::Status, "m1"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert_eq!(code.matches("let picking_this = entity.upgrade().is_some_and(|e| e.read(cx).picker.as_ref().is_some_and(|p| reacting_to(&p.target, &m.id)));").count(), 2, "flat rows and bubbles");
+        assert_eq!(code.matches("if (row.hovered || menu_on_this || picking_this || keyed) && crate::chat::actions::has_bar(m) && row.editing.is_none() {").count(), 2);
     }
 
     // #344: the cursor's hint shows whole, as the source's, over the rows after its own (-bottom-3 under z-10). Its row
