@@ -230,11 +230,11 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(radius::PANEL)
-            // GLASS, its edge a border inside its box (#800).
-            .bg(ui::glass_fill(th.c.glass_strong, &th.c))
+            // FLOATING_CARD (#808), its edge a border inside its box (#800).
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
             .border_1()
-            .border_color(th.c.glass_edge)
+            .border_color(th.c.line)
             .text_color(th.c.ink)
             // As over any popover: a menu over it takes the press first.
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -251,8 +251,8 @@ impl AppView {
         if searchable {
             let focused = s.query.read(cx).is_focused(window);
             let handle = gpui::Focusable::focus_handle(s.query.read(cx), cx);
-            // Its margins the panel's 6 px less the glass's border; its line a border always there, clear until the focus
-            // turns it to the accent inside a 2 px tint, its padding 1 px less inside it (#800).
+            // Its margins the panel's 6 px less the card's border; its line a border always there, clear until the
+            // focus turns it to the accent inside a 2 px tint, its padding 1 px less inside it (#800).
             panel = panel.child(
                 div()
                     .relative()
@@ -274,7 +274,7 @@ impl AppView {
             );
         }
         let tint = th.c.accent_tint;
-        // 1 px less padding round the options, inside the glass's border; under the search field the gap stays 6 px.
+        // 1 px less padding round the options, inside the card's border; under the search field the gap stays 6 px.
         let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().px(px(5.)).pb(px(5.)).pt(px(if searchable { 6. } else { 5. })).flex().flex_col();
         if shown.is_empty() {
             list = list.child(div().px(px(8.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("chat_select_no_results")));

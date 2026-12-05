@@ -430,13 +430,13 @@ impl AppView {
                         .w(px(224.))
                         .max_h(px(240. + 36.))
                         .overflow_y_scroll()
-                        // GLASS's edge is a border inside the box, its padding 1 px less (#800).
+                        // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less (#800).
                         .p(px(5.))
                         .rounded(crate::theme::radius::PANEL)
-                        .bg(ui::glass_fill(th.c.glass_strong, &th.c))
+                        .bg(th.c.card)
                         .shadow(th.shadow.float.clone())
                         .border_1()
-                        .border_color(th.c.glass_edge)
+                        .border_color(th.c.line)
                         .on_hover(cx.listener(|this, on: &bool, _, cx| {
                             this.streams.on_list = *on;
                             if !*on {

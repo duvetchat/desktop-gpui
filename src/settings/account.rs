@@ -692,14 +692,14 @@ impl AppView {
             .w(px(320.))
             .relative()
             .rounded(radius::CARD)
-            .bg(ui::glass_fill(th.c.glass, &th.c))
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
-            // GLASS's edge, the card's outer pixel, under the banner, which covers it on three sides as the source's
-            // banner covers the card's border (#800): GPUI paints an element's border over its children, so the edge is a
-            // line of its own, drawn before them where the border would lie, its corners the card's (a ring rounds its
-            // width more than the radius it's given). The card's paddings stay as they are: with the source's border,
-            // its 15 px and its banner's -mx-px -mt-px are the same places.
-            .child(ui::ring(1., th.c.glass_edge, radius::CARD - px(1.)).inset_0())
+            // FLOATING_CARD's edge (#808), the card's outer pixel, under the banner, which covers it on three sides as
+            // the source's banner covers the card's border (#800): GPUI paints an element's border over its children,
+            // so the edge is a line of its own, drawn before them where the border would lie, its corners the card's (a
+            // ring rounds its width more than the radius it's given). The card's paddings stay as they are: with the
+            // source's border, its 15 px and its banner's -mx-px -mt-px are the same places.
+            .child(ui::ring(1., th.c.line, radius::CARD - px(1.)).inset_0())
             .child(banner)
             .child(div().relative().px(px(16.)).pb(px(16.)).child(avatar_box).child(div().h(px(56.))).child(sunk))
             .into_any_element()

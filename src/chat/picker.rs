@@ -1,5 +1,5 @@
 //! The pickers behind the message box's smile (EmojiPicker, GifPicker, StickerPicker, under ui/Segmented's tabs) and
-//! a message's Add reaction (the emoji picker alone): 372 × 440 glass panels over the window.
+//! a message's Add reaction (the emoji picker alone): 372 × 440 panels over the window, on the floating card.
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Point,
     SharedString, StatefulInteractiveElement, Styled, Window, div,  prelude::FluentBuilder, px,
@@ -253,7 +253,7 @@ fn overline(text: String, th: &Theme) -> AnyElement {
     div().px(px(4.)).pt(px(12.)).pb(px(6.)).truncate().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink2).child(text.to_uppercase()).into_any_element()
 }
 
-/// PickerSearch: the sunk field at the panel's top. Its margins are the picker's 12 px less the glass's 1 px border
+/// PickerSearch: the sunk field at the panel's top. Its margins are the picker's 12 px less the card's 1 px border
 /// (#800).
 fn search_field(input: &Entity<TextInput>, th: &Theme) -> AnyElement {
     div()
@@ -284,11 +284,11 @@ fn panel(th: &Theme) -> gpui::Stateful<gpui::Div> {
         .flex_col()
         .overflow_hidden()
         .rounded(px(20.))
-        // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
-        .bg(ui::glass_fill(th.c.glass, &th.c))
+        // FLOATING_CARD (#808), its edge a border inside its box: what's in it takes 1 px less padding (#800).
+        .bg(th.c.card)
         .shadow(th.shadow.float.clone())
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .text_color(th.c.ink)
 }
 
@@ -727,7 +727,7 @@ impl AppView {
                 .child(div().pt(px(10.)).pb(px(2.)).text_center().text_size(px(12.)).text_color(th.c.ink2).child(t("media_gif_attribution")));
         }
         panel(th)
-            // 1 px less padding above, inside the glass's border, and 1 px more under it for the search field's 11 px
+            // 1 px less padding above, inside the card's border, and 1 px more under it for the search field's 11 px
             // margin (#800).
             .child(div().flex_none().px(px(15.)).pt(px(13.)).pb(px(1.)).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(t("media_gif_picker")))
             .child(search_field(&p.search, th))

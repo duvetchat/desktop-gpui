@@ -1253,9 +1253,9 @@ fn keyboard_marks(row: &Row, radius: Option<f32>, th: &Theme) -> Vec<AnyElement>
     marks
 }
 
-/// cursorHint: what the keys do here while the cursor is on this message, in a glass chip over the row's bottom right
-/// (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply, and e to edit the
-/// user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
+/// cursorHint: what the keys do here while the cursor is on this message, in a chip on the floating card over the
+/// row's bottom right (`right` from the row's edge: a bubble's row is the list's width inside its 28 px): r to reply,
+/// and e to edit the user's own; none on a message still being sent or an ephemeral one, which the keys don't act on.
 fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
     if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {
         return None;
@@ -1274,13 +1274,13 @@ fn cursor_hint(row: &Row, right: f32, th: &Theme) -> Option<AnyElement> {
         .flex()
         .items_center()
         .gap(px(8.))
-        // GLASS, its edge a border inside its box and its padding 1 px less (#800).
+        // FLOATING_CARD (#808), its edge a border inside its box and its padding 1 px less (#800).
         .px(px(7.))
         .py(px(1.))
         .rounded(px(8.))
-        .bg(ui::glass_fill(th.c.glass, &th.c))
+        .bg(th.c.card)
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .shadow(th.shadow.float.clone())
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
@@ -2882,7 +2882,7 @@ mod tests {
         assert!(!chat.contains("(!typers.is_empty()).then(|| typing_line"), "the strip is there while nobody types too");
         let line = &view[view.find("fn typing_line(").unwrap()..view.find("/// ChatIntro").unwrap()];
         assert!(line.contains("let strip = div().h(px(TYPING_STRIP)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).text_size(px(12.)).text_color(th.c.ink2);"));
-        assert!(!line.contains(".absolute()") && !line.contains("th.c.glass"), "no pill over the list");
+        assert!(!line.contains(".absolute()"), "no pill over the list");
         // The list leaves 14 px over the bar, as it holds no typing line any more.
         assert!(chat.contains("None => div().h(px(14.)).into_any_element(),"));
         // The sidebar's foot keeps the strip's height under the profile row.

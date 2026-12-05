@@ -322,11 +322,11 @@ impl AppView {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(20.))
-                // GLASS, its edge a border inside its box: what's in it takes 1 px less padding (#800).
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                // FLOATING_CARD (#808), its edge a border inside its box: what's in it takes 1 px less padding (#800).
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     // A menu over the list takes the press first.
                     if this.a_menu_is_open() {
