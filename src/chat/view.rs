@@ -268,6 +268,9 @@ pub struct Drawn {
     /// as the list paints its rows, for paint_over_rows to paint once it painted them all. room_chat's take of the last
     /// frame's Drawn drops whatever a frame left, as an element lasts its frame alone.
     above: Vec<(AnyElement, gpui::ContentMask<gpui::Pixels>)>,
+    /// The row under the pointer as this frame lays the rows out, which its probe notes as it paints (hover_probe), for
+    /// read_hover once the list painted them all (#336): none while the pointer is on no row the frame drew.
+    under: Option<String>,
 }
 
 impl Drawn {
@@ -755,6 +758,9 @@ impl AppView {
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
+        // The part of the window the list is drawn in: each pane's list keeps its own hover, focus and fades (#334).
+        let region = window.current_view();
+        let hovered_here = self.hover_in(region).map(str::to_string);
         // The rows take the messages over: one copy of the list a frame, not three.
         let mut rows: Vec<Row> = messages
             .into_iter()
@@ -769,7 +775,7 @@ impl AppView {
                     mine: me.as_deref() == Some(m.author().as_str()),
                     failed: m.is_pending() && failed_nonces.contains(&m.id),
                     is_bot,
-                    hovered: self.hovered_message.as_deref() == Some(m.id.as_str()),
+                    hovered: hovered_here.as_deref() == Some(m.id.as_str()),
                     highlighted: room_list.highlighted.as_deref() == Some(m.id.as_str()),
                     editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
@@ -818,7 +824,6 @@ impl AppView {
         // The list's one tab stop (lib/message-focus.ts, #316): the message focused last, else the newest. The keys move
         // the focus between messages, and the one the keyboard put it on shows its ring and its bar, which Tab enters; a
         // press's focus shows neither. Each pane's list keeps its own, as its fades.
-        let region = window.current_view();
         let dialog = self.dialog_open(cx);
         let menu_open = self.dialog_or_menu_open(cx);
         let space_key = space.as_ref().map(|s| s.id.clone()).unwrap_or_default();
@@ -874,6 +879,8 @@ impl AppView {
         let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());
         // What its rows draw over the rows after them, painted after the list (#344).
         let over_rows = lf.drawn.clone();
+        // The row under the pointer as this frame lays the rows out, read once the list painted them (#336).
+        let hover = read_hover(lf.drawn.clone(), region, hovered_here, cx.entity().downgrade());
         // The app's view drew the menus of this frame already: the menu shows in the next.
         if let Some(menu) = key_menu_now.filter(|_| !menu_open) {
             self.message_menu = Some(menu);
@@ -1101,7 +1108,7 @@ impl AppView {
         } else if loading && rows.is_empty() {
             skeleton(&th).into_any_element()
         } else {
-            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = &rows.iter().find(|r| r.message.id == id)?.message;
@@ -1327,6 +1334,89 @@ fn paint_over_rows(drawn: Rc<RefCell<Drawn>>) -> impl IntoElement {
         },
     )
     .absolute()
+}
+
+/// hoverRow (#336): the row's box as a hitbox of its own, behind what the row holds, as the row's own is. As the frame
+/// paints, once every hitbox is in, whether the pointer is on it says which row of its list is under the pointer
+/// (Drawn::under), however the rows moved under a pointer at rest, as the browser's mouseover follows them; and as the
+/// pointer comes onto it or leaves it, it tells the app at once. Not GPUI's on_hover, whose record of the pointer, kept
+/// by the element, no longer matches once a frame moved the hover elsewhere.
+fn hover_probe(row: &Row, entity: &WeakEntity<AppView>) -> Option<gpui::Canvas<gpui::Hitbox>> {
+    let f = row.focus.as_ref()?;
+    let (drawn, region, view, id) = (f.drawn.clone(), f.region, entity.clone(), row.message.id.clone());
+    let probe = gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            // As on_hover has it, nothing is hovered during a drag.
+            let on = hitbox.is_hovered(window) && !cx.has_active_drag();
+            if on {
+                drawn.borrow_mut().under = Some(id.clone());
+            }
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                let now = hitbox.is_hovered(window) && !cx.has_active_drag();
+                if phase != gpui::DispatchPhase::Bubble || now == on {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    // Onto the row, whatever the list's hover was; off it, only while the hover is still this row's.
+                    let was = if now { this.hover_in(region).map(str::to_string) } else { Some(id.clone()) };
+                    this.hover_found(region, was.as_deref(), now.then_some(id.as_str()), cx);
+                });
+            });
+        },
+    );
+    Some(probe.absolute().inset_0())
+}
+
+/// hoverRow as the frame lays the rows out (#336): once the list painted its rows, each saying whether it's under the
+/// pointer, the hover bar goes to the row under it, or away when the pointer is on none, a row the frame didn't draw
+/// included, as the hover fill follows the frame. Nothing painted draws again in the frame that paints it: the move waits
+/// for the next one, which draws the list again, finds the row it drew the bar on under the pointer, and moves nothing
+/// more. Which row has the bar lays no row out differently: the bar is drawn over the rows.
+fn read_hover(drawn: Rc<RefCell<Drawn>>, region: gpui::EntityId, drawn_with: Option<String>, view: WeakEntity<AppView>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let under = drawn.borrow().under.clone();
+            if under != drawn_with {
+                window.on_next_frame(move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.hover_found(region, drawn_with.as_deref(), under.as_deref(), cx));
+                });
+            }
+        },
+    )
+    .absolute()
+}
+
+/// Where a list's hover bar goes (#336), from the row it's on (`was`) and the row under the pointer (`under`): to that
+/// row, or away when the pointer is on none, unless a message's menu holds it (`held`), as it holds it where the pointer
+/// leaves a row. None when it stays.
+fn next_hover(was: Option<&str>, under: Option<&str>, held: bool) -> Option<Option<String>> {
+    match under {
+        _ if under == was => None,
+        Some(row) => Some(Some(row.to_string())),
+        None if held => None,
+        None => Some(None),
+    }
+}
+
+impl AppView {
+    /// The row of the list drawn in `region` that has the hover bar (#336).
+    fn hover_in(&self, region: gpui::EntityId) -> Option<&str> {
+        self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())
+    }
+
+    /// The pointer is on the row `under` of the list drawn in `region`, or on none of its rows, as a move of the pointer
+    /// or a frame found while the list's hover was `was`: the bar moves there, unless the hover changed since (#336).
+    fn hover_found(&mut self, region: gpui::EntityId, was: Option<&str>, under: Option<&str>, cx: &mut Context<Self>) {
+        if self.hover_in(region) != was {
+            return;
+        }
+        if let Some(next) = next_hover(was, under, self.message_menu.is_some()) {
+            self.hovered_message = next.map(|id| (region, id));
+            cx.notify();
+        }
+    }
 }
 
 /// GhostMark: the Duvet ghost, small, its eyes open.
@@ -1744,23 +1834,9 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
         .when(row.mention.is_some() && !row.failed && !row.highlighted, |d| d.bg(mention_wash(th)))
         .when(!row.failed && row.mention.is_none(), |d| d.hover(move |s| s.bg(hover_bg)))
         .when(pending, |d| d.opacity(0.5))
-        .on_hover({
-            let entity = entity.clone();
-            let id = m.id.clone();
-            move |hovered, _, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if *hovered {
-                        if this.hovered_message.as_deref() != Some(id.as_str()) {
-                            this.hovered_message = Some(id.clone());
-                            cx.notify();
-                        }
-                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
-                        this.hovered_message = None;
-                        cx.notify();
-                    }
-                });
-            }
-        })
+        // Whether the pointer is on it (#336), a mention's 3 px border included: an absolute child's insets start inside
+        // its parent's border.
+        .children(hover_probe(row, entity).map(|probe| if row.mention.is_some() { probe.left(px(-3.)) } else { probe }))
         // A row spans its list: the ring's sides are out of it, as the source's list clips them.
         .children(stop_ring(row, 0., 0., th))
         .child(div().w(px(52.)).flex_none().child(gutter))
@@ -1866,23 +1942,8 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         .map(|d| if mine { d.items_end() } else { d.items_start() })
         .when(row.shape.first, |d| d.mt(px(10.)))
         .when(pending, |d| d.opacity(0.5))
-        .on_hover({
-            let entity = entity.clone();
-            let id = m.id.clone();
-            move |hovered, _, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if *hovered {
-                        if this.hovered_message.as_deref() != Some(id.as_str()) {
-                            this.hovered_message = Some(id.clone());
-                            cx.notify();
-                        }
-                    } else if this.hovered_message.as_deref() == Some(id.as_str()) && this.message_menu.is_none() {
-                        this.hovered_message = None;
-                        cx.notify();
-                    }
-                });
-            }
-        })
+        // Whether the pointer is on it (#336).
+        .children(hover_probe(row, entity))
         // The source's row is the list's width inside its 28 px padding, its corners 16 px.
         .children(stop_ring(row, 16., 28., th))
         .child(line)
@@ -3264,6 +3325,32 @@ mod tests {
         drawn.place("b".into(), at(140.));
         drawn.place("a".into(), at(300.));
         assert_eq!(drawn.rows, vec![("b".to_string(), at(140.)), ("a".to_string(), at(300.))]);
+    }
+
+    // #336: hoverRow follows the row under the pointer as each frame lays the rows out, as the hover fill does. Rows that
+    // move under a pointer at rest take the bar to the row now under it, or away when the pointer is on none (the bar's row
+    // scrolled out or deleted, which the frame didn't draw, counts for nothing); a message's menu holds it where it is, as
+    // when the pointer leaves a row; and a frame that finds what it was drawn with moves nothing, so the list settles.
+    // Each pane's list has its own hover, which a move or a frame changes only while it's still what they went by.
+    #[test]
+    fn the_hover_bar_follows_the_row_under_a_resting_pointer_as_each_frame_lays_the_rows_out() {
+        use super::next_hover;
+        assert_eq!(next_hover(Some("a"), Some("b"), false), Some(Some("b".to_string())));
+        assert_eq!(next_hover(None, Some("b"), false), Some(Some("b".to_string())));
+        assert_eq!(next_hover(Some("a"), None, false), Some(None));
+        assert_eq!(next_hover(Some("a"), None, true), None);
+        assert_eq!(next_hover(Some("a"), Some("b"), true), Some(Some("b".to_string())));
+        assert_eq!(next_hover(Some("a"), Some("a"), false), None);
+        assert_eq!(next_hover(None, None, false), None);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        // Every row says whether it's under the pointer, in place of GPUI's on_hover; the list reads it once it painted them.
+        assert_eq!(code.matches(".children(hover_probe(row, entity)").count(), 2, "flat rows and bubbles");
+        assert!(!code.contains(".on_hover("));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover)"));
+        assert!(code.contains("hovered: hovered_here.as_deref() == Some(m.id.as_str()),"));
+        assert!(code.contains("self.hovered_message.as_ref().filter(|(r, _)| *r == region).map(|(_, id)| id.as_str())"));
+        assert!(code.contains("if self.hover_in(region) != was {\n            return;\n        }"));
     }
 
     // #344: the cursor's hint shows whole, as the source's, over the rows after its own (-bottom-3 under z-10). Its row

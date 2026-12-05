@@ -204,8 +204,9 @@ pub struct AppView {
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
     /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
     pub(crate) list_focus: HashMap<gpui::EntityId, crate::chat::view::ListFocus>,
-    /// The message row under the pointer (hoveredMessageId), whose hover bar shows.
-    pub(crate) hovered_message: Option<String>,
+    /// The message row under the pointer (hoveredMessageId), whose hover bar shows, with the part of the window its list
+    /// is drawn in: each pane's list its own (#334), as its fades (#336).
+    pub(crate) hovered_message: Option<(gpui::EntityId, String)>,
     pub(crate) message_menu: Option<crate::chat::actions::MessageMenu>,
     /// The message edited in each chat, by its box's key (Chat's editingMessageId, one per chat view): an edit elsewhere
     /// leaves it be, and it ends as no pane shows its chat any more, unless the chat keeps it from its first save (#325,
