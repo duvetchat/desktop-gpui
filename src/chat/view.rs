@@ -222,6 +222,12 @@ pub struct ListFocus {
     last: Option<String>,
     /// Whether the keyboard put the focus there: a press's focus shows no ring and no bar.
     keyboard: bool,
+    /// Whether the press that put the focus there was on the message's text (MESSAGE_BODY, its own tabindex of -1,
+    /// #337), whose keys are its own until the keyboard moves the focus: a press anywhere else in the list puts it on the
+    /// message's row.
+    text: bool,
+    /// A press on a message's text, noted by the text's own handler for the list's handler of the same press (on_press).
+    pressed_text: bool,
     /// The button of the stop's bar that has the focus.
     bar_at: Option<usize>,
     /// A menu the keys opened before its row, or its bar, was drawn: the message, the bar's button it was opened on, and
@@ -232,7 +238,7 @@ pub struct ListFocus {
 
 impl ListFocus {
     fn new(handle: gpui::FocusHandle) -> Self {
-        ListFocus { chat: None, handle, last: None, keyboard: true, bar_at: None, menu_soon: None, drawn: Rc::default() }
+        ListFocus { chat: None, handle, last: None, keyboard: true, text: false, pressed_text: false, bar_at: None, menu_soon: None, drawn: Rc::default() }
     }
 }
 
@@ -266,6 +272,27 @@ pub fn row_key(k: &gpui::Keystroke) -> Option<RowKey> {
         "end" => Some(RowKey::Newest),
         "enter" | "menu" => Some(RowKey::Menu),
         _ => None,
+    }
+}
+
+/// What a key does where a press put the list's focus on a message's text (#337).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextKey {
+    Edit,
+    Nothing,
+    List,
+}
+
+/// MESSAGE_BODY's onkeydown, and rowKeys leaving alone what isn't the row's: Enter, whatever is held with it as its
+/// `e.key` is, edits one's own message that can be edited and does nothing else there; ↑ ↓ Home End don't move between
+/// messages from its text; any other key (Tab, the menu key, Shift+F10) is the list's, as from the message's row.
+fn text_key(k: &gpui::Keystroke, editable: bool) -> TextKey {
+    if k.key == "enter" {
+        return if editable { TextKey::Edit } else { TextKey::Nothing };
+    }
+    match row_key(k) {
+        Some(RowKey::Older | RowKey::Newer | RowKey::Oldest | RowKey::Newest) => TextKey::Nothing,
+        _ => TextKey::List,
     }
 }
 
@@ -699,8 +726,11 @@ impl AppView {
         let held = lf.handle.is_focused(window);
         if !held {
             lf.keyboard = true;
+            lf.text = false;
             lf.bar_at = None;
         }
+        // A press's note on its text lasts that press alone.
+        lf.pressed_text = false;
         // What the last frame drew: this one draws it again.
         let drawn = std::mem::take(&mut *lf.drawn.borrow_mut());
         let stop = {
@@ -910,8 +940,13 @@ impl AppView {
             let entity = entity.clone();
             move |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
                 let _ = entity.update(cx, |this, cx| {
-                    if let Some(lf) = this.list_focus.get_mut(&region).filter(|lf| lf.keyboard || lf.bar_at.is_some()) {
+                    let Some(lf) = this.list_focus.get_mut(&region) else { return };
+                    // A press on a message's text, which the text's handler noted before this one, puts the focus on the
+                    // text (#337); one anywhere else in the list, on the row.
+                    let text = std::mem::take(&mut lf.pressed_text);
+                    if lf.keyboard || lf.bar_at.is_some() || lf.text != text {
                         lf.keyboard = false;
+                        lf.text = text;
                         lf.bar_at = None;
                         cx.notify();
                     }
@@ -1716,6 +1751,30 @@ fn edited_note(updated_at: &str, now_ms: u128) -> String {
     tv("media_edited_marker", &[("edited", tv("chat_message_edited_ago", &[("time", time.into())]).into())])
 }
 
+/// MESSAGE_BODY's own handlers on a message's text (#337): a press there puts the list's focus on the text, not on its
+/// row (on_press, list_key), and a double click on one's own message that can be edited edits it, as its onclick's
+/// `detail === 2` does.
+fn message_body(body: gpui::Div, row: &Row, room: &str, entity: &WeakEntity<AppView>) -> gpui::Div {
+    let Some(region) = row.focus.as_ref().map(|f| f.region) else { return body };
+    let view = entity.clone();
+    let body = body.on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+        let _ = view.update(cx, |this, _| {
+            if let Some(lf) = this.list_focus.get_mut(&region) {
+                lf.pressed_text = true;
+            }
+        });
+    });
+    if !crate::chat::actions::editable(&row.message, row.mine) {
+        return body;
+    }
+    let (view, room, m) = (entity.clone(), room.to_string(), row.message.clone());
+    body.on_mouse_up(gpui::MouseButton::Left, move |ev, window, cx| {
+        if ev.click_count == 2 {
+            let _ = view.update(cx, |this, cx| this.start_edit(&room, &m, window, cx));
+        }
+    })
+}
+
 /// What a message holds, each a piece of its own in the column: its text (a bubble unless the rows are flat or it's only
 /// emojis, which show large), its cards, its files and its components; or the editor while it's edited.
 fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdown::Names, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &mut App) -> Vec<AnyElement> {
@@ -1764,7 +1823,7 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
             let edited = m.edited().then(|| edited_note(&m.updated_at, crate::common::now_ms()));
             if crate::chat::markdown::large_emojis(&content) {
                 // MESSAGE_EMOJI_ONLY with JUMBO_EMOJI: 40 px emojis, no bubble.
-                body.push(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)).into_any_element());
+                body.push(message_body(div().px(px(2.)).text_size(px(40.)).line_height(relative(1.15)).font_family(faces::CONTENT).child(crate::chat::markdown::render_noted(&content, names, 40., th.c.ink, th, edited, cx)), row, room, entity).into_any_element());
             } else if row.bubbles {
                 // MESSAGE_BUBBLE: one's own on the azure, a mention lit (PRISM_BUBBLE), a failed one in the danger's tint.
                 let own = row.mine;
@@ -1781,36 +1840,46 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                     shadow.extend(th.shadow.prism.clone());
                 }
                 body.push(
-                    div()
-                        .relative()
-                        .max_w_full()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded(crate::theme::radius::CARD)
-                        .bg(bg)
-                        .when(!row.highlighted, |d| d.shadow(shadow))
-                        .when(row.highlighted, |d| d.shadow(th.shadow.raised.clone()).child(ui::ring(3., th.c.accent, crate::theme::radius::CARD)))
-                        // PRISM_RIM: the lit bubble's 1 px edge, from violet to blue (one colour here: GPUI draws no gradient border).
-                        .when(lit && !row.highlighted, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD).top_0().left_0().right_0().bottom_0()))
-                        .font_family(faces::CONTENT)
-                        .text_size(px(16.))
-                        .line_height(relative(1.45))
-                        .text_color(ink)
-                        .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx))
-                        .into_any_element(),
+                    message_body(
+                        div()
+                            .relative()
+                            .max_w_full()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(crate::theme::radius::CARD)
+                            .bg(bg)
+                            .when(!row.highlighted, |d| d.shadow(shadow))
+                            .when(row.highlighted, |d| d.shadow(th.shadow.raised.clone()).child(ui::ring(3., th.c.accent, crate::theme::radius::CARD)))
+                            // PRISM_RIM: the lit bubble's 1 px edge, from violet to blue (one colour here: GPUI draws no gradient border).
+                            .when(lit && !row.highlighted, |d| d.child(ui::ring(1., crate::theme::mix_alpha(th.c.mention_lit, 0.55), crate::theme::radius::CARD).top_0().left_0().right_0().bottom_0()))
+                            .font_family(faces::CONTENT)
+                            .text_size(px(16.))
+                            .line_height(relative(1.45))
+                            .text_color(ink)
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., ink, th, edited, cx)),
+                        row,
+                        room,
+                        entity,
+                    )
+                    .into_any_element(),
                 );
             } else {
                 body.push(
                     // The column's width, 760 px at most: in a narrow pane a code block scrolls inside it.
-                    div()
-                        .w_full()
-                        .max_w(px(760.))
-                        .font_family(faces::CONTENT)
-                        .text_size(px(16.))
-                        .line_height(relative(1.25))
-                        .text_color(if row.failed { th.c.danger } else { th.c.ink })
-                        .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx))
-                        .into_any_element(),
+                    message_body(
+                        div()
+                            .w_full()
+                            .max_w(px(760.))
+                            .font_family(faces::CONTENT)
+                            .text_size(px(16.))
+                            .line_height(relative(1.25))
+                            .text_color(if row.failed { th.c.danger } else { th.c.ink })
+                            .child(crate::chat::markdown::render_noted(&content, names, 16., th.c.ink, th, edited, cx)),
+                        row,
+                        room,
+                        entity,
+                    )
+                    .into_any_element(),
                 );
             }
         }
@@ -2301,6 +2370,17 @@ impl AppView {
                 None => return false,
             }
             return true;
+        }
+        // A press put the focus on the message's text (#337): its Enter edits, and the row's arrows aren't its.
+        if lf.text && !lf.keyboard {
+            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {
+                TextKey::Edit => {
+                    self.start_edit(&l.room, m, window, cx);
+                    return true;
+                }
+                TextKey::Nothing => return false,
+                TextKey::List => {}
+            }
         }
         let key = row_key(k);
         if let Some(i) = on {
@@ -2967,5 +3047,42 @@ mod tests {
         let pins = source(include_str!("pins.rs"));
         assert!(pins.contains("render_noted(&text, names, 14., th.c.ink, th, m.edited().then(edited_marker), cx)"));
         assert!(pins.contains("tv(\"media_edited_marker\", &[(\"edited\", t(\"chat_message_edited\").into())])"));
+    }
+
+    // MESSAGE_BODY (#337): a press on a message's text puts the list's focus on the text, not on its row. There Enter,
+    // whatever is held with it, edits one's own message that can be edited and is nothing else, ↑ ↓ Home End don't move
+    // between messages, and the list's other keys stay. A press anywhere else in the list, or the keyboard, puts it on
+    // the row, whose Enter opens its menu. A double click on the text of one's own message that can be edited edits it.
+    #[test]
+    fn a_press_on_a_messages_text_focuses_the_text_where_enter_edits_as_a_double_click_does() {
+        use super::{RowKey, TextKey, row_key, text_key};
+        let key = |k: &str| gpui::Keystroke::parse(k).expect("a keystroke");
+        assert_eq!(text_key(&key("enter"), true), TextKey::Edit);
+        assert_eq!(text_key(&key("shift-enter"), true), TextKey::Edit);
+        assert_eq!(text_key(&key("enter"), false), TextKey::Nothing);
+        for k in ["up", "down", "home", "end"] {
+            assert_eq!(text_key(&key(k), true), TextKey::Nothing, "{k}");
+        }
+        for k in ["tab", "shift-tab", "menu", "shift-f10", "a", "space"] {
+            assert_eq!(text_key(&key(k), true), TextKey::List, "{k}");
+        }
+        assert_eq!(row_key(&key("enter")), Some(RowKey::Menu));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        // The text notes its press for the list's handler of the same press, which runs after it; the text's double click
+        // edits what can be edited.
+        let body = &code[code.find("fn message_body(").unwrap()..code.find("/// What a message holds").unwrap()];
+        assert!(body.contains("lf.pressed_text = true;"));
+        assert!(body.contains("if !crate::chat::actions::editable(&row.message, row.mine) {\n        return body;\n    }"));
+        assert!(body.contains("if ev.click_count == 2 {\n            let _ = view.update(cx, |this, cx| this.start_edit(&room, &m, window, cx));"));
+        let content = &code[code.find("fn message_content(").unwrap()..code.find("/// A reply's quote, or a command's line").unwrap()];
+        assert_eq!(content.matches("message_body(").count(), 3);
+        // The list's press puts the focus on the text or on the row; a focus the list lost, or the keyboard's, isn't the
+        // text's.
+        assert!(code.contains("let text = std::mem::take(&mut lf.pressed_text);\n                    if lf.keyboard || lf.bar_at.is_some() || lf.text != text {\n                        lf.keyboard = false;\n                        lf.text = text;"));
+        assert!(code.contains("if !held {\n            lf.keyboard = true;\n            lf.text = false;"));
+        let keys = &code[code.find("    fn list_key(").unwrap()..];
+        let text = keys.find("if lf.text && !lf.keyboard {\n            match text_key(k, row.editing.is_none() && crate::chat::actions::editable(m, row.mine)) {\n                TextKey::Edit => {\n                    self.start_edit(&l.room, m, window, cx);\n                    return true;").unwrap();
+        assert!(text < keys.find("let key = row_key(k);").unwrap());
     }
 }
