@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `d2e5e73` (dev,
-2026-12-05, version 1.2.23): 191 in all, the 61 merges into `dev`, the 27 merges inside a pull request, and the 103
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `1bb4574` (dev,
+2026-12-05, version 1.2.24): 196 in all, the 63 merges into `dev`, the 27 merges inside a pull request, and the 106
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -235,3 +235,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 192 | 8e4915a | #819 | app, tests | the reply bar draws the message it replies to as a reply's quote draws it: `renderMarkdownLine` with the chat's members' names, every emoji of the user's Spaces and the rooms they can view, in the message text's classes, on one truncated line, where it showed the raw text (`<:id:>`, `<@id>`, `<#id>`, markdown's markers); a thread's box shares the bar | ✅ #395 |
 | 193 | 0ce4311 | #820 | app, tests | a message of only a link shows the link above its preview unless every preview is a picture, an image or a GIF (`previewReplacesText`), in the list, the pins, the search results and a thread | ✅ #395 |
 | 194 | 662ef86 | merge #823 | merge | 8e4915a, 0ce4311 | ✅ #395 |
+| 195 | 7639ff3 | #824 | version | 1.2.24 | ✅ #398 (`APP_VERSION` 1.2.24) |
+| 196 | 1bb4574 | merge #825 | merge | 7639ff3 | ✅ #398, with the version |
