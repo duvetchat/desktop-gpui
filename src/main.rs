@@ -1,4 +1,6 @@
 //! Duvet's desktop client in GPUI: a port of duvetchat/desktop-electrobun (see PLAN.md for the pinned commit).
+// A release build is a windowed program, which Windows opens no console beside (#347); a debug build keeps its console.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod account_deletion;
 mod accounts;
 mod activity;
