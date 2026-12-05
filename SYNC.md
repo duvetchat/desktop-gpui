@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `72b67b6` (dev,
-2026-12-05, version 1.2.25): 204 in all, the 67 merges into `dev`, the 27 merges inside a pull request, and the 110
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `38ba8ae` (dev,
+2026-12-05, version 1.2.26): 208 in all, the 69 merges into `dev`, the 27 merges inside a pull request, and the 112
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -247,3 +247,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 204 | 72b67b6 | merge #830 | merge | 00a75cd | ✅ #404, with the version |
 | 205 | 81de1fe | #773 | app, tests | an offline dot is hollow wherever a dot is drawn: inside its ring, a line of the second ink a quarter of its colour across round a hole of what's behind it (`PRESENCE_HOLLOW`, `PRESENCE_HOLLOW_ALONE`); the members list leaves an offline member's dot out (`PersonButton`'s `offlineDot`), and the Friends page keeps its own; the chats list's dot is the members list's 14 px; a profile's dot, in its popover and in Settings' preview, is ringed in its card's colour (`text-duvet-pop-ring`) | ✅ #407 |
 | 206 | 7f5aa3f | merge #835 | merge | 81de1fe | ✅ #407 |
+| 207 | f4aaa46 | #836 | version | 1.2.26 | ✅ #410 (`APP_VERSION` 1.2.26) |
+| 208 | 38ba8ae | merge #837 | merge | f4aaa46 | ✅ #410, with the version |
