@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, AppContext, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    AnyElement, AppContext, ClipboardItem, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,  prelude::FluentBuilder,
     px,
 };
@@ -16,7 +16,7 @@ use super::account::Staged;
 use super::recipes::{self, Tone};
 use crate::i18n::{t, tv};
 use crate::shell::AppView;
-use crate::theme::{faces, radius, theme};
+use crate::theme::{Palette, faces, radius, theme};
 use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -91,6 +91,14 @@ pub struct DevForm {
     pub saving_bot: bool,
     /// The team the account's deletion named, opened once the teams load.
     pub team_to_open: Option<String>,
+}
+
+/// An app's visibility button, an IconButton in the source: the globe in the alive green, which its
+/// `text-duvet-alive-text!` keeps at rest and under the pointer, or the lock in the icon button's own inks. Its glyph,
+/// the glyph's ink at rest, then its fill and its glyph's ink under the pointer.
+fn visibility_look(public: bool, c: &Palette) -> (&'static str, Hsla, Hsla, Hsla) {
+    let (ink, fill, lit) = ui::icon_button_inks(false, public.then_some(c.alive_text), c);
+    (if public { "globe" } else { "lock" }, ink, fill, lit)
 }
 
 impl AppView {
@@ -878,6 +886,7 @@ impl AppView {
         let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
         let public = app.public;
         let visibility = if public { t("settings_app_public") } else { t("settings_app_private") };
+        let (glyph, ink, hover, hover_ink) = visibility_look(public, &th.c);
         card = card.child(
             div()
                 .flex()
@@ -906,10 +915,10 @@ impl AppView {
                                 .justify_center()
                                 .rounded(radius::TILE)
                                 .cursor_pointer()
-                                .hover(|s| s.bg(th.c.hover))
+                                .lit_hover(move |s| s.bg(hover))
                                 .tooltip(ui::tooltip::tip(visibility, None))
                                 .on_click(cx.listener(move |this, _, _, cx| this.patch_app(&a1.id, json!({ "public": !public }), "settings_app_visibility_failed", cx)))
-                                .child(ui::lucide(if public { "globe" } else { "lock" }, 15., if public { th.c.alive_text } else { th.c.ink2 })),
+                                .child(ui::lit_lucide(glyph, 15., ink, hover_ink)),
                         )
                         .child(ui::icon_button(SharedString::from(format!("app-edit-{}", app.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, _, cx| {
                             let name = this.dev_input(t("settings_app_name"), None, cx);
@@ -1093,5 +1102,25 @@ impl AppView {
             block = block.child(div().flex().child(save));
         }
         block.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::{Mode, Theme};
+
+    /// An app's visibility lights as the icon button it is in the source (#305): the lock in the second ink, and the
+    /// first under the pointer; the globe in the alive green at rest and under the pointer, its caller's `!`; both on
+    /// the hover's fill. The glyph is an `svg`, which a `.hover` never reaches: it lights as a `lit_part`.
+    #[test]
+    fn an_apps_visibility_lights_as_an_icon_button() {
+        let c = Theme::new(Mode::Dark).c;
+        assert_eq!(super::visibility_look(false, &c), ("lock", c.ink2, c.hover, c.ink));
+        assert_eq!(super::visibility_look(true, &c), ("globe", c.alive_text, c.hover, c.alive_text));
+        let file = include_str!("developer.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let button = &code[code.find("\"app-vis-{}\"").unwrap()..];
+        let button = &button[..button.find("\"app-edit-{}\"").unwrap()];
+        assert!(button.contains(".lit_hover(move |s| s.bg(hover))") && button.contains(".child(ui::lit_lucide(glyph, 15., ink, hover_ink))"), "{button}");
     }
 }
