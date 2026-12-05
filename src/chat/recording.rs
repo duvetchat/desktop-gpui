@@ -13,7 +13,7 @@ use crate::shell::AppView;
 use crate::store::messages::{DraftFile, Outgoing};
 use crate::store::store;
 use crate::theme::Theme;
-use crate::ui::{self, LitHover};
+use crate::ui::{self, LitHover, focus::FocusStop};
 
 /// How often a recording says so to the room.
 const NOTICE_EVERY: Duration = Duration::from_secs(3);
@@ -131,7 +131,8 @@ impl AppView {
         .detach();
     }
 
-    /// The recording's row, in the field's place.
+    /// The recording's row, in the field's place. Its discard, pause and send are tab stops, as the source's buttons
+    /// are, which Tab out of the message list reaches (#339), Enter and Space pressing them.
     pub(crate) fn recording_row(&mut self, room: &str, th: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let r = self.recordings.get(room)?;
         let paused = r.paused();
@@ -143,7 +144,8 @@ impl AppView {
             .hover(move |s| s.bg(hover))
             .tooltip(ui::tooltip::tip(t("chat_recording_cancel"), None))
             .on_click(cx.listener(move |this, _, _, cx| this.cancel_recording(&r1, cx)))
-            .child(ui::lucide("trash-2", 18., th.c.danger));
+            .child(ui::lucide("trash-2", 18., th.c.danger))
+            .focus_stop(px(12.), None);
         let dot = div().size(px(9.)).flex_none().rounded_full().bg(if paused { th.c.ink2 } else { th.c.call_red });
         // rec-pulse: down to 35% halfway through each 1.2 s.
         let dot: AnyElement = if paused {
@@ -175,7 +177,8 @@ impl AppView {
             .lit_hover(move |s| s.bg(hover).text_color(hover_ink))
             .tooltip(ui::tooltip::tip(if paused { t("chat_recording_resume") } else { t("chat_recording_pause") }, None))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_recording_pause(&r2, cx)))
-            .child(ui::lit_lucide(if paused { "play-filled" } else { "pause-filled" }, 16., th.c.ink2, hover_ink));
+            .child(ui::lit_lucide(if paused { "play-filled" } else { "pause-filled" }, 16., th.c.ink2, hover_ink))
+            .focus_stop(px(12.), None);
         let send = div()
             .id("rec-send")
             .my(px(7.))
@@ -190,7 +193,8 @@ impl AppView {
             .cursor_pointer()
             .tooltip(ui::tooltip::tip(t("chat_recording_send"), None))
             .on_click(cx.listener(move |this, _, _, cx| this.send_recording(&r3, cx)))
-            .child(ui::lucide("arrow-up", 18., th.c.on_accent));
+            .child(ui::lucide("arrow-up", 18., th.c.on_accent))
+            .focus_stop(px(17.), None);
         Some(
             // The message box's field while it records: its hairline a border round its 48 px, 1 px out on each side
             // and pulled back by as much, its fill inside the line (#800).

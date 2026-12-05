@@ -444,6 +444,10 @@ impl AppView {
             self.close_message_menu(window, cx);
             return;
         }
+        // Tab and Shift+Tab move the focus nowhere while a dialog or a menu is open, as before the window had tab stops
+        // (#338): a Tab there would leave it for the stops behind. Noted before anything hears the key; step 4 keeps
+        // the focus inside them instead.
+        crate::ui::focus::hold(self.dialog_or_menu_open(cx));
         if !self.layout.keyboard_navigation || typing(context) || self.dialog_or_menu_open(cx) {
             return;
         }

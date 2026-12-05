@@ -289,7 +289,8 @@ impl AppView {
         Some(panel.into_any_element())
     }
 
-    /// The box in command mode.
+    /// The box in command mode. What its pick gives the focus to takes Tab out of the message list too (#339): its
+    /// first text field, a tab stop as every field is, else the row itself, a stop while none of its fields is.
     pub(crate) fn command_row(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let th = theme(cx).clone();
         let mode = self.room_views.get(room)?.command.as_ref()?;
@@ -299,7 +300,7 @@ impl AppView {
         let r_exit = room.to_string();
         let mut row = div()
             .id(SharedString::from(format!("command-{room}")))
-            .track_focus(&self.command_focus)
+            .track_focus(&self.command_focus.clone().tab_stop(mode.inputs.is_empty()))
             .flex()
             .flex_wrap()
             .items_center()

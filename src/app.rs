@@ -1,6 +1,7 @@
 //! The pages the window shows (routes/): the sign-in pages, the licenses, and the app itself. Each page asks for the
-//! next with a `Navigate` event; the router keeps one page at a time, as a full navigation of the source's window.
-use gpui::{AnyView, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div};
+//! next with a `Navigate` event; the router keeps one page at a time, as a full navigation of the source's window. It
+//! is the window's root, whose Tab and Shift+Tab walk every page's tab stops (ui::focus).
+use gpui::{AnyView, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, div};
 
 use crate::auth::forgot_password::ForgotPassword;
 use crate::auth::reset_password::ResetPassword;
@@ -131,7 +132,21 @@ impl Router {
 
 impl Render for Router {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(theme(cx).c.bg).child(self.page.clone())
+        // No dialog holds Tab until the app's view says so with its next key: a sign-in page has none.
+        crate::ui::focus::hold(false);
+        div()
+            .size_full()
+            .bg(theme(cx).c.bg)
+            // Tab and Shift+Tab that nothing under the focus took walk the window's tab stops (#338); every press the
+            // window gets is heard first, as it takes the keyboard's ring away.
+            .on_key_down(|ev: &gpui::KeyDownEvent, window, cx| {
+                if let Some(back) = crate::ui::focus::tab_key(&ev.keystroke) {
+                    cx.stop_propagation();
+                    crate::ui::focus::tab(back, window);
+                }
+            })
+            .child(crate::ui::focus::presses())
+            .child(self.page.clone())
     }
 }
 

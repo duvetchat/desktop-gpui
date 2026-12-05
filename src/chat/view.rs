@@ -413,8 +413,8 @@ enum TabTo {
 }
 
 /// Tab from the stop (`on` none) or from a button of its bar, which has `n` buttons (none while it shows no bar): into
-/// the bar and along it, then out of the list; Shift+Tab back along it to the message, and from the message nowhere the
-/// port has a stop.
+/// the bar and along it, then out of the list; Shift+Tab back along it to the message, and from the message on to the
+/// window's own Shift+Tab, which takes the focus to the stop before the list (#338).
 fn tab_to(on: Option<usize>, n: usize, back: bool) -> Option<TabTo> {
     match (on, back) {
         (None, false) if n > 0 => Some(TabTo::Button(0)),
@@ -440,6 +440,81 @@ fn reveal(list: &ListState, ix: usize, at: Option<gpui::Bounds<gpui::Pixels>>, n
         // message above its bottom, so one not wholly in view is cut at the top.
         list.scroll_to_reveal_item(ix);
     }
+}
+
+/// What a key scrolls a list by where rowKeys leaves the key to the browser, which scrolls the list's scroller (#340).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListScroll {
+    /// ↑ (false) or ↓ (true): a line.
+    Line(bool),
+    /// PgUp (false) or PgDn (true): a page.
+    Page(bool),
+    /// Home (false) or End (true): to the list's start or its end.
+    End(bool),
+}
+
+/// The keys rowKeys leaves to the browser, which scrolls the list by them: PgUp and PgDn anywhere in it, and ↑ ↓ Home
+/// End where they aren't the row's (`arrows`: on a button of its bar, or on its text, MESSAGE_BODY's own). None with a
+/// modifier, nor for Space, which Chat puts in the box.
+fn scroll_key(k: &gpui::Keystroke, arrows: bool) -> Option<ListScroll> {
+    let m = &k.modifiers;
+    if m.shift || m.alt || m.control || m.platform {
+        return None;
+    }
+    match k.key.as_str() {
+        "pageup" => Some(ListScroll::Page(false)),
+        "pagedown" => Some(ListScroll::Page(true)),
+        "up" if arrows => Some(ListScroll::Line(false)),
+        "down" if arrows => Some(ListScroll::Line(true)),
+        "home" if arrows => Some(ListScroll::End(false)),
+        "end" if arrows => Some(ListScroll::End(true)),
+        _ => None,
+    }
+}
+
+/// Chromium's scroll by a line, for the arrows (ScrollableArea::LineStep's kPixelsPerLineStep).
+const LINE_STEP: f32 = 40.;
+/// Chromium's scroll by a page, for PgUp and PgDn: seven eighths of what shows (ScrollableArea::PageStep's
+/// kMinFractionToStepWhenPaging), an eighth of it kept in sight.
+const PAGE_STEP: f32 = 0.875;
+
+/// Where a key's scroll takes a list whose top is `now` px down its content, `height` px of which show and `max` px of
+/// which are past what shows: within its ends.
+fn scrolled_to(s: ListScroll, now: gpui::Pixels, height: gpui::Pixels, max: gpui::Pixels) -> gpui::Pixels {
+    let to = match s {
+        ListScroll::Line(down) => now + if down { px(LINE_STEP) } else { -px(LINE_STEP) },
+        ListScroll::Page(down) => now + if down { height * PAGE_STEP } else { -(height * PAGE_STEP) },
+        ListScroll::End(down) => if down { max } else { px(0.) },
+    };
+    to.min(max).max(px(0.))
+}
+
+/// A key's scroll, made as the wheel's is (set_offset_from_scrollbar keeps the list within its ends, and following its
+/// end again once it's there), from where the list shows now: its end while it follows it, its logical top past its
+/// last item then.
+fn scroll_list(list: &ListState, s: ListScroll) {
+    let max = list.max_offset_for_scrollbar().height;
+    let now = (-list.scroll_px_offset_for_scrollbar().y).min(max);
+    let to = scrolled_to(s, now, list.viewport_bounds().size.height, max);
+    list.set_offset_from_scrollbar(gpui::point(px(0.), -to));
+}
+
+/// The items a list shows by the heights it measured, from the one at its top to the last whose top is above its
+/// bottom: what its scroll handler gets as its visible range, for a scroll the keys made, which it doesn't hear.
+fn in_view(list: &ListState) -> std::ops::Range<usize> {
+    let top = list.logical_scroll_top().item_ix;
+    let bottom = list.viewport_bounds().bottom();
+    let mut end = top;
+    while end < list.item_count() && list.bounds_for_item(end).is_some_and(|b| b.top() < bottom) {
+        end += 1;
+    }
+    top..end
+}
+
+/// handleScroll's pages: the older page once the list shows an item within 2 of its start, the newer one once it shows
+/// one within 2 of its end, of its `count` items (the chat's start and the room under its newest message among them).
+fn pages_for(in_view: &std::ops::Range<usize>, count: usize, has_more: bool, more_below: bool) -> (bool, bool) {
+    (has_more && in_view.start <= 2, more_below && in_view.end + 2 >= count)
 }
 
 /// Whether the row of `id` is MessageList's highlighted message as Chat hands it (`replyTo?.id ?? highlightedMessageId`):
@@ -1020,11 +1095,12 @@ impl AppView {
             let room = room.clone();
             let newest = newest.clone();
             list_state.set_scroll_handler(move |ev, _, cx| {
-                if ev.visible_range.start <= 2 && has_more {
+                let (older, newer) = pages_for(&ev.visible_range, ev.count, has_more, more_below);
+                if older {
                     let room = room.clone();
                     store(cx).update(cx, |s, cx| s.load_older(&room, cx));
                 }
-                if ev.visible_range.end + 2 >= ev.count && more_below {
+                if newer {
                     let room = room.clone();
                     store(cx).update(cx, |s, cx| s.load_newer(&room, cx));
                 }
@@ -2701,10 +2777,13 @@ impl AppView {
         };
         let mods = k.modifiers;
         let plain = !mods.shift && !mods.alt && !mods.control && !mods.platform;
-        // Tab and Shift+Tab: from the message along its bar, then on to the chat's box, which the list is followed by.
+        // Tab and Shift+Tab: from the message along its bar, then on to what the list is followed by in the window's
+        // order (#339): the chat's box, or what's drawn in its place, a command's or a recording's own stops, as the
+        // browser's Tab goes to the next element that takes the focus. The box, which isn't drawn then, would leave it
+        // on nothing.
         if k.key == "tab" && !mods.alt && !mods.control && !mods.platform {
             match tab_to(on, buttons.len(), mods.shift) {
-                Some(TabTo::Out) => self.focus_box(&l.room, window, cx),
+                Some(TabTo::Out) => crate::ui::focus::tab(false, window),
                 Some(to) => {
                     lf.bar_at = if let TabTo::Button(i) = to { Some(i) } else { None };
                     lf.keyboard = true;
@@ -2712,6 +2791,21 @@ impl AppView {
                 }
                 None => return false,
             }
+            return true;
+        }
+        // The keys rowKeys leaves to the browser, which scrolls the list by them (#340): PgUp and PgDn on the message
+        // and on a button of its bar, and ↑ ↓ Home End where they aren't the row's, on a button of its bar or on its
+        // text. The pages past where it goes come as its scroll would bring them; the focus stays where it is.
+        if let Some(scroll) = scroll_key(k, on.is_some() || (lf.text && !lf.keyboard)) {
+            scroll_list(&l.list, scroll);
+            let (older, newer) = pages_for(&in_view(&l.list), l.list.item_count(), l.has_more, l.more_below);
+            if older {
+                store(cx).update(cx, |s, cx| s.load_older(&l.room, cx));
+            }
+            if newer {
+                store(cx).update(cx, |s, cx| s.load_newer(&l.room, cx));
+            }
+            cx.notify();
             return true;
         }
         // A press put the focus on the message's text (#337): its Enter edits, and the row's arrows aren't its.
@@ -2813,13 +2907,6 @@ impl AppView {
             }
         }
         cx.notify();
-    }
-
-    /// What follows the list for Tab: its chat's box, which takes the focus.
-    fn focus_box(&self, room: &str, window: &mut Window, cx: &App) {
-        if let Some(v) = self.room_views.get(room) {
-            window.focus(&gpui::Focusable::focus_handle(v.input.read(cx), cx));
-        }
     }
 
     /// The focus back on a list's message `id`, on its bar's button `on` when there's one, as the keyboard puts it: where
@@ -3222,6 +3309,50 @@ mod tests {
         }
     }
 
+    // #340: the keys rowKeys leaves go to the browser, which scrolls the list's scroller by them: PgUp and PgDn on the
+    // message or on a button of its bar, and ↑ ↓ Home End on a button of its bar or on the message's text (on the
+    // message they're rowKeys' own), by a line (Chromium's 40 px), by seven eighths of what shows, or to an end, within
+    // the list's ends; the pages past where it goes come as the wheel's scroll brings them (handleScroll's). Space
+    // stays the box's, and a key with a modifier scrolls nothing.
+    #[test]
+    fn the_keys_the_row_leaves_scroll_the_list_as_the_browser_does() {
+        use super::{ListScroll, pages_for, scroll_key, scrolled_to};
+        use gpui::px;
+        let key = |k: &str| gpui::Keystroke::parse(k).expect("a keystroke");
+        assert_eq!(scroll_key(&key("pageup"), false), Some(ListScroll::Page(false)));
+        assert_eq!(scroll_key(&key("pagedown"), false), Some(ListScroll::Page(true)));
+        for k in ["up", "down", "home", "end", "space", "a", "shift-pagedown", "ctrl-pageup"] {
+            assert_eq!(scroll_key(&key(k), false), None, "{k} on the message");
+        }
+        assert_eq!(scroll_key(&key("up"), true), Some(ListScroll::Line(false)));
+        assert_eq!(scroll_key(&key("down"), true), Some(ListScroll::Line(true)));
+        assert_eq!(scroll_key(&key("home"), true), Some(ListScroll::End(false)));
+        assert_eq!(scroll_key(&key("end"), true), Some(ListScroll::End(true)));
+        assert_eq!(scroll_key(&key("pagedown"), true), Some(ListScroll::Page(true)));
+        for k in ["space", "enter", "alt-up", "ctrl-down", "shift-end"] {
+            assert_eq!(scroll_key(&key(k), true), None, "{k} on a button of the bar");
+        }
+        let (height, max) = (px(400.), px(1000.));
+        assert_eq!(scrolled_to(ListScroll::Line(true), px(100.), height, max), px(140.));
+        assert_eq!(scrolled_to(ListScroll::Line(false), px(10.), height, max), px(0.));
+        assert_eq!(scrolled_to(ListScroll::Page(false), px(600.), height, max), px(250.));
+        assert_eq!(scrolled_to(ListScroll::Page(true), px(900.), height, max), max);
+        assert_eq!(scrolled_to(ListScroll::End(false), px(600.), height, max), px(0.));
+        assert_eq!(scrolled_to(ListScroll::End(true), px(0.), height, max), max);
+        // handleScroll's pages, for the keys' scroll as for the wheel's: within 2 items of an end, while there's a
+        // page.
+        assert_eq!(pages_for(&(2..9), 40, true, true), (true, false));
+        assert_eq!(pages_for(&(3..38), 40, true, true), (false, true));
+        assert_eq!(pages_for(&(0..40), 40, false, false), (false, false));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let keys = &code[code.find("    fn list_key(").unwrap()..];
+        let scroll = keys.find("if let Some(scroll) = scroll_key(k, on.is_some() || (lf.text && !lf.keyboard)) {").unwrap();
+        assert!(keys.find("if k.key == \"tab\"").unwrap() < scroll && scroll < keys.find("if lf.text && !lf.keyboard {").unwrap());
+        assert!(keys.contains("scroll_list(&l.list, scroll);\n            let (older, newer) = pages_for(&in_view(&l.list), l.list.item_count(), l.has_more, l.more_below);"));
+        assert!(code.contains("let (older, newer) = pages_for(&ev.visible_range, ev.count, has_more, more_below);"));
+    }
+
     #[test]
     fn up_is_the_older_message_down_the_newer_and_home_and_end_go_to_the_ends() {
         use super::{RowKey, row_toward};
@@ -3249,7 +3380,7 @@ mod tests {
         assert_eq!(tab_stop(&[], None), None);
     }
 
-    // Tab from the message enters its bar and goes along it, then on to the box; Shift+Tab goes back to the message.
+    // Tab from the message enters its bar and goes along it, then out of the list; Shift+Tab goes back to the message.
     #[test]
     fn tab_goes_along_the_bar_then_out_and_shift_tab_back_to_the_message() {
         use super::{TabTo, tab_to};
@@ -3259,8 +3390,33 @@ mod tests {
         assert_eq!(tab_to(Some(3), 7, true), Some(TabTo::Button(2)));
         assert_eq!(tab_to(Some(0), 7, true), Some(TabTo::Message));
         assert_eq!(tab_to(None, 7, true), None);
-        // A message with no bar (a notice, a message still sending): from it to the box.
+        // A message with no bar (a notice, a message still sending): from it out of the list.
         assert_eq!(tab_to(None, 0, false), Some(TabTo::Out));
+    }
+
+    // #339: Tab out of the list goes on to what follows it in the window's order, as the browser's Tab goes to the next
+    // element that takes the focus: the chat's box, a stop as the source's field is, or what's drawn in its place: a
+    // command's first text field, else its row, a stop while none of its fields is (where pickCommand puts the focus),
+    // or a recording's discard, pause and send, which are stops. It went to the box whatever was drawn, and a box that
+    // isn't drawn left the focus on nothing, which the window's root took back.
+    #[test]
+    fn tab_out_of_the_list_goes_to_whats_drawn_in_the_boxs_place() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let keys = &code[code.find("    fn list_key(").unwrap()..];
+        assert!(keys.contains("Some(TabTo::Out) => crate::ui::focus::tab(false, window),"));
+        assert!(!code.contains("fn focus_box("));
+        // What stands in the box's place, under the list.
+        assert!(code.contains("let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));"));
+        assert!(code.contains("Some(row) => d.child(row),\n                        None => d.child(crate::chat::composer::field("));
+        assert!(source(include_str!("../ui/message_box.rs")).contains("focus_handle: cx.focus_handle().tab_stop(true),"));
+        let command = source(include_str!("command_mode.rs"));
+        assert!(command.contains(".track_focus(&self.command_focus.clone().tab_stop(mode.inputs.is_empty()))"));
+        assert!(command.contains("let input = cx.new(|cx| TextInput::new(cx, o.description.clone()));"));
+        let recording = source(include_str!("recording.rs"));
+        let row = &recording[recording.find("pub(crate) fn recording_row(").unwrap()..recording.find("#[cfg(test)]").unwrap()];
+        assert_eq!(row.matches(".focus_stop(px(12.), None);").count(), 2, "discard and pause");
+        assert_eq!(row.matches(".focus_stop(px(17.), None);").count(), 1, "send, a round button");
     }
 
     fn row_of(message: crate::chat::model::GatewayMessage, mine: bool) -> super::Row {
