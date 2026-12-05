@@ -1,4 +1,4 @@
-//! ui/Sheet.svelte: a dialog in the window's middle on the strong glass, over a scrim. Its title in the large serif,
+//! ui/Sheet.svelte: a dialog in the window's middle on the floating card, over a scrim. Its title in the large serif,
 //! the close button at its right, then its body and its foot (buttons, the first pushed left). Escape and a click on
 //! the scrim close it.
 use gpui::{
@@ -64,13 +64,14 @@ fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
         .flex_col()
         .gap(px(12.))
         .rounded(px(24.))
-        // Its edge is a border inside its box, so its padding is 1 px less and what's inside stays put (#800).
+        // FLOATING_CARD (#808): its edge is a border inside its box, so its padding is 1 px less and what's inside
+        // stays put (#800).
         .p(px(15.))
         .relative()
-        .bg(crate::ui::glass_fill(th.c.glass_strong, &th.c))
+        .bg(th.c.card)
         .shadow(shadow)
         .border_1()
-        .border_color(th.c.glass_edge)
+        .border_color(th.c.line)
         .text_color(th.c.ink)
         .font_family(faces::SANS)
         .on_click(|_, _, cx| cx.stop_propagation())

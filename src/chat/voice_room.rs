@@ -1,8 +1,9 @@
 //! VoiceChannelView: a voice room in a pane. Its people as tiles in a grid (one, two or three columns), each their face
 //! with the live ring and its glow while they speak, and a label of their name with their mute or deafen mark; no one
-//! there, the shy mascot and "No one connected". Over its foot floats a glass bar: before joining, the room's name, how
-//! many are there with their faces, and Join (locked without ViewChannels and JoinVoice); joined, the controls: the
-//! microphone, the sound, the camera and the screen (with their views, phase 6's video), and Leave.
+//! there, the shy mascot and "No one connected". Over its foot floats a bar on the floating card, as its tiles are the
+//! card: before joining, the room's name, how many are there with their faces, and Join (locked without ViewChannels
+//! and JoinVoice); joined, the controls: the microphone, the sound, the camera and the screen (with their views, phase
+//! 6's video), and Leave.
 use gpui::{AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative};
 
 use crate::common::avatar_url;
@@ -174,13 +175,14 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                // GLASS's edge is a border inside the box, its padding 1 px less, so what's inside stays (#800).
+                // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less, so what's inside
+                // stays (#800).
                 .p(px(5.))
                 .rounded(px(18.))
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .child(media_button("vr-mic", if muted { "mic-off" } else { "mic" }, if snap.server_muted { t("call_server_muted") } else if muted { t("call_unmute") } else { t("call_mute") }, muted, true, false, !can_speak, &th).on_click(move |_, _, _| {
                     if can_speak {
                         crate::voice::toggle_mute();
@@ -294,15 +296,16 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap(px(16.))
-                // GLASS's edge is a border inside the box, its padding 1 px less, so what's inside stays (#800).
+                // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less, so what's inside
+                // stays (#800).
                 .py(px(7.))
                 .pr(px(7.))
                 .pl(px(15.))
                 .rounded(px(18.))
-                .bg(ui::glass_fill(th.c.glass, &th.c))
+                .bg(th.c.card)
                 .shadow(th.shadow.float.clone())
                 .border_1()
-                .border_color(th.c.glass_edge)
+                .border_color(th.c.line)
                 .child(div().relative().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().font_family(faces::SERIF).text_size(px(16.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(room_name.to_string())).child(who))
                 .child(div().relative().child(join))
                 .into_any_element()

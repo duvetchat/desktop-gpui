@@ -358,11 +358,11 @@ impl AppView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(20.))
-            // GLASS_STRONG, its edge a border inside its box: each padding along that edge is 1 px less (#800).
-            .bg(th.c.glass_strong)
+            // FLOATING_CARD (#808), its edge a border inside its box: each padding along that edge is 1 px less (#800).
+            .bg(th.c.card)
             .shadow(th.shadow.float.clone())
             .border_1()
-            .border_color(th.c.glass_edge)
+            .border_color(th.c.line)
             .text_color(th.c.ink)
             .font_family(crate::theme::faces::SANS)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

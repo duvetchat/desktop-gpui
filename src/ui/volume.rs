@@ -1,7 +1,8 @@
-//! VolumeControl.svelte: a speaker that shows the volume (muted, low, high) and, while it's pointed at, a glass panel
-//! above it with a vertical slider of the volume and its percentage. The panel opens 80 ms after the pointer reaches
-//! the speaker and closes 250 ms after it leaves both (bits-ui's LinkPreview delays); a press on the track sets the
-//! volume where it lands, and a drag follows the pointer anywhere in the window until the button is released.
+//! VolumeControl.svelte: a speaker that shows the volume (muted, low, high) and, while it's pointed at, a panel on the
+//! floating card above it with a vertical slider of the volume and its percentage. The panel opens 80 ms after the
+//! pointer reaches the speaker and closes 250 ms after it leaves both (bits-ui's LinkPreview delays); a press on the
+//! track sets the volume where it lands, and a drag follows the pointer anywhere in the window until the button is
+//! released.
 //!
 //! Each control's state is kept by its id, outside any view, so a message's player (drawn with no window at hand) has
 //! one as the playback bar's does. Past `STATES_KEPT` controls, those left alone (pointed at by nothing, closed, not
@@ -205,14 +206,14 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
                         .flex_col()
                         .items_center()
                         .gap(px(4.))
-                        // GLASS's edge is a border inside the box, its padding 1 px less (#800).
+                        // FLOATING_CARD (#808): its edge is a border inside the box, its padding 1 px less (#800).
                         .p(px(7.))
                         .pb(px(9.))
                         .rounded(radius::PANEL)
-                        .bg(crate::ui::glass_fill(th.c.glass, &th.c))
+                        .bg(th.c.card)
                         .shadow(th.shadow.float.clone())
                         .border_1()
-                        .border_color(th.c.glass_edge)
+                        .border_color(th.c.line)
                         .on_hover(move |on, _, cx| hovered(&panel_key, true, *on, cx))
                         .child(slider)
                         .child(div().text_size(px(10.5)).text_color(th.c.ink2).child(percent.clone())),
