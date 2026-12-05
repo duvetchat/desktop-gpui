@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
@@ -20,8 +20,8 @@ use crate::settings::account::Staged;
 use crate::settings::image_crop::CropTarget;
 use crate::settings::recipes::{self, Tone};
 use crate::shell::AppView;
-use crate::theme::{faces, radius, theme};
-use crate::ui::{self, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
+use crate::theme::{Palette, faces, radius, theme};
+use crate::ui::{self, LitHover, Size, Variant, text_input::{InputEvent, TextInput}, toast::Kind};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -45,6 +45,13 @@ pub fn webhook_urls(host: &str, id: &str, token: &str) -> (String, String) {
     let url = format!("{host}/api/webhooks/{id}/{token}");
     let github = format!("{url}/github");
     (url, github)
+}
+
+/// A webhook's Reset token, an icon button whose glyph turns to the warning colour under the pointer
+/// (`hover:text-duvet-warn!`): its glyph at rest, then its fill and its glyph under the pointer.
+fn reset_token_inks(c: &Palette) -> (Hsla, Hsla, Hsla) {
+    let (ink, fill, _) = ui::icon_button_inks(false, None, c);
+    (ink, fill, c.warn)
 }
 
 pub struct WebhooksForm {
@@ -505,6 +512,7 @@ impl AppView {
                         tv("room_webhook_created", &[("date", date.into())])
                     };
                     let (a, b, c, sp2, sp3) = (hook.clone(), hook.clone(), hook.clone(), space.clone(), space.clone());
+                    let (ink, fill, warn) = reset_token_inks(&th.c);
                     row = row
                         .child(pic)
                         .child(div().min_w_0().flex_1().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(hook.username.clone())).child(div().truncate().text_size(px(12.)).text_color(th.c.ink2).child(line)))
@@ -515,7 +523,21 @@ impl AppView {
                                 .opacity(0.)
                                 .group_hover(group, |s| s.opacity(1.))
                                 .child(ui::icon_button(SharedString::from(format!("hook-rename-{}", hook.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, window, cx| this.start_webhook_edit(holder, &a, window, cx)), cx).tooltip(ui::tooltip::tip(t("room_webhook_rename"), None)))
-                                .child(ui::icon_button(SharedString::from(format!("hook-reset-{}", hook.id)), "link-2", Size::Md, false, false, cx.listener(move |this, _, _, cx| this.reset_webhook_token(holder, &sp2, &b, cx)), cx).tooltip(ui::tooltip::tip(t("room_webhook_reset_token"), None)))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("hook-reset-{}", hook.id)))
+                                        .size(px(30.))
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(radius::TILE)
+                                        .cursor_pointer()
+                                        .lit_hover(move |s| s.bg(fill))
+                                        .tooltip(ui::tooltip::tip(t("room_webhook_reset_token"), None))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.reset_webhook_token(holder, &sp2, &b, cx)))
+                                        .child(ui::lit_lucide("link-2", 16., ink, warn)),
+                                )
                                 .child(recipes::danger_icon_button(SharedString::from(format!("hook-del-{}", hook.id)), "trash-2", cx).tooltip(ui::tooltip::tip(t("room_webhook_delete"), None)).on_click(cx.listener(move |this, _, _, cx| this.delete_webhook(holder, &sp3, &c, cx)))),
                         );
                 }
@@ -587,5 +609,19 @@ mod tests {
         let (url, github) = webhook_urls("https://api.duvet.chat", "w1", "tok");
         assert_eq!(url, "https://api.duvet.chat/api/webhooks/w1/tok");
         assert_eq!(github, "https://api.duvet.chat/api/webhooks/w1/tok/github");
+    }
+
+    /// A webhook's Reset token lights its glyph in the warning colour, on the hover's fill, as its
+    /// `hover:text-duvet-warn!` has it; the second ink at rest, as any icon button (#306). The glyph is an `svg`, which
+    /// a `.hover` never reaches: it lights as a `lit_part`.
+    #[test]
+    fn a_webhooks_reset_token_lights_in_the_warning_colour() {
+        let c = crate::theme::Theme::new(crate::theme::Mode::Dark).c;
+        assert_eq!(reset_token_inks(&c), (c.ink2, c.hover, c.warn));
+        let file = include_str!("webhooks.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let button = &code[code.find("\"hook-reset-{}\"").unwrap()..];
+        let button = &button[..button.find("\"hook-del-{}\"").unwrap()];
+        assert!(button.contains(".lit_hover(move |s| s.bg(fill))") && button.contains(".child(ui::lit_lucide(\"link-2\", 16., ink, warn))"), "{button}");
     }
 }
