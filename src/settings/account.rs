@@ -667,7 +667,7 @@ impl AppView {
             .when(hovered, |d| d.opacity(0.))
             .child(div().id("pc-avatar").group("pc-avatar").relative().size(px(80.)).rounded_full().overflow_hidden().child(face).child(av_over))
             // At the avatar's lower right, inside the ring's padding, as inside the source's border.
-            .child(crate::shell::sidebar::status_dot(choice, st.mobile_only(&me.id), Some(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.)));
+            .child(crate::shell::sidebar::status_dot(choice, st.mobile_only(&me.id), crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.)));
         let mut sunk = div()
             .mt(px(16.))
             .rounded(px(14.))

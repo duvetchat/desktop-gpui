@@ -12,7 +12,7 @@ use crate::common::avatar_url;
 use crate::i18n::{t, tv};
 use crate::model::{GatewayRole, Space};
 use crate::shell::AppView;
-use crate::shell::sidebar::status_dot;
+use crate::shell::sidebar::{Dot, status_dot};
 use crate::store::state::State;
 use crate::theme::{Theme, radius, theme};
 use crate::ui::{self, avatar::avatar};
@@ -373,7 +373,7 @@ impl AppView {
                                         .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
                                         .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
                                         .into_any_element(),
-                                    None => status_dot(m.status, m.mobile, Some(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
+                                    None => status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th).absolute().right(px(-2.)).bottom(px(-2.)).into_any_element(),
                                 })
                         })
                         .child({

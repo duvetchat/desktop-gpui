@@ -534,7 +534,7 @@ impl AppView {
                 .p(px(4.))
                 .bg(th.c.pop_ring)
                 .child(avatar(SharedString::from(format!("pf-av-{}", p.id)), p.avatar.clone(), &p.name, 80.))
-                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, Some(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))),
+                .child(crate::shell::sidebar::status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))),
         );
         body = body.child(actions).child(sunk);
         if can_message {
