@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `1bb4574` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `72b67b6` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `1bb4574` (version 1.2.24), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `72b67b6` (version 1.2.25), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -146,6 +146,7 @@ The source's commits from `4844d6f` to `1bb4574` (version 1.2.24), each checked 
 - ✅ Version 1.2.24 in `X-Duvet-Client` and the identify, and the port's own 0.2.22 ([#398](https://github.com/duvetchat/desktop-gpui/pull/398))
 - ✅ Appearance can reduce motion, as the system asks or on or off whatever it asks; with it reduced nothing moves, and a picture that moves keeps its first frame until the pointer is on it (desktop#821) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
 - ✅ What opens with an animation closes with one: menus, popovers, dialogs, sheets, the quick switcher, the image viewer, tooltips, toasts and notices come in as the source's do and leave as the mirror of their arrival, the page under them free at once (desktop#822) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
+- ✅ Version 1.2.25 in `X-Duvet-Client` and the identify, and the port's own 0.2.23 ([#404](https://github.com/duvetchat/desktop-gpui/pull/404))
 
 ## Found by using it
 
