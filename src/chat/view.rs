@@ -288,7 +288,8 @@ impl Drawn {
 
 /// What a row does with the keyboard's focus (#316): its list's part of the window, whose stop a press on the row moves
 /// to it; where its list's rows were drawn; and, on the stop, whether the keyboard put the focus there (its ring and its
-/// bar, :focus-visible) and on which button of its bar.
+/// bar, :focus-visible) and on which button of its bar. `more`: its message's More menu is open from this list
+/// (moreMenuFor, #368), which its bar's More shows picked and Esc gives the focus back to.
 #[derive(Clone)]
 pub struct RowFocus {
     pub region: gpui::EntityId,
@@ -296,6 +297,7 @@ pub struct RowFocus {
     pub stop: bool,
     pub keyed: bool,
     pub on: Option<usize>,
+    pub more: bool,
 }
 
 /// A list's keyboard focus (MessageList's lastFocusedId and focusedMessageId, #316), each pane's list its own.
@@ -889,6 +891,7 @@ impl AppView {
             .collect();
         keep_bars(&mut lf.bars, &shown, crate::chat::actions::bar_reactions);
         let deletes_notices = crate::chat::actions::can_delete_notices(room_id, &space_key, &st);
+        let more_on = crate::chat::actions::more_menu_for(self.message_menu.as_ref(), region);
         for row in rows.iter_mut() {
             let on_stop = stop.as_deref() == Some(row.message.id.as_str());
             row.bar = row_bar(row, lf.bars.get(&row.message.id), on_stop && keyed, deletes_notices);
@@ -896,7 +899,7 @@ impl AppView {
                 let n = row.bar.as_ref().map_or(0, Vec::len);
                 lf.bar_at = lf.bar_at.filter(|_| n > 0).map(|i| i.min(n - 1));
             }
-            row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None } });
+            row.focus = Some(RowFocus { region, drawn: lf.drawn.clone(), stop: on_stop, keyed: on_stop && keyed, on: if on_stop { lf.bar_at } else { None }, more: more_on == Some(row.message.id.as_str()) });
         }
         let handle = lf.handle.clone().tab_stop(!dialog && !rows.is_empty());
         // What its rows draw over the rows after them, painted after the list (#344).
@@ -3305,6 +3308,40 @@ mod tests {
         assert_eq!(menu.at, point(px(0.), px(340.)));
         assert_eq!(menu.anchor, Anchor::pointer(menu.at));
         assert_eq!(menu.from, Some((list, None)));
+    }
+
+    // #368: a message's More shows picked while its More menu is open (active={moreMenuFor === message.id}): the menu
+    // More opened, by the pointer or the keys, or the one the keys open on the row, under More (rowKeys sets moreMenuFor
+    // too); not a right-click's menu, nor the one the menu key opens on another button of the bar, and only in the list
+    // it was opened from.
+    #[test]
+    fn more_shows_picked_while_its_menu_is_open() {
+        use crate::chat::actions::{more_menu, more_menu_for};
+        use gpui::{bounds, point, px, size};
+        let (list, other) = (gpui::EntityId::from(7u64), gpui::EntityId::from(8u64));
+        let view = size(px(1440.), px(900.));
+        let message = crate::chat::model::GatewayMessage { id: "m1".into(), ..Default::default() };
+        let button = |x: f32| bounds(point(px(x), px(100.)), size(px(26.), px(26.)));
+        let drawn = super::Drawn { bar_of: "m1".into(), bar: (0..6).map(|i| button(800. + 27. * i as f32)).collect(), ..Default::default() };
+        let from_more = more_menu("r", "s", &message, false, button(935.), Some((list, 5)));
+        assert_eq!(more_menu_for(Some(&from_more), list), Some("m1"));
+        assert_eq!(more_menu_for(Some(&from_more), other), None, "another pane's list");
+        let keys = super::key_menu(&row_of(message.clone(), false), "r", "s", None, &drawn, view, list).unwrap();
+        assert_eq!(more_menu_for(Some(&keys), list), Some("m1"), "the row's keys open the More menu");
+        let on_button = super::key_menu(&row_of(message, false), "r", "s", Some(1), &drawn, view, list).unwrap();
+        assert_eq!(more_menu_for(Some(&on_button), list), None, "the menu key on Reply opens the context menu");
+        let mut right_click = from_more;
+        right_click.from = Some((list, None));
+        assert_eq!(more_menu_for(Some(&right_click), list), None);
+        assert_eq!(more_menu_for(None, list), None);
+        let actions = source(include_str!("actions.rs"));
+        let actions = &actions[..actions.find("mod tests {").unwrap()];
+        assert!(actions.contains("from: from.map(|r| (r, None)), reactions: None });"), "a right-click's menu has no place in the bar");
+        assert!(actions.contains("ui::icon_button(SharedString::from(format!(\"more-{}\", m.id)), \"ellipsis\", Size::Sm, more_open, false, |_, _, _| {}, cx)"));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let more_on = crate::chat::actions::more_menu_for(self.message_menu.as_ref(), region);"));
+        assert!(code.contains("more: more_on == Some(row.message.id.as_str()) });"));
     }
 
     // #316's wiring: the list is the tab stop, but under a dialog or while it's empty; it takes the keys while it has the

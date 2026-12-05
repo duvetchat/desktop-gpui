@@ -265,6 +265,14 @@ pub fn more_menu(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
     MessageMenu { room: room.to_string(), space: space.to_string(), message: m.clone(), at: at + gpui::point(px(0.), px(6.)), anchor, author: None, from: from.map(|(r, i)| (r, Some(i))), reactions: None }
 }
 
+/// moreMenuFor (#368): the message whose More menu is open in the list drawn in `region`, which its bar's More shows
+/// picked: the menu More opened, by the pointer or the keys, and the one the keys open on the row, under More (rowKeys
+/// sets moreMenuFor too); not a right-click's, nor the one the menu key opens on another button of the bar, which go by
+/// the list's context menu. More menus alone are opened from a place in the bar.
+pub fn more_menu_for(menu: Option<&MessageMenu>, region: gpui::EntityId) -> Option<&str> {
+    menu.filter(|mm| matches!(mm.from, Some((r, Some(_))) if r == region)).map(|mm| mm.message.id.as_str())
+}
+
 /// The hover bar, with its buttons as its row has them (`buttons`: its quick reactions in the order they took as it
 /// showed, #332; a notice's Delete, #333). Its row's place in its list (`focus`, #316) is where what a button opens gives
 /// the focus back; on the list's tab stop the bar says where its buttons were drawn, for the keys, and rings the one the
@@ -298,6 +306,8 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
     let drawn = keys.map(|k| k.drawn.clone()).unwrap_or_default();
     let ring_on = keys.filter(|k| k.keyed).and_then(|k| k.on);
     let region = focus.map(|f| f.region);
+    // active={moreMenuFor === message.id} (#368): More picked while the menu it opened is open.
+    let more_open = focus.is_some_and(|f| f.more);
     for (i, button) in buttons.iter().cloned().enumerate() {
         let press = {
             let (view, room, space, msg, button, from) = (view.clone(), room.to_string(), space.to_string(), m.clone(), button.clone(), region.map(|r| (r, i)));
@@ -334,7 +344,7 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
                 .into_any_element(),
             BarButton::More => {
                 let drawn = drawn.clone();
-                ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, false, false, |_, _, _| {}, cx)
+                ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, more_open, false, |_, _, _| {}, cx)
                     .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
