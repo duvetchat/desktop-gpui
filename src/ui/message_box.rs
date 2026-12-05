@@ -3,7 +3,8 @@
 //! whole, while the text keeps the IDs, as the source rebuilds its HTML from the raw text on every input.
 //!
 //! Enter sends; Shift+Enter puts one line break at the caret. While a suggestions menu is open, Up, Down, Tab, Enter
-//! and Escape are the menu's (`MessageBoxEvent::MenuKey`). Arrow Up in an empty box asks to edit the last message.
+//! and Escape are the menu's (`MessageBoxEvent::MenuKey`). Arrow Up in an empty box asks to edit the last message,
+//! alone, with Shift, with Alt and Shift, and with ⌘ on macOS (`edits_last`).
 //! It grows to 132 px, then scrolls; copying puts the names in the plain text and the raw text beside it.
 //!
 //! In the message box and a message's edit box (`formatting`), Ctrl or ⌘ with B, I or U, and with Shift and X, write
@@ -28,7 +29,7 @@ use crate::ui::edit_history::{EditHistory, EditStep};
 actions!(
     message_box,
     [
-        Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End,
+        Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, AltShiftUp, SelectAll, Home, End,
         SelectHome, SelectEnd, TextStart, TextEnd, SelectTextStart, SelectTextEnd, Paste, Cut, Copy, WordLeft, WordRight, SelectWordLeft, SelectWordRight, BackspaceWord, DeleteWord, Submit, Newline, Escape, Tab, Undo,
         Redo, SubmitArea
     ]
@@ -52,6 +53,8 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-right", SelectRight, ctx),
         KeyBinding::new("shift-up", SelectUp, ctx),
         KeyBinding::new("shift-down", SelectDown, ctx),
+        // Alt+Shift+↑ does nothing in the box but edit the last message from the empty box, as ↑ does there.
+        KeyBinding::new("alt-shift-up", AltShiftUp, ctx),
         KeyBinding::new("secondary-a", SelectAll, ctx),
         KeyBinding::new("secondary-v", Paste, ctx),
         KeyBinding::new("secondary-c", Copy, ctx),
@@ -106,6 +109,14 @@ pub enum MessageBoxEvent {
     Blurred,
     /// A paste's pictures, for the draft's files (handlePaste's clipboardData.files).
     Pasted(Vec<crate::store::messages::DraftFile>),
+}
+
+/// tryEditLastMessage: whether a key edits the user's last message, as ↑ alone does in the empty box with no suggestions
+/// menu open. ChatInput takes `e.key === "ArrowUp" && isEmpty && !e.ctrlKey`, ↑ with any modifier but Ctrl, so Shift+↑
+/// and Alt+Shift+↑ edit too (Alt+↑ alone is the previous chat, taken before the box), and so does ⌘↑, the text's start
+/// on macOS. `arrow` says whether the key is an ↑: the text's start is Ctrl+Home on Windows and Linux.
+fn edits_last(arrow: bool, empty: bool, menu_open: bool) -> bool {
+    arrow && empty && !menu_open
 }
 
 /// The names the chips show, by ID: a user or an emoji nobody knows shows its ID's first 8 characters, as the source.
@@ -845,8 +856,22 @@ impl MessageBox {
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        if edits_last(true, self.content.is_empty(), self.menu_open) {
+            cx.emit(MessageBoxEvent::EditLast);
+            return;
+        }
         let to = self.vertical(false).unwrap_or(0);
         self.select_to(to, cx);
+    }
+
+    /// Alt+Shift+↑ edits the last message from the empty box. Anywhere else it goes on as a key no binding has, as it
+    /// did before the box bound it.
+    fn alt_shift_up(&mut self, _: &AltShiftUp, _: &mut Window, cx: &mut Context<Self>) {
+        if edits_last(true, self.content.is_empty(), self.menu_open) {
+            cx.emit(MessageBoxEvent::EditLast);
+        } else {
+            cx.propagate();
+        }
     }
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
@@ -922,8 +947,13 @@ impl MessageBox {
         self.select_to(self.line_edge(true), cx);
     }
 
-    /// Ctrl+Home and End (Cmd+↑ and ↓ on macOS): the text's start or end; with Shift, the selection to it.
+    /// Ctrl+Home and End (Cmd+↑ and ↓ on macOS): the text's start or end; with Shift, the selection to it. ⌘↑ in the
+    /// empty box edits the last message, as ↑ does there.
     fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
+        if edits_last(cfg!(target_os = "macos"), self.content.is_empty(), self.menu_open) {
+            cx.emit(MessageBoxEvent::EditLast);
+            return;
+        }
         self.move_to(0, cx);
     }
 
@@ -1596,6 +1626,7 @@ impl Render for MessageBox {
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::alt_shift_up))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_word_left))
@@ -1856,5 +1887,38 @@ mod tests {
         let submit = &file[file.find("fn submit_area(").unwrap()..];
         let submit = &submit[..submit.find("\n    }\n").unwrap()];
         assert!(submit.contains("if (self.area || self.edits.is_some()) && self.marked_range.is_none() {"), "{submit}");
+    }
+
+    // ChatInput's tryEditLastMessage (#324): ↑ in the empty box edits the user's last message with any modifier but
+    // Ctrl, so Shift+↑, Alt+Shift+↑ and macOS's ⌘↑ ask for it as ↑ alone does; with text, or a menu open, they don't,
+    // and neither does Ctrl+Home, the text's start off macOS.
+    #[test]
+    fn shift_up_alt_shift_up_and_cmd_up_on_macos_edit_the_last_message_from_the_empty_box() {
+        assert!(edits_last(true, true, false));
+        assert!(!edits_last(true, false, false));
+        assert!(!edits_last(true, true, true));
+        assert!(!edits_last(false, true, false));
+        let keymap = gpui::Keymap::new(bindings());
+        let stack = [gpui::KeyContext::parse("MessageBox").expect("a context")];
+        let does = |keys: &str, action: &dyn gpui::Action| {
+            keymap.bindings_for_input(&[Keystroke::parse(keys).expect("a keystroke")], &stack).0.iter().any(|b| b.action().partial_eq(action))
+        };
+        assert!(does("up", &Up));
+        assert!(does("shift-up", &SelectUp));
+        assert!(does("alt-shift-up", &AltShiftUp));
+        assert_eq!(does("cmd-up", &TextStart), cfg!(target_os = "macos"));
+        assert_eq!(does("ctrl-home", &TextStart), !cfg!(target_os = "macos"));
+        let file = include_str!("message_box.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let handler = |name: &str| {
+            let at = &code[code.find(&format!("    fn {name}(")).unwrap()..];
+            at[..at.find("\n    }\n").unwrap()].to_string()
+        };
+        let edit = "cx.emit(MessageBoxEvent::EditLast);\n            return;\n        }";
+        assert!(handler("select_up").contains(&format!("if edits_last(true, self.content.is_empty(), self.menu_open) {{\n            {edit}\n        let to")));
+        assert!(handler("text_start").contains(&format!("if edits_last(cfg!(target_os = \"macos\"), self.content.is_empty(), self.menu_open) {{\n            {edit}\n        self.move_to(0, cx);")));
+        // Alt+Shift+↑ with text goes on as a key no binding has, as before the box bound it.
+        assert!(handler("alt_shift_up").contains("cx.emit(MessageBoxEvent::EditLast);\n        } else {\n            cx.propagate();\n        }"));
+        assert!(code.contains(".on_action(cx.listener(Self::alt_shift_up))"));
     }
 }
