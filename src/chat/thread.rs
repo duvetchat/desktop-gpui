@@ -242,7 +242,7 @@ impl AppView {
                     .text_color(th.c.ink2)
                     .child(ui::lucide("reply", 14., th.c.ink2))
                     .child(div().flex_none().child(crate::settings::recipes::rich_text(&line, FontWeight::SEMIBOLD, Some(th.c.ink))))
-                    .child(div().min_w_0().flex_1().truncate().font_family(crate::theme::faces::CONTENT).child(crate::chat::context_menus::reply_text(&m)))
+                    .child(div().min_w_0().flex_1().font_family(crate::theme::faces::CONTENT).child(crate::chat::markdown::render_line(m.content.as_deref().unwrap_or(""), &names.read_only(), 12.5, th.c.ink2, crate::chat::markdown::Tone::Page, &th, 0)))
                     .children(at.map(|mention| {
                         div()
                             .id("thr-mention")

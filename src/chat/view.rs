@@ -1078,6 +1078,8 @@ impl AppView {
             emojis: md_names.emojis.clone(),
             unknown_room: t("chat_room_unknown"),
         };
+        // The reply bar's line reads the message's names as its quote does, while a reply is on its way (desktop#819).
+        let reply_names = reply.is_some().then(|| md_names.read_only());
         // The box's placeholder follows the chat's name: a room or a group renamed.
         let placeholder = match &conversation {
             Some(c) => tv("people_conversation_placeholder", &[("name", crate::shell::pane::conversation_title(c, st.me()).into())]),
@@ -1224,7 +1226,7 @@ impl AppView {
             let menu = crate::chat::context_menus::reply_menu(cx.entity().downgrade(), crate::chat::context_menus::BoxOf::Chat(room_id.to_string()), link, name.clone(), mentions);
             let at = crate::chat::context_menus::reply_toggle(row, st.me(), mention);
             let line = crate::chat::context_menus::reply_line(row, st.me(), &name);
-            Some(reply_bar(room_id, &line, &crate::chat::context_menus::reply_text(row), at, menu, &th, cx))
+            Some(reply_bar(room_id, &line, row.content.as_deref().unwrap_or(""), reply_names.as_ref()?, at, menu, &th, cx))
         });
         // The box takes the focus as its room comes on screen (takeFocus), unless keyboard navigation opened the room
         // and goes on (keepNavigating).
@@ -2535,9 +2537,11 @@ pub fn encode(s: &str) -> String {
 }
 
 /// The reply bar over the box: who the reply is to, its @ toggle, and its ×.
-/// The chat's reply bar: the reply icon, whom it replies to (`line`: reply_line, the name in bold), the message's text cut
-/// to the line (`text`: reply_text), its @ where the reply may mention them (`at`: reply_toggle), and Cancel.
-fn reply_bar(room: &str, line: &str, text: &str, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
+/// The chat's reply bar: the reply icon, whom it replies to (`line`: reply_line, the name in bold), the message's text on
+/// one line as its quote draws it (`content` through renderMarkdownLine with `names`, desktop#819), its @ where the reply
+/// may mention them (`at`: reply_toggle), and Cancel.
+#[allow(clippy::too_many_arguments)]
+fn reply_bar(room: &str, line: &str, content: &str, names: &crate::chat::markdown::Names, at: Option<bool>, menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static, th: &Theme, cx: &mut Context<AppView>) -> AnyElement {
     let (r1, r2) = (room.to_string(), room.to_string());
     div()
         .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -2553,7 +2557,7 @@ fn reply_bar(room: &str, line: &str, text: &str, at: Option<bool>, menu: impl Fn
         .text_color(th.c.ink2)
         .child(ui::lucide("reply", 14., th.c.ink2))
         .child(div().flex_none().child(crate::settings::recipes::rich_text(line, FontWeight::SEMIBOLD, Some(th.c.ink))))
-        .child(div().min_w_0().flex_1().truncate().font_family(faces::CONTENT).child(text.to_string()))
+        .child(div().min_w_0().flex_1().font_family(faces::CONTENT).child(crate::chat::markdown::render_line(content, names, 12.5, th.c.ink2, Tone::Page, th, 0)))
         .children(at.map(|mention| {
             div()
                 .id("reply-mention")

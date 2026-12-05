@@ -105,13 +105,6 @@ pub fn reply_line(m: &GatewayMessage, me: Option<&str>, name: &str) -> String {
     crate::i18n::tv("chat_reply_to", &[("own", if own { "yes" } else { "no" }.into()), ("name", name.into())])
 }
 
-/// The reply bar's text of the message it replies to (draftBars' `replyTo.content`), the chat's and a thread's, on one
-/// line: each run of spaces and line breaks one space, as a line cut with an ellipsis (`white-space: nowrap`) lays it
-/// out, where GPUI would start a line at each break.
-pub fn reply_text(m: &GatewayMessage) -> String {
-    m.content.as_deref().unwrap_or("").split_ascii_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// repliedInThread: whether a message of a thread is replied to from it, as its Reply button is there: not a notice, a
 /// bot's ephemeral one, nor one still being sent (its ID is its nonce).
 pub fn replied_in_thread(m: &GatewayMessage) -> bool {
@@ -792,7 +785,7 @@ mod tests {
     }
 
     // #322: the reply bar reads, in a line, whom it replies to with the name in bold (chat_reply_to's b tag, which both
-    // bars draw through rich_text), then the message's own text on one line, cut to the bar by its box.
+    // bars draw through rich_text), then the message's own text on one line, drawn as its quote draws it (desktop#819).
     #[test]
     fn the_reply_bar_names_whom_it_replies_to_in_bold_then_their_message_on_one_line() {
         let theirs = GatewayMessage { author_id: Some(USER.into()), content: Some("  Lunch\nat **one**?\r\n\n\tok  ".into()), ..Default::default() };
@@ -809,9 +802,6 @@ mod tests {
         // One's own message: yourself, bold all the same.
         let own = bold(&reply_line(&theirs, Some(USER), "Ana"));
         assert!(own.len() == 1 && own[0] != "Ana");
-        // The text as written, its line breaks and runs of spaces one space each; nothing for a message without text.
-        assert_eq!(reply_text(&theirs), "Lunch at **one**? ok");
-        assert_eq!(reply_text(&GatewayMessage::default()), "");
         // Both bars, before their @ and ×: the reply icon, the line with its tag in the name's weight and ink, then the
         // text in the content's face.
         let view = include_str!("view.rs").replace("\r\n", "\n");
@@ -823,10 +813,14 @@ mod tests {
             let line = bar.find("crate::settings::recipes::rich_text(").unwrap();
             let text = bar.find("faces::CONTENT).child(").unwrap();
             assert!(icon < line && line < text);
-            assert!(bar[line..text].contains("FontWeight::SEMIBOLD, Some(th.c.ink))") && bar[line..text].contains(".truncate().font_family("));
+            assert!(bar[line..text].contains("FontWeight::SEMIBOLD, Some(th.c.ink))") && bar[line..text].contains(".flex_1().font_family("));
         }
-        assert!(view.contains("reply_bar(room_id, &line, &crate::chat::context_menus::reply_text(row), at, menu, &th, cx)"));
-        assert!(thread_bar.contains(".child(crate::chat::context_menus::reply_text(&m))"));
+        // The message's text through renderMarkdownLine (render_line) with the chat's names, which take no clicks of their
+        // own there: its emojis, mentions, rooms and markdown drawn, where it was its raw text (desktop#819).
+        assert!(view.contains("let reply_names = reply.is_some().then(|| md_names.read_only());"));
+        assert!(view.contains("reply_bar(room_id, &line, row.content.as_deref().unwrap_or(\"\"), reply_names.as_ref()?, at, menu, &th, cx)"));
+        assert!(chat_bar.contains(".child(crate::chat::markdown::render_line(content, names, 12.5, th.c.ink2, Tone::Page, th, 0))"));
+        assert!(thread_bar.contains(".child(crate::chat::markdown::render_line(m.content.as_deref().unwrap_or(\"\"), &names.read_only(), 12.5, th.c.ink2, crate::chat::markdown::Tone::Page, &th, 0))"));
     }
 
     #[test]
