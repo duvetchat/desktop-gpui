@@ -8,7 +8,10 @@ pub struct Tooltip(pub SharedString, pub Option<SharedString>);
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let th = theme(cx);
-        div().pl(px(6.)).pt(px(6.)).child(
+        // tip-in, and tip-out once GPUI no longer shows it (#400).
+        div().pl(px(6.)).pt(px(6.)).child(crate::motion::surface(
+            crate::motion::Surface::Tip,
+            "tip",
             div()
                 .flex()
                 .items_center()
@@ -26,7 +29,7 @@ impl Render for Tooltip {
                 .font_weight(FontWeight::MEDIUM)
                 .child(div().truncate().child(self.0.clone()))
                 .children(self.1.clone().map(|k| div().text_color(th.c.tip_dim).child(k))),
-        )
+        ))
     }
 }
 

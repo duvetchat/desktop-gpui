@@ -541,7 +541,8 @@ impl AppView {
             .child(div().flex_none().px(px(15.)).pt(px(13.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
             .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(7.)).pb(px(7.)).child(body));
         Some(
-            gpui::deferred(ui::floating::floating(at).child(panel))
+            // float-in and fade-in, and float-out once it's closed (#400).
+            gpui::deferred(ui::floating::floating(at).child(crate::motion::surface(crate::motion::Surface::Float, "calls-popover-shown", panel)))
                 .with_priority(1)
                 .into_any_element(),
         )

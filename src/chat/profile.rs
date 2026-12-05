@@ -600,7 +600,10 @@ impl AppView {
         // inside the window.
         let drawn = if height.get() > 0. { height.get() } else { 620. };
         let top = (f32::from(open.at.y)).min(f32::from(vp.height) - drawn - 10.).max(10.);
-        Some(
+        // float-in and fade-in, and float-out once it's closed (#400).
+        Some(crate::motion::surface(
+            crate::motion::Surface::Float,
+            "profile-shown",
             div()
                 .id("profile")
                 .absolute()
@@ -643,7 +646,7 @@ impl AppView {
                 .child(banner)
                 .child(body)
                 .into_any_element(),
-        )
+        ))
     }
 }
 

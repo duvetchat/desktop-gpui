@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, deferred, div, prelude::*, px, relative,
 };
 
+use crate::motion::{Surface, surface};
 use crate::theme::{faces, theme};
 use crate::ui::{self, Size};
 
@@ -110,7 +111,6 @@ fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
             .flex()
             .items_center()
             .justify_center()
-            .bg(th.c.scrim)
             .occlude()
             .on_key_down(move |ev: &KeyDownEvent, w, cx| {
                 if ev.keystroke.key == "escape" {
@@ -118,7 +118,10 @@ fn scrim(parts: SheetParts, on_close: Option<impl Fn(&mut Window, &mut App) + Cl
                 }
             })
             .when(parts.close_outside, |d| d.on_click(move |_, w, cx| close_scrim(w, cx)))
-            .child(card)
+            // The scrim and the card come and go each as its own (SCRIM's scrim-in and scrim-out, the card's sheet-in
+            // and sheet-out), side by side as the source's overlay and content are: the scrim's fade isn't the card's.
+            .child(surface(Surface::Scrim, "sheet-scrim-shade", div().absolute().top_0().left_0().size_full().bg(th.c.scrim)))
+            .child(surface(Surface::Sheet, "sheet-card", card))
 }
 
 pub fn sheet_text(text: impl Into<SharedString>, cx: &App) -> Div {

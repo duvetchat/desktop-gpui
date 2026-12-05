@@ -11,6 +11,7 @@ use gpui::{
 
 use super::recipes;
 use crate::i18n::t;
+use crate::motion::{Surface, surface};
 use crate::shell::AppView;
 use crate::theme::{radius, theme};
 use crate::ui::{self, Size, text_input::TextInput};
@@ -190,7 +191,6 @@ impl AppView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(th.c.scrim)
                 .occlude()
                 .on_key_down(move |ev: &KeyDownEvent, _, cx| {
                     if ev.keystroke.key == "escape" {
@@ -204,7 +204,9 @@ impl AppView {
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| close_scrim(this, cx));
                 })
-                .child(card),
+                // The scrim's scrim-in and scrim-out, and the card's sheet-in and sheet-out, each its own (#400).
+                .child(surface(Surface::Scrim, "settings-scrim-shade", div().absolute().top_0().left_0().size_full().bg(th.c.scrim)))
+                .child(surface(Surface::Sheet, "settings-card", card)),
         )
         // Under the dialogs, menus and toasts it opens (900 and up).
         .with_priority(800)

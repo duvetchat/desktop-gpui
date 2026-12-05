@@ -522,7 +522,7 @@ impl AppView {
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(f.notifications_field.get(), options, move |_, cx| {
+        Some(ui::select::select_menu(f.notifications_field.get(), options, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.overview() {
                     f.notifications_open = false;

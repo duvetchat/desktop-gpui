@@ -496,7 +496,10 @@ impl AppView {
         // MemberList's surface="popover": its status rings, offline names and banners' fade take the pop ring, the
         // card's colour (#808).
         let panel = self.members_panel(members, space, room, "popover", title, th.c.pop_ring, cx);
-        Some(
+        // float-in and fade-in, and float-out once it's closed (#400).
+        Some(crate::motion::surface(
+            crate::motion::Surface::Float,
+            "members-popover-shown",
             div()
                 .id("members-popover")
                 .absolute()
@@ -526,7 +529,7 @@ impl AppView {
                 }))
                 .child(panel)
                 .into_any_element(),
-        )
+        ))
     }
 }
 

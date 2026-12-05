@@ -422,7 +422,10 @@ impl AppView {
         let at = ui::floating::Anchor::new(open.at, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
         Some(
             gpui::deferred(
-                ui::floating::floating(at).child(
+                // float-in and fade-in, and float-out once it's closed (#400).
+                ui::floating::floating(at).child(crate::motion::surface(
+                    crate::motion::Surface::Float,
+                    "eye-list-shown",
                     div()
                         .id("eye-list")
                         .occlude()
@@ -446,7 +449,7 @@ impl AppView {
                         .flex()
                         .flex_col()
                         .children(items),
-                ),
+                )),
             )
             .with_priority(1000)
             .into_any_element(),

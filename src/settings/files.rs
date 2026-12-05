@@ -696,7 +696,7 @@ impl AppView {
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(f.location_bounds.get(), items, move |_, cx| {
+        Some(ui::select::select_menu(f.location_bounds.get(), items, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.files_of(&owner) {
                     f.location_open = false;

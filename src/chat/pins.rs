@@ -309,7 +309,10 @@ impl AppView {
         let left = (p.at.x - w).max(px(10.));
         let top = p.at.y + px(8.);
         let count = p.list.len();
-        Some(
+        // float-in and fade-in, and float-out once it's closed (#400).
+        Some(crate::motion::surface(
+            crate::motion::Surface::Float,
+            "pins-panel-shown",
             div()
                 .id("pins-panel")
                 .absolute()
@@ -349,7 +352,7 @@ impl AppView {
                 )
                 .child(list)
                 .into_any_element(),
-        )
+        ))
     }
 }
 

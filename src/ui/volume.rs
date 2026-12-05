@@ -196,7 +196,10 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
         let at = crate::ui::floating::Anchor::new(button_bounds, crate::ui::floating::Side::Top, crate::ui::floating::Align::Center, px(4.));
         out = out.child(
             deferred(
-                crate::ui::floating::floating(at).child(
+                // float-in and fade-in, and float-out once it's closed (#400).
+                crate::ui::floating::floating(at).child(crate::motion::surface(
+                    crate::motion::Surface::Float,
+                    SharedString::from(format!("{key}-panel-shown")),
                     div()
                         .id(SharedString::from(format!("{key}-panel")))
                         .occlude()
@@ -217,7 +220,7 @@ pub fn volume_control(id: &str, value: f32, track: f32, on_change: Rc<dyn Fn(f32
                         .on_hover(move |on, _, cx| hovered(&panel_key, true, *on, cx))
                         .child(slider)
                         .child(div().text_size(px(10.5)).text_color(th.c.ink2).child(percent.clone())),
-                ),
+                )),
             )
             .with_priority(1000),
         );

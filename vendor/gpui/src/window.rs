@@ -687,6 +687,10 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+    /// The surfaces painted (`Window::paint_moving`), and where in the scene each started.
+    pub(crate) surfaces: Vec<(SmallVec<[ElementId; 32]>, usize)>,
+    /// The pictures painted (`Window::paint_image`), and where in the scene each is, in the scene's order.
+    pub(crate) images: Vec<(usize, crate::ImageId)>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -733,6 +737,8 @@ impl Frame {
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
+            surfaces: Vec::new(),
+            images: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -755,6 +761,8 @@ impl Frame {
         self.input_handlers.clear();
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
+        self.surfaces.clear();
+        self.images.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -824,6 +832,90 @@ impl Frame {
     }
 }
 
+/// How a surface (`Window::paint_moving`) is moved as it comes or goes: its opacity, a scale about `origin`, a
+/// fraction of its bounds (`point(0.5, 0.5)` its middle), then a move by `offset`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceMotion {
+    /// What its opacity is multiplied by.
+    pub opacity: f32,
+    /// Its size, as a fraction of its own.
+    pub scale: f32,
+    /// Where in its bounds it scales about, as fractions of its width and height.
+    pub origin: Point<f32>,
+    /// How far it's moved.
+    pub offset: Point<Pixels>,
+}
+
+impl SurfaceMotion {
+    /// No motion: the surface as it's laid out.
+    pub const NONE: SurfaceMotion = SurfaceMotion {
+        opacity: 1.,
+        scale: 1.,
+        origin: Point { x: 0.5, y: 0.5 },
+        offset: Point { x: Pixels(0.), y: Pixels(0.) },
+    };
+
+    /// The motion `progress` of the way from none to this one.
+    pub fn at(&self, progress: f32) -> SurfaceMotion {
+        SurfaceMotion {
+            opacity: 1. + (self.opacity - 1.) * progress,
+            scale: 1. + (self.scale - 1.) * progress,
+            origin: self.origin,
+            offset: Point { x: Pixels(self.offset.x.0 * progress), y: Pixels(self.offset.y.0 * progress) },
+        }
+    }
+
+    fn in_scene(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> crate::scene::SceneMotion {
+        let about = |start: Pixels, len: Pixels, at: f32| (start.0 + len.0 * at) * scale_factor;
+        let x = about(bounds.origin.x, bounds.size.width, self.origin.x);
+        let y = about(bounds.origin.y, bounds.size.height, self.origin.y);
+        crate::scene::SceneMotion {
+            opacity: self.opacity,
+            scale: self.scale,
+            translate: Point {
+                x: x * (1. - self.scale) + self.offset.x.0 * scale_factor,
+                y: y * (1. - self.scale) + self.offset.y.0 * scale_factor,
+            },
+        }
+    }
+}
+
+/// How a surface leaves (`Window::paint_moving`): what it painted last goes on showing for `duration`, moved from no
+/// motion to `to` along `easing`.
+#[derive(Clone)]
+pub struct SurfaceLeave {
+    /// How long it takes to go.
+    pub duration: Duration,
+    /// Its progress, from 0 to 1, at each fraction of `duration`.
+    pub easing: Rc<dyn Fn(f32) -> f32>,
+    /// Where it ends.
+    pub to: SurfaceMotion,
+}
+
+/// A surface that can leave, as it painted last (`Window::paint_moving`).
+struct Leaving {
+    key: SmallVec<[ElementId; 32]>,
+    bounds: Bounds<Pixels>,
+    /// Where in its frame it was painted, which orders the surfaces leaving together.
+    order: usize,
+    capture: crate::scene::Capture,
+    leave: SurfaceLeave,
+    /// The first frame that didn't paint it.
+    started: Option<Instant>,
+}
+
+/// Takes a picture's frames out of `atlas`.
+fn remove_image(atlas: &dyn PlatformAtlas, data: &RenderImage) {
+    for frame_index in 0..data.frame_count() {
+        let params = RenderImageParams {
+            image_id: data.id,
+            frame_index,
+        };
+
+        atlas.remove(&params.into());
+    }
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -855,6 +947,9 @@ pub struct Window {
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
+    leaving: Vec<Leaving>,
+    /// The pictures dropped while a surface still showed them (`drop_image`), which go once none does.
+    held_images: Vec<Arc<RenderImage>>,
     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
@@ -1239,6 +1334,8 @@ impl Window {
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
+            leaving: Vec::new(),
+            held_images: Vec::new(),
             dirty_views: FxHashSet::default(),
             focus_listeners: SubscriberSet::new(),
             focus_lost_listeners: SubscriberSet::new(),
@@ -1682,7 +1779,13 @@ impl Window {
     }
 
     fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
+        let scale_factor = self.platform_window.scale_factor();
+        // duvet: what the surfaces leaving painted is in the old scale's pixels, so they go now; the refresh paints the
+        // live ones again, and the pictures held for them go after it (`drop_held_images`).
+        if scale_factor != self.scale_factor {
+            self.leaving.clear();
+        }
+        self.scale_factor = scale_factor;
         self.viewport_size = self.platform_window.content_size();
         self.display_id = self.platform_window.display().map(|display| display.id());
 
@@ -2090,8 +2193,118 @@ impl Window {
             tooltip_element.paint(self, cx);
         }
 
+        self.paint_leaving();
+        self.drop_held_images();
+
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
+    }
+
+    /// Paints what `f` paints as a surface that comes and goes (a menu, a dialog, a toast), `id` being its element's
+    /// and `bounds` its bounds: moved by `motion`, as its caller animates its arrival. With `leave`, what it painted
+    /// last is kept: once a frame paints no surface `id`, that goes on showing for `leave`'s time, moved as `leave`
+    /// says, over the frame, and takes no input, as nothing of it is in the frame but its look. A surface inside
+    /// another moves with it, and leaves on its own.
+    pub fn paint_moving(
+        &mut self,
+        id: &GlobalElementId,
+        bounds: Bounds<Pixels>,
+        motion: SurfaceMotion,
+        leave: Option<SurfaceLeave>,
+        f: impl FnOnce(&mut Self),
+    ) {
+        self.invalidator.debug_assert_paint();
+        let key = id.0.clone();
+        let order = self.next_frame.scene.len();
+        self.next_frame.surfaces.push((key.clone(), order));
+        let outer = self.next_frame.scene.motion;
+        self.next_frame.scene.motion = motion.in_scene(bounds, self.scale_factor).then(outer);
+        let images = self.next_frame.images.len();
+        if leave.is_some() {
+            // It paints about what it painted last: a Settings sheet is thousands of primitives a draw.
+            let last = self.leaving.iter().find(|l| l.key == key).map_or(0, |l| l.capture.primitives.len());
+            self.next_frame.scene.captures.push(crate::scene::Capture {
+                primitives: Vec::with_capacity(last),
+                ..Default::default()
+            });
+        }
+        f(self);
+        let mut capture = leave
+            .as_ref()
+            .and_then(|_| self.next_frame.scene.captures.pop());
+        if let Some(capture) = &mut capture {
+            // The pictures it shows: those painted in it, a cached view's replayed in it too (`reuse_paint`).
+            capture.images = self.next_frame.images[images..].iter().map(|(_, id)| *id).collect();
+        }
+        self.next_frame.scene.motion = outer;
+        let at = self.leaving.iter().position(|l| l.key == key);
+        match (leave, capture) {
+            (Some(leave), Some(capture)) => {
+                let leaving = Leaving { key, bounds, order, capture, leave, started: None };
+                match at {
+                    Some(at) => self.leaving[at] = leaving,
+                    None => self.leaving.push(leaving),
+                }
+            }
+            _ => {
+                if let Some(at) = at {
+                    self.leaving.remove(at);
+                }
+            }
+        }
+    }
+
+    /// Paints the surfaces leaving (`paint_moving`): those this frame didn't paint, as they painted last, over
+    /// the frame, until their time is up.
+    fn paint_leaving(&mut self) {
+        if self.leaving.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let mut leaving = mem::take(&mut self.leaving);
+        let painted = &self.next_frame.surfaces;
+        let elapsed = |l: &Leaving| {
+            l.started.map_or(0., |started| {
+                now.duration_since(started).as_secs_f32() / l.leave.duration.as_secs_f32()
+            })
+        };
+        leaving.retain_mut(|l| {
+            if painted.iter().any(|(key, _)| *key == l.key) {
+                l.started = None;
+                return true;
+            }
+            l.started.get_or_insert(now);
+            elapsed(l) < 1.
+        });
+        leaving.sort_by_key(|l| l.order);
+        let mut going = false;
+        for l in leaving.iter().filter(|l| l.started.is_some()) {
+            let progress = (l.leave.easing)(elapsed(l).clamp(0., 1.));
+            let motion = l.leave.to.at(progress).in_scene(l.bounds, self.scale_factor);
+            for primitive in &l.capture.primitives {
+                let mut primitive = primitive.clone();
+                motion.apply(&mut primitive);
+                self.next_frame.scene.insert_moved(primitive);
+            }
+            going = true;
+        }
+        self.leaving = leaving;
+        if going {
+            self.on_next_frame(|window, _| window.invalidator.set_dirty(true));
+        }
+    }
+
+    /// Takes out of the atlas the pictures whose drop waited for the surfaces showing them (`drop_image`), once none
+    /// of the surfaces painted or leaving (`paint_leaving`) shows them.
+    fn drop_held_images(&mut self) {
+        let (leaving, atlas) = (&self.leaving, &*self.sprite_atlas);
+        self.held_images.retain(|data| {
+            let shown = leaving.iter().any(|l| l.capture.images.contains(&data.id));
+            if !shown {
+                remove_image(atlas, data);
+            }
+            shown
+        });
     }
 
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
@@ -2331,9 +2544,27 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
+        let start = self.next_frame.scene.len();
         self.next_frame.scene.replay(
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
+        );
+        // The surfaces painted in what's reused are painted again with it.
+        for (key, index) in &self.rendered_frame.surfaces {
+            if (range.start.scene_index..range.end.scene_index).contains(index) {
+                self.next_frame
+                    .surfaces
+                    .push((key.clone(), start + index - range.start.scene_index));
+            }
+        }
+        // And so are its pictures, which a surface it's reused in shows (`paint_moving`).
+        let images = &self.rendered_frame.images;
+        let from = images.partition_point(|(index, _)| *index < range.start.scene_index);
+        let to = images.partition_point(|(index, _)| *index < range.end.scene_index);
+        self.next_frame.images.extend(
+            images[from..to]
+                .iter()
+                .map(|(index, id)| (start + index - range.start.scene_index, *id)),
         );
     }
 
@@ -3168,6 +3399,12 @@ impl Window {
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();
 
+        // duvet: a surface that can leave keeps the pictures painted in it in the atlas while it shows them
+        // (`paint_moving`, `drop_image`); one dropped while a surface showed it, drawn again, stays, as GPUI keeps one
+        // drawn again after its drop.
+        self.next_frame.images.push((self.next_frame.scene.len(), data.id));
+        self.held_images.retain(|held| held.id != data.id);
+
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
@@ -3203,17 +3440,16 @@ impl Window {
         });
     }
 
-    /// Removes an image from the sprite atlas.
+    /// Removes an image from the sprite atlas: at once, or once no surface leaving (`paint_moving`) shows it.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        for frame_index in 0..data.frame_count() {
-            let params = RenderImageParams {
-                image_id: data.id,
-                frame_index,
-            };
-
-            self.sprite_atlas.remove(&params.clone().into());
+        // duvet: a surface leaving draws what it painted last, its pictures' tiles too, until it's gone: a picture it
+        // shows goes then (`drop_held_images`), or a frame would draw a tile that's gone. A drop comes before the paint
+        // that makes the surfaces' new captures, so this looks at what they painted last, which `leaving` holds.
+        if self.leaving.iter().any(|l| l.capture.images.contains(&data.id)) {
+            self.held_images.push(data);
+            return Ok(());
         }
-
+        remove_image(&*self.sprite_atlas, &data);
         Ok(())
     }
 

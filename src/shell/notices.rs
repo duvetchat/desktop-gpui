@@ -558,7 +558,9 @@ impl AppView {
                 ]]
             })
         };
-        div()
+        // notice-in, and its `out:fly` 20 px up (#400).
+        let shown = SharedString::from(format!("notice-shown-{}", notice.id));
+        crate::motion::surface(crate::motion::Surface::Notice, shown, div()
             .id(SharedString::from(format!("notice-card-{}", notice.id)))
             .group(group.clone())
             .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -613,8 +615,7 @@ impl AppView {
                         }
                     }))
                     .child(ui::lucide("x", 13., th.c.ink2)),
-            )
-            .into_any_element()
+            ))
     }
 }
 

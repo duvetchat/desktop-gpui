@@ -333,7 +333,7 @@ impl AppView {
                         }), cx)
                     })
                     .collect();
-                select::select_menu(type_field.get(), items, close, cx)
+                select::select_menu(type_field.get(), items, None, close, cx)
             } else {
                 let mut items = vec![menu::check_item("room-cat-none", None, t("shell_room_category_none"), category.is_none(), cx.listener(|this, _, _, cx| {
                     if let Some(c) = this.create_room.as_mut() {
@@ -352,7 +352,7 @@ impl AppView {
                         cx.notify();
                     }), cx));
                 }
-                select::select_menu(category_field.get(), items, close, cx)
+                select::select_menu(category_field.get(), items, None, close, cx)
             }
         });
         Some(div().absolute().inset_0().child(sheet).children(options).into_any_element())

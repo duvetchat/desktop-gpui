@@ -156,7 +156,10 @@ impl AppView {
                 .top(px(62.))
                 .left(px(left))
                 .w(px(width))
-                .child(
+                // notice-in, and its `out:fly` 20 px up (#400).
+                .child(crate::motion::surface(
+                    crate::motion::Surface::Notice,
+                    "call-card-shown",
                     div()
                         .id("call-card")
                         .on_mouse_down(gpui::MouseButton::Right, menu)
@@ -193,7 +196,7 @@ impl AppView {
                                 .child(div().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).child(name)).child(line)),
                         )
                         .child(div().relative().child(buttons)),
-                )
+                ))
                 .into_any_element(),
         )
     }

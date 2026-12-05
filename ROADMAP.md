@@ -145,6 +145,7 @@ The source's commits from `4844d6f` to `1bb4574` (version 1.2.24), each checked 
 - ✅ A message of only a link shows the link above its preview, unless the preview is a picture, an image or a GIF (desktop#820) ([#395](https://github.com/duvetchat/desktop-gpui/pull/395))
 - ✅ Version 1.2.24 in `X-Duvet-Client` and the identify, and the port's own 0.2.22 ([#398](https://github.com/duvetchat/desktop-gpui/pull/398))
 - ✅ Appearance can reduce motion, as the system asks or on or off whatever it asks; with it reduced nothing moves, and a picture that moves keeps its first frame until the pointer is on it (desktop#821) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
+- ✅ What opens with an animation closes with one: menus, popovers, dialogs, sheets, the quick switcher, the image viewer, tooltips, toasts and notices come in as the source's do and leave as the mirror of their arrival, the page under them free at once (desktop#822) ([#401](https://github.com/duvetchat/desktop-gpui/pull/401))
 
 ## Found by using it
 

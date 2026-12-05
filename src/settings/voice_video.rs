@@ -403,7 +403,7 @@ impl AppView {
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(field, options, move |_, cx| {
+        Some(ui::select::select_menu(field, options, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.voice_form() {
                     f.open = None;

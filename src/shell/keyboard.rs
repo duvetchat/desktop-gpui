@@ -742,7 +742,9 @@ impl AppView {
                     .text_color(th.c.ink2)
                     .children(with_keys("keys_sheet_again", Some(keycaps(&["?".to_string()], !nav_on, &th)), Some(keycaps(&[m, "/".to_string()], false, &th)))),
             );
-        // Over the chats and their popovers' place, under the dialogs (z-[350]).
+        // Over the chats and their popovers' place, under the dialogs (z-[350]); it comes with fade-in and goes with its
+        // `out:fade` (#400).
+        let card = crate::motion::surface(crate::motion::Surface::Fade, "keys-sheet-shown", card);
         Some(deferred(div().absolute().top(px(96.)).left_0().w(vp.width).flex().justify_center().child(card)).with_priority(350).into_any_element())
     }
 

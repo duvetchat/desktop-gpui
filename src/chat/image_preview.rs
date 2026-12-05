@@ -180,8 +180,11 @@ impl AppView {
             focus.focus(window);
         }
         let _ = th;
-        // Over every sheet (Settings' Attachments open it too), under the toasts.
-        Some(gpui::deferred(
+        // Over every sheet (Settings' Attachments open it too), under the toasts; the whole viewer comes and goes as its
+        // backdrop does (scrim-in, scrim-out).
+        Some(gpui::deferred(crate::motion::surface(
+            crate::motion::Surface::Scrim,
+            "image-preview-shown",
             div()
                 .id("image-preview")
                 .track_focus(&focus)
@@ -250,7 +253,7 @@ impl AppView {
                 )
                 .child(toolbar)
                 .children(label),
-        )
+        ))
         .with_priority(1050)
         .into_any_element())
     }

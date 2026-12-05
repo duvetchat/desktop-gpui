@@ -471,7 +471,7 @@ impl AppView {
         let _ = window;
         // The list scrolls past 20rem, as the source's Select.Content.
         let options = vec![div().id("lang-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().children(options).into_any_element()];
-        Some(ui::select::select_menu(f.language.get(), options, move |_, cx| {
+        Some(ui::select::select_menu(f.language.get(), options, Some(crate::motion::Surface::Float), move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.media_form() {
                     f.language_open = false;

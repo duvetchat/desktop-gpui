@@ -78,7 +78,10 @@ impl AppView {
                 Kind::Info => None,
             };
             let hover = th.c.hover;
-            col = col.child(
+            // Each comes with toast-in and leaves with its `out:fly` 14 px down (#400).
+            col = col.child(crate::motion::surface(
+                crate::motion::Surface::Toast,
+                SharedString::from(format!("toast-shown-{id}")),
                 div()
                     .id(SharedString::from(format!("toast-{id}")))
                     .occlude()
@@ -138,7 +141,7 @@ impl AppView {
                             .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(id, cx)))
                             .child(ui::lucide("x", 13., th.c.ink2)),
                     ),
-            );
+            ));
         }
         // Over every sheet and menu, as the source's toasts are.
         Some(gpui::deferred(col).with_priority(1100).into_any_element())
