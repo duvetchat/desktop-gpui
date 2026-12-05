@@ -67,55 +67,79 @@ pub fn space_icon(src: Option<String>, name: &str, size: f32, th: &Theme) -> Any
     d.into_any_element()
 }
 
-/// Avatar (ui/Avatar.svelte): the picture with the presence dot every avatar of its size has (presence_size,
-/// presence_ring, #773) at its lower right, its colour reaching 1 px past the avatar's edge, ringed in `ring_color`.
-/// Offline is a hollow ring; anything else is drawn by status_dot, as every status dot is.
+/// Avatar (ui/Avatar.svelte): the picture with the presence dot every avatar of its size has (PRESENCE_DOTS, #773) at
+/// its lower right, ringed in `ring_color`. Every presence, offline's too, stands its ring and 1 px more past the
+/// avatar's corner (3 px, as every avatar drawn here has a 2 px ring), so its colour reaches 1 px past the avatar's
+/// edge. Offline is a hollow ring of the second ink inside that ring; anything else is drawn by status_dot, as every
+/// status dot is.
 pub fn with_presence(inner: AnyElement, size: f32, status: Option<u8>, mobile_only: bool, ring_color: gpui::Hsla, th: &Theme) -> AnyElement {
     let mut d = div().relative().size(px(size)).flex_none().child(inner);
     if let Some(st) = status {
-        let ring = presence_ring(size);
-        if st == 0 && !mobile_only {
-            let dot = presence_size(size);
-            d = d.child(div().absolute().right(px(-1.)).bottom(px(-1.)).size(px(dot)).rounded_full().bg(ring_color).border_2().border_color(th.c.ink2).child(ui::ring(ring, ring_color, px(dot / 2.))));
+        let (width, ring) = presence_dot(Dot::Avatar(size));
+        let presence = if st == 0 && !mobile_only {
+            // A hollow ring of the second ink, inside the ring of what's behind the avatar: the ring as padding round a
+            // 2 px line of ink2, with a hole of the ring's colour.
+            div().size(px(width)).rounded_full().p(px(ring)).bg(ring_color).child(div().size_full().rounded_full().border_2().border_color(th.c.ink2))
         } else {
-            // status_dot's ring is inside its width, where the hollow ring's is outside it: it stands the ring's width
-            // further out, so its colour too reaches 1 px past the avatar's edge.
-            d = d.child(status_dot(st, mobile_only, Some(size), ring_color, th).absolute().right(px(-1. - ring)).bottom(px(-1. - ring)));
-        }
+            status_dot(st, mobile_only, Dot::Avatar(size), ring_color, th)
+        };
+        d = d.child(presence.absolute().right(px(-1. - ring)).bottom(px(-1. - ring)));
     }
     d.into_any_element()
 }
 
-/// PRESENCE_DOT (ui/recipes.ts): a presence dot's diameter where no avatar carries it, beside a status's name (the status
-/// menu, a DM's header): the smallest an avatar's dot is.
-pub const PRESENCE_DOT: f32 = 8.;
-
-/// presenceSize: a presence dot's diameter for an avatar's size, its colour without its ring (#773). The dot and its
-/// ring are a third of the avatar, as the members column's 35 px avatar has them, 12 px across with 8 of colour; never
-/// under PRESENCE_DOT. Every dot on an avatar takes its size from here, so avatars of one size have the same dot.
-pub fn presence_size(avatar: f32) -> f32 {
-    ((avatar / 3.).round() - 2. * presence_ring(avatar)).max(PRESENCE_DOT)
+/// Where a status dot stands, which gives it its size (StatusDot's `avatar` and `alone`): on an avatar of its size, or
+/// alone beside a status's name, with no ring, in a line (a DM's header) or in the status menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dot {
+    Avatar(f32),
+    Line,
+    Menu,
 }
 
-/// presenceRing: the width of the ring round a presence dot, in the colour of what's behind it: a twentieth of its
-/// avatar, 2 px at least (4 on a profile's 80 px avatar, as the ring round that avatar).
-pub fn presence_ring(avatar: f32) -> f32 {
-    (avatar / 20.).round().max(2.)
+/// PRESENCE_DOTS (ui/recipes.ts): a presence dot's size by the size of the avatar it sits on, for every avatar the app
+/// draws one on (#773): the avatar, the dot's width with its ring, and the ring, inside that width in the colour of
+/// what's behind the avatar. Every dot on an avatar (with_presence, status_dot) takes its size from here, so avatars of
+/// one size have the same dot wherever they are.
+pub const PRESENCE_DOTS: [(f32, f32, f32); 6] = [
+    // The Now section's online friends and the chats list: 12 px, 8 of them colour.
+    (26., 12., 2.),
+    (32., 12., 2.),
+    // The members list: 14 px, 10 of colour.
+    (35., 14., 2.),
+    // The profile row: 16 px, 12 of colour.
+    (36., 16., 2.),
+    // The Friends page: 13 px, 9 of colour.
+    (40., 13., 2.),
+    // A profile, its popover and its card: 27 px, its ring 4 as the ring round that avatar, 19 of colour.
+    (80., 27., 4.),
+];
+
+/// A status dot's width, its ring included, and its ring: an avatar's from PRESENCE_DOTS; alone (PRESENCE_DOTS_ALONE),
+/// with no ring, 8 px in a line and 14 px in the status menu, the members list's dot's width.
+pub fn presence_dot(dot: Dot) -> (f32, f32) {
+    match dot {
+        Dot::Line => (8., 0.),
+        Dot::Menu => (14., 0.),
+        // shortcut: an avatar size the table lacks gets the chats list's dot; give it its row when an avatar of a new
+        // size gets a presence.
+        Dot::Avatar(avatar) => PRESENCE_DOTS.iter().find(|&&(size, ..)| size == avatar).map_or((12., 2.), |&(_, width, ring)| (width, ring)),
+    }
 }
 
 /// StatusDot.svelte: the status as a dot, or, for someone only on their phone, the phone (2:3, its screen in the
-/// status's colour). On an avatar (`avatar`, its size) it has the size and the ring every avatar of that size gives it,
-/// the ring inside its width in `ring` (what's behind it); alone, beside a status's name, it is the 8 px dot with no
+/// status's colour). On an avatar (`Dot::Avatar`, its size) it has the size and the ring every avatar of that size
+/// gives it (PRESENCE_DOTS), the ring inside its width in `ring` (what's behind it); alone, beside a status's name, it
+/// has no ring, and the size of where it stands (PRESENCE_DOTS_ALONE). The phone is as wide as the dot, in the same
 /// ring. Do not disturb puts a bar across the dot, or across the phone's screen, in `ring`, so shape still tells it from
 /// online.
-pub fn status_dot(status: u8, mobile_only: bool, avatar: Option<f32>, ring: gpui::Hsla, th: &Theme) -> Div {
+pub fn status_dot(status: u8, mobile_only: bool, dot: Dot, ring: gpui::Hsla, th: &Theme) -> Div {
     let fill = match status {
         1 => th.c.alive,
         2 => th.c.danger,
         _ => th.c.ink2,
     };
-    let border = avatar.map_or(0., presence_ring);
-    let width = avatar.map_or(PRESENCE_DOT, presence_size) + 2. * border;
+    let (width, border) = presence_dot(dot);
     if mobile_only {
         return div().w(px(width)).h(px(width * 1.5)).rounded(px(width * 0.3)).border(px(border)).border_color(ring).bg(ring).child(
             div().size_full().rounded(px(width * 0.25)).bg(fill).px(relative(0.18)).pt(relative(0.2)).pb(relative(0.45)).child(
@@ -1521,26 +1545,60 @@ mod tests {
         assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100.), Some(90.));
     }
 
-    // desktop#773: a presence dot and its ring are a third of their avatar, the dot 8 px at least, so the sidebar's, the
-    // members column's and the profile row's are one dot (12 px across, 8 of colour); alone, beside a status's name, it
-    // is the 8 px dot with no ring.
+    // desktop#773: a presence dot's width, its ring included, and its ring, by the avatar it sits on (PRESENCE_DOTS):
+    // the profile row's 36 px avatar has a 16 px dot and the members list's 35 px one a 14 px dot, both ringed 2 px; the
+    // rest keep the sizes they had (12 px in the chats list and the Now section, 13 on the Friends page, 27 on a
+    // profile). With no avatar under it, it has no ring (PRESENCE_DOTS_ALONE): 8 px in a DM's header, 14 in the status
+    // menu.
     #[test]
-    fn a_presence_dot_and_its_ring_are_a_third_of_their_avatar() {
-        use super::{PRESENCE_DOT, presence_ring, presence_size};
-        let sizes = [16., 20., 26., 28., 32., 35., 36., 40., 48., 64., 80., 84.];
-        assert_eq!(sizes.map(presence_size), [8., 8., 8., 8., 8., 8., 8., 9., 12., 15., 19., 20.]);
-        assert_eq!(sizes.map(presence_ring), [2., 2., 2., 2., 2., 2., 2., 2., 2., 3., 4., 4.]);
-        assert_eq!([32., 35., 36.].map(|a| presence_size(a) + 2. * presence_ring(a)), [12.; 3]);
-        assert_eq!(sizes.map(presence_size).into_iter().fold(f32::MAX, f32::min), PRESENCE_DOT);
-        // Every dot on an avatar goes by that avatar's size; the status menu's and a DM header's stand alone.
-        let src = |s: &str| s.replace("\r\n", "\n");
-        assert!(src(include_str!("friends.rs")).contains("status_dot(st, mobile, Some(40.), th.c.bg, th)"));
-        assert!(src(include_str!("../chat/members.rs")).contains("status_dot(m.status, m.mobile, Some(MEMBER_AVATAR), ground, &th)"));
-        assert!(src(include_str!("../chat/profile.rs")).contains("status_dot(p.status, p.mobile, Some(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"));
-        assert!(src(include_str!("../settings/account.rs")).contains("Some(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))"));
-        assert!(src(include_str!("status_menu.rs")).contains("status_dot(status, false, None, th.c.pop_ring, th)"));
-        assert!(src(include_str!("../chat/conversation.rs")).contains("status_dot(1, *mobile_only, None, th.c.bg, th)"));
-        assert!(src(include_str!("now.rs")).contains("26.), 26., Some(*status), *mobile, th.c.sb_ring, &th)"));
+    fn a_presence_dots_size_and_ring_by_its_avatar_and_alone() {
+        use super::{Dot, PRESENCE_DOTS, presence_dot};
+        let sizes: [f32; 6] = [26., 32., 35., 36., 40., 80.];
+        assert_eq!(PRESENCE_DOTS.map(|(avatar, ..)| avatar), sizes);
+        assert_eq!(sizes.map(|a| presence_dot(Dot::Avatar(a))), [(12., 2.), (12., 2.), (14., 2.), (16., 2.), (13., 2.), (27., 4.)]);
+        assert_eq!([Dot::Line, Dot::Menu].map(presence_dot), [(8., 0.), (14., 0.)]);
+        assert_eq!(crate::chat::members::MEMBER_AVATAR, 35.);
+        // Every dot takes its size from the table: one on an avatar by that avatar's size, which the table has, and the
+        // DM header's and the status menu's as dots alone. Each place a dot is drawn is here, so a new one joins it.
+        // Each file is read up to its tests, which name what they look for.
+        let src = |s: &str| {
+            let s = s.replace("\r\n", "\n");
+            s[..s.find("mod tests {").unwrap_or(s.len())].to_string()
+        };
+        let places = [
+            (src(include_str!("friends.rs")), "status_dot(st, mobile, Dot::Avatar(40.), th.c.bg, th)"),
+            (src(include_str!("../chat/members.rs")), "status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th)"),
+            (src(include_str!("../chat/profile.rs")), "status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"),
+            (src(include_str!("../settings/account.rs")), "crate::shell::sidebar::Dot::Avatar(80.), th.c.bg, &th).absolute().right(px(4.)).bottom(px(4.))"),
+            (src(include_str!("../chat/conversation.rs")), "status_dot(1, *mobile_only, crate::shell::sidebar::Dot::Line, th.c.bg, th)"),
+            (src(include_str!("status_menu.rs")), "status_dot(status, false, crate::shell::sidebar::Dot::Menu, th.c.pop_ring, th)"),
+            (src(include_str!("now.rs")), "26.), 26., Some(*status), *mobile, th.c.sb_ring, &th)"),
+            (src(include_str!("sidebar.rs")), "with_presence(face, 32., status, mobile, th.c.sb_ring, &th)"),
+            (src(include_str!("sidebar.rs")), "with_presence(face, 36., Some(choice), st.mobile_only(&me.id), th.c.sb_ring, &th)"),
+            (src(include_str!("sidebar.rs")), "status_dot(st, mobile_only, Dot::Avatar(size), ring_color, th)"),
+        ];
+        for (text, call) in &places {
+            assert!(text.contains(call), "{call}");
+        }
+        let mut files = vec![];
+        crate::ui::menu::tests::sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut calls = 0;
+        for (_, text) in &files {
+            let code = text.split("mod tests {").next().unwrap_or_default();
+            for name in ["status_dot(", "with_presence("] {
+                calls += code.match_indices(name).filter(|(at, _)| !code[..*at].ends_with("fn ")).count();
+            }
+        }
+        assert_eq!(calls, places.len());
+        // Every presence, offline's hollow ring too, stands its ring and 1 px past the avatar's corner; the status menu's
+        // dot is centred on its status's two lines, in both of its menus.
+        let sidebar = src(include_str!("sidebar.rs"));
+        assert!(sidebar.contains("div().size(px(width)).rounded_full().p(px(ring)).bg(ring_color).child(div().size_full().rounded_full().border_2().border_color(th.c.ink2))"));
+        assert!(sidebar.contains("d = d.child(presence.absolute().right(px(-1. - ring)).bottom(px(-1. - ring)));"));
+        let menu = src(include_str!("status_menu.rs"));
+        assert!(menu.contains(".min_h(px(32.))\n        .flex()\n        .items_center()"));
+        assert!(menu.contains(".child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot("));
+        assert!(src(include_str!("sidebar_menus.rs")).contains("items.push(crate::shell::status_menu::status_choice("));
     }
 
     // desktop#774: the profile row's line is the custom status the user set, in Do not disturb as when online, the
