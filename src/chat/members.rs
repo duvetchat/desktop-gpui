@@ -337,6 +337,10 @@ impl AppView {
                             cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                 let at = ev.position();
                                 this.open_profile(&user, space.clone(), gpui::point(b.get().origin.x + px(9.), at.y - px(20.)), false, cx);
+                                // The row is its trigger, which the focus goes back to as it closes.
+                                if let Some(p) = this.profile.as_mut() {
+                                    p.anchored = false;
+                                }
                             })
                         })
                         .relative()
@@ -501,40 +505,44 @@ impl AppView {
         // MemberList's surface="popover": its status rings, offline names and banners' fade take the pop ring, the
         // card's colour (#808).
         let panel = self.members_panel(members, space, room, "popover", title, th.c.pop_ring, cx);
-        // float-in and fade-in, and float-out once it's closed (#400).
-        Some(crate::motion::surface(
-            crate::motion::Surface::Float,
-            "members-popover-shown",
-            div()
-                .id("members-popover")
-                .absolute()
-                .left(px(left))
-                .top(anchor.origin.y + anchor.size.height + px(8.))
-                .w(px(w))
-                .max_h(px(h))
-                .h(px(h))
-                .occlude()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(px(20.))
-                // FLOATING_CARD (#808), its edge a border inside its box, as the source's popover has it since #800,
-                // whose list keeps its own padding.
-                .bg(th.c.card)
-                .shadow(th.shadow.float.clone())
-                .border_1()
-                .border_color(th.c.line)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    // A member's menu over it takes the press first.
-                    if this.a_menu_is_open() {
-                        return;
-                    }
+        let popover = div()
+            .id("members-popover")
+            .absolute()
+            .left(px(left))
+            .top(anchor.origin.y + anchor.size.height + px(8.))
+            .w(px(w))
+            .max_h(px(h))
+            .h(px(h))
+            .occlude()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(20.))
+            // FLOATING_CARD (#808), its edge a border inside its box, as the source's popover has it since #800,
+            // whose list keeps its own padding.
+            .bg(th.c.card)
+            .shadow(th.shadow.float.clone())
+            .border_1()
+            .border_color(th.c.line)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // A member's menu over it takes the press first.
+                if this.a_menu_is_open() {
+                    return;
+                }
+                this.members_popover = None;
+                cx.notify();
+            }))
+            // Esc closes it, as a Popover's does.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     this.members_popover = None;
                     cx.notify();
-                }))
-                .child(panel)
-                .into_any_element(),
-        ))
+                }
+            }))
+            .child(panel);
+        // float-in and fade-in, and float-out once it's closed (#400). Its Popover keeps the focus (#267).
+        Some(crate::motion::surface(crate::motion::Surface::Float, "members-popover-shown", crate::ui::focus::scope(popover, crate::ui::focus::Opens::First)))
     }
 }
 

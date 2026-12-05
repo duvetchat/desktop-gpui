@@ -437,17 +437,13 @@ impl AppView {
             self.toggle_help(cx);
             return;
         }
-        // A message's menu takes no keys of its own: Esc closes it here, before anything that waits for menus hears the
-        // key, and the focus goes back to what opened it (#316).
+        // A message's menu: Esc closes it here, before anything that waits for menus hears the key, and the focus goes
+        // back to what opened it (#316). Its other keys are its own, as every menu's (#329).
         if ks.key == "escape" && self.message_menu.is_some() {
             cx.stop_propagation();
             self.close_message_menu(window, cx);
             return;
         }
-        // Tab and Shift+Tab move the focus nowhere while a dialog or a menu is open, as before the window had tab stops
-        // (#338): a Tab there would leave it for the stops behind. Noted before anything hears the key; step 4 keeps
-        // the focus inside them instead.
-        crate::ui::focus::hold(self.dialog_or_menu_open(cx));
         if !self.layout.keyboard_navigation || typing(context) || self.dialog_or_menu_open(cx) {
             return;
         }

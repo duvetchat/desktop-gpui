@@ -1267,7 +1267,7 @@ impl AppView {
                     .into_any_element(),
                 delete.into_any_element(),
             ];
-            out.push(ui::sheet::sheet(ui::sheet::SheetParts { title: tv("storage_bucket_files_title", &[("count", r.files.into())]).into(), description: None, body, foot, width: 448., lead: None, close_outside: true }, close, window, cx).into_any_element());
+            out.push(ui::sheet::dialog(ui::sheet::SheetParts { title: tv("storage_bucket_files_title", &[("count", r.files.into())]).into(), description: None, body, foot, width: 448., lead: None, close_outside: true }, close, window, cx).into_any_element());
         }
         out
     }

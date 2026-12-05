@@ -842,48 +842,44 @@ impl AppView {
             // Its row of reactions, ranked as the menu opens and kept while it's open (#332).
             let reactions = self.message_menu.as_mut().map(|mm| mm.reactions.get_or_insert_with(|| quick_reactions(&MENU_REACTIONS, &recent_emoji())).clone()).unwrap_or_default();
             let mut row = div().mb(px(6.)).pb(px(6.)).px(px(2.)).pt(px(2.)).flex().items_center().gap(px(2.)).border_b_1().border_color(th.c.line);
+            // Each a menu's item (DropdownMenu.Item), the keys' as the others' are, highlighted with the hover's fill.
+            let hover = th.c.hover;
             for emoji in reactions {
                 let (r, msg, e) = (room.clone(), m.clone(), emoji.clone());
-                let hover = th.c.hover;
-                row = row.child(
-                    div()
-                        .id(SharedString::from(format!("menu-react-{emoji}")))
-                        .size(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(10.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            quick_react(&r, &msg, &e, cx);
-                            this.message_menu = None;
-                            cx.notify();
-                        }))
-                        .child(crate::ui::twemoji::emoji_element(&emoji, 20.)),
-                );
-            }
-            let (r, id) = (room.clone(), m.id.clone());
-            let hover = th.c.hover;
-            row = row.child(
-                div()
-                    .id("msg-more-reactions")
-                    .ml_auto()
+                let react = div()
+                    .id(SharedString::from(format!("menu-react-{emoji}")))
                     .size(px(36.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .tooltip(ui::tooltip::tip(t("chat_reactions_more"), None))
-                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        quick_react(&r, &msg, &e, cx);
                         this.message_menu = None;
-                        let at = ev.position();
-                        this.open_picker(crate::chat::picker::Target::Reaction { room: r.clone(), message: id.clone(), from: None }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(18.), at.y - px(18.)), window, cx);
+                        cx.notify();
                     }))
-                    .child(ui::lucide("smile-plus", 18., th.c.ink2)),
-            );
+                    .child(crate::ui::twemoji::emoji_element(&emoji, 20.));
+                row = row.child(menu::entry(react, "", hover));
+            }
+            let (r, id) = (room.clone(), m.id.clone());
+            let more = div()
+                .id("msg-more-reactions")
+                .ml_auto()
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .tooltip(ui::tooltip::tip(t("chat_reactions_more"), None))
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    this.message_menu = None;
+                    let at = ev.position();
+                    this.open_picker(crate::chat::picker::Target::Reaction { room: r.clone(), message: id.clone(), from: None }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(18.), at.y - px(18.)), window, cx);
+                }))
+                .child(ui::lucide("smile-plus", 18., th.c.ink2));
+            row = row.child(menu::entry(more, "", hover));
             items.push(row.into_any_element());
             let (r, id) = (room.clone(), m.id.clone());
             items.push(menu::menu_item("msg-reply", Some("reply"), t("chat_reply"), None, false, false, cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx)), cx));
@@ -946,12 +942,19 @@ impl AppView {
                 let author = m.author();
                 let member_id = sp.as_ref().and_then(|s| s.members.iter().find(|x| x.user_id == author)).map(|x| x.id.clone());
                 let person = crate::chat::member_menu::person_of(&author, member_id.as_deref(), &name, is_bot, sp.as_ref());
-                let (sid, rid, view) = (space.clone(), room.clone(), view.clone());
+                let (sid, rid, view, closing) = (space.clone(), room.clone(), view.clone(), view.clone());
                 items.push(menu::sub_trigger("msg-author", Some("user"), name, open, panel, move |_, cx| {
                     let (person, sid, rid) = (person.clone(), sid.clone(), rid.clone());
                     let _ = view.update(cx, |this, cx| {
                         if let Some(menu) = this.message_menu.as_mut().filter(|m| m.author.is_none()) {
                             menu.author = Some(crate::chat::member_menu::MemberMenuState::new(person, Some(sid), Some(rid), at, true));
+                            cx.notify();
+                        }
+                    });
+                }, move |_, cx| {
+                    let _ = closing.update(cx, |this, cx| {
+                        if let Some(menu) = this.message_menu.as_mut().filter(|m| m.author.is_some()) {
+                            menu.author = None;
                             cx.notify();
                         }
                     });
@@ -1063,7 +1066,7 @@ impl AppView {
         let go = ui::button("confirm-go", if busy { c.busy_label.clone() } else { c.button.clone() }, Variant::Danger, Size::Md, busy, cx).min_w(px(80.)).on_click(cx.listener(|this, _, _, cx| this.run_confirmed(cx)));
         let view = cx.entity().downgrade();
         Some(
-            ui::sheet::sheet(
+            ui::sheet::dialog(
                 ui::sheet::SheetParts { title: c.title.clone().unwrap_or_else(|| t("dialog_confirm_title")).into(), description: None, body, foot: vec![div().flex_1().into_any_element(), cancel.into_any_element(), go.into_any_element()], width: 400., lead: None, close_outside: true },
                 move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.dismiss_confirm(cx));

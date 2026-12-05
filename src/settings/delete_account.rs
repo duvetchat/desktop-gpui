@@ -208,7 +208,7 @@ impl AppView {
         let go = go.child(label).on_click(cx.listener(|this, _, _, cx| this.confirm_delete_account(cx)));
         let view = cx.entity().downgrade();
         Some(
-            ui::sheet::sheet(
+            ui::sheet::dialog(
                 ui::sheet::SheetParts {
                     title: t("settings_delete_account_question").into(),
                     description: None,

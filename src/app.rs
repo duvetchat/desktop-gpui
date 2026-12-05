@@ -138,18 +138,21 @@ impl Router {
 }
 
 impl Render for Router {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // No dialog holds Tab until the app's view says so with its next key: a sign-in page has none.
-        crate::ui::focus::hold(false);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // What has the focus as the frame starts, which a dialog or a menu opening in it hands it back to (#267).
+        crate::ui::focus::frame_starts(window, cx);
         div()
             .size_full()
             .bg(theme(cx).c.bg)
-            // Tab and Shift+Tab that nothing under the focus took walk the window's tab stops (#338); every press the
-            // window gets is heard first, as it takes the keyboard's ring away.
+            // Every key the window gets is heard first, as the keys are in use from then on (a menu opens on its first
+            // item).
+            .capture_key_down(|_: &gpui::KeyDownEvent, _, _| crate::ui::focus::keys_used())
+            // Tab and Shift+Tab that nothing under the focus took walk the window's tab stops (#338), an open dialog's
+            // alone (#267); every press the window gets is heard first, as it takes the keyboard's ring away.
             .on_key_down(|ev: &gpui::KeyDownEvent, window, cx| {
                 if let Some(back) = crate::ui::focus::tab_key(&ev.keystroke) {
                     cx.stop_propagation();
-                    crate::ui::focus::tab(back, window);
+                    crate::ui::focus::tab(back, window, cx);
                 }
             })
             .child(crate::ui::focus::presses())

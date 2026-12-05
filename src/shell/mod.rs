@@ -10,7 +10,7 @@ mod open_chats;
 pub mod pane;
 mod panes;
 pub mod new_chat;
-mod create_chooser;
+pub(crate) mod create_chooser;
 mod add_space;
 pub mod invite;
 pub mod prompt;
@@ -432,8 +432,14 @@ impl AppView {
         cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
         // The focus a box or a field took goes back to the window as it goes (an edit closed, a dialog's field), as the
         // page's goes to its body, whose keys are the chats' (handleGlobalKeyDown): GPUI would leave it on nothing, where
-        // no key reaches the app's view.
-        cx.on_focus_lost(window, |this, window, _| this.focus.focus(window)).detach();
+        // no key reaches the app's view. A dialog or a menu that closed with it hands it back to what had it before it
+        // opened, as FocusScope's onCloseAutoFocus does (#267).
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !crate::ui::focus::lost(&this.focus, window, cx) {
+                this.focus.focus(window);
+            }
+        })
+        .detach();
         s.update(cx, |s, cx| s.connect(cx));
         let friend_query = cx.new(|cx| TextInput::new(cx, t("people_friends_search")));
         let add_id = cx.new(|cx| TextInput::new(cx, t("people_friends_user_id")));
