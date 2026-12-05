@@ -459,8 +459,10 @@ impl AppView {
         }
     }
 
-    /// onReply: the box replies to the message, mentioning its author, and takes the focus.
+    /// onReply: the box replies to the message, mentioning its author, and takes the focus. The box holds one thing at a
+    /// time: the edit open in the chat ends first, unless its save waits (handleReply, #327).
     pub(crate) fn start_reply(&mut self, room: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_edit(room, cx);
         if let Some(v) = self.room_views.get_mut(room) {
             v.reply = Some((id.to_string(), true));
             gpui::Focusable::focus_handle(v.input.read(cx), cx).focus(window);
@@ -1073,5 +1075,26 @@ mod tests {
             assert!(boxes[at..].split_once("\n    }\n").unwrap().0.contains(guard), "{f}");
         }
         assert!(boxes.contains("if focus_handle.is_focused(window) && !read_only {"));
+    }
+
+    // #327, handleReply and mention: the chat's box holds one thing at a time, so a reply picked (the bar's Reply, the
+    // menu's, keyboard navigation's r) and a member menu's Mention end the chat's open edit first, through cancelEdit,
+    // which keeps one whose save waits; Ctrl+↑'s reply step leaves the edit alone.
+    #[test]
+    fn a_reply_or_a_mention_ends_the_chats_edit_first() {
+        let actions = source(include_str!("actions.rs"));
+        let code = &actions[..actions.find("mod tests {").unwrap()];
+        let reply = &code[code.find("pub(crate) fn start_reply(").unwrap()..];
+        assert!(reply.starts_with("pub(crate) fn start_reply(&mut self, room: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {\n        self.close_edit(room, cx);\n"));
+        assert!(code.contains("BarButton::Reply => self.start_reply(room, &m.id, window, cx),"));
+        assert!(code.contains("cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx))"));
+        assert!(source(include_str!("../shell/keyboard.rs")).contains("(Command::Reply, Some((m, _))) => self.start_reply(&chat, &m.id, window, cx),"));
+        let menus = source(include_str!("member_menu.rs"));
+        let mention = &menus[menus.find("fn mention_in_room(").unwrap()..];
+        assert!(mention.starts_with("fn mention_in_room(&mut self, room: &str, user: &str, window: &mut Window, cx: &mut Context<Self>) {\n        self.close_edit(room, cx);\n"));
+        let shortcuts = source(include_str!("shortcuts.rs"));
+        let step = &shortcuts[shortcuts.find("pub(crate) fn chat_step(").unwrap()..shortcuts.find("pub(crate) fn edit_last(").unwrap()];
+        let reply_step = &step[step.find("let targets: Vec<String>").unwrap()..];
+        assert!(!reply_step.contains("close_edit") && !reply_step.contains("self.editing"));
     }
 }

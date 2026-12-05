@@ -370,8 +370,10 @@ impl AppView {
         self.prompt_dialog(t("people_display_name_prompt"), me.username.clone(), me.alias.clone().unwrap_or_default(), answer, window, cx);
     }
 
-    /// Mention: their mention at the end of the room's box, which takes the focus.
+    /// Mention: their mention at the end of the room's box, which takes the focus. The edit open in the chat gives the box
+    /// back first, unless its save waits (Chat's mention, #327).
     fn mention_in_room(&mut self, room: &str, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_edit(room, cx);
         let Some(view) = self.room_views.get(room) else { return };
         let input = view.input.clone();
         input.update(cx, |b, cx| {
