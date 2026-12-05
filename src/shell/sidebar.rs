@@ -129,7 +129,7 @@ pub fn status_dot(status: u8, mobile_only: bool, avatar: Option<f32>, ring: gpui
     )
 }
 
-fn section_head(title: String, th: &Theme) -> Div {
+pub(super) fn section_head(title: String, th: &Theme) -> Div {
     div().h(px(30.)).flex().items_end().px(px(10.)).pb(px(2.)).text_color(th.c.ink2).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(title)
 }
 
@@ -284,6 +284,8 @@ impl AppView {
                 .child(kbd(&crate::shell::shell_keys(crate::shell::ShellKey::Switcher), &th)),
         );
         let mut rows = div().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(12.));
+        // With the open chats set to a vertical list, the focused pane's lead the rows, whatever the filter (#341).
+        rows = rows.children(self.open_chats_section(&st, cx));
         for part in rows_of(filter) {
             rows = rows.child(match part {
                 Rows::Chats => self.chats_section(&st, filter, cx).into_any_element(),
@@ -438,6 +440,7 @@ impl AppView {
                 reorder: false,
                 tab: Some(crate::shell::pane::conversation_tab(conv, me.as_deref())),
                 source_leaf: None,
+                listed: false,
             };
             list = list.child(
                 div()

@@ -6,6 +6,7 @@ pub mod notices;
 pub mod room_drag;
 mod friends;
 mod now;
+mod open_chats;
 pub mod pane;
 mod panes;
 pub mod new_chat;

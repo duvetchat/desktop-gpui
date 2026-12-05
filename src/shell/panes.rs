@@ -140,7 +140,7 @@ fn empty_pane_tab(leaf: Option<&PaneLeaf>, halves: &[pane::StripHalf], friends: 
 
 impl AppView {
     /// TitleStrip: the tabs, New tab, then empty room that drags the window; while the tabs are hidden, Show tabs in
-    /// their place.
+    /// their place, and while the column lists them, New tab alone.
     pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
@@ -257,10 +257,9 @@ impl AppView {
         let tabs: Vec<AnyElement> = if self.layout.open_chats == "hidden" {
             vec![ui::icon_button("show-tabs", "panel-top", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_tabs(cx)), cx).tooltip(ui::tooltip::tip(t("shell_show_tabs"), Some(&shell_keys(ShellKey::ToggleTabs)))).into_any_element()]
         } else {
-            vec![
-                bar.into_any_element(),
-                ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element(),
-            ]
+            let new_tab = ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element();
+            // Listed in the spaces column instead (#341, open_chats.rs), the open chats leave the strip New tab alone.
+            if self.layout.open_chats == "vertical" { vec![new_tab] } else { vec![bar.into_any_element(), new_tab] }
         };
         div()
             .h(px(52.))
@@ -346,6 +345,7 @@ impl AppView {
             reorder: false,
             tab: Some(tab.clone()),
             source_leaf: Some(self.focused.clone()),
+            listed: false,
         };
         d.lit_hover(move |s| if idle { s.bg(hover).text_color(hover_ink) } else { s })
             .tooltip(ui::tooltip::tip(tip, None))
