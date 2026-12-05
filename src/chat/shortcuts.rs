@@ -408,7 +408,7 @@ mod tests {
         assert!(view.contains("MessageBoxEvent::EditLast if in_thread => {}\n                MessageBoxEvent::EditLast => this.edit_last(&room_id, window, cx),"));
         let shell = src(include_str!("../shell/mod.rs"));
         assert!(shell.contains(".on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.window_chat_key(ev, window, cx)))"));
-        assert!(shell.contains("cx.on_focus_lost(window, |this, window, _| this.focus.focus(window)).detach();"));
+        assert!(shell.contains("cx.on_focus_lost(window, |this, window, cx| {\n            if !crate::ui::focus::lost(&this.focus, window, cx) {\n                this.focus.focus(window);\n            }\n        })\n        .detach();"));
         let own = src(include_str!("shortcuts.rs"));
         let window_key = &own[own.find("pub(crate) fn window_chat_key(").unwrap()..];
         assert!(window_key.find("self.dialog_or_menu_open(cx)").unwrap() < window_key.find("self.focused_chat(cx)").unwrap());

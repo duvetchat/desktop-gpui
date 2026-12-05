@@ -408,6 +408,18 @@ impl AppView {
                 });
             }
         };
+        // What closes it, as ← in it does.
+        let close_sub = || {
+            let e = e.clone();
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = e.update(cx, |this, cx| {
+                    if let Some(m) = this.sidebar_menu.as_mut().filter(|m| m.sub_open) {
+                        m.sub_open = false;
+                        cx.notify();
+                    }
+                });
+            }
+        };
         // NotificationSubmenu: Default (a Space's or a room's, falling back to `inherited`), then each level.
         let notifications = |target: String, kind: u8, inherited: Option<u8>, cx: &mut Context<AppView>| -> AnyElement {
             let own = st.notification_levels.get(&target).copied();
@@ -435,7 +447,7 @@ impl AppView {
                     cx.notify();
                 }), cx));
             }
-            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, panel, open_sub(), cx)
+            menu::sub_trigger("sbm-notify", Some("bell"), t("shell_notifications"), sub_open, panel, open_sub(), close_sub(), cx)
         };
         let mut items: Vec<AnyElement> = vec![];
         match &of {
@@ -605,7 +617,7 @@ impl AppView {
                             }), cx)
                         })
                         .collect();
-                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), close_sub(), cx));
                 }
                 let c1 = channel.clone();
                 items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {
@@ -651,7 +663,7 @@ impl AppView {
                     if panel.is_empty() {
                         panel.push(menu::menu_item("sbm-split-none", None, t("shell_no_other_tabs"), None, false, true, |_, _, _| {}, cx));
                     }
-                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), cx));
+                    items.push(menu::sub_trigger("sbm-split", Some("columns-2"), t("shell_split_with"), sub_open, panel, open_sub(), close_sub(), cx));
                 }
                 let c1 = channel.clone();
                 items.push(item("split-chat", "", t("shell_split_with_chat"), None, false, false, Rc::new(move |this, window, cx| {

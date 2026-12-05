@@ -34,9 +34,8 @@ pub fn chosen_status(status: Option<u8>) -> u8 {
 /// A status as a menu's choice (statusLine): its dot, its name over its note, and the check on the chosen one; disabled
 /// while a choice is on its way (`saving`).
 #[allow(clippy::too_many_arguments)]
-pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chosen: bool, saving: bool, on_pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, th: &Theme) -> gpui::Stateful<gpui::Div> {
-    let tint = th.c.accent_tint;
-    div()
+pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chosen: bool, saving: bool, on_pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, th: &Theme) -> menu::Entry<gpui::Stateful<gpui::Div>> {
+    let row = div()
         .id(id)
         .min_h(px(32.))
         .flex()
@@ -51,7 +50,7 @@ pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chos
         .font_weight(FontWeight::MEDIUM)
         .text_color(th.c.ink)
         .when(saving, |d| d.opacity(0.45))
-        .when(!saving, |d| d.cursor_pointer().hover(move |s| s.bg(tint)).on_click(on_pick))
+        .when(!saving, |d| d.cursor_pointer().on_click(on_pick))
         // The menu's dot, alone (14 px, #773), centred on the status's name and the line under it, do not disturb's bar
         // in the menu's colour, the pop ring's, the card's (#808).
         .child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot(status, false, crate::shell::sidebar::Dot::Menu, th.c.pop_ring, th)))
@@ -65,7 +64,8 @@ pub fn status_choice(id: SharedString, status: u8, label: &str, note: &str, chos
                 .child(div().truncate().child(t(label)))
                 .child(div().text_size(px(11.)).line_height(relative(1.2)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(t(note))),
         )
-        .when(chosen, |d| d.child(ui::lucide("check", 15., th.c.accent_text).flex_none()))
+        .when(chosen, |d| d.child(ui::lucide("check", 15., th.c.accent_text).flex_none()));
+    menu::entry(row, t(label), th.c.accent_tint).skip(saving)
 }
 
 impl AppView {
@@ -445,7 +445,7 @@ mod tests {
         // The face in the icon's slot, the tick after the name.
         let menu = include_str!("../ui/menu.rs").replace("\r\n", "\n");
         let item = &menu[menu.find("pub fn face_item(").unwrap()..menu.find("pub fn sub_trigger(").unwrap()];
-        assert!(item.contains(".child(div().w(px(18.)).flex_none().flex().justify_center().child(face))\n        .child(div().flex_1().min_w_0().truncate().child(label.into()))\n        .when(checked, |d| d.child(super::lucide(\"check\", 15., th.c.accent_text).flex_none()))"));
+        assert!(item.contains(".child(div().w(px(18.)).flex_none().flex().justify_center().child(face))\n        .child(div().flex_1().min_w_0().truncate().child(label.clone()))\n        .when(checked, |d| d.child(super::lucide(\"check\", 15., th.c.accent_text).flex_none()))"));
         // The accounts are read as the menu opens, the one in use saved first as it is now.
         assert!(src.contains("Some(StatusMenuOpen { trigger: trigger.get(), accounts: me.as_ref().map(accounts::remember_current).unwrap_or_default() })"));
         assert!(!include_str!("sidebar_menus.rs").contains("account_switcher"));

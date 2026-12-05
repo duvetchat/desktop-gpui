@@ -2794,7 +2794,7 @@ impl AppView {
     /// the key.
     fn list_key(&mut self, region: gpui::EntityId, k: &gpui::Keystroke, l: &ListKeys, window: &mut Window, cx: &mut Context<Self>) -> bool {
         use crate::chat::actions::{BarButton, bar_buttons, bar_reactions, can_delete_notices, has_bar};
-        // A menu or a dialog over it has the keys (the port's menus take none).
+        // A menu or a dialog over it has the keys.
         if self.dialog_or_menu_open(cx) {
             return false;
         }
@@ -2820,7 +2820,7 @@ impl AppView {
         // on nothing.
         if k.key == "tab" && !mods.alt && !mods.control && !mods.platform {
             match tab_to(on, buttons.len(), mods.shift) {
-                Some(TabTo::Out) => crate::ui::focus::tab(false, window),
+                Some(TabTo::Out) => crate::ui::focus::tab(false, window, cx),
                 Some(to) => {
                     lf.bar_at = if let TabTo::Button(i) = to { Some(i) } else { None };
                     lf.keyboard = true;
@@ -2958,8 +2958,7 @@ impl AppView {
         }
     }
 
-    /// Esc on a message's menu, which takes no keys of its own: it closes, and the focus goes back to what opened it, its
-    /// row's More button or the row.
+    /// Esc on a message's menu: it closes, and the focus goes back to what opened it, its row's More button or the row.
     pub(crate) fn close_message_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.message_menu.take() else { return };
         if let Some((region, on)) = menu.from {
@@ -3478,7 +3477,7 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];
         let keys = &code[code.find("    fn list_key(").unwrap()..];
-        assert!(keys.contains("Some(TabTo::Out) => crate::ui::focus::tab(false, window),"));
+        assert!(keys.contains("Some(TabTo::Out) => crate::ui::focus::tab(false, window, cx),"));
         assert!(!code.contains("fn focus_box("));
         // What stands in the box's place, under the list.
         assert!(code.contains("let command_row = self.command_row(room_id, window, cx).or_else(|| self.recording_row(room_id, &th, cx));"));
@@ -3591,8 +3590,8 @@ mod tests {
         assert!(!bar.contains("this.start_reply(") && !bar.contains("quick_react(") && !bar.contains("this.open_picker("));
     }
 
-    // MessageList's menus are bits-ui's, which Esc closes and which give the focus back to their trigger: the port's menus
-    // take no keys, so the window's keys close a message's menu before anything that waits for menus hears Esc, and the
+    // MessageList's menus are bits-ui's, which Esc closes and which give the focus back to their trigger: the window's
+    // keys close a message's menu before anything that waits for menus hears Esc, the menu's own keys among them, and the
     // focus goes back to the More button, keyed, or to the row with its ring, whether a click or the keys opened it.
     #[test]
     fn esc_closes_a_messages_menu_and_gives_the_focus_back_to_what_opened_it() {

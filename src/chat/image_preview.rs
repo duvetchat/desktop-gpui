@@ -183,81 +183,80 @@ impl AppView {
         }
         let _ = th;
         // Over every sheet (Settings' Attachments open it too), under the toasts; the whole viewer comes and goes as its
-        // backdrop does (scrim-in, scrim-out).
-        Some(gpui::deferred(crate::motion::surface(
-            crate::motion::Surface::Scrim,
-            "image-preview-shown",
-            div()
-                .id("image-preview")
-                .track_focus(&focus)
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(vp.width)
-                .h(vp.height)
-                .occlude()
-                .bg(rgba(0x08080cf0))
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    this.preview = None;
-                    cx.notify();
-                }))
-                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
-                    let dy = ev.delta.pixel_delta(px(16.)).y;
-                    this.zoom(if dy > px(0.) { 1.15 } else { 1. / 1.15 }, cx);
-                }))
-                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-                    if let Some(p) = this.preview.as_mut() {
-                        if let Some((start, from)) = p.drag {
-                            if ev.pressed_button == Some(MouseButton::Left) {
-                                p.offset = gpui::point(from.x + ev.position.x - start.x, from.y + ev.position.y - start.y);
-                            } else {
-                                p.drag = None;
-                            }
-                            cx.notify();
+        // backdrop does (scrim-in, scrim-out). It keeps the focus as a Dialog's content does (#267): Tab goes round its
+        // tools, and the focus goes back as it closes to what had it before.
+        let viewer = div()
+            .id("image-preview")
+            .track_focus(&focus)
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(vp.width)
+            .h(vp.height)
+            .occlude()
+            .bg(rgba(0x08080cf0))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.preview = None;
+                cx.notify();
+            }))
+            .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                let dy = ev.delta.pixel_delta(px(16.)).y;
+                this.zoom(if dy > px(0.) { 1.15 } else { 1. / 1.15 }, cx);
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                if let Some(p) = this.preview.as_mut() {
+                    if let Some((start, from)) = p.drag {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            p.offset = gpui::point(from.x + ev.position.x - start.x, from.y + ev.position.y - start.y);
+                        } else {
+                            p.drag = None;
                         }
-                    }
-                }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    if let Some(p) = this.preview.as_mut() {
-                        p.drag = None;
                         cx.notify();
                     }
-                }))
-                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-                    match ev.keystroke.key.as_str() {
-                        "escape" => this.preview = None,
-                        "+" | "=" => this.zoom(1.3, cx),
-                        "-" => this.zoom(1. / 1.3, cx),
-                        "0" => this.reset_preview(cx),
-                        "]" | "right" => this.turn(true, cx),
-                        "[" | "left" => this.turn(false, cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if let Some(p) = this.preview.as_mut() {
+                    p.drag = None;
                     cx.notify();
-                }))
-                .child(
-                    div()
-                        .id("pv-image")
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(bw))
-                        .h(px(bh))
-                        .cursor_grab()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(p) = this.preview.as_mut() {
-                                p.drag = Some((ev.position, p.offset));
-                            }
-                        }))
-                        .child(picture.w(px(bw)).h(px(bh)).object_fit(ObjectFit::Contain)),
-                )
-                .child(toolbar)
-                .children(label),
-        ))
-        .with_priority(1050)
-        .into_any_element())
+                }
+            }))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "escape" => this.preview = None,
+                    "+" | "=" => this.zoom(1.3, cx),
+                    "-" => this.zoom(1. / 1.3, cx),
+                    "0" => this.reset_preview(cx),
+                    "]" | "right" => this.turn(true, cx),
+                    "[" | "left" => this.turn(false, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("pv-image")
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(bw))
+                    .h(px(bh))
+                    .cursor_grab()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(p) = this.preview.as_mut() {
+                            p.drag = Some((ev.position, p.offset));
+                        }
+                    }))
+                    .child(picture.w(px(bw)).h(px(bh)).object_fit(ObjectFit::Contain)),
+            )
+            .child(toolbar)
+            .children(label);
+        let scope = div().id("image-preview-scope").absolute().top_0().left_0().w(vp.width).h(vp.height).child(viewer);
+        Some(gpui::deferred(crate::motion::surface(crate::motion::Surface::Scrim, "image-preview-shown", crate::ui::focus::scope(scope, crate::ui::focus::Opens::First)))
+            .with_priority(1050)
+            .into_any_element())
     }
 }
 
