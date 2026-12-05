@@ -17,7 +17,7 @@ use crate::shell::{AppView, FriendsTab};
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
-use crate::ui::{self, LitHover, Size, Variant, avatar::avatar, text_input::{InputEvent, TextInput}};
+use crate::ui::{self, LitHover, Size, Variant, avatar::avatar, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
 #[derive(Default)]
 pub struct AddState {
@@ -43,7 +43,7 @@ fn sunk_well(th: &Theme) -> Div {
 }
 
 /// cardIconButtonClass: 36 px on a raised card, its glyph the danger's on hover for a removal.
-fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger: bool, th: &Theme) -> ui::Lit {
+fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger: bool, th: &Theme) -> ui::focus::Stop<ui::Lit> {
     let hover_ink = if danger { th.c.danger } else { th.c.ink };
     div()
         .id(id)
@@ -59,6 +59,7 @@ fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger:
         .cursor_pointer()
         .lit_hover(move |s| s.text_color(hover_ink))
         .child(ui::lit_lucide(glyph, 16., th.c.ink2, hover_ink))
+        .focus_stop(radius::ROW, None)
 }
 
 /// The `person` snippet: the 40 px avatar with its status dot, the name, then @username (or what they're doing).

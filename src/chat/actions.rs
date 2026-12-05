@@ -349,18 +349,23 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
                     .child(crate::ui::twemoji::emoji_element(emoji, 18.))
                     .into_any_element()
             }
+            // No stops of their own: the list walks its bar with its own keys, and the focus stays on the list (#316).
             BarButton::Add => ui::icon_button(SharedString::from(format!("react-add-{}", m.id)), "smile-plus", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .skip(true)
                 .tooltip(ui::tooltip::tip(t("chat_reaction_add"), None))
                 .into_any_element(),
             BarButton::Reply => ui::icon_button(SharedString::from(format!("reply-{}", m.id)), "reply", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .skip(true)
                 .tooltip(ui::tooltip::tip(t("chat_reply"), None))
                 .into_any_element(),
             BarButton::Edit => ui::icon_button(SharedString::from(format!("edit-{}", m.id)), "pencil", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .skip(true)
                 .tooltip(ui::tooltip::tip(t("chat_edit_message"), None))
                 .into_any_element(),
             BarButton::More => {
                 let drawn = drawn.clone();
                 ui::icon_button(SharedString::from(format!("more-{}", m.id)), "ellipsis", Size::Sm, more_open, false, |_, _, _| {}, cx)
+                    .skip(true)
                     .tooltip(ui::tooltip::tip(t("chat_message_more"), None))
                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();

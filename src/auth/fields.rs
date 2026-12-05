@@ -94,9 +94,10 @@ impl AuthNote {
 /// AuthSubmit: the primary button the width of the form, 40 tall, its spinner while busy.
 /// AuthSubmit: disabled while `disabled` or `busy`, and with a spinner beside its words only while `busy` (the form is
 /// being sent).
-pub fn submit(id: &'static str, label: String, busy: bool, disabled: bool, cx: &App) -> ui::Lit {
+pub fn submit(id: &'static str, label: String, busy: bool, disabled: bool, cx: &App) -> ui::focus::Stop<ui::Lit> {
     let th = theme(cx);
     let mut b = ui::button(id, "", Variant::Primary, Size::Md, busy || disabled, cx)
+        .ring_radius(px(12.))
         .w_full()
         .h(px(40.))
         .rounded(px(12.))

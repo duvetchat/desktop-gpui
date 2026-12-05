@@ -313,7 +313,7 @@ impl AppView {
                                     .opacity(0.)
                                     .group_hover(group, |s| s.opacity(1.))
                                     .child(ui::icon_button(SharedString::from(format!("{}-rename-{}", kind.path(), item.id)), "pencil", Size::Md, false, false, cx.listener(move |this, _, window, cx| this.start_rename(kind, &a, window, cx)), cx).tooltip(ui::tooltip::tip(t("space_item_rename"), None)))
-                                    .child(recipes::danger_icon_button(SharedString::from(format!("{}-del-{}", kind.path(), item.id)), "trash-2", cx).when(busy, |d| d.opacity(0.45)).tooltip(ui::tooltip::tip(t("space_item_delete"), None)).when(!busy, |d| d.on_click(cx.listener(move |this, _, _, cx| this.delete_item(&sid, kind, &b, cx))))),
+                                    .child(recipes::danger_icon_button(SharedString::from(format!("{}-del-{}", kind.path(), item.id)), "trash-2", cx).skip(busy).when(busy, |d| d.opacity(0.45)).tooltip(ui::tooltip::tip(t("space_item_delete"), None)).when(!busy, |d| d.on_click(cx.listener(move |this, _, _, cx| this.delete_item(&sid, kind, &b, cx))))),
                             );
                         }
                     }

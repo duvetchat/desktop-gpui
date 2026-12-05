@@ -18,7 +18,7 @@ use crate::shell::region;
 use crate::store::state::State;
 use crate::store::store;
 use crate::theme::{Mode, Theme, faces, radius, theme};
-use crate::ui::{self, LitHover, Size, avatar::avatar, menu, svg_image::svg_image};
+use crate::ui::{self, LitHover, Size, avatar::avatar, focus::FocusStop, menu, svg_image::svg_image};
 
 const HELLO_ON_LIGHT: &str = include_str!("../../assets/brand/mascot/light/hello.svg");
 const HELLO_ON_DARK: &str = include_str!("../../assets/brand/mascot/dark/hello.svg");
@@ -216,7 +216,9 @@ impl AppView {
                     .w(px(146.))
                     .px(px(10.))
                     .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("users", 14., th.c.ink)))
-                    .child(div().min_w_0().flex_1().truncate().child(t("shell_friends"))),
+                    .child(div().min_w_0().flex_1().truncate().child(t("shell_friends")))
+                    .focus_stop(px(11.), None)
+                    .ring_inside(px(1.)),
             );
         }
         let halves = pane::strip_halves(&self.root, &self.focused);
@@ -228,6 +230,10 @@ impl AppView {
             // gap it would go to: drawn in its new place while still held, it moved the tabs the pointer's place was
             // read from, and the strip flickered between two orders.
             shown = leaf.tabs.len();
+            // The strip is one tab stop, as a tab list is: the open tab, else the first (the open one a split's, whose
+            // halves are buttons, or none open), and none while Friends shows, whose own tab is the stop. Tab passes the
+            // others by, and a press still gives them the focus.
+            let no_stop = !self.show_friends && !leaf.tabs.iter().any(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref() && !paired);
             for (i, tab) in leaf.tabs.iter().enumerate() {
                 let is_active = Some(&tab.channel_id) == leaf.active_channel_id.as_ref() && !self.show_friends;
                 let marks = TabMarks {
@@ -238,7 +244,11 @@ impl AppView {
                 };
                 // On macOS each tab shows the digit that opens it with ⌘ (#420).
                 let keys = keyboard::tab_keys(i, shown, cfg!(target_os = "macos"));
-                bar = bar.child(if is_active && paired { self.paired_tab(tab, &halves, marks, keys, &st, &th, cx) } else { self.strip_tab(tab, is_active, marks, keys, &st, &th, cx) });
+                bar = bar.child(if is_active && paired {
+                    self.paired_tab(tab, &halves, marks, keys, &st, &th, cx)
+                } else {
+                    self.strip_tab(tab, is_active, marks, keys, &st, &th, cx).tab_stop(is_active || (no_stop && i == 0)).into_any_element()
+                });
             }
         }
         // A pane with no chat open: its tab says so, alone or as its half of a split. It has no Close, nor a menu, and
@@ -255,7 +265,9 @@ impl AppView {
                         .w(px(146.))
                         .px(px(10.))
                         .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(ui::lucide("search", 14., th.c.ink)))
-                        .child(div().min_w_0().flex_1().truncate().child(t("shell_new_tab"))),
+                        .child(div().min_w_0().flex_1().truncate().child(t("shell_new_tab")))
+                        .focus_stop(px(11.), None)
+                        .ring_inside(px(1.)),
                 );
             }
             None => {}
@@ -302,7 +314,7 @@ impl AppView {
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
     /// on the active tab, or on another while it's pointed at; on macOS the tab's ⌘ digit stands in Close's place
     /// until then, the active tab's too (closeSlot).
-    fn strip_tab(&mut self, tab: &Tab, is_active: bool, marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn strip_tab(&mut self, tab: &Tab, is_active: bool, marks: TabMarks, keys: Option<String>, st: &State, th: &Theme, cx: &mut Context<Self>) -> ui::focus::Stop<ui::Lit> {
         let (news, mentions) = news_of(tab, st);
         let unread = !is_active && news;
         let title = pane::tab_title(tab, &st.conversations, st.me());
@@ -343,7 +355,8 @@ impl AppView {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .when(!is_active || keys.is_some(), |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
+            // Unseen, not hidden, so that Tab reaches it (closeOnHover's opacity-0), and shown while it has the focus.
+            .when(!is_active || keys.is_some(), |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).focus(|s| s.opacity(1.)))
             .lit_hover(move |s| s.bg(close_hover))
             .tooltip(ui::tooltip::tip(t("shell_close_tab"), None))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -351,7 +364,8 @@ impl AppView {
                 this.close_tabs(std::slice::from_ref(&close_id), cx);
             }))
             // Its ×, in the second ink, lights to the first under the pointer (closeButton's hover:text-duvet-ink).
-            .child(ui::lit_lucide("x", 12., th.c.ink2, th.c.ink));
+            .child(ui::lit_lucide("x", 12., th.c.ink2, th.c.ink))
+            .focus_stop(px(6.), None);
         // A tab drags along the strip, which moves it, to another pane, or to an edge of its own, which splits it
         // (TabBar's drag).
         let drag = crate::shell::room_drag::ChatDrag {
@@ -372,7 +386,6 @@ impl AppView {
             })
             .on_click(cx.listener(move |this, _, _, cx| this.activate_tab(&id, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tabs(std::slice::from_ref(&middle_id), cx)))
-            .on_mouse_down(MouseButton::Right, strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()))
             .child(div().size(px(18.)).flex_none().flex().items_center().justify_center().child(icon_of(tab, 12., true, st, th)))
             .child(
                 div()
@@ -388,7 +401,9 @@ impl AppView {
             .when(mentions > 0 && !is_active, |d| d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().flex_none().items_center().justify_center().rounded_full().bg(th.c.accent).text_color(th.c.on_accent).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(chip_count(mentions))))
             .when(!(mentions > 0 && !is_active) && unread, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(th.c.accent)))
             .child(close_slot(Some(close.into_any_element()), keys, group, th))
-            .into_any_element()
+            .focus_stop(px(if is_active && !marks.join { 11. } else { 10. }), None)
+            .ring_inside(px(edge))
+            .menu(strip_tab_menu(cx.entity().downgrade(), tab.channel_id.clone()))
     }
 
     /// The joined tab: each pane of the split, side by side, the focused one lit; on macOS its ⌘ digit after them, until
@@ -436,7 +451,8 @@ impl AppView {
                             None => ui::lit_lucide("search", 14., if half.focused { th.c.ink } else { th.c.ink2 }, hover_ink).into_any_element(),
                         }),
                     )
-                    .child(div().min_w_0().truncate().child(title)),
+                    .child(div().min_w_0().truncate().child(title))
+                    .focus_stop(radius::CHIP, None),
             );
         }
         d
@@ -607,9 +623,9 @@ impl AppView {
                 chat_actions = chat_actions.child(self.members_button(&space, &r.id, false, cx));
             }
         }
-        // The More button, where it's drawn: its menu opens under it.
+        // The More button, where it's drawn: its menu opens under it, as a press comes down, or at Enter and Space on it.
         let more_at = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
-        let noted = more_at.clone();
+        let (noted, keyed_at, keyed_leaf) = (more_at.clone(), more_at.clone(), more_leaf.clone());
         let mut actions = div().flex_none().flex().items_center().gap(px(2.)).child(chat_actions).child(
             ui::icon_button(SharedString::from(format!("more-{}", leaf.id)), "ellipsis", Size::Md, menu_open.is_some(), false, |_, _, _| {}, cx)
                 .tooltip(ui::tooltip::tip(t("shell_more"), None))
@@ -619,10 +635,14 @@ impl AppView {
                     MouseButton::Left,
                     cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.pane_menu = if this.pane_menu.as_ref().is_some_and(|(id, _)| id == &more_leaf) { None } else { Some((more_leaf.clone(), more_at.get())) };
-                        cx.notify();
+                        this.toggle_pane_menu(&more_leaf, more_at.get(), cx);
                     }),
-                ),
+                )
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    if ev.is_keyboard() {
+                        this.toggle_pane_menu(&keyed_leaf, keyed_at.get(), cx);
+                    }
+                })),
         );
         if split {
             actions = actions.child(ui::icon_button(SharedString::from(format!("close-pane-{}", leaf.id)), "x", Size::Md, false, false, |_, _, _| {}, cx).tooltip(ui::tooltip::tip(t("shell_pane_close"), None)).on_click(cx.listener(
@@ -892,6 +912,12 @@ impl AppView {
         self.pane_menu = None;
         self.set_panes(root, focused, cx);
     }
+
+    /// A pane's More: its menu under the button, drawn at `at`, or shut when it's open.
+    fn toggle_pane_menu(&mut self, leaf_id: &str, at: gpui::Bounds<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.pane_menu = if self.pane_menu.as_ref().is_some_and(|(id, _)| id == leaf_id) { None } else { Some((leaf_id.to_string(), at)) };
+        cx.notify();
+    }
 }
 
 /// closeSlot (#420): a tab's trailing place, its Close button and over it, on macOS, the tab's ⌘ digit, which gives the
@@ -1053,7 +1079,7 @@ mod tests {
         let src = include_str!("panes.rs").replace("\r\n", "\n");
         let code = &src[..src.find("mod tests {").unwrap()];
         let tab = &code[code.find("fn strip_tab(").unwrap()..code.find("fn paired_tab(").unwrap()];
-        assert!(tab.contains(".when(!is_active || keys.is_some(), |d| d.invisible().group_hover(group.clone(), |s| s.visible()))"));
+        assert!(tab.contains(".when(!is_active || keys.is_some(), |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).focus(|s| s.opacity(1.)))"));
         assert!(tab.contains(".child(close_slot(Some(close.into_any_element()), keys, group, th))"));
         let slot = &code[code.find("fn close_slot(").unwrap()..code.find("fn strip_tab_menu(").unwrap()];
         assert!(slot.contains(".text_size(px(11.))") && slot.contains(".text_color(th.c.ink2)") && slot.contains(".group_hover(group, |s| s.invisible())"));
@@ -1061,5 +1087,22 @@ mod tests {
         let paired = &code[code.find("fn paired_tab(").unwrap()..code.find("fn pair_halves(").unwrap()];
         assert!(paired.contains(".group(group.clone())"));
         assert!(paired.contains(".when_some(keys, |d, keys| d.child(close_slot(None, Some(keys), group, th).ml(px(2.))))"));
+    }
+
+    // #338's step 2 (#267): the strip is one tab stop, as a tab list is (TabBar's tabindex): the open tab, else the first
+    // (the open one a split's, whose halves are buttons, or none open), and none while Friends shows, its own tab the
+    // stop; Tab passes the others by, and a press still gives them the focus. A tab's Close is a stop of its own, unseen
+    // until it's pointed at or focused, and its right-click is its menu, the menu key's too. The pane's More opens its
+    // menu at Enter and Space as at a press.
+    #[test]
+    fn the_strip_is_one_tab_stop_and_its_close_buttons_are_stops() {
+        let src = include_str!("panes.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        assert!(code.contains("let no_stop = !self.show_friends && !leaf.tabs.iter().any(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref() && !paired);"));
+        assert!(code.contains("self.strip_tab(tab, is_active, marks, keys, &st, &th, cx).tab_stop(is_active || (no_stop && i == 0)).into_any_element()"));
+        let tab = &code[code.find("fn strip_tab(").unwrap()..code.find("fn paired_tab(").unwrap()];
+        assert!(tab.contains(".child(close_slot(Some(close.into_any_element()), keys, group, th))\n            .focus_stop(px(if is_active && !marks.join { 11. } else { 10. }), None)\n            .ring_inside(px(edge))\n            .menu(strip_tab_menu("));
+        assert!(!tab.contains("MouseButton::Right"));
+        assert!(code.contains("if ev.is_keyboard() {\n                        this.toggle_pane_menu(&keyed_leaf, keyed_at.get(), cx);"));
     }
 }

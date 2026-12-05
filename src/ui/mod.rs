@@ -30,6 +30,7 @@ use gpui::{Focusable,
 
 use crate::assets::icon;
 use crate::theme::{faces, mix_alpha, radius, theme};
+use focus::FocusStop;
 use text_input::TextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,13 @@ pub fn padding_fill(color: Hsla, radius: gpui::Pixels) -> Div {
 pub fn focus_ring(radius: gpui::Pixels, color: Hsla) -> Div {
     let round = if radius > px(0.) { radius + px(4.) } else { px(0.) };
     div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(round).border(px(2.)).border_color(color)
+}
+
+/// FOCUS_RING_INSET (recipes.ts): the same ring inside an element's edge (an outline 2 px in), for a row or a tab whose
+/// neighbours would cover one outside it. An absolute child is placed inside its element's border, so it goes out by
+/// `border`, the border's width, to lie over it; `radius` is the element's.
+pub fn focus_ring_inside(radius: gpui::Pixels, border: gpui::Pixels, color: Hsla) -> Div {
+    div().absolute().inset(-border).rounded(radius).border(px(2.)).border_color(color)
 }
 
 /// fieldClass("line", size): the card's fill inside a hairline border, the accent's border in a 3 px tint while
@@ -132,7 +140,7 @@ pub fn button(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> Lit {
+) -> focus::Stop<Lit> {
     button_with(id, None, label, variant, size, disabled, cx)
 }
 
@@ -145,7 +153,7 @@ pub fn icon_label_button(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> Lit {
+) -> focus::Stop<Lit> {
     button_with(id, Some(icon), label, variant, size, disabled, cx)
 }
 
@@ -157,7 +165,7 @@ fn button_with(
     size: Size,
     disabled: bool,
     cx: &App,
-) -> Lit {
+) -> focus::Stop<Lit> {
     let t = theme(cx);
     let (bg, ink, shadow) = match variant {
         Variant::Primary => (Some(t.c.accent), t.c.on_accent, t.shadow.control.clone()),
@@ -198,7 +206,8 @@ fn button_with(
             _ => s.opacity(0.94),
         });
     }
-    b
+    // A tab stop, as a <button> is, but while it's disabled.
+    b.focus_stop(if size == Size::Md { radius::CONTROL } else { radius::TILE }, None).skip(disabled)
 }
 
 /// iconButtonClass: 30 px (26 small), idle in the second ink, the hover's fill under it.
@@ -210,7 +219,7 @@ pub fn icon_button(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Lit {
+) -> focus::Stop<Lit> {
     icon_button_in(id, name, size, active, disabled, None, on_click, cx)
 }
 
@@ -227,7 +236,7 @@ pub fn icon_button_in(
     ink: Option<Hsla>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Lit {
+) -> focus::Stop<Lit> {
     let t = theme(cx);
     let (bx, r, glyph) = match size {
         Size::Md => (30., radius::TILE, 16.),
@@ -248,6 +257,8 @@ pub fn icon_button_in(
             d.cursor_pointer().lit_hover(move |s| s.bg(hover).text_color(hover_ink)).on_click(on_click)
         })
         .child(lit_lucide(name, glyph, ink, if disabled { ink } else { hover_ink }))
+        .focus_stop(r, None)
+        .skip(disabled)
 }
 
 /// An icon button's glyph at rest, then its fill and its glyph under the pointer. The picked look (`active`) is the
