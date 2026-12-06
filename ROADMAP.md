@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `922e697` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `b1e05d3` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `922e697` (version 1.2.27), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `b1e05d3` (version 1.2.28), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -152,6 +152,7 @@ The source's commits from `4844d6f` to `922e697` (version 1.2.27), each checked 
 - ✅ Hidden, the tabs take the title line with them: the chat's bar takes its place, the one at the window's top left leading with Show sidebar while the sidebar isn't docked and Show tabs, the one at its top right ending with Restart to update, and the Friends view's bar holding both (desktop#834) ([#412](https://github.com/duvetchat/desktop-gpui/pull/412))
 - ✅ Version 1.2.27 in `X-Duvet-Client` and the identify, and the port's own 0.2.25 ([#415](https://github.com/duvetchat/desktop-gpui/pull/415))
 - ✅ A profile's popover after the Duvet profiles frames: a 352 px card whose banner fades into it, round buttons over the banner (Edit profile on one's own; Verify, the friend request and Message on someone else's), a 100 px avatar whose own status dot opens the statuses to choose from, the custom status as a thought over the avatar, and About me, the activities and the roles in boxes (desktop#844) ([#417](https://github.com/duvetchat/desktop-gpui/pull/417))
+- ✅ Version 1.2.28 in `X-Duvet-Client` and the identify, and the port's own 0.2.26 ([#419](https://github.com/duvetchat/desktop-gpui/pull/419))
 
 ## Found by using it
 
