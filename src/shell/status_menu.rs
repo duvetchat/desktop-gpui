@@ -82,7 +82,8 @@ impl AppView {
         cx.notify();
     }
 
-    /// choose: a status chosen from the menu or from the user's own right-click menu, once at a time.
+    /// choose: a status chosen from the menu, from the user's own right-click menu or from their profile's status pill
+    /// (chooseMyStatus), once at a time.
     pub(crate) fn choose_status(&mut self, status: u8, cx: &mut Context<Self>) {
         let current = chosen_status(store(cx).read(cx).state.current_user.as_ref().and_then(|u| u.status));
         if self.status_saving || status == current {
@@ -95,6 +96,10 @@ impl AppView {
             let res = cx.background_spawn(async move { crate::api::request("PUT", "/api/users/@me/status", Some(&body), crate::api::ANSWER_MS) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.status_saving = false;
+                // The user's own profile's statuses go once their choice is saved or refused (desktop#844).
+                if let Some(p) = this.profile.as_mut() {
+                    p.picking = false;
+                }
                 match res {
                     Ok(saved) => {
                         let id = saved["id"].as_str().unwrap_or("").to_string();

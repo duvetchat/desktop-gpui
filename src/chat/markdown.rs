@@ -1201,7 +1201,26 @@ pub fn render_lines(content: &str, names: &Names, size: f32, ink: gpui::Hsla, to
 /// /emojis/{id} (the user's Spaces' and any other's), and once its picture is gone it goes beside a text, and a status
 /// that is the emoji alone reads `:name:` (`:emoji:` without a name), not an empty line (desktop#694's fixes). One line
 /// cut with an ellipsis, or wrapping. None without a status.
+#[allow(clippy::too_many_arguments)]
 pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>, size: f32, ink: gpui::Hsla, th: &Theme, key: usize, one_line: bool) -> Option<AnyElement> {
+    custom_status_at(text, emoji, emojis, size, FontWeight::NORMAL, ink, th, key, one_line)
+}
+
+/// customStatusLabel (lib/custom-status.ts): a status said whole, as a profile's thought has it in its tooltip where
+/// its line is cut: its emoji as the character or as `:name:`, then its text. A custom emoji of a Space the user isn't
+/// in has no name to say.
+pub fn custom_status_label(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>) -> String {
+    let said = match emoji.filter(|e| !e.is_empty()) {
+        Some(id) if crate::common::is_uuid(id) => emojis.get(id).map(|name| format!(":{name}:")).unwrap_or_default(),
+        Some(unicode) => unicode.to_string(),
+        None => String::new(),
+    };
+    [said.as_str(), text.unwrap_or("")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// custom_status in `weight`: a profile's thought says it in the frames' medium (desktop#844).
+#[allow(clippy::too_many_arguments)]
+pub fn custom_status_at(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>, size: f32, weight: FontWeight, ink: gpui::Hsla, th: &Theme, key: usize, one_line: bool) -> Option<AnyElement> {
     let text = text.filter(|t| !t.is_empty());
     let emoji = emoji.filter(|e| !e.is_empty());
     if text.is_none() && emoji.is_none() {
@@ -1227,7 +1246,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
         None => None,
     };
     let names = Names { emojis: emojis.clone(), ..Default::default() };
-    let at = div().min_w_0().text_size(px(size)).text_color(ink).font_family(faces::SANS);
+    let at = div().min_w_0().text_size(px(size)).font_weight(weight).text_color(ink).font_family(faces::SANS);
     if one_line {
         // The emoji beside the text, which is clamped to one line: inside a clamped line GPUI breaks right after an
         // emoji, and the line kept would be the emoji alone. Not a no-wrap ellipsis either: GPUI measures that before
@@ -1245,7 +1264,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
             row = row.child(picture(face));
         }
         if let Some(text) = text {
-            let line = text_el(&[Seg::plain(text, 0)], size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key);
+            let line = text_el(&[Seg::plain(text, 0)], size, weight, ink, Tone::Bare, th, &names, key);
             row = row.child(div().min_w_0().flex_1().overflow_hidden().line_clamp(1).text_ellipsis().child(line));
         }
         return Some(row.into_any_element());
@@ -1263,7 +1282,7 @@ pub fn custom_status(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<S
         }
         segs.push(Seg::plain(text, 0));
     }
-    Some(at.child(text_el(&segs, size, FontWeight::NORMAL, ink, Tone::Bare, th, &names, key)).into_any_element())
+    Some(at.child(text_el(&segs, size, weight, ink, Tone::Bare, th, &names, key)).into_any_element())
 }
 
 /// When each code block's Copy last copied (by its code's hash): its check shows for 1.5 s.
@@ -1506,6 +1525,19 @@ mod tests {
     }
 
     use super::*;
+
+    // desktop#844: a status said whole, as a profile's thought has it in its tooltip: its emoji as the character or by
+    // its name, then its text; a custom emoji the user's Spaces don't have says nothing.
+    #[test]
+    fn a_custom_status_is_said_whole() {
+        let party = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        let names = HashMap::from([(party.to_string(), "party".to_string())]);
+        assert_eq!(custom_status_label(Some("Out for lunch"), Some("🍕"), &names), "🍕 Out for lunch");
+        assert_eq!(custom_status_label(Some("Out"), Some(party), &names), ":party: Out");
+        assert_eq!(custom_status_label(Some("Out"), Some("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"), &names), "Out");
+        assert_eq!(custom_status_label(None, Some("🍕"), &names), "🍕");
+        assert_eq!(custom_status_label(Some(""), Some(""), &names), "");
+    }
 
     #[test]
     fn a_quote_is_one_line_of_inline_text() {
