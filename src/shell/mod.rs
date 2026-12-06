@@ -961,6 +961,10 @@ impl Render for AppView {
             crate::voice::mute_without_speak();
         }
         let width = self.sidebar_prefs.width;
+        // Hidden, the tabs take the title line with them (#834): no strip, and the chat's bar goes up into its place and
+        // holds its corners (panes.rs: title_start, title_end), a pane's as split_title hands them out.
+        let tabs_hidden = self.layout.open_chats == "hidden";
+        let title_line = tabs_hidden.then_some(pane::PaneTitle { start: Some(()), end: Some(()) });
         let main = div()
             .min_w_0()
             .min_h_0()
@@ -975,7 +979,7 @@ impl Render for AppView {
             } else {
                 // The panes' width: the window's, less the sidebar while it's docked.
                 let width = f32::from(window.viewport_size().width) - if docked { width } else { 0. };
-                self.pane_view(&self.root.clone(), width, window, cx)
+                self.pane_view(&self.root.clone(), width, title_line, window, cx)
             });
         // One main column, placed by whichever layout is on.
         let main = std::cell::Cell::new(Some(main));
@@ -1173,10 +1177,10 @@ impl Render for AppView {
                             })),
                     ),
                 )
-                .child(div().min_w_0().flex_1().h_full().flex().flex_col().child(self.title_strip(cx)).children(main.take()))
+                .child(div().min_w_0().flex_1().h_full().flex().flex_col().when(!tabs_hidden, |d| d.child(self.title_strip(cx))).children(main.take()))
             })
             // Hidden, nothing of the sidebar is drawn: the strip, over the main column.
-            .when(!docked, |d| d.flex_col().child(self.title_strip(cx)).children(main.take()))
+            .when(!docked, |d| d.flex_col().when(!tabs_hidden, |d| d.child(self.title_strip(cx))).children(main.take()))
             .children(self.switcher_view(window, cx))
             .children(self.message_menu_view(window, cx))
             .children(self.picker_view(window, cx))
@@ -1442,9 +1446,10 @@ mod tests {
         assert!(!sidebar.contains("\"new-chat\"") && !sidebar.contains("shell_new_chat"));
     }
 
-    // desktop#777: the tabs hide whole. While they're hidden the title line has neither them nor New tab, but Show tabs;
-    // a tab's menu ends with Hide tabs, Settings → Appearance offers Hidden, and ⌃⌘T or Ctrl Shift T shows or hides
-    // them, not over a dialog or a menu, while ⌘T and Ctrl T stay New tab. The words are in every language.
+    // desktop#777: the tabs hide whole. While they're hidden the title line has neither them nor New tab, but Show tabs
+    // (since #834 in the line's start, which the chat's bar holds: title_start); a tab's menu ends with Hide tabs,
+    // Settings → Appearance offers Hidden, and ⌃⌘T or Ctrl Shift T shows or hides them, not over a dialog or a menu,
+    // while ⌘T and Ctrl T stay New tab. The words are in every language.
     #[test]
     fn the_tabs_hide_from_their_menu_settings_or_their_keys_and_show_tabs_brings_them_back() {
         let on = |mac: bool, keys: &str| shell_bindings(mac).iter().map(written).find(|(k, _)| k == keys).map(|(_, a)| a);
@@ -1457,12 +1462,12 @@ mod tests {
         let shell = src(include_str!("mod.rs"));
         assert!(shell.contains("_: &ToggleTabs, _, cx| {\n                if this.shell_key_waits(cx) {\n                    return;\n                }\n                this.toggle_tabs(cx);"));
         let panes = src(include_str!("panes.rs"));
-        let strip = &panes[panes.find("pub(super) fn title_strip(").unwrap()..panes.find("fn strip_tab(").unwrap()];
-        let hidden = strip.find("if self.layout.open_chats == \"hidden\" {").unwrap();
-        let shown = hidden + strip[hidden..].find("} else {").unwrap();
-        assert!(strip[hidden..shown].contains("ui::icon_button(\"show-tabs\", \"panel-top\"") && strip[hidden..shown].contains("shell_keys(ShellKey::ToggleTabs)"));
-        assert!(!strip[hidden..shown].contains("\"new-tab\""));
-        assert!(strip[shown..].contains("bar.into_any_element(),") && strip[shown..].contains("ui::icon_button(\"new-tab\""));
+        let strip = &panes[panes.find("pub(super) fn title_strip(").unwrap()..panes.find("pub(super) fn title_start(").unwrap()];
+        let start = &panes[panes.find("pub(super) fn title_start(").unwrap()..panes.find("fn strip_tab(").unwrap()];
+        let show_tabs = &start[start.find("let show_tabs = (self.layout.open_chats == \"hidden\").then(|| {").unwrap()..];
+        assert!(show_tabs.contains("ui::icon_button(\"show-tabs\", \"panel-top\"") && show_tabs.contains("shell_keys(ShellKey::ToggleTabs)"));
+        assert!(!start.contains("\"new-tab\"") && !strip.contains("\"show-tabs\""));
+        assert!(strip.contains("vec![bar.into_any_element(), new_tab]") && strip.contains("ui::icon_button(\"new-tab\""));
         assert!(strip.contains(".children(tabs)") && !strip.contains(".child(bar)"));
         let menus = src(include_str!("sidebar_menus.rs"));
         let tab = &menus[menus.find("MenuOf::StripTab(channel) => {").unwrap()..menus.find("MenuOf::Me => {").unwrap()];
@@ -1482,6 +1487,55 @@ mod tests {
             files += 1;
         }
         assert!(files >= 18);
+    }
+
+    // desktop#834: hidden, the tabs take the title line with them. There's no strip: the chat's bar goes up into its
+    // place and holds its corners, each with its own room from the window's edge in place of the bar's. The line's start
+    // (Show sidebar while the sidebar isn't docked, then Show tabs) leads the bar at the window's top left, and its end
+    // (Restart to update) ends the one at its top right: side by side, the first pane has the start and the second the
+    // end; one above the other, the top pane has both (pane::split_title). The Friends view's bar holds both. The
+    // source's line is also the window's title bar (its drag room, its buttons), which the port's window takes from the
+    // system.
+    #[test]
+    fn hidden_the_tabs_take_the_title_line_with_them_and_the_chats_bar_holds_its_corners() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let shell = src(include_str!("mod.rs"));
+        let code = &shell[..shell.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("let tabs_hidden = self.layout.open_chats == \"hidden\";"));
+        assert!(code.contains("let title_line = tabs_hidden.then_some(pane::PaneTitle { start: Some(()), end: Some(()) });"));
+        assert!(code.contains("self.pane_view(&self.root.clone(), width, title_line, window, cx)"));
+        // The strip, in either layout, only while the tabs show.
+        assert_eq!(code.matches("self.title_strip(cx)").count(), 2);
+        assert_eq!(code.matches(".when(!tabs_hidden, |d| d.child(self.title_strip(cx)))").count(), 2);
+
+        let panes = src(include_str!("panes.rs"));
+        let code = &panes[..panes.find("mod tests {").unwrap()];
+        // The start: 10 px from the window's left, Show sidebar while the sidebar isn't docked before Show tabs while the
+        // tabs are hidden. The end: 10 px from its right, with Restart to update.
+        let start = &code[code.find("pub(super) fn title_start(").unwrap()..code.find("fn strip_tab(").unwrap()];
+        assert!(start.find("let show_sidebar = (!self.nav_docked()).then(|| {").unwrap() < start.find("let show_tabs = (self.layout.open_chats == \"hidden\").then(|| {").unwrap());
+        assert!(start.contains(".pl(px(10.)).children(show_sidebar).children(show_tabs)"));
+        assert!(code.contains("pub(super) fn title_end(th: &Theme, cx: &mut Context<AppView>) -> Div {\n    div().h_full().flex_none().flex().items_center().gap(px(6.)).pr(px(10.)).children(update_button(th, cx))"));
+        // The strip leads with the start while the sidebar isn't docked, and ends with the end, in place of its own room.
+        let strip = &code[code.find("pub(super) fn title_strip(").unwrap()..code.find("pub(super) fn title_start(").unwrap()];
+        assert!(strip.contains("let lead = (!self.nav_docked()).then(|| self.title_start(cx));"));
+        assert!(strip.contains(".when(lead.is_none(), |d| d.pl(px(10.)).border_l_1().border_color(th.c.line))\n            .children(lead)"));
+        assert!(strip.contains(".child(title_end(&th, cx))") && !strip.contains(".pr(px(10.))"));
+        // A split hands each side its share; a pane's bar draws the corners it's given, and drops its own room there.
+        assert!(code.contains("let first = self.pane_view(a, wa, pane::split_title(title, direction, \"a\"), window, cx);"));
+        assert!(code.contains("let second = self.pane_view(b, wb, pane::split_title(title, direction, \"b\"), window, cx);"));
+        assert!(code.contains("PaneNode::Leaf(leaf) => self.leaf_view(leaf, width, title, window, cx),"));
+        assert!(code.contains("let start = title.and_then(|line| line.start).map(|()| self.title_start(cx));"));
+        assert!(code.contains("let end = title.and_then(|line| line.end).map(|()| title_end(&th, cx));"));
+        assert!(code.contains(".when(start.is_none(), |d| d.pl(px(12.))).when(end.is_none(), |d| d.pr(px(10.)))"));
+        assert!(code.contains(".children(start).children(title_block).children(spacer).child(actions).children(end);"));
+
+        let friends = src(include_str!("friends.rs"));
+        assert!(friends.contains("let hidden = self.layout.open_chats == \"hidden\";"));
+        assert!(friends.contains("let start = hidden.then(|| self.title_start(cx));"));
+        assert!(friends.contains("let end = hidden.then(|| crate::shell::panes::title_end(&th, cx));"));
+        assert!(friends.contains(".when(!hidden, |d| d.pl(px(12.)).pr(px(10.)))\n            .border_b_1()\n            .border_color(th.c.line)\n            .children(start)"));
+        assert!(friends.contains(".child(add_button)\n            .children(end);"));
     }
 
     // TabBar's closeButton (#282): its ×, in the second ink, lights to the first under the pointer with the strong fill

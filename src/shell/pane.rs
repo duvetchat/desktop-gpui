@@ -57,6 +57,25 @@ pub fn make_split(a: PaneNode, b: PaneNode, direction: &str, ratio: f32) -> Pane
     PaneNode::Split { id: uid(), direction: direction.into(), ratio, a: Box::new(a), b: Box::new(b) }
 }
 
+/// PaneTitle: a pane's bar as the window's title line, which it is while the tabs are hidden (#834): the line's corners
+/// it holds, its start at the window's top left and its end at its top right. A bar under the window's top has none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneTitle<Corner> {
+    pub start: Option<Corner>,
+    pub end: Option<Corner>,
+}
+
+/// splitTitle: what a split hands its sides of the title line: side by side, both are at the window's top, the first
+/// ("a") with the line's start and the second with its end; one above the other, the first has all of it and the second
+/// none.
+pub fn split_title<Corner>(title: Option<PaneTitle<Corner>>, direction: &str, side: &str) -> Option<PaneTitle<Corner>> {
+    let title = title?;
+    if direction == "v" {
+        return (side == "a").then_some(title);
+    }
+    Some(if side == "a" { PaneTitle { start: title.start, end: None } } else { PaneTitle { start: None, end: title.end } })
+}
+
 impl PaneNode {
     pub fn id(&self) -> &str {
         match self {
@@ -691,6 +710,22 @@ mod tests {
         assert_eq!(serde_json::from_str::<PaneNode>(&json).unwrap(), split);
         let kept = filter_pane_tree(&split, &|t| t.channel_id == "a").unwrap();
         assert!(matches!(kept, PaneNode::Leaf(_)));
+    }
+
+    // splitTitle (#834): side by side, both panes are at the window's top, the first with the title line's start and the
+    // second with its end; one above the other, the first has all of it and the second none.
+    #[test]
+    fn a_split_hands_its_sides_the_title_lines_corners() {
+        let line = Some(PaneTitle { start: Some("start"), end: Some("end") });
+        assert_eq!(split_title(line, "h", "a"), Some(PaneTitle { start: Some("start"), end: None }));
+        assert_eq!(split_title(line, "h", "b"), Some(PaneTitle { start: None, end: Some("end") }));
+        assert_eq!(split_title(line, "v", "a"), line);
+        assert_eq!(split_title(line, "v", "b"), None);
+        assert_eq!(split_title::<&str>(None, "h", "a"), None);
+        // A side split again: its top pane keeps the side's corner, the one under it has none.
+        let right = split_title(line, "h", "b");
+        assert_eq!(split_title(right, "v", "a"), right);
+        assert_eq!(split_title(right, "v", "b"), None);
     }
 
     #[test]

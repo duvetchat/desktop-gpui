@@ -209,16 +209,20 @@ impl AppView {
         };
         // MessageSearch in its everywhere mode: every Space's messages (lib/search.ts's searchEverywhere).
         let search_everywhere = self.search_field("friends-everywhere", crate::chat::search::EVERYWHERE, false, window, cx);
+        // While the tabs are hidden, the bar is the window's title line, with both its corners (#834), as a pane's.
+        let hidden = self.layout.open_chats == "hidden";
+        let start = hidden.then(|| self.title_start(cx));
+        let end = hidden.then(|| crate::shell::panes::title_end(&th, cx));
         let bar = div()
             .h(px(52.))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(12.))
-            .pl(px(12.))
-            .pr(px(10.))
+            .when(!hidden, |d| d.pl(px(12.)).pr(px(10.)))
             .border_b_1()
             .border_color(th.c.line)
+            .children(start)
             .child(
                 div()
                     .flex_none()
@@ -237,7 +241,8 @@ impl AppView {
             .child(seg)
             .child(div().flex_1())
             .child(search_everywhere)
-            .child(add_button);
+            .child(add_button)
+            .children(end);
         let body = match self.friends_tab {
             FriendsTab::Friends => self.friends_list(&st, window, cx),
             FriendsTab::Pending => self.pending_list(&st, cx),

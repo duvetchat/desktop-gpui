@@ -1,6 +1,6 @@
-//! TitleStrip with TabBar (the focused pane's tabs, or the Friends tab), PaneView (splits side by side or one above
-//! the other, each pane with its bar), TabIcon and EmptyPane. The chats themselves are phase 4: a room or a
-//! conversation shows its start until then.
+//! TitleStrip with TabBar (the focused pane's tabs, or the Friends tab) and TitleCorner (the title line's ends), PaneView
+//! (splits side by side or one above the other, each pane with its bar), TabIcon and EmptyPane. The chats themselves are
+//! phase 4: a room or a conversation shows its start until then.
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::*, px, relative,
@@ -153,8 +153,9 @@ fn empty_pane_tab(leaf: Option<&PaneLeaf>, halves: &[pane::StripHalf], friends: 
 }
 
 impl AppView {
-    /// TitleStrip: the tabs, New tab, then empty room that drags the window; while the tabs are hidden, Show tabs in
-    /// their place, and while the column lists them, New tab alone.
+    /// TitleStrip: the tabs, New tab, then empty room that drags the window, and while the column lists them, New tab
+    /// alone. While the tabs are hidden there's no strip (#834): the chat's own bar takes the line's place, with its
+    /// corners (title_start, title_end).
     pub(super) fn title_strip(&mut self, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
@@ -279,14 +280,12 @@ impl AppView {
         if sidebar_over && !joining {
             bar = bar.child(div().flex_none().px(px(8.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.accent_text).whitespace_nowrap().child(t("shell_open_room")));
         }
-        // While the tabs are hidden (#777), the strip has neither them nor New tab, but the button that shows them again.
-        let tabs: Vec<AnyElement> = if self.layout.open_chats == "hidden" {
-            vec![ui::icon_button("show-tabs", "panel-top", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_tabs(cx)), cx).tooltip(ui::tooltip::tip(t("shell_show_tabs"), Some(&shell_keys(ShellKey::ToggleTabs)))).into_any_element()]
-        } else {
-            let new_tab = ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element();
-            // Listed in the spaces column instead (#341, open_chats.rs), the open chats leave the strip New tab alone.
-            if self.layout.open_chats == "vertical" { vec![new_tab] } else { vec![bar.into_any_element(), new_tab] }
-        };
+        let new_tab = ui::icon_button("new-tab", "plus", Size::Md, false, false, cx.listener(|this, _, window, cx| this.open_switcher(OpenHow::Tab, window, cx)), cx).tooltip(ui::tooltip::tip(t("shell_new_tab"), Some(&shell_keys(ShellKey::NewTab)))).into_any_element();
+        // Listed in the spaces column instead (#341, open_chats.rs), the open chats leave the strip New tab alone.
+        let tabs = if self.layout.open_chats == "vertical" { vec![new_tab] } else { vec![bar.into_any_element(), new_tab] };
+        // The sidebar hidden, the strip is the whole title line, and leads with the line's start: the button that shows
+        // it again.
+        let lead = (!self.nav_docked()).then(|| self.title_start(cx));
         div()
             .h(px(52.))
             .w_full()
@@ -294,21 +293,29 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(6.))
-            .pl(px(10.))
-            .pr(px(10.))
             .bg(th.c.bg)
             .text_color(th.c.ink)
-            .when(self.nav_docked(), |d| d.border_l_1().border_color(th.c.line))
-            // The sidebar hidden, the strip is the whole title line, and leads with the button that shows it again.
-            .when(!self.nav_docked(), |d| {
-                d.child(
-                    ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
-                        .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&shell_keys(ShellKey::ToggleSidebar)))),
-                )
-            })
+            .when(lead.is_none(), |d| d.pl(px(10.)).border_l_1().border_color(th.c.line))
+            .children(lead)
             .children(tabs)
             .child(div().h_full().flex_1())
-            .children(update_button(&th, cx))
+            .child(title_end(&th, cx))
+    }
+
+    /// TitleCorner's start (#834): the title line's, at the window's top left. While the sidebar isn't docked, the
+    /// button that shows it again; then, while the tabs are hidden, the one that shows them. It keeps its own room from
+    /// the window's edge, so the bar that holds it drops its own: the strip while the sidebar isn't docked, and while
+    /// the tabs are hidden the bar at the window's top left, a pane's or the Friends view's.
+    pub(super) fn title_start(&self, cx: &mut Context<Self>) -> Div {
+        let show_sidebar = (!self.nav_docked()).then(|| {
+            ui::icon_button("show-sidebar", "panel-left", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)), cx)
+                .tooltip(ui::tooltip::tip(t("shell_show_sidebar"), Some(&shell_keys(ShellKey::ToggleSidebar))))
+        });
+        let show_tabs = (self.layout.open_chats == "hidden").then(|| {
+            ui::icon_button("show-tabs", "panel-top", Size::Md, false, false, cx.listener(|this, _, _, cx| this.toggle_tabs(cx)), cx)
+                .tooltip(ui::tooltip::tip(t("shell_show_tabs"), Some(&shell_keys(ShellKey::ToggleTabs))))
+        });
+        div().h_full().flex_none().flex().items_center().gap(px(6.)).pl(px(10.)).children(show_sidebar).children(show_tabs)
     }
 
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
@@ -516,25 +523,26 @@ impl AppView {
         }
     }
 
-    /// PaneView: a split's two sides with the gutter between them, or a leaf.
-    pub(super) fn pane_view(&mut self, node: &PaneNode, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// PaneView: a split's two sides with the gutter between them, or a leaf. `title`: the title line's corners the
+    /// pane's bar holds while the tabs are hidden (#834), which a split hands its sides (pane::split_title).
+    pub(super) fn pane_view(&mut self, node: &PaneNode, width: f32, title: Option<pane::PaneTitle<()>>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         match node {
             PaneNode::Split { direction, ratio, a, b, .. } => {
                 let h = direction == "h";
                 let (wa, wb) = if h { (width * *ratio, width * (1. - *ratio) - 1.) } else { (width, width) };
-                let first = self.pane_view(a, wa, window, cx);
-                let second = self.pane_view(b, wb, window, cx);
+                let first = self.pane_view(a, wa, pane::split_title(title, direction, "a"), window, cx);
+                let second = self.pane_view(b, wb, pane::split_title(title, direction, "b"), window, cx);
                 let gutter = div().flex_none().relative().when(h, |d| d.w(px(1.)).h_full()).when(!h, |d| d.h(px(1.)).w_full()).bg(th.c.line);
                 let side_a = div().min_w_0().min_h_0().flex().flex_col().overflow_hidden().when(h, |d| d.w(relative(*ratio)).h_full()).when(!h, |d| d.h(relative(*ratio)).w_full()).child(first);
                 let side_b = div().min_w_0().min_h_0().flex_1().flex().flex_col().overflow_hidden().child(second);
                 div().size_full().flex().when(h, |d| d.flex_row()).when(!h, |d| d.flex_col()).overflow_hidden().child(side_a).child(gutter).child(side_b).into_any_element()
             }
-            PaneNode::Leaf(leaf) => self.leaf_view(leaf, width, window, cx),
+            PaneNode::Leaf(leaf) => self.leaf_view(leaf, width, title, window, cx),
         }
     }
 
-    fn leaf_view(&mut self, leaf: &PaneLeaf, pane_width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn leaf_view(&mut self, leaf: &PaneLeaf, pane_width: f32, title: Option<pane::PaneTitle<()>>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         let split = matches!(self.root, PaneNode::Split { .. });
@@ -663,7 +671,11 @@ impl AppView {
         // title too, with the pane's alone.
         let title_block = title_block.map(|b| b.on_mouse_down(MouseButton::Right, title_menu(cx.entity().downgrade(), leaf.id.clone())));
         let spacer = active.is_none().then(|| div().h_full().flex_1().on_mouse_down(MouseButton::Right, title_menu(cx.entity().downgrade(), leaf.id.clone())));
-        let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(10.)).border_b_1().border_color(th.c.line).bg(th.c.bg).children(title_block).children(spacer).child(actions);
+        // While the tabs are hidden, a bar at the window's top is the title line (#834): it holds the line's corners it
+        // has, each with its own room from the window's edge in place of the bar's.
+        let start = title.and_then(|line| line.start).map(|()| self.title_start(cx));
+        let end = title.and_then(|line| line.end).map(|()| title_end(&th, cx));
+        let bar = div().h(px(52.)).min_w_0().flex_none().flex().items_center().gap(px(10.)).when(start.is_none(), |d| d.pl(px(12.))).when(end.is_none(), |d| d.pr(px(10.))).border_b_1().border_color(th.c.line).bg(th.c.bg).children(start).children(title_block).children(spacer).child(actions).children(end);
         // The pane's chat, and a text room's members column beside it: each a part of the window of its own, which GPUI
         // keeps between frames (region.rs).
         let text_room = room.as_ref().filter(|r| r.kind == crate::model::ROOM_TEXT).filter(|_| active.as_ref().is_some_and(|t| st.space(&t.space_id).is_some()));
@@ -966,8 +978,15 @@ fn title_menu(view: gpui::WeakEntity<AppView>, leaf: String) -> impl Fn(&gpui::M
     }
 }
 
-/// A newer version downloaded and verified (updates.rs): the strip offers to restart into it, or to download it where
-/// the app can't put it in place itself. Restarting… while the app closes.
+/// TitleCorner's end (#834): the title line's, at the window's top right: Restart to update, when there is one. It keeps
+/// its own room from the window's edge, so the bar that holds it drops its own: the strip, and while the tabs are hidden
+/// the bar at the window's top right, a pane's or the Friends view's.
+pub(super) fn title_end(th: &Theme, cx: &mut Context<AppView>) -> Div {
+    div().h_full().flex_none().flex().items_center().gap(px(6.)).pr(px(10.)).children(update_button(th, cx))
+}
+
+/// A newer version downloaded and verified (updates.rs, UpdateOffer): the title line's end offers to restart into it,
+/// or to download it where the app can't put it in place itself. Restarting… while the app closes.
 fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
     let offer = crate::updates::offer()?;
     let restarting = crate::updates::restarting();
