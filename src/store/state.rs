@@ -649,6 +649,13 @@ impl State {
                         patch(u);
                     }
                 }
+                // The messages' own copy of their author, a room's and a conversation's, follows them too: the emoji after
+                // their name goes by it where the chat's members don't have them (author_status, desktop#845).
+                for list in self.room_messages.values_mut() {
+                    for u in list.messages.iter_mut().filter(|m| m.author_id.as_deref() == Some(id.as_str())).filter_map(|m| m.user.as_mut()) {
+                        patch(u);
+                    }
+                }
                 for c in self.conversations.iter_mut() {
                     for m in c.members.iter_mut().filter(|m| m.user_id == id) {
                         if let Some(v) = s(data, "username") {
@@ -1393,6 +1400,25 @@ mod tests {
         assert_eq!(st.apply("FRIEND_REQUEST_CREATE", &json!({"sender_id": "a"})), vec![Effect::FetchSent]);
         st.apply("FRIEND_REQUEST_REJECT", &json!({"id": "q"}));
         assert!(st.pending.is_empty());
+    }
+
+    // desktop#845: USER_UPDATE comes to the messages' own copy of their author, a room's and a conversation's, which the
+    // emoji after their name goes by where the chat's members don't have them; an API from before custom statuses sends
+    // neither, and the status shown stays.
+    #[test]
+    fn a_user_update_comes_to_their_messages() {
+        let mut st = State::default();
+        let user = GatewayUser { id: "ana".into(), username: "ana".into(), ..Default::default() };
+        let sent = |id: &str, author: &str| crate::chat::model::GatewayMessage { id: id.into(), author_id: Some(author.into()), user: Some(GatewayUser { id: author.into(), ..user.clone() }), ..Default::default() };
+        st.room_messages.insert("room".into(), RoomList { messages: vec![sent("m1", "ana"), sent("m2", "bob")], ..Default::default() });
+        st.room_messages.insert("dm".into(), RoomList { messages: vec![sent("m3", "ana")], ..Default::default() });
+        let status = |st: &State, chat: &str, i: usize| st.room_messages[chat].messages[i].user.as_ref().map(|u| (u.alias.clone(), u.status_text.clone(), u.status_emoji.clone()));
+        let away = Some((None, Some("Away".to_string()), Some("🌴".to_string())));
+        st.apply("USER_UPDATE", &json!({"id": "ana", "username": "ana", "status_text": "Away", "status_emoji": "🌴"}));
+        assert_eq!([status(&st, "room", 0), status(&st, "dm", 0)], [away.clone(), away]);
+        assert_eq!(status(&st, "room", 1), Some((None, None, None)));
+        st.apply("USER_UPDATE", &json!({"id": "ana", "username": "ana", "alias": "Ana"}));
+        assert_eq!(status(&st, "room", 0), Some((Some("Ana".to_string()), Some("Away".to_string()), Some("🌴".to_string()))));
     }
 
     #[test]

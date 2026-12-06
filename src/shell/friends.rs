@@ -62,9 +62,11 @@ fn card_icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, danger:
         .focus_stop(radius::ROW, None)
 }
 
-/// The `person` snippet: the 40 px avatar with its status dot, the name, then @username (or what they're doing).
-/// `gap` is the row's: PersonButton's 16 px in the friends list, the card's 12 px for a request.
-fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtitle: Option<AnyElement>, gap: f32, th: &Theme) -> Div {
+/// The `person` snippet: the 40 px avatar with its status dot, the name and their custom status's emoji (#845), then
+/// @username (or what they're doing). `gap` is the row's: PersonButton's 16 px in the friends list, the card's 12 px for
+/// a request.
+#[allow(clippy::too_many_arguments)]
+fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtitle: Option<AnyElement>, gap: f32, emojis: &std::collections::HashMap<String, String>, th: &Theme) -> Div {
     let name = user.alias.clone().unwrap_or_else(|| user.username.clone());
     let face = avatar(SharedString::from(format!("friend-{id}")), avatar_url(user.avatar.as_deref()), &name, 40.);
     div()
@@ -81,7 +83,16 @@ fn person(id: &str, user: &GatewayUser, status: Option<u8>, mobile: bool, subtit
                 .flex()
                 .flex_col()
                 .line_height(relative(1.25))
-                .child(div().truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(th.c.ink).child(name))
+                .child(
+                    // Their custom status's emoji after their name, dimmed with an offline friend as PersonButton's (#845).
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(th.c.ink).child(name))
+                        .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("friend-se-{id}")), user.status_text.as_deref(), user.status_emoji.as_deref(), emojis, 14.).map(|e| e.when(status.is_some_and(|s| !matches!(s, 1..=3)), |e| e.opacity(0.6)))),
+                )
                 .child(subtitle.unwrap_or_else(|| div().truncate().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(format!("@{}", user.username)).into_any_element())),
         )
 }
@@ -263,6 +274,7 @@ impl AppView {
     fn friends_list(&mut self, st: &State, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let me = st.me().map(str::to_string);
+        let emoji_names = crate::chat::emoji_data::emoji_names(st);
         if st.friends.is_empty() {
             let action = accent_button("friends-empty-add", "user-plus", t("people_friends_empty_action"), &th).on_click(cx.listener(|this, _, _, cx| {
                 this.friends_tab = FriendsTab::Add;
@@ -376,7 +388,7 @@ impl AppView {
                             .flex_1()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_profile_below(&profile_user, profile_at(ev), cx)))
-                            .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &th))
+                            .child(person(&fid, &u, Some(status), mobile, subtitle, 16., &emoji_names, &th))
                             // FRIEND_ROW_TRIGGER: the popover's trigger, a button, rounded-row.
                             .focus_stop(radius::ROW, None)
                             .menu(menu_handler(menu.clone())),
@@ -409,6 +421,7 @@ impl AppView {
 
     fn pending_list(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
+        let emoji_names = crate::chat::emoji_data::emoji_names(st);
         if st.pending.is_empty() {
             return empty("requests-empty", Mood::Shy, t("people_requests_empty_title"), t("people_requests_empty_line"), None, &th);
         }
@@ -458,7 +471,7 @@ impl AppView {
                             .flex_1()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_profile_below(&uid, profile_at(ev), cx)))
-                            .child(person(&req.id, &other, None, false, None, 12., &th))
+                            .child(person(&req.id, &other, None, false, None, 12., &emoji_names, &th))
                             .focus_stop(radius::ROW, None)
                             .menu(menu_handler(menu.clone()))
                     })
@@ -509,6 +522,7 @@ impl AppView {
 
     fn sent_list(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
+        let emoji_names = crate::chat::emoji_data::emoji_names(st);
         if st.sent.is_empty() {
             let action = accent_button("sent-empty-add", "user-plus", t("people_friends_empty_action"), &th).on_click(cx.listener(|this, _, _, cx| {
                 this.friends_tab = FriendsTab::Add;
@@ -545,7 +559,7 @@ impl AppView {
                     .rounded(radius::CARD)
                     .bg(th.c.card)
                     .shadow(th.shadow.raised.clone())
-                    .child(person(&req.id, &other, None, false, None, 12., &th))
+                    .child(person(&req.id, &other, None, false, None, 12., &emoji_names, &th))
                     .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(ui::lucide("clock", 14., th.c.ink2)).child(t("people_sent_waiting")))
                     .child(
                         div()
