@@ -529,9 +529,10 @@ mod tests {
             ),
             (
                 "chat/profile.rs",
-                "(1., th.c.line, radius::CARD - px(1.))",
+                "(1., th.c.line, radius::CARD_LG - px(1.))",
                 "A profile card's edge, where its border would lie: its banner covers it on three sides, as the source's \
-                 banner covers the card's border, and GPUI paints an element's border over its children.",
+                 banner covers the card's border, and GPUI paints an element's border over its children. It's drawn \
+                 again over the veil that dims the card while its status pill is open, as the dimming leaves the border.",
             ),
             ("settings/account.rs", "(1., th.c.line, radius::CARD - px(1.))", "The same card, Settings' preview of one's own profile."),
         ];

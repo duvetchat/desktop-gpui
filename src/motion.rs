@@ -255,7 +255,8 @@ pub enum Surface {
     Notice,
     /// The keyboard's help and the Now section's calls: fade-in, `out:fade`.
     Fade,
-    /// A room's add-role menu (ChannelSettings): float-in and fade-in, `out:scale` from 0.97.
+    /// A room's add-role menu (ChannelSettings), and a profile's status pill (MemberProfilePopover, desktop#844):
+    /// float-in and fade-in, `out:scale` from 0.97.
     AddRole,
 }
 
@@ -527,6 +528,7 @@ mod tests {
             ("src/chat/pins.rs", "Surface::Float, \"pins-panel-shown\", crate::ui::focus::scope(panel, crate::ui::focus::Opens::First))"),
             ("src/chat/search.rs", "Surface::Float,\n            SharedString::from(format!(\"search-panel-shown-{leaf}\"))"),
             ("src/chat/profile.rs", "Surface::Float, \"profile-shown\", crate::ui::focus::scope(card, crate::ui::focus::Opens::First).returns(!anchored))"),
+            ("src/chat/profile.rs", "surface(crate::motion::Surface::AddRole, \"pf-status-pill-shown\", pill)"),
             ("src/chat/calls.rs", "surface(crate::motion::Surface::Float, \"calls-popover-shown\", crate::ui::focus::scope(panel, crate::ui::focus::Opens::First))"),
             ("src/chat/component_select.rs", "surface(crate::motion::Surface::Float, \"select-panel-shown\", panel)"),
             ("src/ui/volume.rs", "Surface::Float,\n                    SharedString::from(format!(\"{key}-panel-shown\"))"),

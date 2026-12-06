@@ -151,6 +151,7 @@ The source's commits from `4844d6f` to `922e697` (version 1.2.27), each checked 
 - ✅ Version 1.2.26 in `X-Duvet-Client` and the identify, and the port's own 0.2.24 ([#410](https://github.com/duvetchat/desktop-gpui/pull/410))
 - ✅ Hidden, the tabs take the title line with them: the chat's bar takes its place, the one at the window's top left leading with Show sidebar while the sidebar isn't docked and Show tabs, the one at its top right ending with Restart to update, and the Friends view's bar holding both (desktop#834) ([#412](https://github.com/duvetchat/desktop-gpui/pull/412))
 - ✅ Version 1.2.27 in `X-Duvet-Client` and the identify, and the port's own 0.2.25 ([#415](https://github.com/duvetchat/desktop-gpui/pull/415))
+- ✅ A profile's popover after the Duvet profiles frames: a 352 px card whose banner fades into it, round buttons over the banner (Edit profile on one's own; Verify, the friend request and Message on someone else's), a 100 px avatar whose own status dot opens the statuses to choose from, the custom status as a thought over the avatar, and About me, the activities and the roles in boxes (desktop#844) ([#417](https://github.com/duvetchat/desktop-gpui/pull/417))
 
 ## Found by using it
 

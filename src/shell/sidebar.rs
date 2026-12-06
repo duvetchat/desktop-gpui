@@ -82,19 +82,21 @@ pub fn with_presence(inner: AnyElement, size: f32, status: Option<u8>, mobile_on
 }
 
 /// Where a status dot stands, which gives it its size (StatusDot's `avatar` and `alone`): on an avatar of its size, or
-/// alone beside a status's name, with no ring, in a line (a DM's header) or in the status menu.
+/// alone, with no ring, beside a status's name in a line (a DM's header) or in the status menu, or as a choice in a
+/// profile's status pill (desktop#844).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dot {
     Avatar(f32),
     Line,
     Menu,
+    Pick,
 }
 
 /// PRESENCE_DOTS (ui/recipes.ts): a presence dot's size by the size of the avatar it sits on, for every avatar the app
 /// draws one on (#773): the avatar, the dot's width with its ring, and the ring, inside that width in the colour of
 /// what's behind the avatar. Every dot on an avatar (with_presence, status_dot) takes its size from here, so avatars of
 /// one size have the same dot wherever they are.
-pub const PRESENCE_DOTS: [(f32, f32, f32); 6] = [
+pub const PRESENCE_DOTS: [(f32, f32, f32); 7] = [
     // The Now section's online friends: 12 px, 8 of them colour.
     (26., 12., 2.),
     // The chats list, as the members list beside it: 14 px, 10 of colour.
@@ -105,16 +107,20 @@ pub const PRESENCE_DOTS: [(f32, f32, f32); 6] = [
     (36., 16., 2.),
     // The Friends page: 13 px, 9 of colour.
     (40., 13., 2.),
-    // A profile, its popover and its card: 27 px, its ring 4 as the ring round that avatar, 19 of colour.
+    // A profile's card in Settings: 27 px, its ring 4 as the ring round that avatar, 19 of colour.
     (80., 27., 4.),
+    // A profile's popover (desktop#844): 34 px, its ring 4, 26 of colour, the frames'.
+    (100., 34., 4.),
 ];
 
 /// A status dot's width, its ring included, and its ring: an avatar's from PRESENCE_DOTS; alone (PRESENCE_DOTS_ALONE),
-/// with no ring, 8 px in a line and 14 px in the status menu, the members list's dot's width.
+/// with no ring, 8 px in a line, 14 px in the status menu, the members list's dot's width, and 27 px in a profile's
+/// status pill, the frames'.
 pub fn presence_dot(dot: Dot) -> (f32, f32) {
     match dot {
         Dot::Line => (8., 0.),
         Dot::Menu => (14., 0.),
+        Dot::Pick => (27., 0.),
         // shortcut: an avatar size the table lacks gets the chats list's dot; give it its row when an avatar of a new
         // size gets a presence.
         Dot::Avatar(avatar) => PRESENCE_DOTS.iter().find(|&&(size, ..)| size == avatar).map_or((12., 2.), |&(_, width, ring)| (width, ring)),
@@ -1677,19 +1683,19 @@ mod tests {
         assert_eq!(press.map(|p| (p.button, p.position)), Some((gpui::MouseButton::Right, gpui::point(gpui::px(160.), gpui::px(872.)))));
     }
 
-    // desktop#773: a profile's 80 px avatar rings its dot in the card's colour, the pop ring's, as the frame round the
-    // avatar is, in the popover as in Settings' preview, as the source's MemberProfilePopover and MemberProfileCard give
-    // it `text-duvet-pop-ring` (the page's colour before, #387).
+    // desktop#773: a profile's avatar rings its dot in the card's colour, the pop ring's, as the frame round the avatar
+    // is, in the popover (100 px since desktop#844) as in Settings' preview (80 px), as the source's MemberProfilePopover
+    // and MemberProfileCard give it `text-duvet-pop-ring` (the page's colour before, #387).
     #[test]
     fn a_profiles_dot_is_ringed_in_the_cards_colour() {
         let profile = include_str!("../chat/profile.rs").replace("\r\n", "\n");
         let preview = include_str!("../settings/account.rs").replace("\r\n", "\n");
         assert!(profile.contains(".bg(th.c.pop_ring)\n                .child(avatar("));
         assert!(preview.contains(".p(px(4.))\n            .bg(th.c.pop_ring)"));
-        for text in [&profile, &preview] {
-            assert!(text.contains("Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"));
-            assert!(!text.contains("Dot::Avatar(80.), th.c.bg"));
-        }
+        assert!(profile.contains("Dot::Avatar(100.), th.c.pop_ring, &th);"));
+        assert!(profile.contains("dot.absolute().right(px(9.)).bottom(px(-2.))") && profile.contains(".right(px(9.))\n                .bottom(px(-2.))"));
+        assert!(preview.contains("Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"));
+        assert!(!profile.contains("Dot::Avatar(100.), th.c.bg") && !preview.contains("Dot::Avatar(80.), th.c.bg"));
     }
 
     // desktop#773: offline is hollow wherever a dot is drawn (StatusDot): inside the dot's ring, a line of the second ink
@@ -1699,8 +1705,8 @@ mod tests {
     #[test]
     fn an_offline_dot_is_hollow_and_the_members_list_leaves_it_out() {
         use super::{Dot, hollow_line};
-        assert_eq!([26., 32., 35., 36., 40., 80.].map(|a| hollow_line(Dot::Avatar(a))), [2., 3., 3., 3., 2., 5.]);
-        assert_eq!([Dot::Line, Dot::Menu].map(hollow_line), [2., 4.]);
+        assert_eq!([26., 32., 35., 36., 40., 80., 100.].map(|a| hollow_line(Dot::Avatar(a))), [2., 3., 3., 3., 2., 5., 7.]);
+        assert_eq!([Dot::Line, Dot::Menu, Dot::Pick].map(hollow_line), [2., 4., 7.]);
         let code = |s: &str| {
             let s = s.replace("\r\n", "\n");
             s[..s.find("mod tests {").unwrap_or(s.len())].to_string()
@@ -1726,15 +1732,15 @@ mod tests {
     // desktop#773: a presence dot's width, its ring included, and its ring, by the avatar it sits on (PRESENCE_DOTS):
     // the profile row's 36 px avatar has a 16 px dot, and the members list's 35 px one and the chats list's 32 px one a
     // 14 px dot, all ringed 2 px; the rest keep the sizes they had (12 px in the Now section, 13 on the Friends page, 27
-    // on a profile). With no avatar under it, it has no ring (PRESENCE_DOTS_ALONE): 8 px in a DM's header, 14 in the
-    // status menu.
+    // on Settings' profile card, and the frames' 34 on a profile's popover, desktop#844). With no avatar under it, it has
+    // no ring (PRESENCE_DOTS_ALONE): 8 px in a DM's header, 14 in the status menu and 27 in a profile's status pill.
     #[test]
     fn a_presence_dots_size_and_ring_by_its_avatar_and_alone() {
         use super::{Dot, PRESENCE_DOTS, presence_dot};
-        let sizes: [f32; 6] = [26., 32., 35., 36., 40., 80.];
+        let sizes: [f32; 7] = [26., 32., 35., 36., 40., 80., 100.];
         assert_eq!(PRESENCE_DOTS.map(|(avatar, ..)| avatar), sizes);
-        assert_eq!(sizes.map(|a| presence_dot(Dot::Avatar(a))), [(12., 2.), (14., 2.), (14., 2.), (16., 2.), (13., 2.), (27., 4.)]);
-        assert_eq!([Dot::Line, Dot::Menu].map(presence_dot), [(8., 0.), (14., 0.)]);
+        assert_eq!(sizes.map(|a| presence_dot(Dot::Avatar(a))), [(12., 2.), (14., 2.), (14., 2.), (16., 2.), (13., 2.), (27., 4.), (34., 4.)]);
+        assert_eq!([Dot::Line, Dot::Menu, Dot::Pick].map(presence_dot), [(8., 0.), (14., 0.), (27., 0.)]);
         assert_eq!(crate::chat::members::MEMBER_AVATAR, 35.);
         // Every dot takes its size from the table: one on an avatar by that avatar's size, which the table has, and the
         // DM header's and the status menu's as dots alone. Each place a dot is drawn is here, so a new one joins it.
@@ -1746,7 +1752,8 @@ mod tests {
         let places = [
             (src(include_str!("friends.rs")), "status_dot(st, mobile, Dot::Avatar(40.), th.c.bg, th)"),
             (src(include_str!("../chat/members.rs")), "status_dot(m.status, m.mobile, Dot::Avatar(MEMBER_AVATAR), ground, &th)"),
-            (src(include_str!("../chat/profile.rs")), "status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"),
+            (src(include_str!("../chat/profile.rs")), "status_dot(p.status, p.mobile, crate::shell::sidebar::Dot::Avatar(100.), th.c.pop_ring, &th)"),
+            (src(include_str!("../chat/profile.rs")), "status_dot(status, false, crate::shell::sidebar::Dot::Pick, th.c.pill, &th)"),
             (src(include_str!("../settings/account.rs")), "crate::shell::sidebar::Dot::Avatar(80.), th.c.pop_ring, &th).absolute().right(px(4.)).bottom(px(4.))"),
             (src(include_str!("../chat/conversation.rs")), "status_dot(1, *mobile_only, crate::shell::sidebar::Dot::Line, th.c.bg, th)"),
             (src(include_str!("status_menu.rs")), "status_dot(status, false, crate::shell::sidebar::Dot::Menu, th.c.pop_ring, th)"),
