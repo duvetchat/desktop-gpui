@@ -1,14 +1,15 @@
 //! ui/Menu.svelte and recipes.ts's MENU_PANEL and menuItemClass: the floating card, 224 to 320 wide, of 32 px items
-//! that take the accent's tint while highlighted (`data-highlighted`), by the pointer or the keys (#329).
+//! that take the accent's tint while highlighted (`data-highlighted`), by the pointer or the keys (#329). A select's
+//! list, the media menu and a Popover's options take their own keys (`Keys`, #338).
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Corner, DispatchPhase, Element, ElementId, FocusHandle, FontWeight, GlobalElementId,
-    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
-    MouseDownEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    anchored, canvas, deferred, div, prelude::*, px, relative,
+    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, LayoutId,
+    MouseDownEvent, ParentElement, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, anchored, canvas, deferred, div, prelude::*, px, relative,
 };
 
 use super::floating::{Align, Anchor, Side, floating};
@@ -29,7 +30,7 @@ pub fn menu_panel(
     cx: &App,
 ) -> impl IntoElement {
     let on_dismiss: Act = Rc::new(on_dismiss);
-    let content = Content { panel: Some(panel(items, cx)), dismiss: Some(on_dismiss.clone()), close: None };
+    let content = Content { panel: Some(panel(items, cx)), kind: Kind::Menu, dismiss: Some(on_dismiss.clone()), close: None };
     // A hitbox that blocks nothing: what's under the menu keeps its hover, as it did.
     let outside = canvas(
         |_, window, _| window.insert_hitbox(Bounds::new(Point::default(), window.viewport_size()), HitboxBehavior::Normal),
@@ -56,18 +57,48 @@ pub enum Place {
     At(Point<Pixels>, Corner),
 }
 
+/// What a popover's keys do (#338).
+pub enum Keys {
+    /// A select's list's (Select.Content's, Chromium's own select's): its options are a menu's items, the focus going to
+    /// the chosen one as it opens (`Entry::chosen`), and the list scrolling to the option the keys move it to where it
+    /// scrolls (`Some`, its scroll handle, its options its children).
+    List(Option<ScrollHandle>),
+    /// Chromium's media menu's (MediaControlPopupMenuElement): its items are a menu's, the focus going to its first.
+    Media,
+    /// A Popover's (ComponentSelect's, which a command's options open too): its options are stops, listed in the
+    /// `Stops`, the focus going to its first as it opens and back as it closes, Tab going round them (FocusScope), the
+    /// arrows, Home and End walking them (`focus::list_keys`), and Esc closing it.
+    Popover(focus::Stops),
+}
+
 /// MENU_PANEL's look for what isn't a bits-ui menu and locks nothing: a Popover (ComponentSelect's, the Audio output
 /// popover), a select's list (Chromium's own popup, which a press outside closes and goes on, and which opens above
 /// its field where there's no room below), Chromium's media menu. A press outside it runs `on_dismiss` and goes on to
-/// what's under it. It comes and goes as `moves` says (#400).
+/// what's under it. It comes and goes as `moves` says (#400), and takes its keys as `keys` says.
 pub fn popover_panel(
     at: Place,
     items: Vec<AnyElement>,
     moves: Option<Surface>,
+    keys: Keys,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let popover = panel(items, cx).on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx));
+    let on_dismiss: Act = Rc::new(on_dismiss);
+    let outside = on_dismiss.clone();
+    let panel = panel(items, cx).on_mouse_down_out(move |_, window, cx| outside(window, cx));
+    let popover = match keys {
+        Keys::List(scroll) => Content { panel: Some(panel), kind: Kind::List(scroll), dismiss: Some(on_dismiss), close: None }.into_any_element(),
+        Keys::Media => Content { panel: Some(panel), kind: Kind::Media, dismiss: Some(on_dismiss), close: None }.into_any_element(),
+        Keys::Popover(stops) => {
+            let panel = panel.on_key_down(focus::list_keys(&stops)).on_key_down(move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    on_dismiss(window, cx);
+                }
+            });
+            focus::scope(panel, Opens::First).into_any_element()
+        }
+    };
     // A Popover's and a bits-ui Select's come and go as `moves` says; Chromium's own popups, a native select's list and
     // the media menu, neither.
     let popover = match moves {
@@ -137,6 +168,27 @@ pub fn menu_item_button(
         .focus_stop(radius::TILE, None)
         .mark(div())
         .skip(disabled)
+        .into_any_element()
+}
+
+/// ComponentSelect's option, a `<button role="option">`, in a menu item's look: a stop, the `index`th of its list's
+/// `stops` (`Keys::Popover`), tinted under the pointer and while the keys put the focus there (focus-visible), its ring
+/// inside its edge (-outline-offset-2).
+pub fn option_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    stops: &focus::Stops,
+    index: usize,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let tint = theme(cx).c.accent_tint;
+    item(id, None, label, None, false, false, on_click, cx)
+        .hover(move |s| s.bg(tint))
+        .when(focus::keyed(), |d| d.focus(move |s| s.bg(tint)))
+        .focus_stop(radius::TILE, None)
+        .ring_inside(px(0.))
+        .listed(stops, index)
         .into_any_element()
 }
 
@@ -218,7 +270,8 @@ pub fn check_item(
         })
         .child(div().flex_1().min_w_0().truncate().child(label.clone()))
         .when(icon.is_some() && checked, |d| d.child(super::lucide("check", 15., tick).flex_none()));
-    entry(row, label, tint).into_any_element()
+    // A select's chosen option, which its list opens on.
+    entry(row, label, tint).chosen(checked).into_any_element()
 }
 
 /// A checkbox item with a hint under its label (MenuItem's `hint`), its tick in the icon's place.
@@ -369,7 +422,7 @@ pub fn sub_trigger(
             .flex()
             .flex_col()
             .children(panel);
-        let sub = Content { panel: Some(sub), dismiss: None, close: Some(on_close.clone()) };
+        let sub = Content { panel: Some(sub), kind: Kind::Menu, dismiss: None, close: Some(on_close.clone()) };
         // MenuSub's place: beside the item, 8 px off (the item sits 6 px inside its panel, so 2 px past the menu's
         // side), its top 6 px over the item's for its own padding; on the item's left where its right has no room, and
         // kept 10 px inside the window. The item isn't laid out yet: a canvas notes where it's drawn, before the panel
@@ -382,7 +435,7 @@ pub fn sub_trigger(
             // No deferred of its own: the menu is deferred already, and GPUI can't defer within a deferred draw.
             .child(div().absolute().child(floating(beside).beside_drawn(drawn).child(surface(Surface::Float, "menu-sub-panel", sub))));
     }
-    Entry { element: Some(item), label, tint, skipped: false, sub: Some((open, on_open, on_close)) }.into_any_element()
+    Entry { element: Some(item), label, tint, skipped: false, chosen: false, sub: Some((open, on_open, on_close)) }.into_any_element()
 }
 
 /// MenuSeparator: a hairline with room above and below.
@@ -400,16 +453,17 @@ type SubOpen = (bool, Act, Act);
 type Items = Rc<RefCell<Vec<Listed>>>;
 
 thread_local! {
-    /// The menus being laid out, the innermost last: their content's focus handle and their items, which each `Entry`
-    /// laid out inside one joins.
-    static LAYING_OUT: RefCell<Vec<(FocusHandle, Items)>> = const { RefCell::new(Vec::new()) };
+    /// The menus being laid out, the innermost last: their content's focus handle, their items, which each `Entry`
+    /// laid out inside one joins, and whether it's a bits-ui menu's (`Kind::Menu`).
+    static LAYING_OUT: RefCell<Vec<(FocusHandle, Items, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// An item of a menu as its keys see it: its focus handle, its label, which typeahead reads, and a submenu's trigger's
-/// submenu.
+/// An item of a menu as its keys see it: its focus handle, its label, which typeahead reads, whether it's a select's
+/// chosen option, and a submenu's trigger's submenu.
 struct Listed {
     handle: FocusHandle,
     label: SharedString,
+    chosen: bool,
     sub: Option<SubOpen>,
 }
 
@@ -423,12 +477,25 @@ struct Typed {
 /// How long typeahead keeps what was typed after the last key (DOMTypeahead's boxAutoReset).
 const TYPEAHEAD_RESET: Duration = Duration::from_millis(1000);
 
-/// A menu's or a submenu's content (MenuContent, MenuSubContent). The focus goes into it as it opens: itself, or its
-/// first item while the keys are in use, a submenu's only then (`focus::opened`); and back as it closes to what had it
-/// before (`focus::lost`). Its keys are `menu_keys`: Esc and Tab close the menu (`dismiss`), from its submenu too, and ←
+/// What a menu's content is, which its keys go by (`menu_keys`).
+#[derive(Clone)]
+enum Kind {
+    /// A bits-ui menu's or submenu's (MenuContent, MenuSubContent).
+    Menu,
+    /// A select's list (`Keys::List`).
+    List(Option<ScrollHandle>),
+    /// Chromium's media menu (`Keys::Media`).
+    Media,
+}
+
+/// A menu's or a submenu's content (MenuContent, MenuSubContent), a select's list or the media menu (`kind`). The focus
+/// goes into it as it opens: a menu's itself, or its first item while the keys are in use, a submenu's only then; a
+/// select's list on its chosen option, the media menu on its first item (`focus::opened`); and back as it closes to what
+/// had it before (`focus::lost`). Its keys are `menu_keys`: Esc closes it (`dismiss`), from a submenu too, and ←
 /// closes a submenu (`close`).
 struct Content<E> {
     panel: Option<E>,
+    kind: Kind,
     dismiss: Option<Act>,
     close: Option<Act>,
 }
@@ -465,22 +532,35 @@ impl<E: Element + InteractiveElement> Element for Content<E> {
             ((kept.clone(), fresh), kept)
         });
         if fresh {
-            let opens = if self.dismiss.is_some() { Opens::Menu } else { Opens::Sub };
-            let items = kept.items.clone();
-            focus::opened(&kept.handle, opens, false, true, Some(Box::new(move || items.borrow().first().map(|l| l.handle.clone()))), window, cx);
+            let opens = match (&self.kind, self.dismiss.is_some()) {
+                (Kind::Menu, true) => Opens::Menu,
+                (Kind::Menu, false) => Opens::Sub,
+                _ => Opens::List,
+            };
+            let (items, kind) = (kept.items.clone(), self.kind.clone());
+            let first: focus::First = Box::new(move || {
+                let items = items.borrow();
+                // A select's list opens on its chosen option, scrolled to; the rest on their first item.
+                let at = items.iter().position(|l| l.chosen && matches!(kind, Kind::List(_))).or((!items.is_empty()).then_some(0))?;
+                if let Kind::List(Some(scroll)) = &kind {
+                    scroll.scroll_to_item(at);
+                }
+                Some(items[at].handle.clone())
+            });
+            focus::opened(&kept.handle, opens, false, true, Some(first), window, cx);
         }
         kept.items.borrow_mut().clear();
         let typed = kept.typed.clone();
         panel = panel
             .track_focus(&kept.handle)
-            .on_key_down(menu_keys(&kept, self.dismiss.clone(), self.close.clone()))
+            .on_key_down(menu_keys(&kept, self.kind.clone(), self.dismiss.clone(), self.close.clone()))
             // MenuItem's Space picks nothing while a typeahead goes on: GPUI's click on its release waits on none.
             .capture_key_up(move |ev: &KeyUpEvent, window: &mut Window, _: &mut App| {
                 if ev.keystroke.key == "space" && typing_ahead(&typed.borrow(), Instant::now()) {
                     window.prevent_default();
                 }
             });
-        LAYING_OUT.with(|o| o.borrow_mut().push((kept.handle, kept.items)));
+        LAYING_OUT.with(|o| o.borrow_mut().push((kept.handle, kept.items, matches!(self.kind, Kind::Menu))));
         let laid = Element::request_layout(self.panel.insert(panel), Some(id), inspector_id, window, cx);
         LAYING_OUT.with(|o| o.borrow_mut().pop());
         laid
@@ -508,18 +588,22 @@ impl<E: Element + InteractiveElement> IntoElement for Content<E> {
 /// opened (handleTabKeyDown); the arrows, Home, End, Page Up and Page Down move the focus among its items (`menu_step`);
 /// → opens a submenu's trigger's submenu, and ← closes the submenu it's in; and a typed character goes to the next item
 /// whose label starts with what's been typed (`next_match`), Space never. Enter and Space pick the focused item: GPUI's
-/// click as they're released.
-fn menu_keys(kept: &ContentKept, dismiss: Option<Act>, close: Option<Act>) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+/// click as they're released. A select's list (`Kind::List`, Select.Content's keys) steps between its ends, ten options
+/// at a time on Page Up and Page Down (`select_step`), scrolling to the option, and Alt+↑ and Alt+↓ close it too; the
+/// media menu (`Kind::Media`) steps between its ends on ↓ and ↑, and on Tab and Shift+Tab, which don't close it
+/// (`media_step`), and has no typeahead.
+fn menu_keys(kept: &ContentKept, kind: Kind, dismiss: Option<Act>, close: Option<Act>) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     let (content, items, typed) = (kept.handle.clone(), kept.items.clone(), kept.typed.clone());
     move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
         let ks = &ev.keystroke;
+        let (list, media) = (matches!(kind, Kind::List(_)), matches!(kind, Kind::Media));
         if let Some(dismiss) = &dismiss {
-            if ks.key == "escape" {
+            if ks.key == "escape" || (list && ks.modifiers.alt && matches!(ks.key.as_str(), "up" | "down")) {
                 cx.stop_propagation();
                 dismiss(window, cx);
                 return;
             }
-            if let Some(back) = focus::tab_key(ks) {
+            if let Some(back) = focus::tab_key(ks).filter(|_| !media) {
                 cx.stop_propagation();
                 dismiss(window, cx);
                 focus::tab_from(&content, back, window, cx);
@@ -532,9 +616,20 @@ fn menu_keys(kept: &ContentKept, dismiss: Option<Act>, close: Option<Act>) -> im
             return;
         }
         let count = items.borrow().len();
-        if let Some(to) = menu_step(count, at, &ks.key) {
+        let step = match &kind {
+            Kind::Menu => menu_step(count, at, &ks.key),
+            Kind::List(_) => at.and_then(|at| select_step(count, at, &ks.key)),
+            Kind::Media => at.and_then(|at| media_step(count, at, ks)),
+        };
+        if let Some(to) = step {
             cx.stop_propagation();
             move_to(&items, to, window, cx);
+            if let Kind::List(Some(scroll)) = &kind {
+                scroll.scroll_to_item(to);
+            }
+            return;
+        }
+        if media {
             return;
         }
         let sub = at.and_then(|i| items.borrow()[i].sub.clone());
@@ -597,6 +692,30 @@ pub fn menu_step(count: usize, at: Option<usize>, key: &str) -> Option<usize> {
     }
 }
 
+/// The option a select's list's keys move the focus to among `count`, from the focused one (`at`): ↓ and ↑ step, Page
+/// Down and Page Up ten at a time, stopping at the ends, and Home and End go to them (Select.Content's keys, its loop
+/// off; Chromium's list doesn't go round either). None for any other key.
+pub fn select_step(count: usize, at: usize, key: &str) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    match key {
+        "pagedown" => Some((at + 10).min(last)),
+        "pageup" => Some(at.saturating_sub(10)),
+        key => crate::shell::create_chooser::list_step(count, at, key),
+    }
+}
+
+/// The item the media menu's keys move the focus to among `count`, from the focused one (`at`): ↓ and Tab to the
+/// next, ↑ and Shift+Tab to the one before, stopping at the ends (MediaControlPopupMenuElement's SelectNextItem and
+/// SelectPreviousItem). None for any other key.
+pub fn media_step(count: usize, at: usize, k: &Keystroke) -> Option<usize> {
+    let key = match (focus::tab_key(k), k.key.as_str()) {
+        (Some(back), _) => if back { "up" } else { "down" },
+        (None, key @ ("down" | "up")) => key,
+        _ => return None,
+    };
+    crate::shell::create_chooser::list_step(count, at, key)
+}
+
 /// getNextMatch (bits-ui's typeahead): the item whose label starts with what's typed (`search`, in any case), from the
 /// focused one (`current`, its label) on, going round. A letter typed again and again steps through the labels it
 /// starts, and one letter never stays on the focused item; None when only the focused item matches, or none does.
@@ -641,18 +760,25 @@ pub struct Entry<E> {
     label: SharedString,
     tint: Hsla,
     skipped: bool,
+    chosen: bool,
     sub: Option<SubOpen>,
 }
 
 /// `element` as a menu's item, labelled `label`, highlighted with `tint`.
 pub fn entry<E>(element: E, label: impl Into<SharedString>, tint: Hsla) -> Entry<E> {
-    Entry { element: Some(element), label: label.into(), tint, skipped: false, sub: None }
+    Entry { element: Some(element), label: label.into(), tint, skipped: false, chosen: false, sub: None }
 }
 
 impl<E> Entry<E> {
     /// Left out while `skip` (a disabled item, data-disabled): the keys pass it by, and nothing highlights it.
     pub fn skip(mut self, skip: bool) -> Self {
         self.skipped = skip;
+        self
+    }
+
+    /// A select's chosen option while `chosen`, which its list opens on (`Keys::List`).
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
         self
     }
 }
@@ -678,12 +804,12 @@ impl<E: Element + StatefulInteractiveElement> Element for Entry<E> {
         let menu = LAYING_OUT.with(|o| o.borrow().last().cloned());
         match (menu, id) {
             _ if self.skipped => {}
-            (Some((content, items)), Some(id)) => {
+            (Some((content, items, menu)), Some(id)) => {
                 let handle = window.with_element_state(id, |kept: Option<EntryKept>, _| {
                     let EntryKept(handle) = kept.unwrap_or_else(|| EntryKept(cx.focus_handle()));
                     (handle.clone(), EntryKept(handle))
                 });
-                items.borrow_mut().push(Listed { handle: handle.clone(), label: self.label.clone(), sub: self.sub.clone() });
+                items.borrow_mut().push(Listed { handle: handle.clone(), label: self.label.clone(), chosen: self.chosen, sub: self.sub.clone() });
                 let pointed = handle.clone();
                 element = element
                     .track_focus(&handle)
@@ -695,8 +821,8 @@ impl<E: Element + StatefulInteractiveElement> Element for Entry<E> {
                         }
                     });
                 // onItemLeave: the pointer leaving an item gives the menu itself the focus, unless the keys are in use;
-                // a submenu's trigger keeps it.
-                if self.sub.is_none() {
+                // a submenu's trigger keeps it, and a select's list and the media menu keep theirs where it is.
+                if self.sub.is_none() && menu {
                     element = element.on_hover(move |on, window, _| {
                         if !*on && !focus::using_keys() && handle.is_focused(window) {
                             content.focus(window);
@@ -864,6 +990,78 @@ pub(crate) mod tests {
         }
     }
 
+    /// A select's list (#338, Select.Content's keys and Chromium's list): ↓ and ↑ step and stop at its ends, Page Down
+    /// and Page Up go ten options at a time, stopping at them, and Home and End go to them. The media menu's ↓ and Tab
+    /// go on and its ↑ and Shift+Tab back, stopping at its ends (MediaControlPopupMenuElement), and nothing else moves
+    /// it.
+    #[test]
+    fn a_selects_list_and_the_media_menu_step_between_their_ends() {
+        use super::{media_step, select_step};
+        for (k, at, to) in [
+            ("down", 0, 1),
+            ("down", 24, 24),
+            ("up", 3, 2),
+            ("up", 0, 0),
+            ("pagedown", 3, 13),
+            ("pagedown", 20, 24),
+            ("pageup", 13, 3),
+            ("pageup", 4, 0),
+            ("home", 9, 0),
+            ("end", 2, 24),
+        ] {
+            assert_eq!(select_step(25, at, k), Some(to), "{k} from {at}");
+        }
+        for k in ["left", "right", "tab", "enter", "a"] {
+            assert_eq!(select_step(25, 3, k), None, "{k}");
+        }
+        assert_eq!(select_step(0, 0, "down"), None);
+        let key = |k: &str| gpui::Keystroke::parse(k).unwrap();
+        for (k, at, to) in [("down", 0, 1), ("tab", 0, 1), ("up", 2, 1), ("shift-tab", 2, 1), ("down", 9, 9), ("tab", 9, 9), ("up", 0, 0), ("shift-tab", 0, 0)] {
+            assert_eq!(media_step(10, at, &key(k)), Some(to), "{k} from {at}");
+        }
+        for k in ["home", "end", "pagedown", "ctrl-tab", "left", "a", "escape"] {
+            assert_eq!(media_step(10, 4, &key(k)), None, "{k}");
+        }
+    }
+
+    /// The selects' lists and the media menu take their keys (#338): a select's list opens on its chosen option,
+    /// scrolled to, Alt+↑ and Alt+↓ close it, and the pointer leaving an option leaves the focus there, as bits-ui's
+    /// Select and Chromium's list highlight; the media menu's Tab walks it. Every select's options are entries, the
+    /// chosen one marked: the check items, and the members', a webhook's room's, the default notifications' and the
+    /// language's rows.
+    #[test]
+    fn a_selects_list_opens_on_its_chosen_option_and_takes_its_keys() {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
+        let menu = read("src/ui/menu.rs");
+        let code = &menu[..menu.find("#[cfg(test)]").unwrap()];
+        for part in [
+            "Kind::List(_) => at.and_then(|at| select_step(count, at, &ks.key)),",
+            "Kind::Media => at.and_then(|at| media_step(count, at, ks)),",
+            "if ks.key == \"escape\" || (list && ks.modifiers.alt && matches!(ks.key.as_str(), \"up\" | \"down\")) {",
+            "if let Some(back) = focus::tab_key(ks).filter(|_| !media) {",
+            "let at = items.iter().position(|l| l.chosen && matches!(kind, Kind::List(_))).or((!items.is_empty()).then_some(0))?;",
+            "if let Kind::List(Some(scroll)) = &kind {\n                scroll.scroll_to_item(to);",
+            "if self.sub.is_none() && menu {",
+            "entry(row, label, tint).chosen(checked).into_any_element()",
+        ] {
+            assert!(code.contains(part), "{part}");
+        }
+        assert!(read("src/ui/select.rs").contains("super::menu::Keys::List(scroll)"));
+        assert!(read("src/media/element.rs").contains("ui::menu::Keys::Media,"));
+        for (path, chosen) in [
+            ("src/space_settings/members.rs", "ui::menu::entry(row, label, tint).chosen(picked).into_any_element()"),
+            ("src/space_settings/webhooks.rs", "ui::menu::entry(row, format!(\"#{}\", r.name), tint).chosen(r.id == current).into_any_element()"),
+            ("src/space_settings/overview.rs", "ui::menu::entry(row, label, tint).chosen(value == chosen).into_any_element()"),
+            ("src/settings/app_media.rs", "options.push(ui::menu::entry(row, label, tint).chosen(picked).into_any_element());"),
+        ] {
+            let src = read(path);
+            assert!(src.contains(chosen), "{path}");
+            assert!(!src.contains(".hover(move |s| s.bg(tint))"), "{path}: an option's highlight is the entry's");
+        }
+        let language = read("src/settings/app_media.rs");
+        assert!(language.contains(".overflow_y_scroll().track_scroll(&scroll)") && language.contains("Some(crate::motion::Surface::Float), Some(scroll), move |_, cx| {"));
+    }
+
     /// The menus' keys and highlight (#329): menu_panel's content and a submenu's go through `Content`, whose keys are
     /// `menu_keys`, the focus going into a menu as it opens (itself, or its first item from the keys; a submenu's only
     /// from the keys) and back as it closes, with no trap: Tab closes it. Every item is an `Entry`, highlighted while it
@@ -873,10 +1071,10 @@ pub(crate) mod tests {
     fn a_menu_takes_its_keys_and_highlights_its_focused_item() {
         let menu = include_str!("menu.rs").replace("\r\n", "\n");
         let code = &menu[..menu.find("#[cfg(test)]").unwrap()];
-        assert!(code.contains("let content = Content { panel: Some(panel(items, cx)), dismiss: Some(on_dismiss.clone()), close: None };"));
-        assert!(code.contains("let sub = Content { panel: Some(sub), dismiss: None, close: Some(on_close.clone()) };"));
-        assert!(code.contains("let opens = if self.dismiss.is_some() { Opens::Menu } else { Opens::Sub };"));
-        assert!(code.contains(".on_key_down(menu_keys(&kept, self.dismiss.clone(), self.close.clone()))"));
+        assert!(code.contains("let content = Content { panel: Some(panel(items, cx)), kind: Kind::Menu, dismiss: Some(on_dismiss.clone()), close: None };"));
+        assert!(code.contains("let sub = Content { panel: Some(sub), kind: Kind::Menu, dismiss: None, close: Some(on_close.clone()) };"));
+        assert!(code.contains("(Kind::Menu, true) => Opens::Menu,\n                (Kind::Menu, false) => Opens::Sub,\n                _ => Opens::List,"));
+        assert!(code.contains(".on_key_down(menu_keys(&kept, self.kind.clone(), self.dismiss.clone(), self.close.clone()))"));
         assert!(code.contains(".track_focus(&handle)\n                    .focus(move |s| s.bg(tint))"));
         assert!(code.contains("_ => element = element.hover(move |s| s.bg(tint)),"));
         for f in ["pub fn menu_item(", "pub fn check_item(", "pub fn check_item_hint(", "pub fn face_item(", "pub fn sub_trigger("] {

@@ -1313,8 +1313,16 @@ impl AppView {
         let picked = self.sidebar_prefs.filter;
         let room = switch_words_room(self.sidebar_prefs.width);
         let (unread_chats, unread_rooms) = unread_sides(st);
-        let mut track = div().min_w_0().flex_shrink().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(10.)).bg(th.c.seg_track);
-        for (value, label, title, glyph) in options {
+        // Its arrows, Home and End move the focus and the pick among its options (RadioGroup's keys).
+        let (stops, view, values) = (ui::focus::Stops::default(), cx.entity().downgrade(), options.map(|o| o.0));
+        let mut track = div().min_w_0().flex_shrink().flex().items_center().gap(px(2.)).p(px(2.)).rounded(px(10.)).bg(th.c.seg_track).on_key_down(ui::focus::radio_keys(&stops, false, move |i, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.sidebar_prefs.filter = values[i];
+                crate::shell::prefs::save_sidebar(&this.sidebar_prefs);
+                cx.notify();
+            });
+        }));
+        for (i, (value, label, title, glyph)) in options.into_iter().enumerate() {
             let chosen = value == picked;
             // The picked option's words, while the line has room for all of them.
             let words = Some(t(label)).filter(|w| chosen && words_fit(switch_word_width(w, window), room));
@@ -1351,7 +1359,8 @@ impl AppView {
                     .focus_stop(px(8.), None)
                     .ring_inside(px(0.))
                     // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.
-                    .tab_stop(chosen),
+                    .tab_stop(chosen)
+                    .listed(&stops, i),
             );
         }
         track
@@ -1540,7 +1549,8 @@ mod tests {
         let controls = &code[code.find("fn profile_controls(").unwrap()..code.find("pub(crate) fn output_menu_view(").unwrap()];
         assert_eq!(controls.matches(".focus_stop(").count(), 3, "mute, deafen and Settings");
         let switch = &code[code.find("fn filter_switch(").unwrap()..code.find("/// A room's or a category's control").unwrap()];
-        assert!(switch.contains(".ring_inside(px(0.))\n                    // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.\n                    .tab_stop(chosen),"));
+        assert!(switch.contains(".ring_inside(px(0.))\n                    // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.\n                    .tab_stop(chosen)\n                    .listed(&stops, i),"));
+        assert!(switch.contains(".on_key_down(ui::focus::radio_keys(&stops, false, move |i, _, cx| {"));
     }
 
     // recipes.test.ts (#791): at the sidebar's default 288 px the title line leaves the switch's picked option 63 px of

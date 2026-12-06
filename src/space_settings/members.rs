@@ -234,18 +234,18 @@ impl AppView {
             .items_center()
             .gap(px(8.))
             .child(div().min_w(px(192.)).flex_1().child(ui::field(&f.query, false, false, None, window, cx)))
-            .child(ui::select::select_field("members-role", role_label, f.role_field.clone(), cx).min_w(px(140.)).on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::select::select_field("members-role", role_label, f.role_field.clone(), false, cx.listener(|this, _, _, cx| {
                 if let Some(f) = this.members_form() {
                     f.open = if f.open == Some(true) { None } else { Some(true) };
                 }
                 cx.notify();
-            })))
-            .child(ui::select::select_field("members-sort", sort_label(f.sort), f.sort_field.clone(), cx).min_w(px(140.)).on_click(cx.listener(|this, _, _, cx| {
+            }), cx).min_w(px(140.)))
+            .child(ui::select::select_field("members-sort", sort_label(f.sort), f.sort_field.clone(), false, cx.listener(|this, _, _, cx| {
                 if let Some(f) = this.members_form() {
                     f.open = if f.open == Some(false) { None } else { Some(false) };
                 }
                 cx.notify();
-            })));
+            }), cx).min_w(px(140.)));
 
         // The rows in view: the list's box against the window's, as the page scrolls.
         let list_cell = f.list.clone();
@@ -539,7 +539,7 @@ impl AppView {
         let th = theme(cx).clone();
         let option = |id: String, label: String, picked: bool, act: Rc<dyn Fn(&mut MembersForm)>, cx: &mut Context<Self>| {
             let tint = th.c.accent_tint;
-            div()
+            let row = div()
                 .id(SharedString::from(id))
                 .min_h(px(32.))
                 .w_full()
@@ -553,8 +553,7 @@ impl AppView {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(th.c.ink)
                 .cursor_pointer()
-                .hover(move |s| s.bg(tint))
-                .child(div().min_w_0().flex_1().truncate().child(label))
+                .child(div().min_w_0().flex_1().truncate().child(label.clone()))
                 .when(picked, |d| d.child(ui::lucide("check", 15., th.c.accent_text)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(f) = this.members_form() {
@@ -562,8 +561,9 @@ impl AppView {
                         f.open = None;
                     }
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            // A select's option, which its list opens on while it's the chosen one.
+            ui::menu::entry(row, label, tint).chosen(picked).into_any_element()
         };
         let mut options = vec![];
         let field = if which {
@@ -585,7 +585,7 @@ impl AppView {
             f.sort_field.get()
         };
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(field, options, None, move |_, cx| {
+        Some(ui::select::select_menu(field, options, None, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.members_form() {
                     f.open = None;

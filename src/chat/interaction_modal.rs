@@ -430,6 +430,15 @@ impl AppView {
                         .border_1()
                         .border_color(if problem.is_some() { th.c.danger } else { th.c.line });
                     let options = input["options"].as_array().cloned().unwrap_or_default();
+                    // Its radios' arrows move the focus and the check among them, as a browser's (RadioInputType).
+                    let stops = ui::focus::Stops::default();
+                    if radio {
+                        let (view, key) = (cx.entity().downgrade(), id.clone());
+                        let values: Vec<String> = options.iter().map(|o| o["value"].as_str().unwrap_or("").to_string()).collect();
+                        group = group.on_key_down(ui::focus::radio_keys(&stops, true, move |j, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.set_modal_value(&key, ModalValue::One(Some(values[j].clone())), cx));
+                        }));
+                    }
                     // A radio group is one tab stop, as a browser's: its checked radio, else its first.
                     let radio_stop = options.iter().position(|o| matches!(&value, Some(ModalValue::One(Some(x))) if o["value"].as_str() == Some(x.as_str()))).unwrap_or(0);
                     for (j, o) in options.into_iter().enumerate() {
@@ -475,6 +484,7 @@ impl AppView {
                                 .mark(ui::focus_ring(px(8.), th.c.accent).inset(px(-5.)))
                                 .tab_stop(j == radio_stop)
                                 .skip(sending)
+                                .listed(&stops, j)
                                 .on_click(ui::keyed_click(set(id.clone(), next.clone(), cx)))
                                 .into_any_element()
                         } else {

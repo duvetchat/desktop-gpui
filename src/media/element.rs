@@ -70,7 +70,7 @@ pub fn menu_view(cx: &App) -> Option<AnyElement> {
         }, cx));
     }
     let pos = gpui::point(at.origin.x + at.size.width, at.origin.y - px(6.));
-    Some(ui::menu::popover_panel(ui::menu::Place::At(pos, gpui::Corner::BottomRight), items, None, move |_, cx| {
+    Some(ui::menu::popover_panel(ui::menu::Place::At(pos, gpui::Corner::BottomRight), items, None, ui::menu::Keys::Media, move |_, cx| {
         close();
         cx.refresh_windows();
     }, cx).into_any_element())

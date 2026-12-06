@@ -273,10 +273,10 @@ impl AppView {
                 });
             }
         };
-        let mut body = vec![div().flex().flex_col().gap(px(6.)).child(label(t("shell_room_type"))).child(select::select_field("room-type", kind_label(kind), type_field.clone(), cx).w_full().on_click(toggle("type", cx))).into_any_element()];
+        let mut body = vec![div().flex().flex_col().gap(px(6.)).child(label(t("shell_room_type"))).child(select::select_field("room-type", kind_label(kind), type_field.clone(), false, toggle("type", cx), cx).w_full()).into_any_element()];
         if kind != 3 {
             let cat_name = category.as_ref().and_then(|id| cats.iter().find(|r| &r.id == id)).map(|r| r.name.clone()).unwrap_or_else(|| t("shell_room_category_none"));
-            body.push(div().flex().flex_col().gap(px(6.)).child(label(t("shell_room_category"))).child(select::select_field("room-category", cat_name, category_field.clone(), cx).w_full().on_click(toggle("category", cx))).into_any_element());
+            body.push(div().flex().flex_col().gap(px(6.)).child(label(t("shell_room_category"))).child(select::select_field("room-category", cat_name, category_field.clone(), false, toggle("category", cx), cx).w_full()).into_any_element());
         }
         body.push(
             div()
@@ -333,7 +333,7 @@ impl AppView {
                         }), cx)
                     })
                     .collect();
-                select::select_menu(type_field.get(), items, None, close, cx)
+                select::select_menu(type_field.get(), items, None, None, close, cx)
             } else {
                 let mut items = vec![menu::check_item("room-cat-none", None, t("shell_room_category_none"), category.is_none(), cx.listener(|this, _, _, cx| {
                     if let Some(c) = this.create_room.as_mut() {
@@ -352,7 +352,7 @@ impl AppView {
                         cx.notify();
                     }), cx));
                 }
-                select::select_menu(category_field.get(), items, None, close, cx)
+                select::select_menu(category_field.get(), items, None, None, close, cx)
             }
         });
         Some(div().absolute().inset_0().child(sheet).children(options).into_any_element())

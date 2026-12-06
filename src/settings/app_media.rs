@@ -88,8 +88,17 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: impl Into<gpui::Le
     let th = theme(cx);
     let on_pick = Rc::new(on_pick);
     let width: gpui::Length = width.into();
-    let mut track = div().flex_none().w(width).flex().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
-    // A radio group (RadioGroup): its chosen option is its one stop, else its first; the others take the focus on a press.
+    // A radio group (RadioGroup): its chosen option is its one stop, else its first; the others take the focus on a press,
+    // and its arrows, Home and End move the focus and the check among them.
+    let (stops, keys) = (ui::focus::Stops::default(), on_pick.clone());
+    let mut track = div()
+        .flex_none()
+        .w(width)
+        .flex()
+        .p(px(3.))
+        .rounded(radius::CONTROL)
+        .bg(th.c.seg_track)
+        .on_key_down(ui::focus::radio_keys(&stops, false, move |i, w, cx| keys(i, w, cx)));
     let any = options.iter().any(|(_, chosen)| *chosen);
     for (i, (label, chosen)) in options.iter().enumerate() {
         let pick = on_pick.clone();
@@ -114,7 +123,8 @@ pub fn segmented(id: &str, options: &[(String, bool)], width: impl Into<gpui::Le
                 .on_click(move |_, w, cx| pick(i, w, cx))
                 .child(div().truncate().child(label.clone()))
                 .focus_stop(px(0.), None)
-                .tab_stop(*chosen || (!any && i == 0)),
+                .tab_stop(*chosen || (!any && i == 0))
+                .listed(&stops, i),
         );
     }
     track.into_any_element()
@@ -175,8 +185,10 @@ fn layout_preview(bubbles: bool, cx: &gpui::App) -> gpui::Div {
 fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>, on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static, cx: &gpui::App) -> AnyElement {
     let th = theme(cx);
     let on_pick = Rc::new(on_pick);
-    let mut row = div().flex().gap(px(14.)).p(px(16.));
-    // A radio group (RadioGroup): its chosen card is its one stop, else its first; the others take the focus on a press.
+    // A radio group (RadioGroup): its chosen card is its one stop, else its first; the others take the focus on a press,
+    // and its arrows, Home and End move the focus and the check among them.
+    let (stops, keys) = (ui::focus::Stops::default(), on_pick.clone());
+    let mut row = div().flex().gap(px(14.)).p(px(16.)).on_key_down(ui::focus::radio_keys(&stops, false, move |i, w, cx| keys(i, w, cx)));
     let any = cards.iter().any(|(_, _, chosen, _)| *chosen);
     for (i, (label, tag, chosen, preview)) in cards.into_iter().enumerate() {
         let pick = on_pick.clone();
@@ -210,7 +222,8 @@ fn choice_cards(id: &str, cards: Vec<(String, Option<String>, bool, AnyElement)>
                         .children(tag.map(|tg| recipes::tag(tg, th.c.secondary_fill, th.c.ink2))),
                 )
                 .focus_stop(px(0.), None)
-                .tab_stop(chosen || (!any && i == 0)),
+                .tab_stop(chosen || (!any && i == 0))
+                .listed(&stops, i),
         );
     }
     row.into_any_element()
@@ -414,17 +427,16 @@ impl AppView {
             None => system_label.clone(),
         };
         let bounds = f.language.clone();
-        let field = ui::select::select_field("app-language", "", bounds, cx)
-            .w(px(224.))
-            .pl(px(10.))
-            .child(div().absolute().left(px(10.)).top_0().bottom_0().flex().items_center().gap(px(8.)).pr(px(32.)).child(mark(pref.as_deref())).child(div().min_w_0().truncate().child(chosen_label.clone())))
-            .tooltip(ui::tooltip::tip(chosen_label, None))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(f) = this.media_form() {
-                    f.language_open = !f.language_open;
-                }
-                cx.notify();
-            }));
+        let field = ui::select::select_field("app-language", "", bounds, true, cx.listener(|this, _, _, cx| {
+            if let Some(f) = this.media_form() {
+                f.language_open = !f.language_open;
+            }
+            cx.notify();
+        }), cx)
+        .w(px(224.))
+        .pl(px(10.))
+        .child(div().absolute().left(px(10.)).top_0().bottom_0().flex().items_center().gap(px(8.)).pr(px(32.)).child(mark(pref.as_deref())).child(div().min_w_0().truncate().child(chosen_label.clone())))
+        .tooltip(ui::tooltip::tip(chosen_label, None));
         let row = recipes::row(None, t("settings_language_label"), Some(t("settings_language_note")), false, vec![field.into_any_element()], cx);
         vec![recipes::group(None, None, false, vec![row], cx)]
     }
@@ -444,42 +456,41 @@ impl AppView {
                 Some(c) => crate::ui::twemoji::emoji_element(&crate::i18n::locale_flag(c), 16.),
             };
             let tint = th.c.accent_tint;
-            options.push(
-                div()
-                    .id(SharedString::from(format!("lang-{}", code.unwrap_or("system"))))
-                    .min_h(px(32.))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .py(px(6.))
-                    .pl(px(8.))
-                    .pr(px(10.))
-                    .rounded(radius::TILE)
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(th.c.ink)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(tint))
-                    .child(div().w(px(18.)).flex_none().flex().justify_center().child(mark))
-                    .child(div().min_w_0().flex_1().truncate().child(label))
-                    .when(picked, |d| d.child(ui::lucide("check", 15., th.c.accent_text)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        crate::i18n::set_locale_pref(code);
-                        if let Some(f) = this.media_form() {
-                            f.language_open = false;
-                        }
-                        window.refresh();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+            let row = div()
+                .id(SharedString::from(format!("lang-{}", code.unwrap_or("system"))))
+                .min_h(px(32.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .py(px(6.))
+                .pl(px(8.))
+                .pr(px(10.))
+                .rounded(radius::TILE)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(th.c.ink)
+                .cursor_pointer()
+                .child(div().w(px(18.)).flex_none().flex().justify_center().child(mark))
+                .child(div().min_w_0().flex_1().truncate().child(label.clone()))
+                .when(picked, |d| d.child(ui::lucide("check", 15., th.c.accent_text)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    crate::i18n::set_locale_pref(code);
+                    if let Some(f) = this.media_form() {
+                        f.language_open = false;
+                    }
+                    window.refresh();
+                    cx.notify();
+                }));
+            // Select.Item: the list opens on the chosen one, and typeahead reads its name.
+            options.push(ui::menu::entry(row, label, tint).chosen(picked).into_any_element());
         }
         let view = cx.entity().downgrade();
-        let _ = window;
-        // The list scrolls past 20rem, as the source's Select.Content.
-        let options = vec![div().id("lang-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().children(options).into_any_element()];
-        Some(ui::select::select_menu(f.language.get(), options, Some(crate::motion::Surface::Float), move |_, cx| {
+        // The list scrolls past 20rem, as the source's Select.Content, to the option the keys move to (scrollIntoView),
+        // its scroll kept while it's open.
+        let scroll = window.use_keyed_state("lang-list-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+        let options = vec![div().id("lang-list").max_h(px(320.)).overflow_y_scroll().track_scroll(&scroll).flex().flex_col().children(options).into_any_element()];
+        Some(ui::select::select_menu(f.language.get(), options, Some(crate::motion::Surface::Float), Some(scroll), move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.media_form() {
                     f.language_open = false;

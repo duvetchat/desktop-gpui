@@ -220,6 +220,8 @@ impl AppView {
         let max = s.component["max_values"].as_u64().unwrap_or(1) as usize;
         let chosen = s.chosen.clone();
         let width = f32::from(s.field.size.width).max(224.);
+        // Its options' stops, which the arrows, Home and End walk (optionKeys), and ↓ in its search goes to the first of.
+        let stops = ui::focus::Stops::default();
         let mut panel = div()
             .id("component-select")
             .occlude()
@@ -251,6 +253,7 @@ impl AppView {
         if searchable {
             let focused = s.query.read(cx).is_focused(window);
             let handle = gpui::Focusable::focus_handle(s.query.read(cx), cx);
+            let options = stops.clone();
             // Its margins the panel's 6 px less the card's border; its line a border always there, clear until the
             // focus turns it to the accent inside a 2 px tint, its padding 1 px less inside it (#800).
             panel = panel.child(
@@ -270,16 +273,34 @@ impl AppView {
                     .text_size(px(13.))
                     .when(focused, |d| d.child(ui::ring(2., th.c.accent_tint, radius::TILE).inset(px(-3.))))
                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| window.focus(&handle))
+                    // The search's ↓: the first option takes the focus.
+                    .on_key_down(move |ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                        let first = options.borrow().first().map(|(_, h)| h.clone());
+                        if let Some(first) = first.filter(|_| ev.keystroke.key == "down") {
+                            cx.stop_propagation();
+                            ui::focus::focus_by_keys(&first, window);
+                        }
+                    })
                     .child(div().min_w_0().flex_1().child(s.query.clone())),
             );
         }
         let tint = th.c.accent_tint;
         // 1 px less padding round the options, inside the card's border; under the search field the gap stays 6 px.
-        let mut list = div().id("component-select-list").min_h_0().flex_1().overflow_y_scroll().px(px(5.)).pb(px(5.)).pt(px(if searchable { 6. } else { 5. })).flex().flex_col();
+        let mut list = div()
+            .id("component-select-list")
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(5.))
+            .pb(px(5.))
+            .pt(px(if searchable { 6. } else { 5. }))
+            .flex()
+            .flex_col()
+            .on_key_down(ui::focus::list_keys(&stops));
         if shown.is_empty() {
             list = list.child(div().px(px(8.)).py(px(8.)).text_size(px(13.)).text_color(th.c.ink2).child(t("chat_select_no_results")));
         }
-        for ch in shown {
+        for (i, ch) in shown.into_iter().enumerate() {
             let is_chosen = chosen.contains(&ch.key);
             let disabled = max > 1 && !is_chosen && chosen.len() >= max;
             let key = ch.key.clone();
@@ -319,6 +340,7 @@ impl AppView {
                     .focus_stop(radius::TILE, None)
                     .ring_inside(px(0.))
                     .skip(disabled)
+                    .listed(&stops, i)
                     .children(choice_icon(&ch, 20., &th))
                     .child(
                         div()
@@ -335,6 +357,9 @@ impl AppView {
         panel = panel.child(list);
         // Under its field, or above it where there's no room below (the popover's collision flip).
         let under = ui::floating::Anchor::new(s.field, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
+        // Its Popover keeps the focus (#338): its first stop takes it as it opens (the search, which opening it focused,
+        // else the first option), Tab goes round its own stops, and the focus goes back to the field as it closes.
+        let panel = ui::focus::scope(panel, ui::focus::Opens::First);
         // float-in and fade-in, and float-out once it's closed (#400).
         let panel = crate::motion::surface(crate::motion::Surface::Float, "select-panel-shown", panel);
         Some(deferred(ui::floating::floating(under).child(panel)).with_priority(1000).into_any_element())

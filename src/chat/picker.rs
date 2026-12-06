@@ -474,8 +474,12 @@ impl AppView {
         if for_box {
             // ui/Segmented's sm tabs: Emoji, GIFs and Stickers, always there, as the default stickers are for anyone.
             let tabs = vec![(Tab::Emoji, t("chat_picker_emoji")), (Tab::Gif, t("chat_picker_gifs")), (Tab::Sticker, t("chat_picker_stickers"))];
-            let mut track = div().relative().flex().w(px(372.)).p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
-            for (tab, label) in tabs {
+            // Its arrows, Home and End move the focus and the pick among the tabs (RadioGroup's keys).
+            let (stops, view, order) = (ui::focus::Stops::default(), cx.entity().downgrade(), tabs.iter().map(|(tab, _)| *tab).collect::<Vec<_>>());
+            let mut track = div().relative().flex().w(px(372.)).p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track).on_key_down(ui::focus::radio_keys(&stops, false, move |i, window, cx| {
+                let _ = view.update(cx, |this, cx| this.switch_picker_tab(order[i], window, cx));
+            }));
+            for (i, (tab, label)) in tabs.into_iter().enumerate() {
                 let chosen = tab == tab_now;
                 let hover_ink = th.c.ink;
                 track = track.child(
@@ -497,7 +501,8 @@ impl AppView {
                         .child(label)
                         // A radio group (RadioGroup): its picked option is its one stop, its ring square as its item's box.
                         .focus_stop(px(0.), None)
-                        .tab_stop(chosen),
+                        .tab_stop(chosen)
+                        .listed(&stops, i),
                 );
             }
             col = col.child(track);

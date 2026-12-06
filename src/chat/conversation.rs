@@ -1329,8 +1329,17 @@ impl AppView {
         let ready = crate::e2e::app::state().name() == "ready";
         let (sharing, done) = (ask.sharing, ask.said.as_ref().is_some_and(|s| s.1));
         let locked = sharing || done;
-        let mut list = div().flex().flex_col().gap(px(4.));
-        for range in crate::e2e::engine::history::RANGES {
+        // Its arrows, Home and End move the focus and the range among the options (RadioGroup's keys).
+        let (stops, view) = (crate::ui::focus::Stops::default(), cx.entity().downgrade());
+        let mut list = div().flex().flex_col().gap(px(4.)).on_key_down(crate::ui::focus::radio_keys(&stops, false, move |i, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if let Some(a) = this.share_ask.as_mut() {
+                    a.range = crate::e2e::engine::history::RANGES[i];
+                    cx.notify();
+                }
+            });
+        }));
+        for (i, range) in crate::e2e::engine::history::RANGES.into_iter().enumerate() {
             let checked = ask.range == range;
             let words = range_words(range);
             let mut chars = words.chars();
@@ -1372,7 +1381,8 @@ impl AppView {
                     .child(label)
                     .focus_stop(px(12.), None)
                     .tab_stop(checked)
-                    .skip(locked),
+                    .skip(locked)
+                    .listed(&stops, i),
             );
         }
         let mut body = vec![list.into_any_element()];
