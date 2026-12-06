@@ -451,7 +451,13 @@ impl AppView {
                 let (faces, more) = fit_faces(&online, NOW_FRIENDS);
                 let mut row = div().px(px(8.)).pt(px(4.)).pb(px(2.)).flex().flex_wrap().items_center();
                 for (i, (uid, src, name, status, mobile)) in faces.iter().enumerate() {
-                    let tip = format!("{name} · {}", if *status == 2 { t("people_presence_dnd") } else { t("people_presence_online") });
+                    // OnlineFriendFaces' presence: do not disturb, away (desktop#775), or else online.
+                    let presence = match *status {
+                        2 => t("people_presence_dnd"),
+                        3 => t("status_idle"),
+                        _ => t("people_presence_online"),
+                    };
+                    let tip = format!("{name} · {presence}");
                     row = row.child(
                         div()
                             .id(SharedString::from(format!("now-friend-{uid}")))

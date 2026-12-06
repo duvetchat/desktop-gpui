@@ -17,8 +17,14 @@ use crate::theme::{Theme, radius, theme};
 use crate::ui::floating::{Align, Anchor, Side};
 use crate::ui::{self, focus::FocusStop, menu, toast::Kind};
 
-/// STATUS_CHOICES: online and do not disturb, each with its note.
-pub const STATUS_CHOICES: [(u8, &str, &str); 2] = [(1, "status_online", "status_online_note"), (2, "status_dnd", "status_dnd_note")];
+/// STATUS_CHOICES: online, do not disturb, away and invisible, each with its note, in the order of the profile's status
+/// pill (desktop#775). Others see the one chosen while the user is connected, but invisible, which they see as offline.
+pub const STATUS_CHOICES: [(u8, &str, &str); 4] = [
+    (1, "status_online", "status_online_note"),
+    (2, "status_dnd", "status_dnd_note"),
+    (3, "status_idle", "status_idle_note"),
+    (4, "status_invisible", "status_invisible_note"),
+];
 
 /// The menu, open: where its trigger is, and the accounts saved on this device, as it opened (#809).
 pub struct StatusMenuOpen {
@@ -26,9 +32,26 @@ pub struct StatusMenuOpen {
     pub accounts: Vec<StoredAccount>,
 }
 
-/// chosenStatus: do not disturb, or else online.
+/// chosenStatus: the status the user chose, from what their READY or /users/@me says: do not disturb, away or
+/// invisible, or else online (a gateway from before there were statuses to choose says nothing).
 pub fn chosen_status(status: Option<u8>) -> u8 {
-    if status == Some(2) { 2 } else { 1 }
+    match status {
+        Some(s @ 2..=4) => s,
+        _ => 1,
+    }
+}
+
+/// ownStatus: the status the user chose, from a USER_STATUS_UPDATE about them while this client is connected: everyone
+/// sees an invisible user offline, the user too, so offline there says they chose to be invisible (desktop#775).
+pub fn own_status(status: u8) -> u8 {
+    if status == 0 { 4 } else { status }
+}
+
+/// A status's name, the menu's (statusLine), which the profile row shows when there's no custom status: one of the
+/// choices', or online's for any other.
+pub fn status_label(status: u8) -> String {
+    let label = STATUS_CHOICES.iter().find(|(s, ..)| *s == status).map_or("status_online", |(_, label, _)| *label);
+    t(label)
 }
 
 /// A status as a menu's choice (statusLine): its dot, its name over its note, and the check on the chosen one; disabled
@@ -420,6 +443,54 @@ mod tests {
         assert_eq!(chosen_status(None), 1);
         assert_eq!(chosen_status(Some(0)), 1);
         assert_eq!(chosen_status(Some(2)), 2);
+        // desktop#775: away and invisible are choices too.
+        assert_eq!(chosen_status(Some(3)), 3);
+        assert_eq!(chosen_status(Some(4)), 4);
+        assert_eq!(chosen_status(Some(5)), 1);
+    }
+
+    // desktop#775: in the order of the profile's status pill, as its frame has them, each with its name and its note.
+    #[test]
+    fn the_choices_are_online_do_not_disturb_away_and_invisible() {
+        assert_eq!(STATUS_CHOICES.map(|(s, ..)| s), [1, 2, 3, 4]);
+        assert_eq!(STATUS_CHOICES.map(|(_, label, _)| label), ["status_online", "status_dnd", "status_idle", "status_invisible"]);
+        assert_eq!(STATUS_CHOICES.map(|(_, _, note)| note), ["status_online_note", "status_dnd_note", "status_idle_note", "status_invisible_note"]);
+        assert_eq!([1, 2, 3, 4, 0].map(status_label), [t("status_online"), t("status_dnd"), t("status_idle"), t("status_invisible"), t("status_online")]);
+    }
+
+    // desktop#775: everyone sees an invisible user offline, the user too, so offline about them, while they're
+    // connected, says they chose to be invisible.
+    #[test]
+    fn offline_about_oneself_reads_as_invisible() {
+        assert_eq!(own_status(0), 4);
+        for status in [1, 2, 3, 4] {
+            assert_eq!(own_status(status), status);
+        }
+    }
+
+    // desktop#775: Away and Invisible, with their notes, in every language the app has, from the source's own files.
+    #[test]
+    fn away_and_invisible_are_in_every_language() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("messages");
+        let mut languages = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let table: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for key in ["status_idle", "status_idle_note", "status_invisible", "status_invisible_note"] {
+                assert!(!table.get(key).and_then(|w| w.as_str()).unwrap_or_default().is_empty(), "{} {key}", path.display());
+            }
+            if path.ends_with("en.json") {
+                assert_eq!(table["status_idle"], "Away");
+                assert_eq!(table["status_invisible"], "Invisible");
+                assert_eq!(table["status_idle_note"], "Shown as away, with sounds and calls as usual");
+                assert_eq!(table["status_invisible_note"], "Shown as offline, with sounds and calls as usual");
+            }
+            if path.ends_with("uk.json") {
+                assert_eq!(table["status_idle"], "Не на місці");
+            }
+            languages += 1;
+        }
+        assert_eq!(languages, 18);
     }
 
     // #809: the menu the profile row opens has the account switcher right below its status section (the statuses, then

@@ -139,13 +139,17 @@ pub fn hollow_line(dot: Dot) -> f32 {
 /// gives it (PRESENCE_DOTS), the ring inside its width in `ring` (what's behind it); alone, beside a status's name, it
 /// has no ring, and the size of where it stands (PRESENCE_DOTS_ALONE). The phone is as wide as the dot, in the same
 /// ring. Do not disturb puts a bar across the dot, or across the phone's screen, in `ring`, so shape still tells it from
-/// online, and offline is hollow (hollow_line): a line of the second ink round a hole of `ring`.
+/// online, away is a moon (moon, desktop#775), and offline is hollow (hollow_line): a line of the second ink round a hole
+/// of `ring`. A status is online (1), do not disturb (2), away (3), or else offline, as an invisible user's own choice
+/// (4) shows too (userStatusToString).
 pub fn status_dot(status: u8, mobile_only: bool, dot: Dot, ring: gpui::Hsla, th: &Theme) -> Div {
     let fill = match status {
         1 => th.c.alive,
         2 => th.c.danger,
+        3 => th.c.warn,
         _ => th.c.ink2,
     };
+    let offline = !matches!(status, 1..=3);
     let (width, border) = presence_dot(dot);
     if mobile_only {
         return div().w(px(width)).h(px(width * 1.5)).rounded(px(width * 0.3)).border(px(border)).border_color(ring).bg(ring).child(
@@ -155,14 +159,45 @@ pub fn status_dot(status: u8, mobile_only: bool, dot: Dot, ring: gpui::Hsla, th:
         );
     }
     let colour = div().size_full().rounded_full();
-    let colour = if status == 0 {
+    let colour = if offline {
         // Hollow: a line of the second ink, inside the ring, round a hole of what's behind the dot.
         colour.border(px(hollow_line(dot))).border_color(th.c.ink2).bg(ring)
+    } else if status == 3 {
+        // Away's moon: the status's colour less a circle of what's behind the dot, a path, as GPUI clips only to boxes.
+        colour.child(gpui::canvas(|_, _, _| {}, move |at, _, window, _| {
+            if let Some(path) = moon(at) {
+                window.paint_path(path, fill);
+            }
+        }).size_full())
     } else {
         colour.bg(fill).flex().items_center().justify_center().when(status == 2, |d| d.child(div().h(px(2.)).w(relative(0.52)).flex_none().rounded(px(1.)).bg(ring)))
     };
     // The ring as padding round the colour, so none of the colour shows round the ring's edge (bg-clip-padding).
     div().size(px(width)).flex_none().rounded_full().p(px(border)).when(border > 0., |d| d.bg(ring)).child(colour)
+}
+
+/// Away's moon in a dot's box `at` (desktop#775): the dot's circle less the same circle moved right by 44% of its width,
+/// as the status pill's frame cuts it. From where the two circles cross above, round the dot's left the long way to
+/// where they cross below, and back up the other circle's left.
+fn moon(at: gpui::Bounds<gpui::Pixels>) -> Option<gpui::Path<gpui::Pixels>> {
+    let r = f32::from(at.size.width).min(f32::from(at.size.height)) / 2.;
+    let (x, y) = (f32::from(at.origin.x) + r, f32::from(at.origin.y) + r);
+    let (tip_x, tip_y) = moon_tips(r);
+    let (above, below) = (gpui::point(px(x + tip_x), px(y - tip_y)), gpui::point(px(x + tip_x), px(y + tip_y)));
+    let radii = gpui::point(px(r), px(r));
+    let mut path = gpui::PathBuilder::fill();
+    path.move_to(above);
+    path.arc_to(radii, px(0.), true, false, below);
+    path.arc_to(radii, px(0.), false, true, above);
+    path.close();
+    path.build().ok()
+}
+
+/// Where Away's two circles of radius `r` cross, from the dot's centre: halfway along the cut (44% of the dot's width)
+/// to the right, and above and below by what's left of the radius.
+fn moon_tips(r: f32) -> (f32, f32) {
+    let x = 0.44 * r;
+    (x, (r * r - x * x).sqrt())
 }
 
 pub(super) fn section_head(title: String, th: &Theme) -> Div {
@@ -1122,8 +1157,9 @@ impl AppView {
     fn profile_row(&mut self, st: &State, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let Some(me) = st.current_user.clone() else { return div().into_any_element() };
-        let choice = if me.status == Some(2) { 2 } else { 1 };
-        let label = if choice == 2 { t("status_dnd") } else { t("status_online") };
+        // The status they chose, its dot (invisible's the offline ring) and its name (desktop#775).
+        let choice = crate::shell::status_menu::chosen_status(me.status);
+        let label = crate::shell::status_menu::status_label(choice);
         let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 36.);
         let hover = th.c.sb_hover;
         div()
@@ -1713,10 +1749,13 @@ mod tests {
         };
         let sidebar = code(include_str!("sidebar.rs"));
         let dot = &sidebar[sidebar.find("pub fn status_dot(").unwrap()..sidebar.find("pub(super) fn section_head(").unwrap()];
-        assert!(dot.contains("let colour = if status == 0 {"));
+        // Offline is anything but online, do not disturb and away, as an invisible user's own choice shows too
+        // (userStatusToString, desktop#775).
+        assert!(dot.contains("let offline = !matches!(status, 1..=3);"));
+        assert!(dot.contains("let colour = if offline {"));
         assert!(dot.contains("colour.border(px(hollow_line(dot))).border_color(th.c.ink2).bg(ring)"));
         // The phone comes first, as the source's {#if mobileOnly}: offline never reaches it, as offline has no platform.
-        assert!(dot.find("if mobile_only {").unwrap() < dot.find("if status == 0 {").unwrap());
+        assert!(dot.find("if mobile_only {").unwrap() < dot.find("if offline {").unwrap());
         // with_presence draws offline through status_dot too, with no hollow of its own.
         let presence = &sidebar[sidebar.find("pub fn with_presence(").unwrap()..sidebar.find("pub enum Dot {").unwrap()];
         assert!(presence.contains("let presence = status_dot(st, mobile_only, Dot::Avatar(size), ring_color, th);"));
@@ -1727,6 +1766,30 @@ mod tests {
         assert!(members.contains("let offline = m.status == 0;"));
         let friends = code(include_str!("friends.rs"));
         assert!(friends.contains("children(status.map(|st| status_dot(st, mobile, Dot::Avatar(40.), th.c.bg, th)"));
+    }
+
+    // desktop#775: away is a moon in the warning colour: the dot's circle less the same circle, of what's behind it, moved
+    // right by 44% of its width, as the status pill's frame draws it, on an avatar (inside its ring) and alone; the
+    // phone's screen takes the colour. Online and do not disturb keep their dots.
+    #[test]
+    fn away_is_a_moon_cut_by_whats_behind_it() {
+        use super::moon_tips;
+        // Where the circles cross, from the dot's centre: the menu's 14 px dot, and the pill's 27 px one.
+        let (x, y) = moon_tips(7.);
+        assert!((x - 3.08).abs() < 1e-4 && (y - 6.2859).abs() < 1e-3, "{x} {y}");
+        let (x, y) = moon_tips(13.5);
+        assert!((x - 5.94).abs() < 1e-4 && (x * x + y * y - 13.5 * 13.5).abs() < 1e-3, "{x} {y}");
+        let src = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod tests {").unwrap()];
+        let dot = &code[code.find("pub fn status_dot(").unwrap()..code.find("pub(super) fn section_head(").unwrap()];
+        assert!(dot.contains("3 => th.c.warn,"));
+        assert!(dot.contains("} else if status == 3 {"));
+        assert!(dot.contains("if let Some(path) = moon(at) {\n                window.paint_path(path, fill);"));
+        // The dot's left the long way round, then back up the other circle's left, which bulges into it.
+        assert!(dot.contains("path.move_to(above);\n    path.arc_to(radii, px(0.), true, false, below);\n    path.arc_to(radii, px(0.), false, true, above);"));
+        // After the offline ring and before the other dots, which draw their colour whole.
+        assert!(dot.find("if offline {").unwrap() < dot.find("} else if status == 3 {").unwrap());
+        assert!(dot.find("} else if status == 3 {").unwrap() < dot.find("colour.bg(fill)").unwrap());
     }
 
     // desktop#773: a presence dot's width, its ring included, and its ring, by the avatar it sits on (PRESENCE_DOTS):
@@ -1795,6 +1858,11 @@ mod tests {
         let label = |status: &str| crate::i18n::tv("status_menu_label_custom", &[("name", "Ana".into()), ("custom", "🌴 Away".into()), ("status", status.into())]);
         assert_eq!(label("dnd"), "Ana, Do not disturb, 🌴 Away");
         assert_eq!(label("online"), "Ana, 🌴 Away");
+        // desktop#775: away and invisible are said before it too, as the row shows them only by the avatar's dot.
+        assert_eq!(label("idle"), "Ana, Away, 🌴 Away");
+        assert_eq!(label("invisible"), "Ana, Invisible, 🌴 Away");
+        // Without a custom status, the row's line is the status's own name, invisible's too.
+        assert!(row.contains("let choice = crate::shell::status_menu::chosen_status(me.status);\n        let label = crate::shell::status_menu::status_label(choice);"));
     }
 
     // ChannelsSidebar.svelte: the voice room the user is in reads as live, its name in the alive green and semibold,

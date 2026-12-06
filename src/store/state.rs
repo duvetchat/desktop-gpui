@@ -705,10 +705,12 @@ impl State {
                     }
                 } else {
                     self.statuses.insert(key, kept(&p));
-                    if space.is_none() {
-                        if let Some(me) = self.current_user.as_mut().filter(|me| me.id == user) {
-                            me.status = Some(p.status_id);
-                        }
+                }
+                // Our own while we're connected is the status we chose, here or in another session; offline, invisible
+                // (desktop#775).
+                if space.is_none() {
+                    if let Some(me) = self.current_user.as_mut().filter(|me| me.id == user) {
+                        me.status = Some(crate::shell::status_menu::own_status(p.status_id));
                     }
                 }
             }
@@ -1358,6 +1360,29 @@ mod tests {
         assert_eq!(st.member_status("bot", "s2", true), 0);
         st.apply("USER_STATUS_UPDATE", &json!({"user_id": "b", "status_id": 0}));
         assert_eq!(st.status_of("b"), 0);
+    }
+
+    // desktop#775: the status the user chose, from READY and from an update about them in any of their sessions.
+    // Everyone sees an invisible user offline, the user too, so offline about them, while they're connected, says
+    // they're invisible; a Space's update (a bot's there) leaves it alone.
+    #[test]
+    fn the_users_own_status() {
+        let mut st = State::default();
+        st.apply("READY", &json!({"user": {"id": "a", "username": "alice", "status": 4}, "sessionToken": "s", "guild_ids": []}));
+        let status = |st: &State| st.current_user.as_ref().and_then(|u| u.status);
+        assert_eq!(status(&st), Some(4));
+        for chosen in [3, 2, 1] {
+            st.apply("USER_STATUS_UPDATE", &json!({"user_id": "a", "status_id": chosen}));
+            assert_eq!(status(&st), Some(chosen));
+        }
+        st.apply("USER_STATUS_UPDATE", &json!({"user_id": "a", "status_id": 0}));
+        assert_eq!(status(&st), Some(4));
+        assert_eq!(st.status_of("a"), 0);
+        st.apply("USER_STATUS_UPDATE", &json!({"user_id": "a", "space_id": "s1", "status_id": 1}));
+        assert_eq!(status(&st), Some(4));
+        // Someone else's offline is theirs alone.
+        st.apply("USER_STATUS_UPDATE", &json!({"user_id": "b", "status_id": 0}));
+        assert_eq!(status(&st), Some(4));
     }
 
     #[test]

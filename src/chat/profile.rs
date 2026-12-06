@@ -773,10 +773,13 @@ impl AppView {
                 .top(px(151.))
                 .left(px(87.))
                 .h(px(41.))
-                .px(px(8.))
+                // Its four statuses (desktop#775), 27 px each, 6 px apart, between 7 px and 10 px of padding and its 1 px
+                // border: the frame's 145 px.
+                .pl(px(7.))
+                .pr(px(10.))
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(6.))
                 .rounded_full()
                 .border_1()
                 .border_color(th.c.line)
@@ -877,6 +880,9 @@ mod tests {
             "div().absolute().top(px(-66.)).left(px(125.))",
             ".h(px(33.))\n                .max_w(px(145.))",
             ".top(px(151.))\n                .left(px(87.))\n                .h(px(41.))",
+            // The status pill's four statuses (desktop#775), 27 px each, 6 px apart, between 7 px and 10 px of padding and
+            // its 1 px border: the frame's 145 px.
+            ".pl(px(7.))\n                .pr(px(10.))\n                .flex()\n                .items_center()\n                .gap(px(6.))\n                .rounded_full()\n                .border_1()",
             "div().pt(px(63.))",
             ".mt(px(22.))",
             ".bg(crate::theme::mix_alpha(th.c.card, 0.7))",
@@ -884,5 +890,7 @@ mod tests {
             assert!(code.contains(drawn), "{drawn}");
         }
         assert!(!code.contains("show_permissions") && !code.contains("ui::Variant::Primary"));
+        assert_eq!(crate::shell::status_menu::STATUS_CHOICES.len(), 4);
+        assert_eq!(2 * 1 + 7 + 4 * 27 + 3 * 6 + 10, 145);
     }
 }

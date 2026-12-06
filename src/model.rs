@@ -24,7 +24,8 @@ pub struct GatewayUser {
     pub is_bot: bool,
     pub created_at: String,
     pub updated_at: String,
-    /// The user's own choice (READY's user alone): 1 online, 2 do not disturb.
+    /// The user's own choice (READY's user alone): 1 online, 2 do not disturb, 3 away, 4 invisible, which only its
+    /// user sees, as everyone sees an invisible user offline (desktop#775).
     pub status: Option<u8>,
 }
 
