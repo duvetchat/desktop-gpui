@@ -1194,18 +1194,20 @@ impl AppView {
         let mic_label = if snap.server_muted { t("call_server_muted") } else if muted { t("shell_unmute") } else { t("shell_mute") };
         let mic_tip = if snap.server_muted || can_speak { mic_label } else { t("shell_cant_speak") };
         let deafen_label = if snap.server_deafened { t("call_server_deafened") } else if deafened { t("shell_undeafen") } else { t("shell_deafen") };
-        // The microphone: a press mutes; a right-click picks the device.
+        // The microphone: a press mutes; a right-click, or the menu key while it has the focus, picks the device. Both
+        // buttons are stops whatever they can do, as MediaButton's disabled stays focusable and keeps its menu (#267).
         let mute = quiet_square("mute", if muted { "mic-off" } else { "mic" }, muted, !can_speak, mic_tip, &th)
             .on_click(move |_, _, _| {
                 if can_speak {
                     crate::voice::toggle_mute();
                 }
             })
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+            .focus_stop(radius::TILE, None)
+            .menu(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.open_mic_menu(ui::floating::Anchor::pointer(e.position), cx);
             }));
-        // Deafen: a press silences everyone; a right-click sets how loud they play.
+        // Deafen: a press silences everyone; a right-click, or the menu key, sets how loud they play.
         let held = snap.server_deafened;
         let deafen = quiet_square("deafen", if deafened { "headphone-off" } else { "headphones" }, deafened, held, deafen_label, &th)
             .on_click(move |_, _, _| {
@@ -1213,7 +1215,8 @@ impl AppView {
                     crate::voice::toggle_deafen();
                 }
             })
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+            .focus_stop(radius::TILE, None)
+            .menu(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 // The bar takes the focus as the menu opens (focusVolume), so the keyboard reaches it.
                 let focus = cx.focus_handle();
@@ -1519,8 +1522,8 @@ mod tests {
     // #338's step 2 (#267): the column's rows and buttons are tab stops, each row's right-click its menu for the menu
     // key too. The Spaces tree is one stop, as a tree is (treeFocus): the row pressed or opened last while it's drawn,
     // else the first drawn, the others taking the focus on a press alone (tabindex -1). The All · Chats · Spaces switch,
-    // a radio group, is one stop too: its picked option. Of the foot's buttons Settings alone is one: mute and deafen are
-    // step 5's.
+    // a radio group, is one stop too: its picked option. The foot's three buttons are stops, mute's and deafen's
+    // right-click their menu for the menu key too (step 5).
     #[test]
     fn the_spaces_tree_is_one_tab_stop_among_the_columns_stops() {
         let rows = ["space:a", "category:c", "room:r", "quiet", "space:b"].map(String::from);
@@ -1531,11 +1534,11 @@ mod tests {
         let src = include_str!("sidebar.rs").replace("\r\n", "\n");
         let code = &src[..src.find("mod tests {").unwrap()];
         assert!(code.contains("self.tree_rows.clear();\n        for row in rows {"));
-        for (what, count) in [(".tab_stop(stop)", 4), ("self.tree_stop(", 4), ("this.tree_focus = Some(", 4), (".menu(", 6), (".focus_stop(", 13)] {
+        for (what, count) in [(".tab_stop(stop)", 4), ("self.tree_stop(", 4), ("this.tree_focus = Some(", 4), (".menu(", 8), (".focus_stop(", 15)] {
             assert_eq!(code.matches(what).count(), count, "{what}");
         }
         let controls = &code[code.find("fn profile_controls(").unwrap()..code.find("pub(crate) fn output_menu_view(").unwrap()];
-        assert_eq!(controls.matches(".focus_stop(").count(), 1, "Settings");
+        assert_eq!(controls.matches(".focus_stop(").count(), 3, "mute, deafen and Settings");
         let switch = &code[code.find("fn filter_switch(").unwrap()..code.find("/// A room's or a category's control").unwrap()];
         assert!(switch.contains(".ring_inside(px(0.))\n                    // A radio group (RadioGroup): its picked option is its one stop, the others take the focus on a press.\n                    .tab_stop(chosen),"));
     }
@@ -1644,6 +1647,24 @@ mod tests {
         assert!(menu.contains(".when(keyboard, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(px(6.)).border(px(2.)).border_color(th.c.accent)))"));
         assert!(menu.contains("view.update(cx, |this, cx| this.close_output_menu(window, cx))"));
         assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100.), Some(90.));
+    }
+
+    // #267 (step 5): mute and deafen are stops, as the source's MediaButtons are, while they can't act too (MediaButton's
+    // disabled stays focusable and keeps its menu, the hold being in its name and tooltip). Their right-click is their
+    // stop's menu, which the menu key and Shift+F10 open while one has the focus, at its bottom left (`menu_press`):
+    // mute's microphones, as a menu the keys opened on its first item, and deafen's bar, which takes the focus as its
+    // menu opens. As either closes, the focus goes back to the button.
+    #[test]
+    fn mute_and_deafen_are_stops_whose_menus_open_from_the_menu_key() {
+        let sidebar = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let code = &sidebar[..sidebar.find("mod tests {").unwrap()];
+        let controls = &code[code.find("fn profile_controls(").unwrap()..code.find("fn close_output_menu(").unwrap()];
+        assert!(controls.contains("crate::voice::toggle_mute();\n                }\n            })\n            .focus_stop(radius::TILE, None)\n            .menu(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {\n                cx.stop_propagation();\n                this.open_mic_menu("));
+        assert!(controls.contains("crate::voice::toggle_deafen();\n                }\n            })\n            .focus_stop(radius::TILE, None)\n            .menu(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {"));
+        assert!(!controls.contains("MouseButton::Right") && !controls.contains(".skip("));
+        assert!(controls.contains("back: window.focused(cx)"));
+        let press = crate::ui::focus::menu_press(&gpui::Keystroke::parse("shift-f10").unwrap(), gpui::Bounds::new(gpui::point(gpui::px(160.), gpui::px(840.)), gpui::size(gpui::px(32.), gpui::px(32.))), gpui::size(gpui::px(1440.), gpui::px(900.)));
+        assert_eq!(press.map(|p| (p.button, p.position)), Some((gpui::MouseButton::Right, gpui::point(gpui::px(160.), gpui::px(872.)))));
     }
 
     // desktop#773: a profile's 80 px avatar rings its dot in the card's colour, the pop ring's, as the frame round the
