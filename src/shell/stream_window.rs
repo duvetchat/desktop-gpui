@@ -523,68 +523,69 @@ impl AppView {
         let eye = self.eye_badge("stream-full-screen", viewers, me, cx);
         let title = tv("call_stream_of", &[("name", place.person(&sharer).name.into())]);
         let focus = self.streams_focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        if !focus.is_focused(window) {
+        // The viewer keeps the focus: its exit button keeps what Tab gave it.
+        if !focus.contains_focused(window, cx) {
             window.focus(&focus);
         }
-        Some(
-            div()
-                .id("stream-full-screen")
-                .track_focus(&focus)
-                .occlude()
-                .absolute()
-                .inset_0()
-                .bg(th.c.stage)
-                .when(!active, |d| d.cursor(gpui::CursorStyle::None))
-                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
-                    if e.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.leave_stream_full_screen(window, cx);
-                    }
-                }))
-                .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, cx| this.wake_full_screen(cx)))
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-                    if e.click_count == 2 {
-                        this.leave_stream_full_screen(window, cx);
-                    } else {
-                        this.wake_full_screen(cx);
-                    }
-                }))
-                .child(gpui::img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .p(px(16.))
-                        .when(!active, |d| d.invisible())
-                        .child(eye)
-                        .child(div().min_w_0().truncate().px(px(12.)).py(px(6.)).rounded(px(10.)).bg(th.c.media_scrim).text_size(px(13.)).line_height(gpui::relative(1.2)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.media_ink).child(title))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .id("stream-full-screen-exit")
-                                .size(px(32.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(10.))
-                                .bg(th.c.media_scrim)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
-                                .tooltip(ui::tooltip::tip(t("call_exit_full_screen"), None))
-                                .child(ui::lucide("minimize", 16., th.c.media_ink))
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, window, cx| this.leave_stream_full_screen(window, cx)))
-                                .focus_stop(px(10.), None),
-                        ),
-                )
-                .into_any_element(),
-        )
+        let viewer = div()
+            .id("stream-full-screen")
+            .track_focus(&focus)
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(th.c.stage)
+            .when(!active, |d| d.cursor(gpui::CursorStyle::None))
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.leave_stream_full_screen(window, cx);
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, cx| this.wake_full_screen(cx)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+                if e.click_count == 2 {
+                    this.leave_stream_full_screen(window, cx);
+                } else {
+                    this.wake_full_screen(cx);
+                }
+            }))
+            .child(gpui::img(gpui::ImageSource::Render(frame)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .p(px(16.))
+                    .when(!active, |d| d.invisible())
+                    .child(eye)
+                    .child(div().min_w_0().truncate().px(px(12.)).py(px(6.)).rounded(px(10.)).bg(th.c.media_scrim).text_size(px(13.)).line_height(gpui::relative(1.2)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.media_ink).child(title))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("stream-full-screen-exit")
+                            .size(px(32.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(10.))
+                            .bg(th.c.media_scrim)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.22)))
+                            .tooltip(ui::tooltip::tip(t("call_exit_full_screen"), None))
+                            .child(ui::lucide("minimize", 16., th.c.media_ink))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| this.leave_stream_full_screen(window, cx)))
+                            .focus_stop(px(10.), None),
+                    ),
+            );
+        // StreamFullScreen's Dialog: Tab goes round its own stops, and the focus goes back as it closes to what had it
+        // before (#267).
+        Some(crate::ui::focus::scope(div().id("stream-full-screen-scope").absolute().inset_0().child(viewer), crate::ui::focus::Opens::First).into_any_element())
     }
 
     /// The window, and none: the window going mid-drag (the stream stopped, or fills the screen) takes its drags with it,

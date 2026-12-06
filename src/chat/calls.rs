@@ -543,11 +543,19 @@ impl AppView {
                 this.calls_popover = None;
                 cx.notify();
             }))
+            // Esc closes it, as a Popover's does.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.calls_popover = None;
+                    cx.notify();
+                }
+            }))
             .child(div().flex_none().px(px(15.)).pt(px(13.)).pb(px(10.)).font_family(faces::SERIF).text_size(px(19.)).line_height(relative(1.2)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink).child(t("call_history_title")))
             .child(div().id("calls-scroll").min_h_0().flex_1().overflow_y_scroll().px(px(7.)).pb(px(7.)).child(body));
         Some(
-            // float-in and fade-in, and float-out once it's closed (#400).
-            gpui::deferred(ui::floating::floating(at).child(crate::motion::surface(crate::motion::Surface::Float, "calls-popover-shown", panel)))
+            // float-in and fade-in, and float-out once it's closed (#400). Its Popover keeps the focus (#267).
+            gpui::deferred(ui::floating::floating(at).child(crate::motion::surface(crate::motion::Surface::Float, "calls-popover-shown", crate::ui::focus::scope(panel, crate::ui::focus::Opens::First))))
                 .with_priority(1)
                 .into_any_element(),
         )

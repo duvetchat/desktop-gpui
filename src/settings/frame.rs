@@ -204,9 +204,10 @@ impl AppView {
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| close_scrim(this, cx));
                 })
-                // The scrim's scrim-in and scrim-out, and the card's sheet-in and sheet-out, each its own (#400).
+                // The scrim's scrim-in and scrim-out, and the card's sheet-in and sheet-out, each its own (#400). The card
+                // keeps the focus as a Dialog's content does (#267).
                 .child(surface(Surface::Scrim, "settings-scrim-shade", div().absolute().top_0().left_0().size_full().bg(th.c.scrim)))
-                .child(surface(Surface::Sheet, "settings-card", card)),
+                .child(surface(Surface::Sheet, "settings-card", crate::ui::focus::scope(card, crate::ui::focus::Opens::First))),
         )
         // Under the dialogs, menus and toasts it opens (900 and up).
         .with_priority(800)

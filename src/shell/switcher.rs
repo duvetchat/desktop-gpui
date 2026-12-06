@@ -416,9 +416,10 @@ impl AppView {
                     .inset_0()
                     .size_full()
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close_switcher(cx)))
-                    // SCRIM's scrim-in and scrim-out, and the switcher's pop and pop-out about its top, each its own.
+                    // SCRIM's scrim-in and scrim-out, and the switcher's pop and pop-out about its top, each its own. Its panel
+                    // keeps the focus as a Dialog's content does (#267).
                     .child(crate::motion::surface(crate::motion::Surface::Scrim, "switcher-shade", div().absolute().inset_0().size_full().bg(th.c.scrim)))
-                    .child(crate::motion::surface(crate::motion::Surface::Pop, "switcher-panel", panel)),
+                    .child(crate::motion::surface(crate::motion::Surface::Pop, "switcher-panel", crate::ui::focus::scope(panel, crate::ui::focus::Opens::First))),
             )
             .with_priority(2)
             .into_any_element(),

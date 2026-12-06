@@ -310,7 +310,7 @@ impl AppView {
             ui::button("sign-out-confirm", t("settings_sign_out"), ui::Variant::Primary, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))).into_any_element(),
         ];
         Some(
-            ui::sheet::sheet(ui::sheet::SheetParts { title: t("settings_sign_out_title").into(), description: None, body, foot, width: 440., lead: None, close_outside: true }, close, window, cx)
+            ui::sheet::dialog(ui::sheet::SheetParts { title: t("settings_sign_out_title").into(), description: None, body, foot, width: 440., lead: None, close_outside: true }, close, window, cx)
                 .into_any_element(),
         )
     }
