@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `38ba8ae` (dev,
-2026-12-05, version 1.2.26): 208 in all, the 69 merges into `dev`, the 27 merges inside a pull request, and the 112
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `922e697` (dev,
+2026-12-05, version 1.2.27): 212 in all, the 71 merges into `dev`, the 27 merges inside a pull request, and the 114
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -251,3 +251,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 208 | 38ba8ae | merge #837 | merge | f4aaa46 | ✅ #410, with the version |
 | 209 | 6c2ff21 | #834 | app, tests | hidden, the tabs take the title line with them: no strip, and the chat's bar goes up into its place, level with the sidebar's header; the bar at the window's top left leads with the line's start (the lights' corner and Show sidebar while the sidebar isn't docked, then Show tabs) and the one at its top right ends with its end (Restart to update, the window's buttons), each corner with its own room from the window's edge (`TitleCorner`, `UpdateOffer`); side by side the first pane holds the start and the second the end, one above the other the top pane holds both (`splitTitle`); the Friends view's bar holds both; the room after the chat's title drags the window, and an empty box keeps the line's place for the notices | ✅ #412 (the port's window has the system's title bar, which drags it and holds its buttons; its notices sit at fixed offsets from the window's top) |
 | 210 | 1764fe5 | merge #839 | merge | 6c2ff21 | ✅ #412 |
+| 211 | 819690f | #840 | version | 1.2.27 | ✅ #415 (`APP_VERSION` 1.2.27) |
+| 212 | 922e697 | merge #841 | merge | 819690f | ✅ #415, with the version |
