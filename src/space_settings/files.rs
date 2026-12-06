@@ -272,12 +272,12 @@ impl AppView {
                     .text_size(px(13.))
                     .text_color(th.c.ink2)
                     .child(t("space_attachments_location"))
-                    .child(ui::select::select_field("space-attachments-location", label, f.location_bounds.clone(), cx).max_w(px(224.)).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(ui::select::select_field("space-attachments-location", label, f.location_bounds.clone(), false, cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.files_of(&o) {
                             f.location_open = !f.location_open;
                         }
                         cx.notify();
-                    }))),
+                    }), cx).max_w(px(224.))),
             );
         }
         if !f.attachments.is_empty() && can_files && all {

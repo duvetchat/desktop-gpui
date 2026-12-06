@@ -388,12 +388,12 @@ impl AppView {
             let mut form = div().flex().flex_col().gap(px(12.)).child(div().child(recipes::label(t("room_webhook_username_label"), cx)).child(ui::field(&name, true, false, None, window, cx)));
             if several {
                 let label = rooms.iter().find(|r| r.id == new_room).map(|r| format!("#{}", r.name)).unwrap_or_default();
-                form = form.child(div().child(recipes::label(t("room_webhook_room_label"), cx)).child(ui::select::select_field("hook-room", label, room_field, cx).w_full().h(px(38.)).on_click(cx.listener(move |this, _, _, cx| {
+                form = form.child(div().child(recipes::label(t("room_webhook_room_label"), cx)).child(ui::select::select_field("hook-room", label, room_field, false, cx.listener(move |this, _, _, cx| {
                     if let Some(f) = this.hooks_form(holder) {
                         f.room_open = !f.room_open;
                     }
                     cx.notify();
-                }))));
+                }), cx).w_full().h(px(38.))));
             }
             form = form
                 .child(div().child(recipes::label(t("room_webhook_avatar_label"), cx)).child(div().flex().items_center().gap(px(12.)).child(avatar).child(div().text_size(px(12.)).text_color(th.c.ink2).child(t("room_webhook_avatar_hint")))))
@@ -571,7 +571,7 @@ impl AppView {
             .map(|r| {
                 let id = r.id.clone();
                 let tint = th.c.accent_tint;
-                div()
+                let row = div()
                     .id(SharedString::from(format!("hook-room-{}", r.id)))
                     .min_h(px(32.))
                     .w_full()
@@ -585,7 +585,6 @@ impl AppView {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(th.c.ink)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(tint))
                     .child(div().min_w_0().flex_1().truncate().child(format!("#{}", r.name)))
                     .when(r.id == current, |d| d.child(ui::lucide("check", 15., th.c.accent_text)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -594,12 +593,13 @@ impl AppView {
                             f.room_open = false;
                         }
                         cx.notify();
-                    }))
-                    .into_any_element()
+                    }));
+                // A select's option, which its list opens on while it's the chosen one.
+                ui::menu::entry(row, format!("#{}", r.name), tint).chosen(r.id == current).into_any_element()
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(field, options, None, move |_, cx| {
+        Some(ui::select::select_menu(field, options, None, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.hooks_form(holder) {
                     f.room_open = false;

@@ -477,12 +477,14 @@ impl AppView {
                     }
                 }
                 let entity = cx.entity().downgrade();
+                // ComponentSelect's options: stops, which its arrows, Home and End walk.
+                let stops = ui::focus::Stops::default();
                 let rows: Vec<AnyElement> = items
                     .into_iter()
                     .enumerate()
                     .map(|(i, (v, label))| {
                         let (r, name, l) = (room.to_string(), name.clone(), label.clone());
-                        menu::menu_item(SharedString::from(format!("cmd-choice-{i}")), None, label, None, false, false, cx.listener(move |this, _, _, cx| {
+                        menu::option_button(SharedString::from(format!("cmd-choice-{i}")), label, &stops, i, cx.listener(move |this, _, _, cx| {
                             if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
                                 m.picked.insert(name.clone(), (v.clone(), l.clone()));
                                 m.choosing = None;
@@ -495,7 +497,7 @@ impl AppView {
                 // ComponentSelect's Popover: under the field, its start at the field's, 6 px down; over it where the box
                 // leaves no room below.
                 let under = ui::floating::Anchor::new(at, ui::floating::Side::Bottom, ui::floating::Align::Start, px(6.));
-                col = col.child(menu::popover_panel(menu::Place::Beside(under), rows, Some(crate::motion::Surface::Float), move |_, cx| {
+                col = col.child(menu::popover_panel(menu::Place::Beside(under), rows, Some(crate::motion::Surface::Float), menu::Keys::Popover(stops), move |_, cx| {
                     let _ = entity.update(cx, |this, cx| {
                         if let Some(m) = this.room_views.get_mut(&r).and_then(|v| v.command.as_mut()) {
                             m.choosing = None;

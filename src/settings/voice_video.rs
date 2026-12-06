@@ -250,15 +250,14 @@ impl AppView {
 
         // The microphone's select: System default, then each one.
         let mic_label = mics.iter().enumerate().find(|(_, m)| !picked_mic.is_empty() && m.id == picked_mic).map(|(i, m)| crate::shell::voice_panel::mic_name(m, i)).unwrap_or_else(|| t("settings_device_default"));
-        let mic_select = ui::select::select_field("voice-microphone", mic_label, mic_field, cx)
-            .max_w(px(224.))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(f) = this.voice_form() {
-                    f.open = if f.open == Some(Field::Mic) { None } else { Some(Field::Mic) };
-                }
-                cx.notify();
-            }))
-            .into_any_element();
+        let mic_select = ui::select::select_field("voice-microphone", mic_label, mic_field, false, cx.listener(|this, _, _, cx| {
+            if let Some(f) = this.voice_form() {
+                f.open = if f.open == Some(Field::Mic) { None } else { Some(Field::Mic) };
+            }
+            cx.notify();
+        }), cx)
+        .max_w(px(224.))
+        .into_any_element();
         let mic_row = recipes::row(Some("mic"), t("settings_mic_label"), Some(if mics_loaded && mics.is_empty() { t("settings_mic_none") } else { t("settings_mic_line") }), false, vec![mic_select], cx);
 
         // The input level: the meter and its test.
@@ -344,15 +343,14 @@ impl AppView {
                 .child(inner),
         );
         let camera_label = cameras.iter().enumerate().find(|(_, c)| !picked_camera.is_empty() && c.id == picked_camera).map(|(i, c)| camera::name(c, i)).unwrap_or_else(|| t("settings_device_default"));
-        let camera_select = ui::select::select_field("video-camera", camera_label, camera_field, cx)
-            .max_w(px(224.))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(f) = this.voice_form() {
-                    f.open = if f.open == Some(Field::Camera) { None } else { Some(Field::Camera) };
-                }
-                cx.notify();
-            }))
-            .into_any_element();
+        let camera_select = ui::select::select_field("video-camera", camera_label, camera_field, false, cx.listener(|this, _, _, cx| {
+            if let Some(f) = this.voice_form() {
+                f.open = if f.open == Some(Field::Camera) { None } else { Some(Field::Camera) };
+            }
+            cx.notify();
+        }), cx)
+        .max_w(px(224.))
+        .into_any_element();
         let camera_row = recipes::row(Some("video"), t("settings_camera_label"), Some(if cameras_loaded && cameras.is_empty() { t("settings_cameras_none") } else { t("settings_camera_line") }), false, vec![camera_select], cx);
 
         vec![
@@ -403,7 +401,7 @@ impl AppView {
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(field, options, None, move |_, cx| {
+        Some(ui::select::select_menu(field, options, None, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.voice_form() {
                     f.open = None;

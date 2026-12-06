@@ -19,14 +19,18 @@
 //! opens (`Opens`), a dialog's Tab and Shift+Tab walk its own stops alone, going round (`tab`), and the focus goes back
 //! as it closes to what had it before it opened (`lost`). The root notes what has the focus as each frame starts
 //! (`frame_starts`), and whether the keys are in use, which a menu opens on its first item for (`using_keys`).
+//!
+//! A radio group is one stop, its checked option, whose arrows move the focus and the check among its options
+//! (`radio_keys`), and a list's arrows move the focus among its options (`list_keys`): its options are listed as they're
+//! laid out (`Stop::listed`), for the group's keys to walk.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
-    InteractiveElement, Interactivity, IntoElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Point, Size, StatefulInteractiveElement, StyleRefinement, Styled, WeakFocusHandle, Window,
-    WindowId, canvas,
+    InteractiveElement, Interactivity, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, Size, StatefulInteractiveElement, StyleRefinement, Styled,
+    WeakFocusHandle, Window, WindowId, canvas,
 };
 
 use crate::theme::theme;
@@ -136,6 +140,9 @@ pub enum Opens {
     Menu,
     /// Its first item while the keys are in use, else nothing: a submenu's content.
     Sub,
+    /// Its first item, which `first` gives: a select's list on its chosen option, as Select.Content highlights it and
+    /// Chromium's list shows it, and the media menu on its first item (SelectFirstItem).
+    List,
 }
 
 /// A dialog or a menu open: its content's focus handle, which only its element keeps, so that it's gone once the
@@ -222,7 +229,7 @@ fn placed(scope: WeakFocusHandle, opens: Opens, returns: bool, first: Option<Fir
         Opens::Itself => content.focus(window),
         Opens::Menu if !using_keys() => content.focus(window),
         Opens::Sub if !using_keys() => {}
-        Opens::Menu | Opens::Sub => first.and_then(|first| first()).unwrap_or(content).focus(window),
+        Opens::Menu | Opens::Sub | Opens::List => first.and_then(|first| first()).unwrap_or(content).focus(window),
         Opens::First => {
             // Its first stop: the window's next one after the content, which comes before all it holds.
             content.focus(window);
@@ -398,6 +405,73 @@ pub fn menu_press(k: &Keystroke, at: Bounds<Pixels>, view: Size<Pixels>) -> Opti
     is_menu_key(k).then(|| MouseDownEvent { button: MouseButton::Right, position: key_menu_point(at, view), click_count: 1, ..Default::default() })
 }
 
+/// A group's stops as they're laid out (`Stop::listed`), for the group's keys: each one's place among the group's
+/// options, and its focus handle. The group's maker makes a new list each time it draws the group, which its stops fill
+/// and its keys read.
+pub type Stops = Rc<RefCell<Vec<(usize, FocusHandle)>>>;
+
+/// The option a radio group's keys move the focus to among `count`, from the focused one (`at`): ↓ and → to the next,
+/// ↑ and ← to the one before, going round whatever the group's orientation, and Home and End to the ends, as
+/// RadioGroup.Item's keys walk its RovingFocusGroup (`both`, `loop`). A native radio's (`native`) take no Home nor End,
+/// and no arrow with Ctrl, Alt or the platform's key (Chromium's RadioInputType). None for any other key.
+pub fn radio_step(count: usize, at: usize, k: &Keystroke, native: bool) -> Option<usize> {
+    let m = &k.modifiers;
+    if native && (m.control || m.alt || m.platform || matches!(k.key.as_str(), "home" | "end")) {
+        return None;
+    }
+    let key = match k.key.as_str() {
+        "right" => "down",
+        "left" => "up",
+        key => key,
+    };
+    super::menu::menu_step(count, Some(at), key)
+}
+
+/// A radio group's keys, on the group, heard from its focused option: the arrows, Home and End (`radio_step`) check
+/// another option (`pick`, given its place among the options) and give it the focus, the keyboard's, as RadioGroup.Item's
+/// focus checks it and a native radio's simulated click does.
+pub fn radio_keys(stops: &Stops, native: bool, pick: impl Fn(usize, &mut Window, &mut App) + 'static) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let stops = stops.clone();
+    move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+        let step = {
+            let stops = stops.borrow();
+            let at = stops.iter().position(|(_, h)| h.is_focused(window));
+            at.and_then(|at| radio_step(stops.len(), at, &ev.keystroke, native).map(|to| (to != at).then(|| stops[to].clone())))
+        };
+        let Some(moved) = step else { return };
+        cx.stop_propagation();
+        // A key to the focused option itself (Home on the first) moves nothing, as focus() on it fires nothing.
+        let Some((option, handle)) = moved else { return };
+        pick(option, window, cx);
+        // The option keeps the focus whatever its check moved, as the source's never moves it (a picker's tab, whose
+        // switch focuses its search here).
+        focus_by_keys(&handle, window);
+    }
+}
+
+/// A list's keys, on the list, heard from its focused option (ComponentSelect's optionKeys): the arrows, Home and End
+/// give the focus to another option, the keyboard's, stopping at the ends (`list_step`).
+pub fn list_keys(stops: &Stops) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let stops = stops.clone();
+    move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+        let to = {
+            let stops = stops.borrow();
+            let at = stops.iter().position(|(_, h)| h.is_focused(window));
+            at.and_then(|at| crate::shell::create_chooser::list_step(stops.len(), at, &ev.keystroke.key)).map(|to| stops[to].1.clone())
+        };
+        if let Some(to) = to {
+            cx.stop_propagation();
+            focus_by_keys(&to, window);
+        }
+    }
+}
+
+/// The focus to `handle`, moved by a key: its ring shows, as :focus-visible's does for a focus a key's handler moves.
+pub fn focus_by_keys(handle: &FocusHandle, window: &mut Window) {
+    handle.focus(window);
+    note(true, window);
+}
+
 /// What a stop keeps from frame to frame, in the window's state of its element: its focus handle, and where it was laid
 /// out last, which its menu opens at.
 #[derive(Clone)]
@@ -422,6 +496,8 @@ pub struct Stop<E> {
     keyed: bool,
     /// What shows in the ring's place for the keyboard's focus (`mark`).
     mark: Option<AnyElement>,
+    /// The group's stops it joins as it's laid out, and its place among the group's options (`listed`).
+    listed: Option<(Stops, usize)>,
 }
 
 /// One small way to make an interactive element, one with an id, a tab stop.
@@ -432,7 +508,7 @@ pub trait FocusStop: Element + StatefulInteractiveElement + ParentElement {
     /// menu, at its bottom left (`menu_press`); and :focus-visible's ring goes round its corners of `radius` while the
     /// keyboard put the focus there. An element that clips what overflows it clips its ring.
     fn focus_stop(self, radius: Pixels, menu: Option<OpenMenu>) -> Stop<Self> {
-        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None, keyed: false, mark: None }
+        Stop { element: Some(self), radius, menu, at: None, skipped: false, tab: true, inside: None, keyed: false, mark: None, listed: None }
     }
 }
 
@@ -467,6 +543,13 @@ impl<E: InteractiveElement> Stop<E> {
         self
     }
 
+    /// The `index`th of a group's options: listed in `stops` as it's laid out, for the group's keys (`radio_keys`,
+    /// `list_keys`), unless it's left out (`skip`), as a disabled option is none of theirs.
+    pub fn listed(mut self, stops: &Stops, index: usize) -> Self {
+        self.listed = Some((stops.clone(), index));
+        self
+    }
+
     /// Its right-click menu: `open`, its right-click's handler, which the menu key and Shift+F10 also run while it has
     /// the focus, at its bottom left (`menu_press`).
     pub fn menu(mut self, open: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -496,6 +579,9 @@ impl<E: Element + StatefulInteractiveElement + ParentElement> Element for Stop<E
                 (kept.clone(), kept)
             });
             element = element.track_focus(&kept.handle.clone().tab_stop(self.tab));
+            if let Some((stops, index)) = &self.listed {
+                stops.borrow_mut().push((*index, kept.handle.clone()));
+            }
             self.keyed = kept.handle.is_focused(window) && keyed();
             if self.keyed {
                 let accent = theme(cx).c.accent;
@@ -745,7 +831,9 @@ mod tests {
     fn a_stop_is_its_element_with_its_kind_of_stop() {
         use gpui::{Length, div, px};
         let mut row = div().id("row").focus_stop(px(10.), None);
-        assert!(!row.skipped && row.tab && row.inside.is_none() && row.mark.is_none() && row.menu.is_none() && row.radius == px(10.));
+        assert!(!row.skipped && row.tab && row.inside.is_none() && row.mark.is_none() && row.menu.is_none() && row.listed.is_none() && row.radius == px(10.));
+        row = row.listed(&Stops::default(), 3);
+        assert!(row.listed.as_ref().is_some_and(|(_, index)| *index == 3), "one of a group's options (step 6)");
         row = row.skip(true).tab_stop(false).ring_inside(px(1.)).ring_radius(px(12.)).w(px(40.)).child(div());
         assert!(row.skipped && !row.tab && row.inside == Some(px(1.)) && row.radius == px(12.));
         assert_eq!(Styled::style(&mut row).size.width, Some(px(40.).into()));
@@ -908,5 +996,86 @@ mod tests {
         let me = source(include_str!("focus.rs"));
         let code = &me[..me.find("#[cfg(test)]").unwrap()];
         assert!(code.contains("let within = keyed() && handle.contains_focused(window, cx);"));
+    }
+
+    // Step 6: a radio group's arrows, Home and End move the focus and the check among its options, going round either
+    // way whatever its orientation, with any modifier (RadioGroup.Item's RovingFocusGroup, `both` and its loop); a native
+    // radio's arrows alone, with neither Ctrl, Alt nor the platform's key (RadioInputType). Each group's options join its
+    // stops as they're laid out, a disabled one left out, and its keys check an option before they give it the focus,
+    // which stays there whatever the check moved: the Segmented tracks, the theme's and the layout's cards, the sidebar's
+    // switch, the picker's tabs and the share-history ranges as bits-ui's, a modal's radios as a browser's.
+    #[test]
+    fn a_radio_groups_arrows_move_the_focus_and_the_check_among_its_options() {
+        for (k, at, to) in [
+            ("down", 0, 1),
+            ("right", 0, 1),
+            ("up", 1, 0),
+            ("left", 1, 0),
+            ("down", 3, 0),
+            ("right", 3, 0),
+            ("up", 0, 3),
+            ("left", 0, 3),
+            ("home", 2, 0),
+            ("end", 1, 3),
+            ("shift-down", 0, 1),
+            ("ctrl-right", 0, 1),
+        ] {
+            assert_eq!(radio_step(4, at, &key(k), false), Some(to), "{k} from {at}");
+        }
+        for k in ["pageup", "pagedown", "tab", "enter", "space", "a"] {
+            assert_eq!(radio_step(4, 1, &key(k), false), None, "{k}");
+        }
+        assert_eq!(radio_step(1, 0, &key("down"), false), Some(0), "the only option");
+        for (k, at, to) in [("down", 3, 0), ("right", 1, 2), ("up", 0, 3), ("left", 2, 1), ("shift-up", 2, 1)] {
+            assert_eq!(radio_step(4, at, &key(k), true), Some(to), "a native radio's {k} from {at}");
+        }
+        for k in ["home", "end", "ctrl-down", "alt-up", "cmd-right", "pagedown"] {
+            assert_eq!(radio_step(4, 1, &key(k), true), None, "a native radio's {k}");
+        }
+        let me = source(include_str!("focus.rs"));
+        let code = &me[..me.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("if let Some((stops, index)) = &self.listed {\n                stops.borrow_mut().push((*index, kept.handle.clone()));"));
+        let keys = &code[code.find("pub fn radio_keys(").unwrap()..code.find("pub fn list_keys(").unwrap()];
+        assert!(keys.find("pick(option, window, cx);").unwrap() < keys.find("focus_by_keys(&handle, window);").unwrap());
+        assert!(code.contains("pub fn focus_by_keys(handle: &FocusHandle, window: &mut Window) {\n    handle.focus(window);\n    note(true, window);"));
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
+        for (path, native, listed, groups) in [
+            ("src/settings/app_media.rs", false, ".listed(&stops, i),", 2),
+            ("src/shell/sidebar.rs", false, ".listed(&stops, i),", 1),
+            ("src/chat/picker.rs", false, ".listed(&stops, i),", 1),
+            ("src/chat/conversation.rs", false, ".listed(&stops, i),", 1),
+            ("src/chat/interaction_modal.rs", true, ".listed(&stops, j)", 1),
+        ] {
+            let src = read(path);
+            // Its code: conversation.rs has a test module of its own before it.
+            let code = &src[..src.find("mod tests {").unwrap_or(src.len())];
+            assert_eq!(code.matches(&format!("ui::focus::radio_keys(&stops, {native}, ")).count(), groups, "{path}");
+            assert_eq!(code.matches(listed).count(), groups, "{path}");
+        }
+    }
+
+    // Step 6: a list's arrows, Home and End move the focus among its options, stopping at its ends (optionKeys): a
+    // message's select (ComponentSelect, a Popover that keeps the focus, whose search's ↓ goes to its first option) and
+    // a command's options, which are one. A select's list and the media menu take theirs as a menu's do (ui::menu).
+    #[test]
+    fn a_lists_arrows_move_the_focus_among_its_options() {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
+        let select = read("src/chat/component_select.rs");
+        for part in [
+            ".on_key_down(ui::focus::list_keys(&stops));",
+            ".skip(disabled)\n                    .listed(&stops, i)",
+            "if let Some(first) = first.filter(|_| ev.keystroke.key == \"down\") {",
+            "let panel = ui::focus::scope(panel, ui::focus::Opens::First);",
+        ] {
+            assert!(select.contains(part), "component_select: {part}");
+        }
+        let command = read("src/chat/command_mode.rs");
+        assert!(command.contains("menu::option_button(SharedString::from(format!(\"cmd-choice-{i}\")), label, &stops, i,"));
+        assert!(command.contains("menu::Keys::Popover(stops)"));
+        let menu = read("src/ui/menu.rs");
+        assert!(menu.contains("let panel = panel.on_key_down(focus::list_keys(&stops)).on_key_down("));
+        assert!(menu.contains("focus::scope(panel, Opens::First).into_any_element()"));
+        let me = source(include_str!("focus.rs"));
+        assert!(me.contains("Opens::Menu | Opens::Sub | Opens::List => first.and_then(|first| first()).unwrap_or(content).focus(window),"));
     }
 }

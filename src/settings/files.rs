@@ -500,12 +500,12 @@ impl AppView {
                     .text_size(px(13.))
                     .text_color(th.c.ink2)
                     .child(t("settings_attachments_location"))
-                    .child(ui::select::select_field("attachments-location", label, f.location_bounds.clone(), cx).max_w(px(224.)).on_click(cx.listener(|this, _, _, cx| {
+                    .child(ui::select::select_field("attachments-location", label, f.location_bounds.clone(), false, cx.listener(|this, _, _, cx| {
                         if let Some(f) = this.files_of(&Owner::Me) {
                             f.location_open = !f.location_open;
                         }
                         cx.notify();
-                    }))),
+                    }), cx).max_w(px(224.))),
             );
         }
         let picked: Vec<String> = f.attachments.iter().filter(|a| f.selected.contains(&a.id)).map(|a| a.id.clone()).collect();
@@ -698,7 +698,7 @@ impl AppView {
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(f.location_bounds.get(), items, None, move |_, cx| {
+        Some(ui::select::select_menu(f.location_bounds.get(), items, None, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.files_of(&owner) {
                     f.location_open = false;

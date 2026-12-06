@@ -855,12 +855,12 @@ impl AppView {
                 body.push(div().text_size(px(14.)).text_color(th.c.ink2).child(t("storage_move_no_target")).into_any_element());
             } else {
                 let label = |c: &Choice| if c.active { tv("storage_move_target_active", &[("name", c.name.clone().into())]) } else { c.name.clone() };
-                let field = ui::select::select_field("move-target", target.as_ref().map(label).unwrap_or_default(), d.target_bounds.clone(), cx).h(px(38.)).w_full().skip(starting).on_click(cx.listener(|this, _, _, cx| {
+                let field = ui::select::select_field("move-target", target.as_ref().map(label).unwrap_or_default(), d.target_bounds.clone(), false, cx.listener(|this, _, _, cx| {
                     if let Some(d) = this.transfers.move_dialog.as_mut().filter(|d| !d.starting) {
                         d.target_open = !d.target_open;
                     }
                     cx.notify();
-                }));
+                }), cx).h(px(38.)).w_full().skip(starting);
                 let mut target_block = div().child(div().mb(px(6.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.c.ink2).child(t("storage_move_to_label"))).child(field);
                 if let (Some(tg), Some(r)) = (&target, &room) {
                     let mut notes = div().mt(px(6.)).flex().flex_col().gap(px(4.)).text_size(px(12.));
@@ -959,7 +959,7 @@ impl AppView {
                     })
                     .collect();
                 let view = cx.entity().downgrade();
-                out.push(ui::select::select_menu(d.target_bounds.get(), items, None, move |_, cx| {
+                out.push(ui::select::select_menu(d.target_bounds.get(), items, None, None, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if let Some(d) = this.transfers.move_dialog.as_mut() {
                             d.target_open = false;

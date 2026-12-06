@@ -417,12 +417,12 @@ impl AppView {
 
         // What new members are notified of.
         let chosen = if f.notifications == 0 { t("space_overview_notifications_all") } else { t("space_overview_notifications_mentions") };
-        let field = ui::select::select_field("ov-default-notifications", chosen, f.notifications_field.clone(), cx).w(px(157.)).on_click(cx.listener(|this, _, _, cx| {
+        let field = ui::select::select_field("ov-default-notifications", chosen, f.notifications_field.clone(), false, cx.listener(|this, _, _, cx| {
             if let Some(f) = this.overview() {
                 f.notifications_open = !f.notifications_open;
             }
             cx.notify();
-        }));
+        }), cx).w(px(157.));
         let row = recipes::row(None, t("space_overview_notifications"), Some(t("space_overview_notifications_line")), false, vec![field.into_any_element()], cx);
         out.push(recipes::group(Some(t("space_overview_new_members")), None, false, vec![row], cx));
 
@@ -505,7 +505,7 @@ impl AppView {
             .into_iter()
             .map(|(value, label)| {
                 let tint = th.c.accent_tint;
-                div()
+                let row = div()
                     .id(SharedString::from(format!("ov-notif-{value}")))
                     .min_h(px(32.))
                     .w_full()
@@ -519,8 +519,7 @@ impl AppView {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(th.c.ink)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(tint))
-                    .child(div().min_w_0().flex_1().truncate().child(label))
+                    .child(div().min_w_0().flex_1().truncate().child(label.clone()))
                     .when(value == chosen, |d| d.child(ui::lucide("check", 15., th.c.accent_text)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.overview() {
@@ -528,12 +527,13 @@ impl AppView {
                             f.notifications_open = false;
                         }
                         cx.notify();
-                    }))
-                    .into_any_element()
+                    }));
+                // A select's option, which its list opens on while it's the chosen one.
+                ui::menu::entry(row, label, tint).chosen(value == chosen).into_any_element()
             })
             .collect();
         let view = cx.entity().downgrade();
-        Some(ui::select::select_menu(f.notifications_field.get(), options, None, move |_, cx| {
+        Some(ui::select::select_menu(f.notifications_field.get(), options, None, None, move |_, cx| {
             let _ = view.update(cx, |this, cx| {
                 if let Some(f) = this.overview() {
                     f.notifications_open = false;
