@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `f89dd7c` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `b4d55c2` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `f89dd7c` (version 1.2.30), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `b4d55c2` (version 1.2.31), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -158,6 +158,8 @@ The source's commits from `4844d6f` to `f89dd7c` (version 1.2.30), each checked 
 - ✅ A custom status's emoji follows a person's name and its tags, with the whole status in its tooltip: on messages, in the members list, the chats list, the previews of threads, pins and search, the Friends page and the user's own row, whose lines keep the status's words (desktop#845) ([#423](https://github.com/duvetchat/desktop-gpui/pull/423))
 - ✅ A message of the user's own, from another of their devices, leaves its chat read up to it, as the API now reads it for them: a room off screen loses its unread mark and its mentions unless a newer message is known there, and a conversation is read as a seen call's notice reads it (desktop#855) ([#434](https://github.com/duvetchat/desktop-gpui/pull/434))
 - ✅ Version 1.2.30 in `X-Duvet-Client` and the identify, and the port's own 0.2.29 ([#436](https://github.com/duvetchat/desktop-gpui/pull/436))
+- ✅ The jump to the newest message, which the port lacked, drawn above the rows' bars: shown 320 px or more above the newest message or while newer pages are left, with the unread count as a badge (desktop#860) ([#444](https://github.com/duvetchat/desktop-gpui/pull/444))
+- ✅ Version 1.2.31 in `X-Duvet-Client` and the identify, and the port's own 0.2.30 ([#447](https://github.com/duvetchat/desktop-gpui/pull/447))
 
 ## Found by using it
 
@@ -210,3 +212,5 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ On Wayland, Copy puts its text on the clipboard before any key was pressed, and after another app copied: GPUI takes the selection with the latest press's serial, a key's or the pointer's, as Zed's own fix does ([#434](https://github.com/duvetchat/desktop-gpui/pull/434))
 - ✅ A callout whose only content is its text wraps it inside its box: the key kept in a file and no encryption here in Settings → Devices, the core's missing notices, and the errors of Account, Files, Transfers and a Space's files ([#434](https://github.com/duvetchat/desktop-gpui/pull/434))
 - ✅ The open Space keeps the group it was in when it was selected while its rooms are read, and Spaces are grouped by unread or mentioned text rooms alone, as the source's `frozenNews` and `spaceNews` have them ([#434](https://github.com/duvetchat/desktop-gpui/pull/434))
+- ✅ In a wide pane, a long message, a link that wraps and the editor are measured at the width they're drawn at, so none runs over the rows under it; the pins list opens under the chat's pins button, whoever asks; Settings → Attachments clips each thumbnail to its tile; the message box's bar has its line; the custom status editor centres an emoji alone ([#444](https://github.com/duvetchat/desktop-gpui/pull/444))
+- ✅ Duvet's own links as the source draws them: a message link as a chip and an invite or a bot's invite as a button in the text, their cards under it, and the Space invite and Add a bot to a Space sheets ([#445](https://github.com/duvetchat/desktop-gpui/pull/445))

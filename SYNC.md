@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `f89dd7c` (dev,
-2026-12-08, version 1.2.30): 227 in all, the 78 merges into `dev`, the 27 merges inside a pull request, and the 122
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `b4d55c2` (dev,
+2026-12-08, version 1.2.31): 231 in all, the 80 merges into `dev`, the 27 merges inside a pull request, and the 124
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -268,3 +268,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 225 | e01592a | merge #856 | merge | 3b800ba | ✅ #434 |
 | 226 | 28f7dbe | #857 | version | 1.2.30 | ✅ #436 (`APP_VERSION` 1.2.30) |
 | 227 | f89dd7c | merge #858 | merge | 28f7dbe | ✅ #436, with the version |
+| 228 | 144e2f7 | #860 | app, tests | the jump to the newest message drawn above the rows' bars, at `z-11` over their `z-10`, so a hovered row's bar behind it no longer covers it | ✅ #444 (#443: the port had no such button; it's drawn after the rows' bars, which it occludes) |
+| 229 | 2609a8d | merge #861 | merge | 144e2f7 | ✅ #444 |
+| 230 | 50f81f7 | #862 | version | 1.2.31 | ✅ #447 (`APP_VERSION` 1.2.31) |
+| 231 | b4d55c2 | merge #863 | merge | 50f81f7 | ✅ #447, with the version |
