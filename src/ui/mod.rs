@@ -317,23 +317,23 @@ pub fn overline(text: impl Into<SharedString>, cx: &App) -> Div {
 
 /// A spinner (`animate-spin`, a turn a second): its ring in `track`, a quarter of it lit in `lit`.
 pub fn spinner(id: impl Into<ElementId>, size: f32, track: Hsla, lit: Hsla) -> impl IntoElement {
-    use gpui::{Animation, AnimationExt, Transformation, percentage};
     div()
         .relative()
         .size(px(size))
         .flex_none()
         .child(svg().path(icon("duvet-ring")).absolute().inset_0().size(px(size)).text_color(track))
-        .child(
-            svg()
-                .path(icon("duvet-arc"))
-                .absolute()
-                .inset_0()
-                .size(px(size))
-                .text_color(lit)
-                .with_animation(id, Animation::new(std::time::Duration::from_secs(1)).repeat(), |s, delta| {
-                    s.with_transformation(Transformation::rotate(percentage(delta)))
-                }),
-        )
+        .child(turning(id, svg().path(icon("duvet-arc")).absolute().inset_0().size(px(size)).text_color(lit)))
+}
+
+/// `animate-spin`: a turn a second, whatever motion the system asks for, as the source's spinners turn.
+fn turning(id: impl Into<ElementId>, glyph: gpui::Svg) -> impl IntoElement {
+    use gpui::{Animation, AnimationExt, Transformation, percentage};
+    glyph.with_animation(id, Animation::new(std::time::Duration::from_secs(1)).repeat(), |s, delta| s.with_transformation(Transformation::rotate(percentage(delta))))
+}
+
+/// Lucide's LoaderCircle turning a turn a second (`<SpinnerIcon class="… animate-spin" />`).
+pub fn loader_circle(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
+    turning(id, lucide("loader-circle", size, color))
 }
 
 /// The busy button's spinner: its ink at 30% with its ink lit (`border-current/30 border-t-current`).
