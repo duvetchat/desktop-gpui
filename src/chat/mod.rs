@@ -9,6 +9,8 @@ pub mod composer;
 pub mod context_menus;
 pub mod conversation;
 pub mod default_stickers;
+pub mod duvet_cards;
+pub mod duvet_links;
 pub mod emoji_data;
 pub mod embeds;
 pub mod groups;

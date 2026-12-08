@@ -142,6 +142,8 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
                 ));
             }
         }
+        // MessageCards: the cards of the text's Duvet links, then its link previews.
+        body = body.children(crate::chat::duvet_cards::cards(&text, &place, names, th, cx));
         for (i, e) in m.embeds.iter().flatten().enumerate() {
             body = body.children(crate::chat::embeds::embed_card(e, &format!("pe{i}"), &place, th, cx));
         }
@@ -250,6 +252,7 @@ impl AppView {
             on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: None, conversation: conversation.as_ref().map(|c| c.id.clone()) })),
             inert_mentions: false,
+            duvet: true,
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);

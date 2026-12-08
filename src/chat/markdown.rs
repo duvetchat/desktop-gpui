@@ -16,26 +16,38 @@ use gpui::prelude::FluentBuilder as _;
 
 use crate::theme::{Theme, faces};
 
-pub const BOLD: u16 = 1;
-pub const ITALIC: u16 = 2;
-pub const UNDERLINE: u16 = 4;
-pub const STRIKE: u16 = 8;
-pub const SPOILER: u16 = 16;
-pub const CODE: u16 = 32;
-pub const MENTION: u16 = 64;
-pub const ROOM: u16 = 128;
-pub const UNKNOWN: u16 = 256;
-pub const LINK: u16 = 512;
+pub const BOLD: u32 = 1;
+pub const ITALIC: u32 = 2;
+pub const UNDERLINE: u32 = 4;
+pub const STRIKE: u32 = 8;
+pub const SPOILER: u32 = 16;
+pub const CODE: u32 = 32;
+pub const MENTION: u32 = 64;
+pub const ROOM: u32 = 128;
+pub const UNKNOWN: u32 = 256;
+pub const LINK: u32 = 512;
 /// A search's word in a result (::highlight(search-hit)).
-pub const HIT: u16 = 1024;
+pub const HIT: u32 = 1024;
 /// A custom emoji drawn as its picture: its text is the room it takes in the line (CUSTOM_ROOM), its data its ID.
-pub const CUSTOM: u16 = 2048;
+pub const CUSTOM: u32 = 2048;
 /// MessageText's note after a message's text: its text is the room it takes at the end of the last line (note_room),
 /// unseen, its data the note, drawn over that room (note_layer).
-pub const NOTE: u16 = 4096;
+pub const NOTE: u32 = 4096;
 /// A markdown link's text (`[text](url)`, msg-link), which LINK marks too: what app.css underlines at rest, where a bare
 /// link (msg-bare-link) isn't.
-pub const MD_LINK: u16 = 8192;
+pub const MD_LINK: u32 = 8192;
+/// One of Duvet's own links, drawn as MessageText takes their clicks (LinkDrawing's duvet, #441): its data is the link
+/// as card_link reads it. An invite's or a bot's is a button with the link's text (msg-duvet-link).
+pub const DUVET: u32 = 1 << 14;
+/// A message's link drawn as a chip of its room (DUVET too): its `#`, the room, its chevron.
+pub const CHIP: u32 = 1 << 15;
+/// A chip's `#` or chevron, in the second ink (CHIP too).
+pub const CHIP_MARK: u32 = 1 << 16;
+
+/// A chip's `#` before its room and its chevron after it, with the room its padding (`px-1.5`) and its gaps (`gap-1`)
+/// take: three-per-em spaces, 5.3 px at 16 px.
+const CHIP_HEAD: &str = "\u{2004}#\u{2004}";
+const CHIP_TAIL: &str = "\u{2004}\u{203A}\u{2004}";
 
 /// The note's type, 11 px in the interface's face (`font-sans text-[11px]`), 4 px after the text (`ml-1`), at 60% of the
 /// text's ink (`opacity-60`).
@@ -54,7 +66,7 @@ const CUSTOM_ROOM_LARGE: &str = "\u{2003}";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seg {
     pub text: String,
-    pub style: u16,
+    pub style: u32,
     pub atomic: bool,
     /// A link's URL, a mention's user ID, a room mention's room ID.
     pub data: Option<String>,
@@ -64,10 +76,10 @@ pub struct Seg {
 }
 
 impl Seg {
-    fn plain(text: impl Into<String>, style: u16) -> Self {
+    fn plain(text: impl Into<String>, style: u32) -> Self {
         Seg { text: text.into(), style, atomic: false, data: None, name_color: None }
     }
-    fn atom(text: impl Into<String>, style: u16, data: Option<String>) -> Self {
+    fn atom(text: impl Into<String>, style: u32, data: Option<String>) -> Self {
         Seg { text: text.into(), style, atomic: true, data, name_color: None }
     }
 }
@@ -88,8 +100,9 @@ pub enum Tone {
     Bare,
 }
 
-/// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention. A
-/// right-click also lands on a custom emoji (by its ID) and a code block (its code), which take no click.
+/// What a click in the text lands on: a bare or markdown link (http or https), a member's mention, a room's mention, one
+/// of Duvet's own links (its chip or button). A right-click also lands on a custom emoji (by its ID) and a code block
+/// (its code), which take no click.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Link(String),
@@ -97,6 +110,7 @@ pub enum Target {
     Room(String),
     Emoji(String),
     Code(String),
+    Duvet(crate::chat::duvet_links::DuvetLink),
 }
 
 /// What the view does with a click on a target, at the pointer's place: MessageText's handlers (a link opens in the
@@ -122,13 +136,16 @@ pub struct Names {
     /// A bio's mentions take no pointer (ProfileBio's `[&_.msg-mention]:pointer-events-none`): they read their names
     /// but carry no ID, so no hand, hover or click lands on them, while the text's links keep theirs.
     pub inert_mentions: bool,
+    /// LinkDrawing's duvet: a message's text (MessageText, in the chat and the previews) draws Duvet's own links as a
+    /// message's chip and an invite's button. Without it those links are links, as in any other text.
+    pub duvet: bool,
 }
 
 impl Names {
     /// The same names, with no clicks or menus of their own: a text that only reads them, as the reply bar's line (its
     /// bar has its own menu, and the source's bar hands its text's clicks to nothing).
     pub fn read_only(&self) -> Names {
-        Names { users: self.users.clone(), rooms: self.rooms.clone(), emojis: self.emojis.clone(), colors: Default::default(), hits: vec![], on_click: None, on_menu: None, inert_mentions: false }
+        Names { users: self.users.clone(), rooms: self.rooms.clone(), emojis: self.emojis.clone(), colors: Default::default(), hits: vec![], on_click: None, on_menu: None, inert_mentions: false, duvet: false }
     }
 }
 
@@ -190,7 +207,7 @@ enum Rule {
 
 /// The EMPHASIS rules, in their order, over the segments that aren't atomic.
 fn emphasize(segs: Vec<Seg>) -> Vec<Seg> {
-    let rules: [(&str, u16, Rule); 7] =
+    let rules: [(&str, u32, Rule); 7] =
         [("***", BOLD | ITALIC, Rule::Plain), ("**", BOLD, Rule::Plain), ("*", ITALIC, Rule::Star), ("__", UNDERLINE, Rule::Plain), ("_", ITALIC, Rule::Under), ("~~", STRIKE, Rule::Plain), ("||", SPOILER, Rule::Plain)];
     let mut segs = segs;
     for (delim, flag, rule) in rules {
@@ -305,13 +322,56 @@ pub fn inline(line: &str, names: &Names) -> Vec<Seg> {
 }
 
 /// inline as renderMarkdown reads a message's text, with mentionStyles: each known member's mention in their name's
-/// colour, where the names have one. renderMarkdownLine (render_line, render_lines) takes none.
+/// colour, where the names have one; and with its LinkDrawing, Duvet's own links as their chips and buttons, where the
+/// names draw them (MessageText's). renderMarkdownLine (render_line, render_lines) takes neither.
 fn inline_named(line: &str, names: &Names) -> Vec<Seg> {
-    let mut segs = inline(line, names);
+    let mut segs = inline_raw(line, names);
+    if names.duvet {
+        segs = duvet_links(segs, &names.rooms);
+    }
+    if !names.hits.is_empty() {
+        segs = mark_hits(segs, &names.hits);
+    }
     for s in segs.iter_mut().filter(|s| s.style & MENTION != 0) {
         s.name_color = s.data.as_ref().and_then(|id| names.colors.get(id)).copied();
     }
     segs
+}
+
+/// linkHtml with duvet: a bare link that's one of Duvet's own, read as card_link reads it (as its card reads it), drawn
+/// as MessageText takes its click: a message's as a chip of its room, as the rooms the reader can view name it (else
+/// `#unknown`, and "Direct message" for a conversation's), an invite's or a bot's as a button with the link. What follows
+/// the card's link in the bare link is text. A markdown link stays one.
+fn duvet_links(segs: Vec<Seg>, rooms: &HashMap<String, String>) -> Vec<Seg> {
+    use crate::chat::duvet_links::{DuvetLink, card_link, parse_duvet_link};
+    let mut out = Vec::with_capacity(segs.len());
+    for seg in segs {
+        let bare = seg.style & LINK != 0 && seg.style & MD_LINK == 0;
+        let Some((url, card, link)) = seg.data.as_deref().filter(|_| bare).and_then(|url| {
+            let card = card_link(url);
+            Some((url.to_string(), card.to_string(), parse_duvet_link(card)?))
+        }) else {
+            out.push(seg);
+            continue;
+        };
+        let style = seg.style & !LINK | DUVET;
+        match &link {
+            DuvetLink::Message(m) => {
+                let room = match &m.conversation {
+                    Some(_) => crate::i18n::t("chat_link_direct_message"),
+                    None => rooms.get(&m.room).cloned().unwrap_or_else(|| crate::i18n::t("chat_room_unknown")),
+                };
+                out.push(Seg::atom(CHIP_HEAD, style | CHIP | CHIP_MARK, Some(card.clone())));
+                out.push(Seg::atom(room, style | CHIP, Some(card.clone())));
+                out.push(Seg::atom(CHIP_TAIL, style | CHIP | CHIP_MARK, Some(card.clone())));
+            }
+            _ => out.push(Seg::atom(card.clone(), style, Some(card.clone()))),
+        }
+        if card.len() < url.len() {
+            out.push(Seg::atom(&url[card.len()..], seg.style & !LINK, None));
+        }
+    }
+    out
 }
 
 /// fold: a character lower-cased and stripped of its accents, one for one, as the API's search_fold.
@@ -330,7 +390,7 @@ pub fn mark_hits(segs: Vec<Seg>, hits: &[String]) -> Vec<Seg> {
     let alnum = |c: char| c.is_alphanumeric();
     let mut out = vec![];
     for seg in segs {
-        if seg.style & (CODE | MENTION | ROOM) != 0 {
+        if seg.style & (CODE | MENTION | ROOM | CHIP) != 0 {
             out.push(seg);
             continue;
         }
@@ -554,10 +614,14 @@ enum Hover {
 /// for a mention nobody knows or a room the reader can't view, which open nothing, nor for what a spoiler hides; nor in
 /// one's own bubble for a link, always underlined there, or a room's mention, whose white wins over app.css's hover
 /// (MESSAGE_TEXT_OWN's utilities); nor, without the message text's classes, for a markdown link, always underlined there.
-fn hover_of(style: u16, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
+/// One of Duvet's own links shows its hover in every tone: a message's chip on the ink at 15% (hover:bg-duvet-ink/15),
+/// an invite's button underlined (msg-duvet-link takes none of a link's rules).
+fn hover_of(style: u32, tone: Tone, ink: gpui::Hsla, th: &Theme) -> Option<Hover> {
     if style & (UNKNOWN | SPOILER) != 0 || tone == Tone::Own && style & (LINK | ROOM) != 0 || tone == Tone::Bare && style & MD_LINK != 0 {
         None
-    } else if style & LINK != 0 || style & MENTION != 0 && tone != Tone::Bare {
+    } else if style & CHIP != 0 {
+        Some(Hover::Fill(crate::theme::mix_alpha(th.c.ink, 0.15)))
+    } else if style & (LINK | DUVET) != 0 || style & MENTION != 0 && tone != Tone::Bare {
         Some(Hover::Underline(ink))
     } else if style & (MENTION | ROOM) != 0 {
         Some(Hover::Fill(crate::theme::mix_alpha(th.c.accent, 0.26)))
@@ -682,6 +746,20 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
         }
         if s.style & LINK != 0 && !own {
             color = th.c.accent_text;
+        }
+        if s.style & DUVET != 0 {
+            // One of Duvet's own links, in the ink (text-duvet-ink), or the bubble's in one's own (text-inherit); a
+            // message's chip on the ink at 10% (bg-duvet-ink/10), its room at 500 between its `#` and its chevron in
+            // the second ink. shortcut: a run draws neither the chip's line, corners and 12 px type nor its title (its
+            // Space and room, which its card under the text shows); draw the chip as an element of its own if they
+            // ever matter.
+            color = if s.style & CHIP_MARK != 0 { th.c.ink2 } else if own { ink } else { th.c.ink };
+            if s.style & CHIP != 0 {
+                background = Some(crate::theme::mix_alpha(th.c.ink, 0.1));
+                if s.style & CHIP_MARK == 0 {
+                    font.weight = FontWeight::MEDIUM;
+                }
+            }
         }
         // Its hover's line is in its ink at rest: a search's mark and a spoiler don't change what currentColor is.
         let hover = hover_of(s.style, tone, color, th);
@@ -823,9 +901,13 @@ fn note_line(note: &str, ink: gpui::Hsla) -> AnyElement {
 }
 
 /// What a click on a piece of text opens: an http(s) link (a `duvet://` one is text), a known member's mention (one
-/// nobody knows is a name with no pointer), a room the reader can view (`#unknown` opens nothing).
+/// nobody knows is a name with no pointer), a room the reader can view (`#unknown` opens nothing), one of Duvet's own
+/// links by what it names.
 fn target_of(s: &Seg) -> Option<Target> {
     let data = s.data.clone()?;
+    if s.style & DUVET != 0 {
+        return crate::chat::duvet_links::parse_duvet_link(&data).map(Target::Duvet);
+    }
     if s.style & LINK != 0 {
         return (data.starts_with("http://") || data.starts_with("https://")).then_some(Target::Link(data));
     }
@@ -1608,7 +1690,7 @@ mod tests {
         assert!(!large_emojis("<:nope:>"));
     }
 
-    fn flat(segs: &[Seg]) -> Vec<(String, u16)> {
+    fn flat(segs: &[Seg]) -> Vec<(String, u32)> {
         segs.iter().map(|s| (s.text.clone(), s.style)).collect()
     }
 
@@ -1776,7 +1858,7 @@ mod tests {
         let (ana, news) = ("01920000-0000-7000-8000-00000000a11c", "01920000-0000-7000-8000-0000000000aa");
         let names = Names { users: [(ana.to_string(), "ana".to_string())].into(), rooms: [(news.to_string(), "news".to_string())].into(), ..Default::default() };
         let segs = inline(&format!("`code` https://a.example <#{news}> <#01920000-0000-7000-8000-0000000000bb> ||hidden|| <@{ana}>"), &names);
-        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let at = |style: u32| segs.iter().position(|s| s.style & style == style).unwrap();
         let (code, link, room, unknown, spoiler, mention) = (at(CODE), at(LINK), at(ROOM), at(ROOM | UNKNOWN), at(SPOILER), at(MENTION));
         let range = |i: usize| {
             let start: usize = segs[..i].iter().map(|s| s.text.len()).sum();
@@ -1872,7 +1954,7 @@ mod tests {
     fn without_the_message_texts_classes_code_and_markdown_links_take_app_css_look() {
         let th = Theme::new(crate::theme::Mode::Dark);
         let segs = inline("`code` [docs](https://a.example/docs) https://a.example", &Names::default());
-        let at = |style: u16| segs.iter().position(|s| s.style & style == style).unwrap();
+        let at = |style: u32| segs.iter().position(|s| s.style & style == style).unwrap();
         let (code, marked) = (at(CODE), at(LINK | MD_LINK));
         let bare = segs.iter().position(|s| s.style & LINK != 0 && s.style & MD_LINK == 0).unwrap();
         let line = |color| Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false });
@@ -1886,6 +1968,51 @@ mod tests {
         assert_eq!((runs[code].color, runs[code].background_color), (th.c.ink2, Some(th.c.field)));
         assert_eq!(runs[marked].underline, None);
         assert_eq!(pieces.len(), 2);
+    }
+
+    // MessageText's LinkDrawing (#441): in a message's text one of Duvet's own links is drawn as MessageText takes its
+    // click, a message's as a chip of its room (its `#` and chevron in the second ink, the room at 500 in the ink, on the
+    // ink at 10%, at 15% under the pointer) and an invite's as a button of its link in the ink, underlined under the
+    // pointer; in one's own bubble, in the bubble's ink. Each opens what it names. What follows the card's link in the
+    // bare link is text; a text that draws none (a bio, a notice, a line) keeps them links, and a search marks no chip.
+    #[test]
+    fn duvets_own_links_are_a_rooms_chip_or_a_button_in_a_messages_text() {
+        use crate::chat::duvet_links::{DuvetLink, parse_duvet_link};
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let (space, room, message) = ("01920000-0000-7000-8000-000000000001", "01920000-0000-7000-8000-000000000002", "01920000-0000-7000-8000-000000000003");
+        let chip = format!("https://duvet.chat/channels/{space}/{room}/{message}");
+        let invite = "https://duvet.chat/invite/abc";
+        let text = format!("see {chip} and {invite}(x)");
+        let names = Names { rooms: [(room.to_string(), "news".to_string())].into(), duvet: true, ..Default::default() };
+        let segs = inline_named(&text, &names);
+        let want: Vec<(String, u32)> = [("see ", 0), (CHIP_HEAD, DUVET | CHIP | CHIP_MARK), ("news", DUVET | CHIP), (CHIP_TAIL, DUVET | CHIP | CHIP_MARK), (" and ", 0), (invite, DUVET), ("(x)", 0)].map(|(s, style)| (s.to_string(), style)).into();
+        assert_eq!(flat(&segs), want);
+        assert!(segs[1..4].iter().all(|s| s.data.as_deref() == Some(chip.as_str())) && segs[5].data.as_deref() == Some(invite) && segs[6].data.is_none());
+        let (_, targets, _, _, hovers) = styled(&segs, 16., FontWeight::NORMAL, th.c.ink2, Tone::Page, &th);
+        let (runs, pieces) = hovers.expect("the links show a hover");
+        let (dim, fill) = (crate::theme::mix_alpha(th.c.ink, 0.1), crate::theme::mix_alpha(th.c.ink, 0.15));
+        assert_eq!((runs[1].color, runs[1].background_color, runs[3].color), (th.c.ink2, Some(dim), th.c.ink2));
+        assert_eq!((runs[2].color, runs[2].font.weight, runs[2].background_color), (th.c.ink, FontWeight::MEDIUM, Some(dim)));
+        assert_eq!((runs[5].color, runs[5].background_color, runs[5].underline, runs[6].color), (th.c.ink, None, None, th.c.ink2));
+        let at = |i: usize| segs[..i].iter().map(|s| s.text.len()).sum::<usize>();
+        assert_eq!(pieces, [(at(1)..at(4), Hover::Fill(fill)), (at(5)..at(6), Hover::Underline(th.c.ink))]);
+        let opened: Vec<Target> = targets.into_iter().map(|(_, t)| t).collect();
+        let (chip_link, invite_link) = (parse_duvet_link(&chip).unwrap(), DuvetLink::Invite("abc".into()));
+        assert_eq!(opened, [Target::Duvet(chip_link.clone()), Target::Duvet(chip_link.clone()), Target::Duvet(chip_link), Target::Duvet(invite_link)]);
+        let bubble = th.c.on_accent;
+        let (runs, _) = styled(&segs, 16., FontWeight::NORMAL, bubble, Tone::Own, &th).4.expect("the links show a hover");
+        assert_eq!((runs[1].color, runs[2].color, runs[5].color), (th.c.ink2, bubble, bubble));
+        // A conversation's message reads "Direct message"; a room the reader can't view, "unknown".
+        let elsewhere = format!("https://duvet.chat/channels/{space}/{message}/{room} https://duvet.chat/conversations/{space}/{message}");
+        let words: Vec<String> = inline_named(&elsewhere, &names).into_iter().filter(|s| s.style & CHIP_MARK == 0 && s.style & CHIP != 0).map(|s| s.text).collect();
+        assert_eq!(words, [crate::i18n::t("chat_room_unknown"), crate::i18n::t("chat_link_direct_message")]);
+        // Without MessageText's drawing, and in renderMarkdownLine's reading, they stay links.
+        let links = Names { duvet: false, ..names.clone() };
+        assert!(inline_named(&text, &links).iter().any(|s| s.style == LINK && s.data.as_deref() == Some(chip.as_str())));
+        assert!(inline(&text, &names).iter().all(|s| s.style & DUVET == 0));
+        assert_eq!(notice_text(&text, &names).as_deref(), Some(text.as_str()));
+        let search = Names { hits: vec!["news".into()], ..names.clone() };
+        assert!(inline_named(&text, &search).iter().all(|s| s.style & HIT == 0));
     }
 
     #[test]

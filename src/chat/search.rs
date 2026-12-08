@@ -962,6 +962,7 @@ impl AppView {
                     crate::chat::context_menus::PartsOf { space: if everywhere { None } else { space.as_ref().map(|s| s.id.clone()) }, mention_room: None, conversation: if everywhere { None } else { conv_here.as_ref().map(|c| c.id.clone()) } },
                 )),
                 inert_mentions: false,
+                duvet: true,
             };
             let mut results = div().id(SharedString::from(format!("search-results-{leaf}"))).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().px(px(5.)).pb(px(7.));
             if let Some(f) = &b.failure {

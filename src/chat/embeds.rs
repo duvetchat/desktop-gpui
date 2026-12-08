@@ -46,6 +46,8 @@ pub struct Seen {
     pub select_shown: std::collections::HashMap<String, Vec<String>>,
     /// The link card whose Copy link took its page a moment ago ("<message>:<card>").
     pub copied_link: Option<String>,
+    /// Each invite card's join ("<message>:<code>").
+    pub joins: std::collections::HashMap<String, crate::chat::duvet_cards::CardJoin>,
 }
 
 impl Seen {
@@ -56,6 +58,7 @@ impl Seen {
             open_select: view.component_select.as_ref().map(|s| (s.message.clone(), s.key.clone(), s.chosen.clone())),
             select_shown: view.select_shown.clone(),
             copied_link: view.link_copied.clone(),
+            joins: view.card_joins.clone(),
         }
     }
 }
