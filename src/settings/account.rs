@@ -488,7 +488,7 @@ impl AppView {
                 .child(div().child(recipes::label(t("auth_email_label"), cx)).child(ui::field(&add.email, true, false, None, window, cx).when(add.busy, |d| d.opacity(0.5))))
                 .child(div().child(recipes::label(t("auth_password_label"), cx)).child(ui::field(&add.password, true, false, None, window, cx).when(add.busy, |d| d.opacity(0.5))));
             if let Some(err) = &add.error {
-                form = form.child(recipes::callout(Tone::Danger, cx).0.child(err.clone()));
+                form = form.child(recipes::callout_text(Tone::Danger, err.clone(), cx));
             }
             let mut sign_in = ui::button("acc-sign-in", if add.busy { t("auth_sign_in_busy") } else { t("auth_sign_in") }, Variant::Primary, Size::Md, !ready, cx);
             if ready {

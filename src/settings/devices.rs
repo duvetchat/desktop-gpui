@@ -246,8 +246,7 @@ impl AppView {
         let shown = crate::e2e::app::shown();
         let state = shown.state.clone();
         if matches!(state, EngineState::Unsupported) {
-            let (c, _) = recipes::callout(Tone::Info, cx);
-            return vec![c.child(t("e2e_no_e2e_here")).into_any_element()];
+            return vec![recipes::callout_text(Tone::Info, t("e2e_no_e2e_here"), cx).into_any_element()];
         }
         let Some(f) = self.settings.as_ref().map(|s| &s.devices) else { return vec![] };
         let (rotation, approving) = match &state {
@@ -264,8 +263,7 @@ impl AppView {
         let now = crate::common::now_ms() as i64;
         let mut out = vec![recipes::note(t("e2e_devices_lead"), cx).into_any_element()];
         if shown.key_storage.as_deref() == Some("file") {
-            let (c, _) = recipes::callout(Tone::Info, cx);
-            out.push(c.child(t("e2e_key_in_file")).into_any_element());
+            out.push(recipes::callout_text(Tone::Info, t("e2e_key_in_file"), cx).into_any_element());
         }
         let mut rows: Vec<AnyElement> = vec![];
         match &f.devices {

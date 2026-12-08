@@ -115,7 +115,7 @@ impl AppView {
             );
         }
         if let Some(e) = &f.buckets_error {
-            out.push(recipes::callout(Tone::Danger, cx).0.child(e.clone()).into_any_element());
+            out.push(recipes::callout_text(Tone::Danger, e.clone(), cx).into_any_element());
         }
         if f.form.is_some() {
             out.extend(self.space_bucket_form(&owner, window, cx));

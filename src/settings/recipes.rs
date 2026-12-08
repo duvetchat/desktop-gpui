@@ -124,6 +124,12 @@ pub fn callout(tone: Tone, cx: &App) -> (gpui::Div, Hsla) {
     (div().flex().gap(px(12.)).rounded(radius::ROW).px(px(14.)).py(px(12.)).text_size(px(13.5)).line_height(relative(1.5)).bg(bg).text_color(ink), ink)
 }
 
+/// A callout of words alone, which wrap inside it: a flex row's text child keeps its one-line width, so they go in a box
+/// that shrinks, as a callout with an icon puts its words (#431).
+pub fn callout_text(tone: Tone, words: impl IntoElement, cx: &App) -> gpui::Div {
+    callout(tone, cx).0.child(div().min_w_0().flex_1().child(words))
+}
+
 /// TAG: a tag on a row (Current, Admin), whole on one line.
 pub fn tag(text: impl Into<gpui::SharedString>, bg: Hsla, ink: Hsla) -> gpui::Div {
     div().flex_none().rounded(px(6.)).px(px(8.)).py(px(4.)).text_size(px(11.)).line_height(px(11.)).font_weight(FontWeight::SEMIBOLD).bg(bg).text_color(ink).child(text.into())
@@ -255,5 +261,24 @@ mod tests {
         let button = &file[file.find("pub fn danger_icon_button(").unwrap()..];
         let button = &button[..button.find("\n}\n").unwrap()];
         assert!(button.contains(".lit_hover(move |s| s.bg(tint))") && button.contains(".child(ui::lit_lucide(icon, 16., ink, danger))"), "{button}");
+    }
+
+    /// A callout of words alone wraps them inside it (#431): a flex row's text child keeps its one-line width, which ran
+    /// out of the callout, so its words go in a box that shrinks. No callout takes them straight.
+    #[test]
+    fn a_callouts_words_wrap_inside_it() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        assert!(src(include_str!("recipes.rs")).contains("callout(tone, cx).0.child(div().min_w_0().flex_1().child(words))"));
+        for file in [include_str!("devices.rs"), include_str!("account.rs"), include_str!("files.rs"), include_str!("transfers.rs"), include_str!("../space_settings/files.rs"), include_str!("../licenses.rs")] {
+            let file = src(file);
+            let mut at = 0;
+            while let Some(i) = file[at..].find("recipes::callout(") {
+                at += i + 1;
+                let made = &file[at..at + file[at..].find(';').unwrap()];
+                assert!(!made.contains(").0.child("), "{made}");
+            }
+        }
+        assert!(src(include_str!("devices.rs")).contains("recipes::callout_text(Tone::Info, t(\"e2e_key_in_file\"), cx)"));
+        assert!(src(include_str!("../licenses.rs")).contains("recipes::callout_text(Tone::Warn, t(\"settings_licenses_core_missing\"), cx)"));
     }
 }

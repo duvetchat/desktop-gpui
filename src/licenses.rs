@@ -123,8 +123,8 @@ pub fn licenses_content(open: &HashSet<String>, on_toggle: Rc<dyn Fn(String, &mu
         out.push(recipes::group(Some(t(title)), None, false, rows, cx));
     }
     // The core's notices, of the commit the build pins; none in this build.
-    let (callout, _) = recipes::callout(Tone::Warn, cx);
-    out.push(recipes::group(Some(t("settings_licenses_core")), None, false, vec![div().m(px(12.)).child(callout.child(t("settings_licenses_core_missing"))).into_any_element()], cx));
+    let callout = recipes::callout_text(Tone::Warn, t("settings_licenses_core_missing"), cx);
+    out.push(recipes::group(Some(t("settings_licenses_core")), None, false, vec![div().m(px(12.)).child(callout).into_any_element()], cx));
     out
 }
 

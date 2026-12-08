@@ -530,7 +530,7 @@ impl AppView {
         out.push(summary.into_any_element());
 
         if let Some(e) = &f.error {
-            out.push(recipes::callout(Tone::Danger, cx).0.child(e.clone()).into_any_element());
+            out.push(recipes::callout_text(Tone::Danger, e.clone(), cx).into_any_element());
         }
         if f.loading {
             out.push(div().flex().flex_col().gap(px(8.)).children((0..5).map(|_| div().h(px(56.)).rounded(radius::ROW).bg(th.c.secondary_fill))).into_any_element());
@@ -980,7 +980,7 @@ impl AppView {
             );
         }
         if let Some(e) = &f.buckets_error {
-            out.push(recipes::callout(Tone::Danger, cx).0.child(e.clone()).into_any_element());
+            out.push(recipes::callout_text(Tone::Danger, e.clone(), cx).into_any_element());
         }
         // The form, or Add bucket.
         if let Some(form) = f.form.as_ref() {
@@ -1233,7 +1233,7 @@ impl AppView {
         if let Some(r) = f.bucket_files.as_ref() {
             let mut body = vec![div().text_size(px(13.5)).line_height(relative(1.4)).font_family(faces::CONTENT).text_color(th.c.ink2).child(tv("storage_bucket_files_description", &[("count", r.files.into()), ("name", r.bucket.name.clone().into())])).into_any_element()];
             if let Some(e) = &r.error {
-                body.push(recipes::callout(Tone::Danger, cx).0.child(e.clone()).into_any_element());
+                body.push(recipes::callout_text(Tone::Danger, e.clone(), cx).into_any_element());
             }
             let deleting = r.deleting;
             let close = {
