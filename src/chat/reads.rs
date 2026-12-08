@@ -164,8 +164,11 @@ impl AppView {
     /// it shows, a conversation view's mount and end), and the chats on screen, whose new messages aren't unread
     /// (activeTextRoomId, activeDMConvId).
     pub(crate) fn reads_frame(&mut self, cx: &mut Context<Self>) {
-        let st = store(cx).read(cx).state.clone();
-        let showing: Vec<(String, Option<String>)> = crate::shell::pane::leaves_of(&self.root).into_iter().map(|l| (l.id.clone(), if self.show_friends { None } else { read_chat(l, &st) })).collect();
+        let (showing, reading_was) = {
+            let st = &store(cx).read(cx).state;
+            let showing: Vec<(String, Option<String>)> = crate::shell::pane::leaves_of(&self.root).into_iter().map(|l| (l.id.clone(), if self.show_friends { None } else { read_chat(l, st) })).collect();
+            (showing, st.reading.clone())
+        };
         let gone: Vec<String> = self.pane_reads.keys().filter(|p| !showing.iter().any(|(id, _)| id == *p)).cloned().collect();
         for pane in gone {
             if let Some(chat) = self.pane_reads.get(&pane).and_then(|r| r.shown.clone()) {
@@ -186,16 +189,18 @@ impl AppView {
             }
         }
         let reading: HashSet<String> = showing.into_iter().filter_map(|(_, chat)| chat).collect();
-        if reading != st.reading {
+        if reading != reading_was {
             cx.defer(move |cx| store(cx).update(cx, |s, _| s.state_mut().reading = reading));
         }
     }
 
     /// A pane came to a chat: its unread mark goes, and an unread one opens at its line once its messages are in.
     fn enter_chat(&mut self, pane: &str, chat: &str, cx: &mut Context<Self>) {
-        let st = store(cx).read(cx).state.clone();
-        let conversation = is_conversation(&st, chat);
-        let had_unread = if conversation { st.unread_conversations.contains(chat) } else { st.unread_rooms.contains(chat) };
+        let (conversation, had_unread) = {
+            let st = &store(cx).read(cx).state;
+            let conversation = is_conversation(st, chat);
+            (conversation, if conversation { st.unread_conversations.contains(chat) } else { st.unread_rooms.contains(chat) })
+        };
         let r = self.pane_reads.entry(pane.to_string()).or_default();
         let (unread_after, acked) = (std::mem::take(&mut r.unread_after), std::mem::take(&mut r.acked));
         *r = PaneReads { shown: Some(chat.to_string()), had_unread, to_work_out: true, unread_after, acked, ..Default::default() };
@@ -220,14 +225,14 @@ impl AppView {
     /// reaches its newest message it's acked; left above it with its line, it's unread again, as the server still has it.
     /// A conversation the user left, or a room gone, is neither: nothing could clear a mark there.
     fn leave_chat(&mut self, pane: &str, chat: &str, cx: &mut Context<Self>) {
-        let st = store(cx).read(cx).state.clone();
-        let conversation = is_conversation(&st, chat);
+        let st = &store(cx).read(cx).state;
+        let conversation = is_conversation(st, chat);
         let listed = conversation || st.spaces.iter().any(|s| s.rooms.iter().any(|r| r.id == chat));
         let Some(r) = self.pane_reads.get_mut(pane) else { return };
         let list = st.room_messages.get(chat);
         let newest = list.and_then(|l| crate::chat::view::newest_confirmed(l.messages.iter())).unwrap_or_default();
         let (more_below, below_to) = list.map(|l| (l.has_more_below, l.loaded_below_to.as_str())).unwrap_or_default();
-        let (ack, unread) = leaving(r.at_bottom, &newest, more_below, below_to, r.unread_after.get(chat).map(String::as_str), r.acked.get(chat).map(String::as_str), read_up_to(&st, chat, conversation));
+        let (ack, unread) = leaving(r.at_bottom, &newest, more_below, below_to, r.unread_after.get(chat).map(String::as_str), r.acked.get(chat).map(String::as_str), read_up_to(st, chat, conversation));
         r.shown = None;
         r.at_bottom = false;
         if !unread {
@@ -386,7 +391,7 @@ impl AppView {
     /// A room read up to the newest message its list has from elsewhere (Mark all as read moves its read position there)
     /// has nothing new after its line: the line goes, shown or kept from an earlier visit.
     pub(crate) fn drop_read_lines(&mut self, cx: &mut Context<Self>) {
-        let st = store(cx).read(cx).state.clone();
+        let st = &store(cx).read(cx).state;
         for r in self.pane_reads.values_mut() {
             r.unread_after.retain(|chat, _| {
                 let list = st.room_messages.get(chat);
