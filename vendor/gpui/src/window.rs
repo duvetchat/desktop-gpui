@@ -753,8 +753,19 @@ impl Frame {
     }
 
     pub(crate) fn clear(&mut self) {
+        // duvet: the element states a frame used, which its map and list give back the room of past four times as many:
+        // each is kept by its element's whole id (a `SmallVec` of 32 `ElementId`s, about 1.3 KB), so a long list drawn
+        // once kept megabytes in both frames for the window's life. The states carried into the next frame leave the
+        // map before it's cleared, so the list's length is what the frame used.
+        let used = self.accessed_element_states.len().max(256);
         self.element_states.clear();
         self.accessed_element_states.clear();
+        if self.element_states.capacity() > 4 * used {
+            self.element_states.shrink_to(2 * used);
+        }
+        if self.accessed_element_states.capacity() > 4 * used {
+            self.accessed_element_states.shrink_to(2 * used);
+        }
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
         self.scene.clear();

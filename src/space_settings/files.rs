@@ -11,7 +11,7 @@ use gpui::{
 use crate::i18n::{t, tv};
 use crate::model::Space;
 use crate::permissions::{flag, has_space_permission};
-use crate::settings::files::{Owner, UserAttachment, list_file_size, usage_bar, usage_percent};
+use crate::settings::files::{Owner, UserAttachment, attachment_list, attachment_row_height, attachment_rows_height, attachment_rows_in, list_file_size, usage_bar, usage_percent};
 use crate::settings::recipes::{self, Tone};
 use crate::shell::AppView;
 use crate::theme::{radius, theme};
@@ -233,7 +233,7 @@ impl AppView {
         out
     }
 
-    pub(crate) fn space_attachments_section(&mut self, space: &Space, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn space_attachments_section(&mut self, space: &Space, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
         let owner = Owner::Space(space.id.clone());
         let can_buckets = has_space_permission(space, flag::MANAGE_SPACE_BUCKETS);
@@ -324,17 +324,20 @@ impl AppView {
         let picking = can_buckets && can_files && !all;
         let shown: Vec<UserAttachment> = if picking { crate::settings::transfers::shown_files(&f.attachments, &f.kinds).into_iter().cloned().collect() } else { f.attachments.clone() };
         let picked = f.picked.clone();
+        let n = shown.len();
+        let (start, end) = attachment_rows_in(n, f.list.get(), window);
+        let cell = f.list.clone();
         let mut column = div().flex().flex_col().gap(px(8.));
         if picking {
             column = column.children(self.picker_bar(&owner, cx));
         }
-        let mut list = recipes::card(cx);
+        let mut list = attachment_list(n, (start, end), cell, cx);
         let hover = th.c.hover_soft;
-        for (i, a) in shown.into_iter().enumerate() {
+        for (i, a) in shown.into_iter().enumerate().take(end).skip(start) {
             let group = SharedString::from(format!("space-att-{}", a.id));
             let src = format!("{}{}", crate::common::host_url(), a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id)));
             let thumb: AnyElement = if crate::settings::files::is_image(&a.content_type) {
-                div().size(px(40.)).flex_none().rounded(radius::TILE).overflow_hidden().bg(th.c.secondary_fill).child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.))).into_any_element()
+                div().size(px(40.)).flex_none().rounded(radius::TILE).overflow_hidden().bg(th.c.secondary_fill).child(crate::ui::picture::unkept_picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.))).into_any_element()
             } else {
                 div()
                     .size(px(40.))
@@ -365,7 +368,7 @@ impl AppView {
                 );
             }
             let date = crate::i18n::format_date(&a.created_at).unwrap_or_default();
-            let mut row = div().id(group.clone()).group(group).flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).when(i > 0, |d| d.border_t_1().border_color(th.c.line)).hover(move |s| s.bg(hover));
+            let mut row = div().id(group.clone()).group(group).flex_none().h(px(attachment_row_height(i))).flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).when(i > 0, |d| d.border_t_1().border_color(th.c.line)).hover(move |s| s.bg(hover));
             if picking {
                 let (pid, o) = (a.id.clone(), owner.clone());
                 row = row.child(ui::checkbox(SharedString::from(format!("space-att-pick-{}", a.id)), picked.contains(&a.id), cx).tooltip(ui::tooltip::tip(tv("space_attachment_select", &[("name", a.filename.clone().into())]), None)).on_click(cx.listener(move |this, _, _, cx| {
@@ -388,6 +391,9 @@ impl AppView {
                     )
                     .child(tools),
             );
+        }
+        if end < n {
+            list = list.child(div().flex_none().h(px(attachment_rows_height(end, n))));
         }
         out.push(column.child(list).into_any_element());
         out

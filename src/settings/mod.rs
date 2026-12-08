@@ -256,7 +256,7 @@ impl AppView {
             Section::Language => self.language_section(cx),
             Section::Activity => self.activity_section(cx),
             Section::Licenses => self.licenses_section(cx),
-            Section::Attachments => self.attachments_section(cx),
+            Section::Attachments => self.attachments_section(window, cx),
             Section::Buckets => self.buckets_section(window, cx),
             Section::Developer => self.developer_section(window, cx),
             Section::Audio => self.audio_section(window, cx),

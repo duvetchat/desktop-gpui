@@ -163,6 +163,16 @@ fn keep_in_memory(src: SharedString, bytes: Arc<Vec<u8>>) {
     }
 }
 
+/// A picture's bytes let go of with it (`unkept_picture`): those of a file that never changes are on disk still, where
+/// it reads them if it shows again.
+fn forget_bytes(src: &SharedString) {
+    let Ok(mut f) = FETCHED.lock() else { return };
+    if let Some(b) = f.bytes.remove(src) {
+        f.total -= b.len();
+        f.order.retain(|k| k != src);
+    }
+}
+
 /// Each frame shrunk to the box, in BGRA as GPUI draws it (picture-shrink, built optimized).
 pub fn shrink_frames(bytes: &[u8], box_w: u32, box_h: u32, fit: Fit) -> anyhow::Result<SmallVec<[Frame; 1]>> {
     Ok(picture_shrink::shrink_frames(bytes, box_w, box_h, fit == Fit::Cover)?.into_iter().collect())
@@ -515,12 +525,24 @@ impl StyledImage for Picture {
 /// (`Frames::now`), every picture shown on the same frame. It carries an id made of its source, under which GPUI keeps
 /// its loading state from one frame to the next.
 pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> Picture {
-    let src: SharedString = src.into();
+    sized_picture(src.into(), width, height, fit, true)
+}
+
+/// `picture` for a row of a long list scrolled through (Settings' and a Space's attachments): once out of view, it lets
+/// go of its frames and its file's bytes (`forget_unseen`), as a browser lets go of a picture it no longer shows, where
+/// one kept stays for when it shows again, within `UNSEEN_KEPT`.
+pub fn unkept_picture(src: impl Into<SharedString>, width: f32, height: f32, fit: ObjectFit) -> Picture {
+    sized_picture(src.into(), width, height, fit, false)
+}
+
+fn sized_picture(src: SharedString, width: f32, height: f32, fit: ObjectFit, kept: bool) -> Picture {
     let id = gpui::ElementId::Name(format!("picture:{}", kept_by(&src)).into());
     if !(src.starts_with("http://") || src.starts_with("https://")) {
         return img(src).object_fit(fit).id(id).into();
     }
     let fit_mode = if matches!(fit, ObjectFit::Cover | ObjectFit::Fill) { Fit::Cover } else { Fit::Contain };
+    // Its bytes as `FETCHED` keeps them, which go with it once it's out of view.
+    let unkept: Option<SharedString> = (!kept).then(|| kept_by(&src).into_owned().into());
     let load = move |window: &mut Window, cx: &mut App| {
         let scale = window.scale_factor();
         let source = Sized { src: src.clone(), width: (width * scale).ceil().max(1.) as u32, height: (height * scale).ceil().max(1.) as u32, fit: fit_mode };
@@ -545,7 +567,7 @@ pub fn picture(src: impl Into<SharedString>, width: f32, height: f32, fit: Objec
                 out = window.use_asset::<PictureLoader>(&source, cx);
             }
         }
-        note_drawn::<PictureLoader>(window, &source, &out, cx);
+        note_drawn_as::<PictureLoader>(window, &source, &out, unkept.clone(), cx);
         out.map(|r| r.map(|frames| frames.now(window, cx)))
     };
     img(ImageSource::Custom(Arc::new(load))).object_fit(fit).id(id).into()
@@ -708,6 +730,9 @@ struct Drawn {
     /// The views that drew it, each with the frame it did: a cached view (shell::region) shows it while it's on
     /// screen, if that was the view's last drawing.
     views: HashMap<gpui::EntityId, u64>,
+    /// For a picture let go of once out of view (`unkept_picture`): its file's bytes as `FETCHED` keeps them, which go
+    /// with it.
+    unkept: Option<SharedString>,
     remove: Box<dyn Fn(&mut App)>,
     get: Box<dyn Fn(&mut Window, &mut App) -> Loaded>,
 }
@@ -786,8 +811,27 @@ pub(crate) fn over_budget<K>(mut idle: Vec<(K, std::time::Instant, usize)>, budg
     gone
 }
 
+/// Which of the pictures not drawn lately go (`forget_unseen`), each with when it was drawn last, its bytes and whether
+/// it's kept: every one let go of once out of view (`unkept_picture`), and those kept past `budget` (`over_budget`).
+pub(crate) fn going<K>(idle: Vec<(K, std::time::Instant, usize, bool)>, budget: usize) -> Vec<K> {
+    let (kept, unkept): (Vec<_>, Vec<_>) = idle.into_iter().partition(|(_, _, _, kept)| *kept);
+    let mut gone: Vec<K> = unkept.into_iter().map(|(key, ..)| key).collect();
+    gone.extend(over_budget(kept.into_iter().map(|(key, at, bytes, _)| (key, at, bytes)).collect(), budget));
+    gone
+}
+
 /// Notes a picture drawn in this frame of its window, and while it loads, tells the view that drew it once it's in.
 pub(crate) fn note_drawn<A>(window: &mut Window, source: &A::Source, out: &Loaded, cx: &mut App)
+where
+    A: Asset<Output = Result<Arc<Frames>, ImageCacheError>>,
+    A::Source: 'static,
+{
+    note_drawn_as::<A>(window, source, out, None, cx);
+}
+
+/// `note_drawn` for a picture let go of once out of view, if `unkept` names its bytes (`unkept_picture`). Drawn kept
+/// anywhere, it's kept.
+fn note_drawn_as<A>(window: &mut Window, source: &A::Source, out: &Loaded, unkept: Option<SharedString>, cx: &mut App)
 where
     A: Asset<Output = Result<Arc<Frames>, ImageCacheError>>,
     A::Source: 'static,
@@ -805,11 +849,15 @@ where
                 frame,
                 at: std::time::Instant::now(),
                 views: HashMap::new(),
+                unkept: unkept.clone(),
                 remove: Box::new(move |cx: &mut App| cx.remove_asset::<A>(&a)),
                 get: Box::new(move |window: &mut Window, cx: &mut App| window.get_asset::<A>(&b, cx)),
             }
         });
         (drawn.window, drawn.frame, drawn.at) = (id, frame, std::time::Instant::now());
+        if unkept.is_none() {
+            drawn.unkept = None;
+        }
         drawn.views.insert(window.current_view(), frame);
         if drawn.image.is_none() {
             if let Some(Ok(frames)) = out {
@@ -870,13 +918,14 @@ fn shown_by_views(views: &mut HashMap<gpui::EntityId, u64>, renders: &HashMap<gp
     views.keys().any(|v| placed.contains(v))
 }
 
-/// Lets go of the pictures not drawn lately once they pass `UNSEEN_KEPT`, those drawn longest ago first: out of GPUI's
-/// asset cache, and their frames out of every window's atlas. A picture its window drew in its last frame, or that was
-/// drawn less than `SEEN_LATELY` ago, stays. Called as each window's view renders, before anything is drawn.
+/// Lets go of the pictures not drawn lately once they pass `UNSEEN_KEPT`, those drawn longest ago first, and of those
+/// let go of once out of view (`unkept_picture`) with their bytes, whatever the budget: out of GPUI's asset cache, and
+/// their frames out of every window's atlas. A picture its window drew in its last frame, or that was drawn less than
+/// `SEEN_LATELY` ago, stays. Called as each window's view renders, before anything is drawn.
 pub fn forget_unseen(window: &mut Window, cx: &mut App) {
     crate::memory::note_activity();
     let id = window.window_handle().window_id();
-    let gone: Vec<Drawn> = KEPT.with_borrow_mut(|kept| {
+    let (gone, waiting): (Vec<Drawn>, bool) = KEPT.with_borrow_mut(|kept| {
         *kept.frames.entry(id).or_insert(0) += 1;
         // A cached view still on screen shows what it drew last without drawing it again: the pictures of its last
         // drawing are seen with this frame, as if drawn in it.
@@ -910,13 +959,20 @@ pub fn forget_unseen(window: &mut Window, cx: &mut App) {
         }
         let frames = &kept.frames;
         let unseen = |d: &Drawn| frames.get(&d.window).copied().unwrap_or(0) > d.frame + 1 && d.at.elapsed() >= SEEN_LATELY;
-        let idle: Vec<(u64, std::time::Instant, usize)> = kept.drawn.iter().filter(|(_, d)| d.image.is_some() && unseen(d)).map(|(k, d)| (*k, d.at, d.bytes)).collect();
-        over_budget(idle, UNSEEN_KEPT).into_iter().filter_map(|key| kept.drawn.remove(&key)).collect()
+        let idle: Vec<(u64, std::time::Instant, usize, bool)> = kept.drawn.iter().filter(|(_, d)| d.image.is_some() && unseen(d)).map(|(k, d)| (*k, d.at, d.bytes, d.unkept.is_none())).collect();
+        let gone = going(idle, UNSEEN_KEPT).into_iter().filter_map(|key| kept.drawn.remove(&key)).collect();
+        (gone, kept.drawn.values().any(|d| d.window == id && d.unkept.is_some()))
     });
+    if waiting {
+        look_again(window, cx);
+    }
     if gone.is_empty() {
         return;
     }
     for d in gone {
+        if let Some(src) = &d.unkept {
+            forget_bytes(src);
+        }
         (d.remove)(cx);
         for image in d.image.iter().flat_map(|f| f.images().iter()) {
             cx.drop_image(image.clone(), Some(window));
@@ -925,6 +981,36 @@ pub fn forget_unseen(window: &mut Window, cx: &mut App) {
     // The allocator keeps what's freed for the next allocation, so the frames let go of stayed in the process's memory
     // as far as the system saw: give the free pages back.
     crate::memory::trim();
+}
+
+thread_local! {
+    /// The windows a look at their pictures let go of once out of view is on its way to (`look_again`).
+    static LOOKS: std::cell::RefCell<std::collections::HashSet<gpui::WindowId>> = std::cell::RefCell::new(Default::default());
+}
+
+/// Draws the window again once its pictures let go of once out of view may go, if its last frame didn't draw one of
+/// them: only a frame lets them go (`forget_unseen`), and a window left alone, Settings just closed, draws none.
+fn look_again(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if !LOOKS.with_borrow_mut(|l| l.insert(id)) {
+        return;
+    }
+    let view = window.current_view();
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(SEEN_LATELY + std::time::Duration::from_millis(100)).await;
+            LOOKS.with_borrow_mut(|l| l.remove(&id));
+            let left = KEPT.with_borrow(|kept| {
+                let now = kept.frames.get(&id).copied().unwrap_or(0);
+                kept.drawn.values().any(|d| d.window == id && d.unkept.is_some() && d.frame < now)
+            });
+            if left {
+                if let Err(e) = cx.update(|_, cx| cx.notify(view)) {
+                    log::debug!("[picture] a window to look at again is gone: {e}");
+                }
+            }
+        })
+        .detach();
 }
 
 #[cfg(test)]
@@ -1118,5 +1204,37 @@ mod tests {
         // Within the budget, nothing goes.
         assert!(over_budget(idle.clone(), 120).is_empty());
         assert_eq!(over_budget(idle, 0), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn a_picture_let_go_of_once_out_of_view_goes_whatever_the_budget() {
+        let now = std::time::Instant::now();
+        let ago = |s: u64| now - std::time::Duration::from_secs(s);
+        // Kept, two pictures fit the budget and stay; the one let go of once out of view goes all the same.
+        let idle = vec![(1, ago(10), 40, true), (2, ago(30), 40, false), (3, ago(20), 40, true)];
+        assert_eq!(going(idle.clone(), 1000), vec![2]);
+        // Past the budget, the kept one drawn longest ago goes too, the other's bytes fitting it.
+        assert_eq!(going(idle, 50), vec![2, 3]);
+    }
+
+    #[test]
+    fn a_pictures_bytes_go_with_it() {
+        let (gone, other): (SharedString, SharedString) = ("https://img.example/gone.png".into(), "https://img.example/stays.png".into());
+        keep_in_memory(gone.clone(), Arc::new(vec![0; 100]));
+        keep_in_memory(other.clone(), Arc::new(vec![1; 100]));
+        assert!(is_fetched(&gone) && is_fetched(&other));
+        forget_bytes(&gone);
+        assert!(!is_fetched(&gone) && is_fetched(&other));
+        assert!(!FETCHED.lock().unwrap().order.contains(&gone));
+    }
+
+    #[test]
+    fn a_window_looks_again_at_its_pictures_let_go_of_once_out_of_view() {
+        let src = include_str!("picture.rs").replace("\r\n", "\n");
+        let forget = &src[src.find("pub fn forget_unseen").unwrap()..src.find("thread_local! {\n    /// The windows a look").unwrap()];
+        // Their bytes go with them, and while one is drawn or waits to go, its window looks again a moment later.
+        assert!(forget.contains("forget_bytes(src);"));
+        assert!(forget.contains("look_again(window, cx);"));
+        assert!(src.contains("timer(SEEN_LATELY + std::time::Duration::from_millis(100))"));
     }
 }
