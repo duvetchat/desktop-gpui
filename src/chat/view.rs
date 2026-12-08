@@ -2297,10 +2297,15 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
                 );
             } else {
                 body.push(
-                    // The column's width, 760 px at most: in a narrow pane a code block scrolls inside it.
+                    // The column's width, 760 px at most: in a narrow pane a code block scrolls inside it. Stretched, not
+                    // 100% wide: taffy measures a flex column's 100% wide child at the column's width, before its max-width,
+                    // and the text, wrapped onto fewer lines there, drew past its row (#437).
                     message_body(
                         div()
-                            .w_full()
+                            .map(|mut d| {
+                                d.style().align_self = Some(gpui::AlignItems::Stretch);
+                                d
+                            })
                             .max_w(px(760.))
                             .font_family(faces::CONTENT)
                             .text_size(px(16.))
@@ -3947,5 +3952,26 @@ mod tests {
         let code = &view[..view.find("mod tests {").unwrap()];
         assert_eq!(code.matches("ephemeral_note(room, &m.id, th)").count(), 2, "flat rows and bubbles");
         assert!(code.contains("if !row.cursor || row.message.is_pending() || row.message.is_ephemeral() {"));
+    }
+
+    /// A flat row's text and the edited message's box are as wide as the column, 760 px at most, stretched across it
+    /// rather than 100% wide: taffy measures a flex column's 100% wide child at the column's width, before its
+    /// max-width, so in a pane wider than that a long message's text wrapped onto fewer lines than it drew, past its row
+    /// and over the next messages (#437).
+    #[test]
+    fn a_long_flat_message_and_its_editor_are_measured_at_the_width_they_are_drawn() {
+        let stretch = "d.style().align_self = Some(gpui::AlignItems::Stretch);";
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let flat = &code[code.find("// The column's width, 760 px at most").unwrap()..];
+        let flat = &flat[..flat.find("row,").unwrap()];
+        assert!(flat.contains(stretch) && flat.contains(".max_w(px(760.))"));
+        assert!(!flat.contains("w_full()"));
+        let actions = source(include_str!("actions.rs"));
+        let editor = &actions[actions.find("pub fn editor(").unwrap()..];
+        let editor = &editor[..editor.find("\n}\n").unwrap()];
+        let wrapper = &editor[editor.rfind("    div()").unwrap()..];
+        assert!(wrapper.contains(stretch) && wrapper.contains(".max_w(px(760.))") && wrapper.contains(".child(editor)"));
+        assert!(!wrapper.contains("w_full()"));
     }
 }
