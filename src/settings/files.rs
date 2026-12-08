@@ -127,6 +127,62 @@ fn src_of(a: &UserAttachment) -> String {
     format!("{}{}", crate::common::host_url(), a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id)))
 }
 
+/// A row of an attachments list (Settings' and a Space's): its 40 px tile with 10 px above and below, and the line
+/// above it but the first's.
+pub const ATTACHMENT_ROW: f32 = 62.;
+
+/// The height of an attachments list's row `i`, which takes no line above it as the first.
+pub fn attachment_row_height(i: usize) -> f32 {
+    if i == 0 { ATTACHMENT_ROW - 1. } else { ATTACHMENT_ROW }
+}
+
+/// How tall rows [from, to) of an attachments list stand, as a spacer holds their place while they aren't laid out.
+pub fn attachment_rows_height(from: usize, to: usize) -> f32 {
+    (from..to).map(attachment_row_height).sum()
+}
+
+/// The rows of an attachments list in view (shownRows, as the members lists'): [start, end) of its `n` rows, from `top`
+/// to `bottom` px of the list, with 10 more on each side. A browser draws every row and decodes only the pictures it
+/// shows; GPUI lays out and loads every row it's given, and kept the state of each row's elements, in each of its two
+/// frames, for as long as the window lived: the rows out of view are spacers here.
+pub fn attachment_rows(n: usize, top: f32, bottom: f32) -> (usize, usize) {
+    // shown_rows counts a group's heading above its rows, which this list doesn't have.
+    let heading = crate::chat::members::GROUP_HEADING;
+    crate::chat::members::shown_rows(&[n], top + heading, bottom + heading, 10, ATTACHMENT_ROW)[0]
+}
+
+/// `attachment_rows` of a list whose box the last frame placed at `list` in the window, the window's height in view;
+/// before it's placed, its first 30.
+pub(crate) fn attachment_rows_in(n: usize, list: Bounds<Pixels>, window: &Window) -> (usize, usize) {
+    if list.size.height == px(0.) {
+        return (0, n.min(30));
+    }
+    let top = -f32::from(list.origin.y);
+    attachment_rows(n, top, top + f32::from(window.viewport_size().height))
+}
+
+/// An attachments list's card, its `rows` of `n` to be added: the spacer of those above, and what measures the card's
+/// box (`attachment_rows_in`). The rows come from the box the frame before placed, so a frame that finds others in view
+/// draws once more: a long scroll jumps past every row laid out.
+pub(crate) fn attachment_list(n: usize, rows: (usize, usize), list: Rc<Cell<Bounds<Pixels>>>, cx: &mut Context<AppView>) -> gpui::Div {
+    recipes::card(cx)
+        .relative()
+        .child(
+            gpui::canvas(
+                move |b, window, _| {
+                    list.set(b);
+                    if attachment_rows_in(n, b, window) != rows {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .when(rows.0 > 0, |d| d.child(div().flex_none().h(px(attachment_rows_height(0, rows.0)))))
+}
+
 pub struct BucketForm {
     pub editing: Option<StorageBucket>,
     pub name: Entity<TextInput>,
@@ -198,6 +254,8 @@ pub struct FilesForm {
     pub selected: HashSet<String>,
     pub load_id: u64,
     pub location_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The list's box as the last frame placed it, which decides the rows laid out (`attachment_rows_in`).
+    pub list: Rc<Cell<Bounds<Pixels>>>,
     pub location_open: bool,
     pub buckets: Vec<StorageBucket>,
     pub buckets_loading: bool,
@@ -454,7 +512,7 @@ impl AppView {
             .into_any_element()
     }
 
-    pub(crate) fn attachments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn attachments_section(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = theme(cx).clone();
         let mut out: Vec<AnyElement> = self.transfer_card(&Owner::Me, cx).into_iter().collect();
         let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
@@ -556,9 +614,11 @@ impl AppView {
                 out.extend(self.picker_bar(&Owner::Me, cx));
             }
             let Some(f) = self.settings.as_ref().map(|s| &s.files) else { return out };
-            let mut list = recipes::card(cx);
+            let n = shown.len();
+            let (start, end) = attachment_rows_in(n, f.list.get(), window);
+            let mut list = attachment_list(n, (start, end), f.list.clone(), cx);
             let hover = th.c.hover_soft;
-            for (i, a) in shown.into_iter().enumerate() {
+            for (i, a) in shown.into_iter().enumerate().take(end).skip(start) {
                 let picked = f.selected.contains(&a.id);
                 let moving = f.picked.contains(&a.id);
                 let encrypted = a.kind == Some(1);
@@ -600,7 +660,7 @@ impl AppView {
                         .on_click(cx.listener(move |this, _, _, cx| p(this, cx)))
                         // The picture rounds itself, so that the button clips nothing, its ring included; a box of its
                         // own clips it, as GPUI paints a picture that covers its box past its bounds (#439).
-                        .child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)).rounded(radius::TILE)))
+                        .child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::unkept_picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)).rounded(radius::TILE)))
                         .focus_stop(radius::TILE, None)
                         .into_any_element()
                 } else {
@@ -640,6 +700,8 @@ impl AppView {
                     div()
                         .id(group.clone())
                         .group(group)
+                        .flex_none()
+                        .h(px(attachment_row_height(i)))
                         .when(i > 0, |d| d.border_t_1().border_color(th.c.line))
                         .when(picked, |d| d.bg(th.c.accent_tint))
                         .when(!picked, |d| d.hover(move |s| s.bg(hover)))
@@ -674,6 +736,9 @@ impl AppView {
                                 .child(tools),
                         ),
                 );
+            }
+            if end < n {
+                list = list.child(div().flex_none().h(px(attachment_rows_height(end, n))));
             }
             out.push(list.into_any_element());
         }
@@ -1317,7 +1382,61 @@ mod tests {
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
         let thumb = &code[code.find("format!(\"att-thumb-{}\", a.id)").unwrap()..];
         let thumb = &thumb[..thumb.find(".focus_stop(").unwrap()];
-        assert!(thumb.contains(".child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover)"));
+        assert!(thumb.contains(".child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::unkept_picture(src.clone(), 40., 40., ObjectFit::Cover)"));
         assert_eq!(thumb.matches("overflow_hidden()").count(), 1, "the box, not the button");
+    }
+
+    #[test]
+    fn an_attachments_list_lays_out_the_rows_in_view_and_spaces_the_rest() {
+        // The first 30 before the list is placed; then those from the top of the view to its bottom, 10 more each side.
+        assert_eq!(attachment_rows(1000, 0., 900.), (0, (900. / ATTACHMENT_ROW).ceil() as usize + 10));
+        let top = 400. * ATTACHMENT_ROW;
+        assert_eq!(attachment_rows(1000, top, top + 900.), (390, 400 + (900. / ATTACHMENT_ROW).ceil() as usize + 10));
+        // The view past the list's end, and a list shorter than the view.
+        assert_eq!(attachment_rows(1000, 2000. * ATTACHMENT_ROW, 2001. * ATTACHMENT_ROW), (1000, 1000));
+        assert_eq!(attachment_rows(5, 0., 900.), (0, 5));
+        // The spacers stand as tall as the rows they hold the place of: the first row has no line above it.
+        assert_eq!(attachment_rows_height(0, 3), 3. * ATTACHMENT_ROW - 1.);
+        assert_eq!(attachment_rows_height(3, 5), 2. * ATTACHMENT_ROW);
+        assert_eq!(attachment_rows_height(0, 1) + attachment_rows_height(1, 1000), attachment_rows_height(0, 1000));
+    }
+
+    /// Settings' and a Space's attachments lists lay out the rows in view alone, each as tall as its spacer counts it,
+    /// and their thumbnails let go of their frames and bytes once out of view.
+    #[test]
+    fn both_attachments_lists_keep_only_the_rows_in_view() {
+        for (name, file) in [("settings", include_str!("files.rs")), ("space settings", include_str!("../space_settings/files.rs"))] {
+            let file = file.replace("\r\n", "\n");
+            let code = &file[..file.find("#[cfg(test)]").unwrap()];
+            let list = &code[code.rfind("attachment_rows_in(n, ").unwrap()..];
+            assert!(list.contains("attachment_list(n, (start, end), "), "{name}");
+            assert!(list.contains("shown.into_iter().enumerate().take(end).skip(start)"), "{name}");
+            assert!(list.contains(".h(px(attachment_row_height(i)))"), "{name}");
+            assert!(list.contains("list.child(div().flex_none().h(px(attachment_rows_height(end, n))))"), "{name}");
+            assert!(list.contains("crate::ui::picture::unkept_picture(src.clone(), 40., 40., ObjectFit::Cover)"), "{name}");
+            assert!(!list.contains("crate::ui::picture::picture("), "{name}");
+        }
+    }
+
+    /// The rows laid out come from the box the frame before placed: a frame that finds others in view draws again, as a
+    /// long scroll jumps past every row laid out.
+    #[test]
+    fn an_attachments_list_draws_again_when_other_rows_are_in_view() {
+        let file = include_str!("files.rs").replace("\r\n", "\n");
+        let list = &file[file.find("pub(crate) fn attachment_list(").unwrap()..];
+        let list = &list[..list.find("\n}\n").unwrap()];
+        assert!(list.contains("list.set(b);\n                    if attachment_rows_in(n, b, window) != rows {\n                        window.request_animation_frame();"));
+    }
+
+    /// GPUI's frames give back the room of the element states a long list took once a frame uses a quarter of it: each
+    /// state is kept by its element's whole id, about 1.3 KB.
+    #[test]
+    fn a_frame_gives_back_the_room_of_element_states_it_no_longer_uses() {
+        let window = include_str!("../../vendor/gpui/src/window.rs").replace("\r\n", "\n");
+        let clear = &window[window.find("pub(crate) fn clear(&mut self) {").unwrap()..];
+        let clear = &clear[..clear.find("self.mouse_listeners.clear();").unwrap()];
+        assert!(clear.contains("let used = self.accessed_element_states.len().max(256);"));
+        assert!(clear.contains("if self.element_states.capacity() > 4 * used {\n            self.element_states.shrink_to(2 * used);"));
+        assert!(clear.contains("if self.accessed_element_states.capacity() > 4 * used {\n            self.accessed_element_states.shrink_to(2 * used);"));
     }
 }

@@ -279,7 +279,7 @@ impl AppView {
             SpaceSection::Emojis => self.items_section(&space, emojis::ItemKind::Emoji, window, cx),
             SpaceSection::Stickers => self.items_section(&space, emojis::ItemKind::Sticker, window, cx),
             SpaceSection::Storage => self.space_storage_section(&space, window, cx),
-            SpaceSection::Attachments => self.space_attachments_section(&space, cx),
+            SpaceSection::Attachments => self.space_attachments_section(&space, window, cx),
         };
         let files_owner = crate::settings::files::Owner::Space(space.id.clone());
         let bars: Vec<AnyElement> = self.move_bar(&files_owner, cx).into_iter().collect();
