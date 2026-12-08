@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `82a3030` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `f89dd7c` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `82a3030` (version 1.2.29), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `f89dd7c` (version 1.2.30), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -157,6 +157,7 @@ The source's commits from `4844d6f` to `82a3030` (version 1.2.29), each checked 
 - ✅ The statuses to choose from are Online, Do not disturb, Away and Invisible, each with its note: Away a moon, Invisible the offline ring where the user's own choice shows, and a 0 about the user while connected reads as Invisible (desktop#775) ([#422](https://github.com/duvetchat/desktop-gpui/pull/422))
 - ✅ A custom status's emoji follows a person's name and its tags, with the whole status in its tooltip: on messages, in the members list, the chats list, the previews of threads, pins and search, the Friends page and the user's own row, whose lines keep the status's words (desktop#845) ([#423](https://github.com/duvetchat/desktop-gpui/pull/423))
 - ✅ A message of the user's own, from another of their devices, leaves its chat read up to it, as the API now reads it for them: a room off screen loses its unread mark and its mentions unless a newer message is known there, and a conversation is read as a seen call's notice reads it (desktop#855) ([#434](https://github.com/duvetchat/desktop-gpui/pull/434))
+- ✅ Version 1.2.30 in `X-Duvet-Client` and the identify, and the port's own 0.2.29 ([#436](https://github.com/duvetchat/desktop-gpui/pull/436))
 
 ## Found by using it
 

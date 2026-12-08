@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `82a3030` (dev,
-2026-12-06, version 1.2.29): 223 in all, the 76 merges into `dev`, the 27 merges inside a pull request, and the 120
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `f89dd7c` (dev,
+2026-12-08, version 1.2.30): 227 in all, the 78 merges into `dev`, the 27 merges inside a pull request, and the 122
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -266,3 +266,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 223 | 82a3030 | merge #853 | merge | 32522cd | ✅ #425, with the version |
 | 224 | 3b800ba | #855 | app, tests | a message of the user's own, from any of their devices, leaves its chat read up to it, as the API reads it for them (api#473): a room off screen has its read position moved to it, only forward, and loses its unread mark and mentions, unless a newer message is known there (`readOwnRoomMessage`); a conversation goes through what a seen call's notice takes, now `readConversationUpTo`; someone else's message is news as before | ✅ #434 (`read_own_room_message`, `read_conversation_up_to`) |
 | 225 | e01592a | merge #856 | merge | 3b800ba | ✅ #434 |
+| 226 | 28f7dbe | #857 | version | 1.2.30 | ✅ #436 (`APP_VERSION` 1.2.30) |
+| 227 | f89dd7c | merge #858 | merge | 28f7dbe | ✅ #436, with the version |
