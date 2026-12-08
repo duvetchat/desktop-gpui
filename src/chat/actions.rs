@@ -471,7 +471,8 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
     // Its accent line is a border around its box, which is 1 px bigger on each side and pulled back by as much (-m-px),
     // with its corners 1 px rounder and its fill inside the border: the line and what's inside lie where they were with
     // the line a ring outside the box (#800). GPUI has no calc() for its 100% and 2 px: a wrapper takes the place's
-    // width, 760 at most, and the box, a block in it, is that and 2 px more.
+    // width, 760 at most, and the box, a block in it, is that and 2 px more. The wrapper is stretched across the column,
+    // not 100% wide, which taffy would measure at the column's width before its max-width (#437).
     let editor = div()
         .relative()
         .m(px(-1.))
@@ -507,7 +508,14 @@ pub fn editor(e: &Editing, view: &WeakEntity<AppView>, th: &Theme, cx: &App) -> 
                         }),
                 ),
         );
-    div().w_full().max_w(px(760.)).child(editor).into_any_element()
+    div()
+        .map(|mut d| {
+            d.style().align_self = Some(gpui::AlignItems::Stretch);
+            d
+        })
+        .max_w(px(760.))
+        .child(editor)
+        .into_any_element()
 }
 
 impl AppView {

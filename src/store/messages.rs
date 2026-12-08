@@ -364,17 +364,24 @@ impl Store {
         self.send_room_with(room, nonce, out, cx);
     }
 
-    fn send_room_with(&mut self, room: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {
-        // withPresent: a message sent from a jump's pages takes the list to the room's newest page.
-        if self.state.room_messages.get(room).is_some_and(|l| l.has_more_below) {
-            if let Some(list) = self.state_mut().room_messages.get_mut(room) {
-                list.messages.retain(|m| m.is_pending());
-                list.has_more = true;
-                list.has_more_below = false;
-                list.loaded_below_to.clear();
-            }
-            self.reload_room(room, cx);
+    /// withPresent: a list on a jump's pages goes to the room's newest page, keeping the messages being sent; a list at
+    /// the present stays as it is. A message sent from there and the jump to the newest message take it there.
+    pub fn to_present(&mut self, room: &str, cx: &mut Context<Self>) {
+        if !self.state.room_messages.get(room).is_some_and(|l| l.has_more_below) {
+            return;
         }
+        if let Some(list) = self.state_mut().room_messages.get_mut(room) {
+            list.messages.retain(|m| m.is_pending());
+            list.has_more = true;
+            list.has_more_below = false;
+            list.loaded_below_to.clear();
+        }
+        self.reload_room(room, cx);
+    }
+
+    fn send_room_with(&mut self, room: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {
+        // A message sent from a jump's pages takes the list to the room's newest page.
+        self.to_present(room, cx);
         let me = self.state.current_user.clone();
         let reference = out.reply_to.as_ref().map(|(id, _)| ReferencedMessage { kind: Some(0), message_id: Some(id.clone()), room_id: Some(room.to_string()), ..Default::default() });
         let now = utc_now();

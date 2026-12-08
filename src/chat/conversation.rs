@@ -113,6 +113,7 @@ impl AppView {
         }
         let pins_open = self.pins_panel.as_ref().is_some_and(|p| p.room == id);
         let (pins_id, entity) = (id.clone(), cx.entity().downgrade());
+        let place = crate::chat::pins::pins_button_place(&self.pins_buttons, &id);
         row = row.child(
             ui::icon_button(SharedString::from(format!("pins-{leaf}")), "pin", ui::Size::Md, pins_open, false, move |ev, _, cx| {
                 // From the keyboard, as a click at the button's middle (a room's pins, panes.rs).
@@ -123,7 +124,8 @@ impl AppView {
                 let _ = entity.update(cx, |this, cx| this.open_pins(&pins_id, gpui::point(at.x + px(15.), at.y + px(15.)), cx));
             }, cx)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .tooltip(ui::tooltip::tip(t("chat_pins_title"), None)),
+            .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
+            .child(place),
         );
         row = row.child(self.search_field(leaf, &id, false, window, cx));
         // The chat's members, as a room's: a group's column where the pane has room for one; a DM's members, or a narrow

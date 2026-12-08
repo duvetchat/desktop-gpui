@@ -1286,7 +1286,9 @@ pub fn custom_status_at(text: Option<&str>, emoji: Option<&str>, emojis: &HashMa
                 Face::Named(n) => div().flex_none().child(n.clone()).into_any_element(),
             }
         };
-        let mut row = at.w_full().flex().items_center().gap(px(4.));
+        // The whole width for a text, which takes what the emoji leaves; an emoji alone keeps its own, so the box it's in
+        // can centre it (the status editor's tile, #442).
+        let mut row = at.when(text.is_some(), |d| d.w_full()).flex().items_center().gap(px(4.));
         if let Some(face) = &face {
             row = row.child(picture(face));
         }
@@ -1918,5 +1920,19 @@ mod tests {
         assert!(code.contains("runs.push(TextRun { len: s.text.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });"));
         assert!(code.contains("layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());"));
         assert!(code.contains("col.children(note.map(|(note, _)| note_line(&note, ink))).into_any_element()"));
+    }
+
+    /// A one-line status takes its line's whole width only with a text, which takes what the emoji leaves: an emoji
+    /// alone keeps its own width, so the status editor's 38 px tile, which centres what it holds, centres it (#442).
+    #[test]
+    fn a_one_line_status_of_an_emoji_alone_keeps_its_own_width() {
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let at = &code[code.find("pub fn custom_status_at(").unwrap()..];
+        let one_line = &at[at.find("if one_line {").unwrap()..];
+        assert!(one_line.contains("let mut row = at.when(text.is_some(), |d| d.w_full()).flex().items_center().gap(px(4.));"));
+        let menu = include_str!("../shell/status_menu.rs").replace("\r\n", "\n");
+        assert!(menu.contains("custom_status(None, emoji.as_deref(), &names, 17., th.c.ink, &th, 0, true)"));
+        assert!(menu.contains(".id(\"status-emoji\")\n                    .size(px(38.))\n                    .flex()\n                    .items_center()\n                    .justify_center()"));
     }
 }

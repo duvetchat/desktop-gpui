@@ -598,8 +598,9 @@ impl AppView {
                         .cursor_pointer()
                         .tooltip(ui::tooltip::tip(t("settings_attachment_preview"), None))
                         .on_click(cx.listener(move |this, _, _, cx| p(this, cx)))
-                        // The picture rounds itself, so that the button clips nothing, its ring included.
-                        .child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)).rounded(radius::TILE))
+                        // The picture rounds itself, so that the button clips nothing, its ring included; a box of its
+                        // own clips it, as GPUI paints a picture that covers its box past its bounds (#439).
+                        .child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover).size(px(40.)).rounded(radius::TILE)))
                         .focus_stop(radius::TILE, None)
                         .into_any_element()
                 } else {
@@ -1305,5 +1306,18 @@ mod tests {
         assert!(!is_image("IMAGE/SVG+XML; charset=utf-8"));
         assert!(!is_image("image/x-xml"));
         assert!(!is_image("text/plain"));
+    }
+
+    /// A picture's thumbnail is clipped to its 40 px tile by a box of its own: GPUI paints a picture that covers its box
+    /// at its covering size, past its bounds, over the row's text and the rows next to it (#439). The button itself
+    /// clips nothing, so its focus ring shows.
+    #[test]
+    fn a_pictures_thumbnail_is_clipped_to_its_tile() {
+        let file = include_str!("files.rs").replace("\r\n", "\n");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        let thumb = &code[code.find("format!(\"att-thumb-{}\", a.id)").unwrap()..];
+        let thumb = &thumb[..thumb.find(".focus_stop(").unwrap()];
+        assert!(thumb.contains(".child(div().size(px(40.)).rounded(radius::TILE).overflow_hidden().child(crate::ui::picture::picture(src.clone(), 40., 40., ObjectFit::Cover)"));
+        assert_eq!(thumb.matches("overflow_hidden()").count(), 1, "the box, not the button");
     }
 }

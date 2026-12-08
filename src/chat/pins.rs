@@ -24,6 +24,26 @@ pub struct PinsPanel {
     pub list: Vec<GatewayMessage>,
 }
 
+/// Each chat's pins button, by the chat's ID, where it was last drawn (pins_button_place).
+pub(crate) type PinsButtons = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, gpui::Bounds<Pixels>>>>;
+
+/// What a chat's pins button draws to note where it is: the list opens under it, whoever asks.
+pub(crate) fn pins_button_place(buttons: &PinsButtons, chat: &str) -> gpui::Canvas<()> {
+    let (buttons, chat) = (buttons.clone(), chat.to_string());
+    gpui::canvas(move |at, _, _| {
+        buttons.borrow_mut().insert(chat, at);
+    }, |_, _, _, _| {})
+    .absolute()
+    .size_full()
+}
+
+/// Where the pins list opens, its top right corner: under the chat's pins button as last drawn, whoever asks, as the
+/// bar's PinnedMessages takes the source's pinsPanelRequest (a pin notice's link and its menu's Pinned messages, #438);
+/// at `press` for a chat whose button isn't drawn.
+fn pins_anchor(buttons: &std::collections::HashMap<String, gpui::Bounds<Pixels>>, chat: &str, press: Point<Pixels>) -> Point<Pixels> {
+    buttons.get(chat).map(|b| gpui::point(b.right(), b.bottom())).unwrap_or(press)
+}
+
 /// formatShortDateTime: the date in the locale's short form, then the time.
 pub fn short_date_time(iso: &str) -> String {
     match crate::i18n::parse_rfc3339(iso) {
@@ -149,6 +169,7 @@ impl AppView {
             cx.notify();
             return;
         }
+        let at = pins_anchor(&self.pins_buttons.borrow(), room, at);
         self.pins_panel = Some(PinsPanel { room: room.to_string(), at, loading: true, failure: None, list: vec![] });
         self.load_pins(cx);
     }
@@ -331,7 +352,8 @@ impl AppView {
         let w = px(360.).min(size.width - px(20.));
         let max_h = px(560.).min(size.height * 0.72);
         let left = (p.at.x - w).max(px(10.));
-        let top = p.at.y + px(8.);
+        // Never past the window's bottom, where it was cut off (#438).
+        let top = (p.at.y + px(8.)).min(size.height - max_h - px(10.));
         let count = p.list.len();
         let panel = div()
             .id("pins-panel")
@@ -408,5 +430,28 @@ mod tests {
         assert!(fun.contains("None => st.conversations.iter().find(|c| c.id == room).map(|c| crate::chat::members::conversation_members(c, st)).unwrap_or_default(),"));
         assert!(fun.contains("let (status_text, status_emoji) = crate::chat::view::author_status(m, &members);"));
         assert!(fun.contains("&names.emojis, 14.).map(|mut e| {\n                e.style().align_self = Some(gpui::AlignItems::Center);"));
+    }
+
+    /// The pins list opens under the chat's pins button as it was last drawn, whoever asks: the bar's button, and a pin
+    /// notice's link and its menu's Pinned messages, which handed it their press and opened it there, cut off at the
+    /// window's bottom (#438). A chat whose button isn't drawn opens it at the press, and the list never goes past the
+    /// window's bottom.
+    #[test]
+    fn the_pins_list_opens_under_the_chats_pins_button() {
+        let button = gpui::Bounds::new(gpui::point(px(900.), px(60.)), gpui::size(px(30.), px(30.)));
+        let buttons = std::collections::HashMap::from([("room".to_string(), button)]);
+        let press = gpui::point(px(400.), px(1000.));
+        assert_eq!(pins_anchor(&buttons, "room", press), gpui::point(px(930.), px(90.)));
+        assert_eq!(pins_anchor(&buttons, "other", press), press);
+        let file = include_str!("pins.rs").replace("\r\n", "\n");
+        assert!(file.contains("let at = pins_anchor(&self.pins_buttons.borrow(), room, at);"));
+        assert!(file.contains("let top = (p.at.y + px(8.)).min(size.height - max_h - px(10.));"));
+        // The bar's buttons, a room's and a conversation's, note their place.
+        let panes = include_str!("../shell/panes.rs").replace("\r\n", "\n");
+        assert!(panes.contains("let place = crate::chat::pins::pins_button_place(&self.pins_buttons, &room_id);"));
+        assert!(panes.contains(".tooltip(ui::tooltip::tip(t(\"chat_pins_title\"), None))\n                    .child(place)"));
+        let conversation = include_str!("conversation.rs").replace("\r\n", "\n");
+        assert!(conversation.contains("let place = crate::chat::pins::pins_button_place(&self.pins_buttons, &id);"));
+        assert!(conversation.contains(".tooltip(ui::tooltip::tip(t(\"chat_pins_title\"), None))\n            .child(place),"));
     }
 }
