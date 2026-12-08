@@ -209,6 +209,9 @@ pub struct AppView {
     /// Each pane's list of the chat it shows, by its pane, for the visit (#334): its scroll, its place, its "new messages"
     /// line (PaneView's channelUnreadAfter), apart from another pane's on the same chat.
     pub(crate) pane_lists: HashMap<String, crate::chat::view::PaneList>,
+    /// Each pane's read state of the chats it shows: their «new messages» lines, what it acked, whether its list is at its
+    /// bottom (chat/reads.rs).
+    pub(crate) pane_reads: HashMap<String, crate::chat::reads::PaneReads>,
     /// Each list's rows fading up (#781), by the part of the window it's drawn in: a pane's chat.
     pub(crate) row_fades: HashMap<gpui::EntityId, crate::chat::view::RowFades>,
     /// Each list's keyboard focus (#316), by the part of the window it's drawn in, as its fades.
@@ -428,8 +431,13 @@ impl AppView {
         .detach();
         // What waited for the first READY's lists (levelsComing).
         cx.observe_in(&s, window, |this, _, window, cx| this.notify_waiting(window, cx)).detach();
-        // Whether the window is focused (pageVisible), which a notice waited for goes by.
-        cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
+        // Whether the window is focused (pageVisible), which a notice waited for goes by, and which the chats on screen read
+        // by: the window coming back draws them again, so one at its bottom is read then.
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.window_active = window.is_window_active();
+            cx.notify();
+        })
+        .detach();
         // The focus a box or a field took goes back to the window as it goes (an edit closed, a dialog's field), as the
         // page's goes to its body, whose keys are the chats' (handleGlobalKeyDown): GPUI would leave it on nothing, where
         // no key reaches the app's view. A dialog or a menu that closed with it hands it back to what had it before it
@@ -464,6 +472,7 @@ impl AppView {
             room_views: HashMap::new(),
             held_lists: Default::default(),
             pane_lists: HashMap::new(),
+            pane_reads: HashMap::new(),
             row_fades: HashMap::new(),
             list_focus: HashMap::new(),
             hovered_message: None,
@@ -905,6 +914,8 @@ impl Render for AppView {
         crate::ui::picture::forget_shown(&gone);
         // keep: each pane's chat, under the Friends view too; the store lets go of the other lists (#320, #326). Each
         // pane's own list of its chat lasts as long as it shows it (#334).
+        // The chats the panes came to and left, before their lists' visits end with them (chat/reads.rs).
+        self.reads_frame(cx);
         let leaves = pane::leaves_of(&self.root);
         crate::chat::view::keep_visits(&mut self.pane_lists, leaves.iter().map(|l| (l.id.as_str(), l.active_channel_id.as_deref())));
         let held: std::collections::HashSet<String> = leaves.into_iter().filter_map(|l| l.active_channel_id.clone()).collect();

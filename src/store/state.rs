@@ -182,11 +182,18 @@ pub struct State {
     pub voice_versions: HashMap<String, i64>,
     pub unread_rooms: HashSet<String>,
     pub last_read_rooms: BTreeMap<String, String>,
+    /// lastMsgRooms: each room's newest message as READY or its read state last said (a newer one the client had loaded
+    /// counts), which the line of a room with no read position goes after.
     pub last_msg_rooms: BTreeMap<String, String>,
     pub unread_conversations: HashSet<String>,
     /// None from a gateway without them.
     pub last_read_convs: Option<BTreeMap<String, String>>,
-    pub last_msg_convs: BTreeMap<String, String>,
+    /// newestKnownIn: the newest message the client knows of in each room and conversation: READY's, a room's read
+    /// state's, and each that came since. Only a newer one moves it (knowMessage).
+    pub newest_known: HashMap<String, String>,
+    /// callAnswers: the conversations whose call going on the user answered from one of their devices, accepting or
+    /// declining it: its notice leaves the conversation read for them, and uses the answer up.
+    pub call_answers: HashSet<String>,
     pub friends: Vec<Friend>,
     pub pending: Vec<FriendRequest>,
     pub sent: Vec<FriendRequest>,
@@ -203,8 +210,9 @@ pub struct State {
     /// ephemeralMessages: the ephemeral messages bots sent this user, by room: only this user sees them, and they aren't
     /// the room's history, so they stay apart from it until dismissed or the app closes (keep_ephemeral).
     pub ephemeral: BTreeMap<String, Vec<crate::chat::model::GatewayMessage>>,
-    /// activeTextRoomId: the text room on screen, whose new messages aren't unread.
-    pub active_text_room: Option<String>,
+    /// activeTextRoomId and activeDMConvId: the text rooms and conversations the panes show while they show, whose new
+    /// messages aren't unread (the app's view writes it as each frame starts: chat/reads.rs).
+    pub reading: HashSet<String>,
     /// typingUsers: who said they're typing or recording in each chat, and when (ms).
     pub typing: BTreeMap<String, Vec<Typer>>,
     pub friends_ready: bool,
@@ -346,19 +354,61 @@ impl State {
         self.remember(listed);
     }
 
+    /// withRoomReadStates: rooms' read states from the gateway (a ROOM_CREATE's, a SPACE_CREATE's) in place of what the
+    /// client had of them: a newer message the client already has keeps its room unread, and is its newest.
     fn apply_room_read_states(&mut self, states: &BTreeMap<String, RoomReadState>) {
         for (room, st) in states {
-            if st.unread {
+            if let Some(m) = &st.last_msg {
+                self.know(room, m);
+            }
+            let loaded = self.room_messages.get(room).and_then(|l| l.messages.iter().filter(|m| !m.is_pending()).map(|m| m.id.clone()).max());
+            let newer = loaded.filter(|n| n.as_str() > st.last_msg.as_deref().unwrap_or(""));
+            if st.unread || newer.is_some() {
                 self.unread_rooms.insert(room.clone());
             } else {
                 self.unread_rooms.remove(room);
             }
-            if let Some(r) = &st.last_read {
-                self.last_read_rooms.insert(room.clone(), r.clone());
-            }
-            if let Some(m) = &st.last_msg {
-                self.last_msg_rooms.insert(room.clone(), m.clone());
-            }
+            match &st.last_read {
+                Some(r) => self.last_read_rooms.insert(room.clone(), r.clone()),
+                None => self.last_read_rooms.remove(room),
+            };
+            match newer.or_else(|| st.last_msg.clone()) {
+                Some(m) => self.last_msg_rooms.insert(room.clone(), m),
+                None => self.last_msg_rooms.remove(room),
+            };
+        }
+    }
+
+    /// knowMessage: a message of a room or conversation, by the API's ID, known there: only a newer one moves the mark.
+    pub(crate) fn know(&mut self, chat: &str, id: &str) {
+        if !id.is_empty() && self.newest_known.get(chat).is_none_or(|k| id > k.as_str()) {
+            self.newest_known.insert(chat.to_string(), id.to_string());
+        }
+    }
+
+    /// readCallNotice: a call notice that comes leaves its conversation read, up to it, for a user who saw the call (they
+    /// were in it, or answered it from one of their devices); for one who missed it, it's news like any message. The
+    /// conversation on screen (`open`) shows its own unread state: only its read position moves, which keeps the line off
+    /// a call it saw.
+    fn read_call_notice(&mut self, conv: &str, notice: &str, call: &crate::chat::calls::CallNotice, open: bool) {
+        let answered = self.call_answers.remove(conv);
+        let seen = self.me().is_some_and(|me| crate::chat::calls::call_notice_seen(call, me, answered));
+        let listed = self.room_messages.get(conv).map(|l| l.messages.as_slice()).unwrap_or_default();
+        let newest = crate::chat::calls::newest_besides_notice(notice, listed, self.newest_known.get(conv).map(String::as_str));
+        let last_read = self.last_read_convs.as_ref().and_then(|p| p.get(conv)).cloned();
+        let (unread, read_to) = crate::chat::calls::read_after_call_notice(self.unread_conversations.contains(conv), last_read.as_deref(), notice, seen, newest.as_deref());
+        if let (Some(positions), Some(to)) = (self.last_read_convs.as_mut(), read_to) {
+            positions.insert(conv.to_string(), to);
+        }
+        if open {
+            return;
+        }
+        if unread {
+            self.unread_conversations.insert(conv.to_string());
+        } else {
+            self.unread_conversations.remove(conv);
+            // Read, its mentions are too: the API counts only those after the read position.
+            self.mention_counts.remove(conv);
         }
     }
 
@@ -376,8 +426,14 @@ impl State {
                 self.last_msg_rooms = r.last_msg_rooms.clone().unwrap_or_default();
                 self.unread_conversations = r.unread_convs.clone().unwrap_or_default().into_iter().collect();
                 self.last_read_convs = r.last_read_convs.clone();
-                self.last_msg_convs = r.last_msg_convs.clone().unwrap_or_default();
+                for (chat, id) in r.last_msg_rooms.iter().chain(r.last_msg_convs.iter()).flatten() {
+                    self.know(chat, id);
+                }
                 let calls: Vec<crate::store::calls::ListedCall> = data.get("active_calls").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                // A call it lists still ringing the user, they haven't answered: an answer kept there was to an earlier one.
+                for call in calls.iter().filter(|c| c.ringing == Some(true)) {
+                    self.call_answers.remove(&call.conversation_id);
+                }
                 let _ = &r.active_calls;
                 fx.extend(self.calls_on_ready(&calls));
                 self.spaces.clear();
@@ -750,10 +806,11 @@ impl State {
             "MESSAGE_CREATE" => {
                 let Ok(message) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
                 let Some(room) = message.room_id.clone() else { return fx };
-                if self.active_text_room.as_deref() != Some(room.as_str()) && !message.is_ephemeral() {
+                self.know(&room, &message.id);
+                // An ephemeral message, which a bot sent this user alone, isn't one of the room's: it leaves the room read.
+                if !self.reading.contains(&room) && !message.is_ephemeral() {
                     self.unread_rooms.insert(room.clone());
                 }
-                self.last_msg_rooms.insert(room.clone(), message.id.clone());
                 // Their message ends their notice.
                 if let Some(list) = self.typing.get_mut(&room) {
                     list.retain(|t| Some(t.user_id.as_str()) != message.author_id.as_deref());
@@ -922,6 +979,8 @@ impl State {
             "CALL_INCOMING" => {
                 let conv = s(data, "conversation_id").unwrap_or_default();
                 let name = s(data, "initiator_name").unwrap_or_default();
+                // A new call: an answer of the user's heard before was to an earlier one.
+                self.call_answers.remove(&conv);
                 self.conversations_with_calls.insert(conv.clone());
                 if let Some(text) = crate::store::calls::missed_notice(self.active_call.as_ref(), &conv, &name) {
                     fx.push(Effect::Toast(text));
@@ -963,6 +1022,10 @@ impl State {
                 let conv = s(data, "conversation_id").unwrap_or_default();
                 let by = s(data, "user_id").unwrap_or_default();
                 let me = self.me().map(str::to_string);
+                // The user answered it, here or on another device: its notice leaves the conversation read for them.
+                if me.as_deref() == Some(by.as_str()) {
+                    self.call_answers.insert(conv.clone());
+                }
                 if me.as_deref() == Some(by.as_str()) && self.pending_accept.as_ref().is_some_and(|(c, _)| *c == conv) {
                     self.pending_accept = None;
                 }
@@ -983,6 +1046,10 @@ impl State {
                 let by = s(data, "user_id").unwrap_or_default();
                 self.gateway_has_call(&conv);
                 let me = self.me().map(str::to_string);
+                // Declining it is answering it too (decision 143): its notice leaves the conversation read for them.
+                if me.as_deref() == Some(by.as_str()) {
+                    self.call_answers.insert(conv.clone());
+                }
                 let name = self.conversations.iter().find(|c| c.id == conv).and_then(|c| c.members.iter().find(|m| m.user_id == by)).map(|m| m.user.alias.clone().unwrap_or_else(|| m.user.username.clone()));
                 if let Some(text) = crate::store::calls::declined_notice(self.active_call.as_ref(), &conv, &by, me.as_deref(), name.as_deref()) {
                     fx.push(Effect::Toast(text));
@@ -1091,20 +1158,23 @@ impl State {
             // callNoticeCame and callNoticeDeleted: a conversation's call notice goes into the history, if it's loaded,
             // and a deleted one out of it and of the page on its way.
             "DM_MESSAGE_CREATE" => {
-                if let Some(n) = serde_json::from_value::<crate::chat::calls::Notice>(data.clone()).ok().filter(|n| n.is_call()) {
-                    if let Some(list) = self.call_history.as_mut() {
-                        list.with_call(n);
-                    }
+                let notice = serde_json::from_value::<crate::chat::calls::Notice>(data.clone()).ok().filter(|n| n.is_call());
+                if let (Some(n), Some(list)) = (notice.clone(), self.call_history.as_mut()) {
+                    list.with_call(n);
                 }
                 // The conversation's list, as a room's takes MESSAGE_CREATE: the person's own replaces the copy being sent
                 // (by its nonce), and a new one comes after the others.
                 let Ok(mut message) = serde_json::from_value::<crate::chat::model::GatewayMessage>(data.clone()) else { return fx };
                 let Some(conv) = message.conversation_id.clone() else { return fx };
                 message.room_id = Some(conv.clone());
-                let mine = message.author_id.as_deref() == self.me();
-                self.last_msg_convs.insert(conv.clone(), message.id.clone());
-                if !mine && self.active_text_room.as_deref() != Some(conv.as_str()) {
-                    self.unread_conversations.insert(conv.clone());
+                self.know(&conv, &message.id);
+                let open = self.reading.contains(&conv);
+                match notice.as_ref().and_then(|n| n.call.as_ref()) {
+                    Some(call) => self.read_call_notice(&conv, &message.id, call, open),
+                    None if !open => {
+                        self.unread_conversations.insert(conv.clone());
+                    }
+                    None => {}
                 }
                 if let Some(list) = self.typing.get_mut(&conv) {
                     list.retain(|t| Some(t.user_id.as_str()) != message.author_id.as_deref());
@@ -1191,6 +1261,9 @@ impl State {
     /// conversationLeft: the group goes from the list (its tabs close with it), and its call ends here at once.
     pub fn conversation_left(&mut self, id: &str) -> Vec<Effect> {
         self.conversations.retain(|c| c.id != id);
+        // Its unread mark, which nothing could clear any more, and an answer kept there, whose notices no longer come.
+        self.unread_conversations.remove(id);
+        self.call_answers.remove(id);
         let fx = self.call_over(id);
         // conversationCallsGone: its calls leave the history, and stay out of the page on its way.
         if let Some(gone) = self.calls_on_the_way.as_mut() {

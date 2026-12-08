@@ -679,13 +679,6 @@ impl AppView {
         // The pane's chat, and a text room's members column beside it: each a part of the window of its own, which GPUI
         // keeps between frames (region.rs).
         let text_room = room.as_ref().filter(|r| r.kind == crate::model::ROOM_TEXT).filter(|_| active.as_ref().is_some_and(|t| st.space(&t.space_id).is_some()));
-        if let Some(r) = text_room {
-            // activeTextRoomId: the focused pane's text room, whose new messages aren't unread.
-            if focused && !self.show_friends && st.active_text_room.as_deref() != Some(r.id.as_str()) {
-                let id = r.id.clone();
-                cx.defer(move |cx| store(cx).update(cx, |s, _| s.state_mut().active_text_room = Some(id)));
-            }
-        }
         let chat = {
             let leaf_id = leaf.id.clone();
             move |this: &mut AppView, window: &mut Window, cx: &mut Context<AppView>| region::filled(this.leaf_content(&leaf_id, pane_width, window, cx))
