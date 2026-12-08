@@ -126,7 +126,7 @@ impl AppView {
                 st.unread_rooms.remove(&r.id);
                 st.mention_counts.remove(&r.id);
                 let listed = st.room_messages.get(&r.id).and_then(|l| l.messages.iter().rev().find(|m| !m.is_pending()).map(|m| m.id.clone()));
-                let newest = [st.last_msg_rooms.get(&r.id).cloned(), listed].into_iter().flatten().max().unwrap_or_default();
+                let newest = [st.newest_known.get(&r.id).cloned(), listed].into_iter().flatten().max().unwrap_or_default();
                 if newest.is_empty() {
                     continue;
                 }
@@ -138,6 +138,8 @@ impl AppView {
             cx.notify();
             acks
         });
+        // The lines the panes kept of those rooms go, read up to their newest messages now.
+        self.drop_read_lines(cx);
         cx.background_spawn(async move {
             for (room, id) in acks {
                 if let Err(e) = crate::api::request("POST", &format!("/api/rooms/{room}/ack"), Some(&serde_json::json!({ "message_id": id })), crate::api::ANSWER_MS) {

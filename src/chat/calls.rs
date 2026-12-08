@@ -51,6 +51,36 @@ pub struct CallNotice {
     pub ended_at: String,
 }
 
+/// callNoticeSeen: whether the user saw a call, as the API counts it for its notice (decision 143): they were in it (its
+/// participants: its caller, and whoever joined its voice), or answered it from one of their devices, accepting or
+/// declining it, which their sessions hear as CALL_ACCEPTED or CALL_DECLINED with their own ID.
+pub fn call_notice_seen(call: &CallNotice, me: &str, answered: bool) -> bool {
+    answered || call.participants.iter().any(|p| p == me)
+}
+
+/// newestBesidesNotice: the newest message the client knows of in a conversation, a call notice that just came aside: what
+/// its list has loaded, but those being sent, and what it knows of without having loaded it (`known`, which can be the
+/// notice itself).
+pub fn newest_besides_notice(notice: &str, listed: &[crate::chat::model::GatewayMessage], known: Option<&str>) -> Option<String> {
+    listed.iter().filter(|m| !m.is_pending()).map(|m| m.id.as_str()).chain(known).filter(|id| !id.is_empty() && *id != notice).max().map(str::to_string)
+}
+
+/// readAfterCallNotice: a conversation's read state, as (unread, read position), once one of its call notices comes, as the
+/// API leaves the user's. The notice's ID is minted as its call ends, so the API can post it after newer messages.
+/// - A call the user saw leaves the conversation read up to the notice: the read position moves to it, unless it's further
+///   on already, and it stays unread only for a newer message (`newest`, the notice aside: newest_besides_notice).
+/// - One they missed makes it unread, as any message does, unless the read position is past the notice already.
+pub fn read_after_call_notice(unread: bool, last_read: Option<&str>, notice: &str, seen: bool, newest: Option<&str>) -> (bool, Option<String>) {
+    if !seen {
+        return (unread || notice > last_read.unwrap_or(""), last_read.map(str::to_string));
+    }
+    let read_to = match last_read {
+        Some(r) if r > notice => r,
+        _ => notice,
+    };
+    (unread && newest.is_some_and(|n| n > read_to), Some(read_to.to_string()))
+}
+
 /// A conversation's call notice, as the API lists it (a DirectMessage of type 3).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -565,6 +595,30 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // callNoticeSeen, newestBesidesNotice and readAfterCallNotice: a call the user saw leaves its conversation read up to
+    // its notice, unread only for a newer message; one they missed is news, unless they read past it.
+    #[test]
+    fn a_seen_calls_notice_leaves_its_conversation_read() {
+        let call = CallNotice { participants: vec!["bob".into(), "me".into()], ..Default::default() };
+        assert!(call_notice_seen(&call, "me", false));
+        assert!(!call_notice_seen(&call, "carol", false));
+        assert!(call_notice_seen(&call, "carol", true));
+        let msg = |id: &str, nonce: Option<&str>| serde_json::from_value::<crate::chat::model::GatewayMessage>(serde_json::json!({"id": id, "nonce": nonce, "author_id": "bob"})).unwrap();
+        let listed = [msg("m1", None), msg("m4", None), msg("zz", Some("zz"))];
+        assert_eq!(newest_besides_notice("m4", &listed, Some("m4")).as_deref(), Some("m1"));
+        assert_eq!(newest_besides_notice("m3", &listed, Some("m3")).as_deref(), Some("m4"));
+        assert_eq!(newest_besides_notice("m3", &[], Some("m3")), None);
+        // Seen: read up to the notice, unread only for a newer message.
+        assert_eq!(read_after_call_notice(true, Some("m1"), "m3", true, Some("m2")), (false, Some("m3".into())));
+        assert_eq!(read_after_call_notice(true, Some("m1"), "m3", true, Some("m4")), (true, Some("m3".into())));
+        assert_eq!(read_after_call_notice(false, Some("m5"), "m3", true, Some("m4")), (false, Some("m5".into())));
+        assert_eq!(read_after_call_notice(false, None, "m3", true, None), (false, Some("m3".into())));
+        // Missed: news, unless read past it.
+        assert_eq!(read_after_call_notice(false, Some("m1"), "m3", false, None), (true, Some("m1".into())));
+        assert_eq!(read_after_call_notice(false, Some("m5"), "m3", false, None), (false, Some("m5".into())));
+        assert_eq!(read_after_call_notice(false, None, "m3", false, None), (true, None));
+    }
 
     fn notice(id: &str, conv: &str, caller: &str, participants: &[&str]) -> Notice {
         Notice {

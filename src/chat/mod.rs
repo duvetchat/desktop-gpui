@@ -26,6 +26,7 @@ pub mod shortcuts;
 pub mod thread;
 pub mod model;
 pub mod reactors;
+pub mod reads;
 pub mod recording;
 pub mod recent_emoji;
 pub mod component_select;

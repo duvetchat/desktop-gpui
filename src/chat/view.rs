@@ -52,8 +52,8 @@ pub struct RoomView {
 }
 
 /// A pane's list of the chat it shows, for the visit (#334): as each PaneView mounts a MessageList of its own, two panes
-/// on one chat scroll, place and mark it apart: its GPUI list, what it held at the last frame (to splice what changed),
-/// its jump and its "new messages" line. Placed as a first visit's is (placeVisit) when the pane comes to the chat.
+/// on one chat scroll, place and mark it apart: its GPUI list, what it held at the last frame (to splice what changed) and
+/// its jump; its "new messages" line is the pane's read state's (reads.rs), which places the visit at it.
 pub struct PaneList {
     /// The chat it lists.
     pub(crate) chat: String,
@@ -63,8 +63,6 @@ pub struct PaneList {
     count: usize,
     /// The jump the list last scrolled to.
     scrolled_to: Option<String>,
-    /// The "new messages" line sits above this message, kept for the visit (PaneView's channelUnreadAfter).
-    divider: Option<String>,
     /// The message whose edit a step opened, brought into view as the list next draws.
     pub(crate) reveal_edit: Option<String>,
     /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
@@ -76,7 +74,7 @@ pub struct PaneList {
 impl PaneList {
     fn new(chat: &str) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-        Self { chat: chat.to_string(), list, first: None, last: None, count: 0, scrolled_to: None, divider: None, reveal_edit: None, rows: Rc::default(), with_intro: false }
+        Self { chat: chat.to_string(), list, first: None, last: None, count: 0, scrolled_to: None, reveal_edit: None, rows: Rc::default(), with_intro: false }
     }
 
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
@@ -544,7 +542,7 @@ fn with_ephemeral(messages: &mut Vec<GatewayMessage>, ephemeral: &[GatewayMessag
 
 /// newestConfirmedId: what the room is acked at, its newest message the API took: not one still being sent, nor an
 /// ephemeral one, which isn't the room's and which its read state isn't about.
-fn newest_confirmed<'a>(messages: impl DoubleEndedIterator<Item = &'a GatewayMessage>) -> Option<String> {
+pub(crate) fn newest_confirmed<'a>(messages: impl DoubleEndedIterator<Item = &'a GatewayMessage>) -> Option<String> {
     messages.rev().find(|m| !m.is_pending() && !m.is_ephemeral()).map(|m| m.id.clone())
 }
 
@@ -838,18 +836,10 @@ impl AppView {
         // start says why; the oldest numbered row loaded is where the pages go on from while the device holds older.
         let oldest_seq = room_list.messages.iter().filter_map(|m| m.seq).min().map(|s| s as i64);
         let before_joining = conversation.as_ref().is_some_and(|conv| crate::chat::conversation::with_held_text(conv, &mut messages, me.as_deref()));
-        // The "new messages" line sits above the first message after the read position, kept for the pane's visit.
-        let last_read = st.last_read_rooms.get(room_id).cloned();
-        let unread_from = last_read.as_ref().and_then(|lr| messages.iter().position(|m| !m.is_pending() && m.id.as_str() > lr.as_str() && Some(m.author()) != me));
-        let visit = pane_list(&mut self.pane_lists, pane, room_id);
-        let unread_from = if st.unread_rooms.contains(room_id) || visit.divider.is_some() {
-            visit.divider.as_ref().and_then(|id| messages.iter().position(|m| &m.id == id)).or(unread_from)
-        } else {
-            None
-        };
-        if let Some(i) = unread_from {
-            visit.divider = Some(messages[i].id.clone());
-        }
+        // The «new messages» line sits above the oldest message newer than the read position it goes after, which the
+        // pane works out from the chat's read state as it comes and goes (reads.rs).
+        let line = self.line_before_rows(pane, room_id, &messages, st.room_messages.get(room_id), &st);
+        let unread_from = line.as_deref().and_then(|after| crate::chat::reads::unread_from(&messages, after));
         let shapes = group_shapes(&messages, unread_from);
         let colors: std::collections::HashMap<String, Option<gpui::Hsla>> = members.iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
@@ -1109,9 +1099,7 @@ impl AppView {
         let room = room_id.to_string();
         let newest = newest_confirmed(rows.iter().map(|r| &r.message));
         {
-            let entity = entity.clone();
             let room = room.clone();
-            let newest = newest.clone();
             list_state.set_scroll_handler(move |ev, _, cx| {
                 let (older, newer) = pages_for(&ev.visible_range, ev.count, has_more, more_below);
                 if older {
@@ -1122,17 +1110,10 @@ impl AppView {
                     let room = room.clone();
                     store(cx).update(cx, |s, cx| s.load_newer(&room, cx));
                 }
-                // A list with pages left below acks nothing.
-                if focused && ev.visible_range.end >= ev.count && !more_below {
-                    if let Some(id) = newest.clone() {
-                        let room = room.clone();
-                        let _ = entity.update(cx, |_, cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
-                    }
-                }
             });
         }
-        // A room on screen at its bottom is read: its newest message is acked as it comes. A bottom-aligned list that
-        // nobody scrolled follows its end (its logical top is past its last item).
+        // A bottom-aligned list that nobody scrolled up follows its end (its logical top is past its last item): its
+        // reader is at its bottom.
         let following = list_state.logical_scroll_top().item_ix >= list_state.item_count();
         // On screen, a list is cut back to its newest page once its reader is at its bottom with more than
         // LIST_ON_SCREEN_MAX messages in it, from a long read up there or from what came since (#326): every frame drew
@@ -1141,14 +1122,10 @@ impl AppView {
             let room = room.clone();
             cx.defer(move |cx| store(cx).update(cx, |s, cx| s.trim_room(&room, crate::store::messages::LIST_ON_SCREEN_MAX, cx)));
         }
-        if focused && (rows.len() <= 8 || following) && !more_below {
-            if let Some(id) = newest.clone() {
-                if st.unread_rooms.contains(room_id) || st.unread_conversations.contains(room_id) || st.mention_counts.contains_key(room_id) {
-                    let room = room.clone();
-                    cx.defer(move |cx| store(cx).update(cx, |s, cx| s.ack_room(&room, &id, cx)));
-                }
-            }
-        }
+        // The visit placed at its line, and the chat read at its bottom while the panes show and the window is focused: the
+        // line goes to the top with the message it goes after (else the line's own row), unless a jump places the visit.
+        let target = line.as_deref().and_then(|after| rows.iter().position(|r| r.message.id == after).or(unread_from)).map(|i| i + usize::from(with_intro));
+        self.read_after_rows(pane, room_id, newest.as_deref(), st.room_messages.get(room_id), &list_state, target, room_list.highlighted.is_some(), window, cx);
         let rows = Rc::new(rows);
         // What the steps and keyboard navigation go by: the rows as drawn, and in the focused pane where the list lays
         // them out.
@@ -3258,21 +3235,20 @@ mod tests {
     }
 
     // #334: each pane lists the chat it shows apart, as each PaneView mounts a MessageList of its own: two panes on one
-    // chat scroll it, place it and mark its "new messages" line apart; the pane keeps its list while it shows the chat
-    // (under the Friends view too, which hides the panes, not their chats), and another chat or the pane's end starts a
-    // new visit, placed anew.
+    // chat scroll it and place it apart (and mark its "new messages" line apart: reads.rs); the pane keeps its list while
+    // it shows the chat (under the Friends view too, which hides the panes, not their chats), and another chat or the
+    // pane's end starts a new visit, placed anew.
     #[test]
     fn each_pane_lists_its_chat_apart_for_the_visit() {
         use super::{keep_visits, pane_list};
         let mut lists = std::collections::HashMap::new();
         pane_list(&mut lists, "left", "room").list.reset(5);
-        pane_list(&mut lists, "left", "room").divider = Some("m1".to_string());
         let right = pane_list(&mut lists, "right", "room");
-        assert_eq!((right.list.item_count(), right.divider.as_deref()), (0, None));
+        assert_eq!(right.list.item_count(), 0);
         right.list.reset(2);
         keep_visits(&mut lists, [("left", Some("room")), ("right", Some("room"))]);
         let left = pane_list(&mut lists, "left", "room");
-        assert_eq!((left.list.item_count(), left.divider.as_deref()), (5, Some("m1")));
+        assert_eq!(left.list.item_count(), 5);
         assert_eq!(pane_list(&mut lists, "right", "room").list.item_count(), 2);
         // The left pane goes to another chat and the right one closes: both visits end.
         keep_visits(&mut lists, [("left", Some("other"))]);
@@ -3623,7 +3599,7 @@ mod tests {
         assert!(code.contains("if handle.is_focused(window) && entity.update(cx, |this, cx| this.list_key(region, &ev.keystroke, &list_keys, window, cx)).unwrap_or(false) {"));
         assert_eq!(code.matches("if let Some(buttons) = &row.bar {").count(), 2);
         assert_eq!(code.matches("row.focus.as_ref(), entity, th, cx)").count(), 3, "flat rows, bubbles and notices");
-        // From the row to the "new messages" line's function after it: a pane's list (#334) has a field of that name above.
+        // From the row to the "new messages" line's function after it.
         let start = code.find("fn message_row(").unwrap();
         let row = &code[start..start + code[start..].find("/// The \"new messages\" line").unwrap()];
         assert!(row.contains("drawn.borrow_mut().place(id, at)") && row.contains("lf.last = Some(pressed.clone());"));
