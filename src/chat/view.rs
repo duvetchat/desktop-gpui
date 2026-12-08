@@ -180,6 +180,8 @@ struct Row {
     /// Whether the author is a member the Space has loaded (a click on them opens their profile), and their name's colour.
     member: bool,
     color: Option<gpui::Hsla>,
+    /// The author's custom status (its text, its emoji), whose emoji goes after their name (#845): author_status.
+    status: (Option<String>, Option<String>),
     /// The editor's box when this message is being edited, and whether it's saving.
     editing: Option<Entity<crate::ui::message_box::MessageBox>>,
     /// A mention of the user (its text names them, or it replies to them with the @ on): whether it's the oldest of a
@@ -618,6 +620,16 @@ fn mention_wash(th: &Theme) -> gpui::Background {
     gpui::linear_gradient(90., gpui::linear_color_stop(th.c.prism_gem, 0.), gpui::linear_color_stop(crate::theme::mix_alpha(th.c.prism_gem, 0.), 1.))
 }
 
+/// authorStatus (#845): the custom status whose emoji goes after an author's name, its text and its emoji: the chat's
+/// member's, which USER_UPDATE keeps current, else (one who left, or whose page isn't here) the one their message
+/// brought, which USER_UPDATE follows too. A webhook, which has no author ID and no user, has none.
+pub(crate) fn author_status(m: &GatewayMessage, members: &[crate::chat::members::Member]) -> (Option<String>, Option<String>) {
+    match members.iter().find(|x| Some(x.user_id.as_str()) == m.author_id.as_deref()) {
+        Some(x) => (x.status_text.clone(), x.status_emoji.clone()),
+        None => m.user.as_ref().map(|u| (u.status_text.clone(), u.status_emoji.clone())).unwrap_or_default(),
+    }
+}
+
 /// authorLabel: a member's alias in the Space, else the user's alias or username, else a webhook's own name.
 pub(crate) fn author_of(m: &GatewayMessage, space: Option<&Space>) -> (String, Option<String>, bool) {
     if let Some(w) = m.webhook_author.as_ref() {
@@ -865,6 +877,7 @@ impl AppView {
                     editing: self.editing.get(room_id).filter(|e| e.id == m.id).map(|e| e.input.clone()),
                     member: m.webhook_id.is_none() && colors.contains_key(&m.author()),
                     color: if m.webhook_id.is_none() { colors.get(&m.author()).copied().flatten() } else { None },
+                    status: author_status(&m, &members),
                     mention: runs[i],
                     bubbles,
                     fade: None,
@@ -1970,6 +1983,11 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
                             .child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }),
                     )
                 })
+                // Their custom status's emoji (#845), centred on the line as the tag is in the source (self-center).
+                .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("msg-se-{}", m.id)), row.status.0.as_deref(), row.status.1.as_deref(), &names.emojis, 14.).map(|mut e| {
+                    e.style().align_self = Some(gpui::AlignItems::Center);
+                    e
+                }))
                 .child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::NORMAL).text_color(th.c.ink2).child(head_time(&m.created_at))),
         );
     }
@@ -2062,7 +2080,8 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
                 .child(name)
                 .when(row.is_bot, |d| {
                     d.child(div().flex_none().px(px(4.)).py(px(3.)).rounded(px(4.)).bg(th.c.accent).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_accent).child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") }))
-                }),
+                })
+                .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("msg-se-{}", m.id)), row.status.0.as_deref(), row.status.1.as_deref(), &names.emojis, 12.5)),
         );
     }
     if let Some(r) = &m.referenced_message {
@@ -3492,9 +3511,34 @@ mod tests {
         assert_eq!(row.matches(".focus_stop(px(17.), None);").count(), 1, "send, a round button");
     }
 
+    // #845: an author's custom status, whose emoji goes after their name, is the chat's member's when the chat has them,
+    // else the one their message brought, and none without either; a webhook has none.
+    #[test]
+    fn an_authors_custom_status_is_the_members_else_the_messages() {
+        let member = |status_emoji: Option<&str>| crate::chat::members::Member { user_id: "ana".into(), member_id: None, name: "Ana".into(), username: "ana".into(), banner: None, avatar: None, status: 1, mobile: false, roles: vec![], owner: false, bot: false, status_text: Some("Away".into()), status_emoji: status_emoji.map(str::to_string) };
+        let user = crate::model::GatewayUser { id: "ana".into(), status_text: Some("Lunch".into()), status_emoji: Some("🍕".into()), ..Default::default() };
+        let brought = crate::chat::model::GatewayMessage { id: "m".into(), author_id: Some("ana".into()), user: Some(user), ..Default::default() };
+        let status = |s: Option<&str>, e: Option<&str>| (s.map(str::to_string), e.map(str::to_string));
+        assert_eq!(super::author_status(&brought, &[member(Some("🌴"))]), status(Some("Away"), Some("🌴")));
+        assert_eq!(super::author_status(&brought, &[]), status(Some("Lunch"), Some("🍕")));
+        assert_eq!(super::author_status(&brought, &[member(None)]), status(Some("Away"), None));
+        let plain = crate::chat::model::GatewayMessage { id: "m".into(), author_id: Some("ana".into()), ..Default::default() };
+        assert_eq!(super::author_status(&plain, &[]), (None, None));
+        let hook = crate::chat::model::GatewayMessage { id: "w".into(), webhook_id: Some("ana".into()), ..Default::default() };
+        assert_eq!(super::author_status(&hook, &[member(Some("🌴"))]), (None, None));
+        // After the name and its tag in a flat row, before its time, and over a group's first bubble.
+        let src = include_str!("view.rs").replace("\r\n", "\n");
+        let flat = &src[src.find("let name = ui::ellipsis(row.author.clone()).id(SharedString::from(format!(\"msg-name-{}\", m.id))).min_w_0().min_h(px(17.))").unwrap()..src.find("fn bubble_row(").unwrap()];
+        let (tag, emoji, time) = (flat.find("people_tag_webhook").unwrap(), flat.find("status_emoji_after_name(").unwrap(), flat.find("head_time(&m.created_at)").unwrap());
+        assert!(tag < emoji && emoji < time);
+        assert!(flat.contains("&names.emojis, 14.).map(|mut e| {\n                    e.style().align_self = Some(gpui::AlignItems::Center);"));
+        let bubble = &src[src.find("fn bubble_row(").unwrap()..];
+        assert!(bubble.contains("people_tag_bot\") }))\n                })\n                .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!(\"msg-se-{}\", m.id)), row.status.0.as_deref(), row.status.1.as_deref(), &names.emojis, 12.5)),"));
+    }
+
     fn row_of(message: crate::chat::model::GatewayMessage, mine: bool) -> super::Row {
         let shape = crate::chat::groups::GroupShape { first: true, last: true, new_day: false };
-        super::Row { message, shape, divider: None, author: String::new(), avatar: None, mine, failed: false, is_bot: false, hovered: false, highlighted: false, member: false, color: None, editing: None, mention: None, bubbles: false, fade: None, cursor: false, focused: false, focus: None, bar: None }
+        super::Row { message, shape, divider: None, author: String::new(), avatar: None, mine, failed: false, is_bot: false, hovered: false, highlighted: false, member: false, color: None, status: Default::default(), editing: None, mention: None, bubbles: false, fade: None, cursor: false, focused: false, focus: None, bar: None }
     }
 
     // MessageList's rowKeys and pickMenu (#316): Enter opens a message's More menu under its bar's More button, its

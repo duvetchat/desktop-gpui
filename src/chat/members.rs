@@ -421,13 +421,16 @@ impl AppView {
                                         .when(m.bot, |d| {
                                             d.child(div().px(px(4.)).rounded(px(5.)).bg(th.c.secondary_fill).text_size(px(9.5)).line_height(px(14.)).font_weight(FontWeight::BOLD).text_color(th.c.ink2).when(offline, |d| d.opacity(0.6)).child(t("people_tag_bot")))
                                         })
-                                        .when(m.owner, |d| d.child(ui::lucide("crown", 13., th.c.crown).when(offline, |s| s.opacity(0.6)))),
+                                        .when(m.owner, |d| d.child(ui::lucide("crown", 13., th.c.crown).when(offline, |s| s.opacity(0.6))))
+                                        // Their custom status's emoji after their name and tags, dimmed with them (#845).
+                                        .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("mem-se-{}", m.user_id)), m.status_text.as_deref(), m.status_emoji.as_deref(), &emoji_names, 13.5).map(|e| e.when(offline, |e| e.opacity(0.6)))),
                                 )
                                 // Clamped to one line, not a no-wrap ellipsis: GPUI 0.2.2 measures that before the row has a
                                 // width, and clips it there instead.
                                 // What they wrote of themselves, else what they're doing: one line, as the row's height
-                                // holds it (desktop#694).
-                                .children(match crate::chat::markdown::custom_status(m.status_text.as_deref(), m.status_emoji.as_deref(), &emoji_names, 11.5, th.c.ink2, &th, 0, true) {
+                                // holds it (desktop#694). Their status's emoji is after their name (#845), so the line has
+                                // its text alone, and a status that is an emoji alone leaves it to what they're doing.
+                                .children(match crate::chat::markdown::custom_status(m.status_text.as_deref(), None, &emoji_names, 11.5, th.c.ink2, &th, 0, true) {
                                     Some(status) => Some(div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status).into_any_element()),
                                     None => activity.map(|line| div().w_full().h(px(16.)).overflow_hidden().line_clamp(1).text_ellipsis().text_size(px(11.5)).line_height(px(16.)).text_color(th.c.ink2).child(line).into_any_element()),
                                 })
@@ -638,6 +641,18 @@ mod tests {
         assert!(button.contains("None => {\n                        let st = crate::store::store(cx).read(cx).state.clone();\n                        tv(\"people_members_label\""));
         assert_eq!(tv("people_members_label", &[("online", 2usize.into())]), "Members, 2 online");
         assert_eq!([t("people_members_show"), t("people_members_hide")], ["Show members", "Hide members"]);
+    }
+
+    // desktop#845: a member's custom status's emoji goes after their name, the BOT tag and the crown, dimmed with them
+    // offline, and the line under the name keeps the status's text alone, an emoji alone leaving it to what they do.
+    #[test]
+    fn a_members_status_emoji_follows_their_name_and_tags() {
+        let src = include_str!("members.rs").replace("\r\n", "\n");
+        let row = &src[src.find(".child(div().truncate().child(m.name.clone()))").unwrap()..src.find("if end < count {").unwrap()];
+        let at = |s: &str| row.find(s).unwrap();
+        let (bot, crown, emoji, line) = (at("people_tag_bot"), at("\"crown\""), at("status_emoji_after_name("), at("custom_status(m.status_text.as_deref(), None,"));
+        assert!(bot < crown && crown < emoji && emoji < line);
+        assert!(row.contains("&emoji_names, 13.5).map(|e| e.when(offline, |e| e.opacity(0.6)))"));
     }
 
     // desktop#775: away is online. In a conversation, which has no roles, the away are under Online with the online,

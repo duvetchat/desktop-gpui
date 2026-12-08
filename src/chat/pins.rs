@@ -51,7 +51,15 @@ fn edited_marker() -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Names, expanded: bool, seen: &crate::chat::embeds::Seen, entity: &WeakEntity<AppView>, th: &Theme, cx: &App) -> AnyElement {
     let (author, av, is_bot) = crate::chat::view::author_of(m, space);
-    let color = space.and_then(|s| crate::chat::members::space_members(s, &store(cx).read(cx).state).into_iter().find(|x| Some(&x.user_id) == m.author_id.as_ref())).and_then(|x| crate::chat::members::name_color(&x));
+    // The chat's members, a Space's or a conversation's: the name's colour, and the custom status whose emoji goes after
+    // it, the member's, else the one their message brought, as the chat's list shows it (author_status, #845).
+    let st = &store(cx).read(cx).state;
+    let members = match space {
+        Some(s) => crate::chat::members::space_members(s, st),
+        None => st.conversations.iter().find(|c| c.id == room).map(|c| crate::chat::members::conversation_members(c, st)).unwrap_or_default(),
+    };
+    let color = members.iter().find(|x| Some(&x.user_id) == m.author_id.as_ref()).and_then(crate::chat::members::name_color);
+    let (status_text, status_emoji) = crate::chat::view::author_status(m, &members);
     let link = crate::chat::context_menus::message_in(space.map(|s| s.id.as_str()).unwrap_or(""), room, &m.id);
     let place = Place { room: None, message: &m.id, link: Some(link), compact: true, entity, seen };
     let mut body = div().flex().flex_col().flex_1().min_w_0();
@@ -62,6 +70,11 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
             .gap(px(6.))
             .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color.unwrap_or(th.c.ink)).child(author.clone()))
             .when(is_bot, |d| d.child(div().flex_none().px(px(4.)).py(px(3.)).rounded(px(4.)).bg(th.c.accent).text_size(px(9.)).line_height(px(9.)).font_weight(FontWeight::BOLD).text_color(th.c.on_accent).child(if m.webhook_id.is_some() { t("people_tag_webhook") } else { t("people_tag_bot") })))
+            // Their custom status's emoji (#845), centred on the line as in the source (self-center).
+            .children(crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("pv-se-{}", m.id)), status_text.as_deref(), status_emoji.as_deref(), &names.emojis, 14.).map(|mut e| {
+                e.style().align_self = Some(gpui::AlignItems::Center);
+                e
+            }))
             .child(div().flex_none().text_size(px(11.)).text_color(th.c.ink2).child(short_date_time(&m.created_at))),
     );
     let text = m.content.clone().unwrap_or_default();
@@ -380,5 +393,20 @@ mod tests {
         assert!(!clamps("short"));
         assert!(clamps("a\nb\nc\nd\ne\nf\ng"));
         assert!(clamps(&"word ".repeat(80)));
+    }
+
+    // desktop#845: a preview (a pin, a search result, a thread's message) puts its author's custom status's emoji after
+    // their name and tag, before its date, from the chat's members, a Space's or a conversation's, else the message's.
+    #[test]
+    fn a_previews_author_has_their_status_emoji_after_their_name() {
+        let src = include_str!("pins.rs").replace("\r\n", "\n");
+        let fun = &src[src.find("pub fn preview(").unwrap()..];
+        let fun = &fun[..fun.find("let text = m.content.clone().unwrap_or_default();").unwrap()];
+        let at = |s: &str| fun.find(s).unwrap();
+        let (tag, emoji, date) = (at("people_tag_webhook"), at("status_emoji_after_name("), at("short_date_time(&m.created_at)"));
+        assert!(tag < emoji && emoji < date);
+        assert!(fun.contains("None => st.conversations.iter().find(|c| c.id == room).map(|c| crate::chat::members::conversation_members(c, st)).unwrap_or_default(),"));
+        assert!(fun.contains("let (status_text, status_emoji) = crate::chat::view::author_status(m, &members);"));
+        assert!(fun.contains("&names.emojis, 14.).map(|mut e| {\n                e.style().align_self = Some(gpui::AlignItems::Center);"));
     }
 }

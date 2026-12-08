@@ -560,19 +560,26 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(1.))
-                            .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).text_color(th.c.ink).font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM }).child(title))
+                            .child(
+                                // The name, then a DM's other person's custom status's emoji at its size (#845): a group
+                                // names no one.
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().truncate().text_size(px(13.5)).line_height(relative(1.25)).text_color(th.c.ink).font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM }).child(title))
+                                    .children(other.and_then(|o| crate::chat::markdown::status_emoji_after_name(SharedString::from(format!("conv-se-{}", conv.id)), o.user.status_text.as_deref(), o.user.status_emoji.as_deref(), &emoji_names, 13.5))),
+                            )
                             // In the call this client is connected to there: "In a call", with its phone.
                             .child(if st.active_call.as_ref().is_some_and(|c| c.state == crate::store::calls::CallState::Connected && c.conversation_id == conv.id) {
                                 div().min_w_0().flex().items_center().gap(px(4.)).text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.alive_text).child(ui::lucide("phone-call", 12., th.c.alive_text).flex_none()).child(div().truncate().child(t("shell_in_a_call")))
                             } else if let Some(sentence) = crate::shell::typing::typing_sentence(&crate::shell::typing::typers_at(st, &conv.id, crate::common::now_ms())) {
                                 // Who's typing there, in the chosen ink.
                                 div().truncate().text_size(px(12.5)).line_height(relative(1.3)).font_weight(FontWeight::MEDIUM).text_color(th.c.chosen_ink).child(sentence)
-                            } else if let Some(status) = (conv.kind == 1)
-                                .then(|| conv.members.iter().find(|m| Some(m.user_id.as_str()) != st.me()))
-                                .flatten()
-                                .and_then(|o| crate::chat::markdown::custom_status(o.user.status_text.as_deref(), o.user.status_emoji.as_deref(), &emoji_names, 12.5, if unread { th.c.ink } else { th.c.ink2 }, &th, 0, true))
-                            {
-                                // A DM's other person's custom status, in place of saying it's a direct message (desktop#694).
+                            } else if let Some(status) = other.and_then(|o| crate::chat::markdown::custom_status(o.user.status_text.as_deref(), None, &emoji_names, 12.5, if unread { th.c.ink } else { th.c.ink2 }, &th, 0, true)) {
+                                // A DM's other person's custom status, in place of saying it's a direct message (desktop#694):
+                                // its text, as its emoji is after their name (#845); an emoji alone leaves it to saying so.
                                 div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status)
                             } else {
                                 div().truncate().text_size(px(12.5)).line_height(relative(1.3)).text_color(if unread { th.c.ink } else { th.c.ink2 }).child(subtitle)
@@ -1162,6 +1169,7 @@ impl AppView {
         let label = crate::shell::status_menu::status_label(choice);
         let face = avatar("me-avatar", avatar_url(me.avatar.as_deref()), me.name(), 36.);
         let hover = th.c.sb_hover;
+        let emoji_names = crate::chat::emoji_data::emoji_names(st);
         div()
             .w_full()
             .min_w_0()
@@ -1200,11 +1208,21 @@ impl AppView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_size(px(14.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
-                            // The custom status they set, else the status they chose (desktop#694). Do not disturb doesn't take
-                            // the custom status's place: the avatar's dot says it, as it says Online (#774).
+                            // Their name, then their custom status's emoji at its size (#845).
                             .child(
-                                match crate::chat::markdown::custom_status(me.status_text.as_deref(), me.status_emoji.as_deref(), &crate::chat::emoji_data::emoji_names(st), 12., th.c.ink2, &th, 0, true) {
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(div().truncate().text_size(px(14.5)).line_height(relative(1.25)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(me.name().to_string()))
+                                    .children(crate::chat::markdown::status_emoji_after_name("me-se", me.status_text.as_deref(), me.status_emoji.as_deref(), &emoji_names, 14.5)),
+                            )
+                            // The custom status's words, else the status they chose (desktop#694): its emoji is after their name
+                            // (#845), so a status that is an emoji alone leaves the line. Do not disturb doesn't take the
+                            // words' place: the avatar's dot says it, as it says Online (#774).
+                            .child(
+                                match crate::chat::markdown::custom_status(me.status_text.as_deref(), None, &emoji_names, 12., th.c.ink2, &th, 0, true) {
                                     Some(status) => div().w_full().h(px(16.)).overflow_hidden().line_height(px(16.)).child(status),
                                     None => div().truncate().text_size(px(12.)).line_height(relative(1.3)).text_color(th.c.ink2).child(label),
                                 },
@@ -1846,6 +1864,33 @@ mod tests {
         assert!(menu.contains(".min_h(px(32.))\n        .flex()\n        .items_center()"));
         assert!(menu.contains(".child(div().w(px(18.)).flex_none().flex().justify_center().child(crate::shell::sidebar::status_dot("));
         assert!(src(include_str!("sidebar_menus.rs")).contains("items.push(crate::shell::status_menu::status_choice("));
+    }
+
+    // desktop#845: a custom status's emoji follows a person's name: in a DM's row of the chats list, at its 13.5 px (a
+    // group names no one), in the user's own row and on the Friends page; the lines under them keep the status's text
+    // alone.
+    #[test]
+    fn a_status_emoji_follows_each_name() {
+        let src = include_str!("sidebar.rs").replace("\r\n", "\n");
+        let row = &src[src.find("fn dm_list(").unwrap()..src.find("if st.conversations.is_empty() {").unwrap()];
+        assert!(row.contains("let other = if conv.kind == 1 {"));
+        let at = |s: &str| row.find(s).unwrap();
+        let (name, emoji, line) = (at(".child(title))"), at("status_emoji_after_name("), at("custom_status(o.user.status_text.as_deref(), None,"));
+        assert!(name < emoji && emoji < line);
+        assert!(row.contains("o.user.status_emoji.as_deref(), &emoji_names, 13.5))),"));
+        // And the user's own row at the sidebar's foot, at its 14.5 px: its line keeps the words, else the status chosen.
+        let own = &src[src.find("fn profile_row(").unwrap()..src.find("fn profile_controls(").unwrap()];
+        let at = |s: &str| own.find(s).unwrap();
+        let (name, emoji, line) = (at(".child(me.name().to_string()))"), at("status_emoji_after_name(\"me-se\""), at("custom_status(me.status_text.as_deref(), None, &emoji_names, 12.,"));
+        assert!(name < emoji && emoji < line);
+        assert!(own.contains("me.status_emoji.as_deref(), &emoji_names, 14.5)),"));
+        // And the Friends page's rows, the friends' and both lists of requests', dimmed with an offline friend.
+        let friends = include_str!("friends.rs").replace("\r\n", "\n");
+        let person = &friends[friends.find("fn person(").unwrap()..friends.find("fn empty(").unwrap()];
+        let at = |s: &str| person.find(s).unwrap();
+        assert!(at(".child(name))") < at("status_emoji_after_name(") && at("status_emoji_after_name(") < at("user.username)"));
+        assert!(person.contains("emojis, 14.).map(|e| e.when(status.is_some_and(|s| !matches!(s, 1..=3)), |e| e.opacity(0.6)))"));
+        assert_eq!(friends.matches("&emoji_names, &th))").count(), 3);
     }
 
     // desktop#774: the profile row's line is the custom status the user set, in Do not disturb as when online, the

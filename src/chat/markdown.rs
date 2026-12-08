@@ -1218,6 +1218,33 @@ pub fn custom_status_label(text: Option<&str>, emoji: Option<&str>, emojis: &Has
     [said.as_str(), text.unwrap_or("")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// StatusEmoji after a name (desktop#845): a custom status's emoji after a person's name and their tags, at the name's
+/// text size and kept while the name is cut, the whole status in its tooltip (after_name_label). A Unicode emoji draws
+/// as its Twemoji; a custom one from the API's /emojis/{id}, and once its picture is gone it goes, as its tooltip is the
+/// status and no name. None without an emoji.
+pub fn status_emoji_after_name(id: impl Into<gpui::ElementId>, text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>, size: f32) -> Option<gpui::Stateful<Div>> {
+    let emoji = emoji.filter(|e| !e.is_empty())?;
+    let face = if crate::common::is_uuid(emoji) {
+        let url = format!("{}/emojis/{emoji}", crate::common::host_url());
+        if crate::ui::twemoji::failed(&url) {
+            return None;
+        }
+        crate::ui::picture::picture(url, size, size, gpui::ObjectFit::Contain).size(px(size)).flex_none().into_any_element()
+    } else {
+        crate::ui::twemoji::emoji_element(emoji, size)
+    };
+    Some(div().id(id).flex_none().size(px(size)).child(face).tooltip(crate::ui::tooltip::tip(after_name_label(text, Some(emoji), emojis), None)))
+}
+
+/// What an emoji after a name says in its tooltip: the whole status (customStatusLabel). An emoji of a Space the user
+/// isn't in has no name in it, so alone it says `:emoji:`.
+pub fn after_name_label(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>) -> String {
+    match custom_status_label(text, emoji, emojis) {
+        said if said.is_empty() => format!(":{}:", crate::i18n::t("chat_emoji_unknown")),
+        said => said,
+    }
+}
+
 /// custom_status in `weight`: a profile's thought says it in the frames' medium (desktop#844).
 #[allow(clippy::too_many_arguments)]
 pub fn custom_status_at(text: Option<&str>, emoji: Option<&str>, emojis: &HashMap<String, String>, size: f32, weight: FontWeight, ink: gpui::Hsla, th: &Theme, key: usize, one_line: bool) -> Option<AnyElement> {
@@ -1537,6 +1564,26 @@ mod tests {
         assert_eq!(custom_status_label(Some("Out"), Some("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"), &names), "Out");
         assert_eq!(custom_status_label(None, Some("🍕"), &names), "🍕");
         assert_eq!(custom_status_label(Some(""), Some(""), &names), "");
+    }
+
+    // desktop#845: an emoji after a name says the whole status in its tooltip; an emoji of a Space the user isn't in,
+    // which has no name to say, says `:emoji:` alone.
+    #[test]
+    fn an_emoji_after_a_name_says_the_whole_status() {
+        let party = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        let elsewhere = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
+        let names = HashMap::from([(party.to_string(), "party".to_string())]);
+        assert_eq!(after_name_label(Some("Away"), Some("🌴"), &names), "🌴 Away");
+        assert_eq!(after_name_label(None, Some("🌴"), &names), "🌴");
+        assert_eq!(after_name_label(Some("Party"), Some(party), &names), ":party: Party");
+        assert_eq!(after_name_label(Some("Away"), Some(elsewhere), &names), "Away");
+        assert_eq!(after_name_label(None, Some(elsewhere), &names), ":emoji:");
+        // Kept while the name is cut, at the size it's given, and gone once a custom one's picture is.
+        let src = include_str!("markdown.rs").replace("\r\n", "\n");
+        let fun = &src[src.find("pub fn status_emoji_after_name").unwrap()..src.find("pub fn after_name_label").unwrap()];
+        assert!(fun.contains("let emoji = emoji.filter(|e| !e.is_empty())?;"));
+        assert!(fun.contains("if crate::ui::twemoji::failed(&url) {\n            return None;"));
+        assert!(fun.contains("div().id(id).flex_none().size(px(size)).child(face).tooltip("));
     }
 
     #[test]

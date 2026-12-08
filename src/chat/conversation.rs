@@ -306,6 +306,20 @@ pub(crate) fn chats_here() -> bool {
     !matches!(crate::e2e::app::state(), crate::e2e::engine::EngineState::Update { minimum: None } | crate::e2e::engine::EngineState::Unsupported)
 }
 
+#[cfg(test)]
+mod author_tests {
+    // desktop#845: a message whose author the API doesn't name takes them from the conversation's members with their
+    // custom status, which the emoji after their name goes by.
+    #[test]
+    fn an_author_from_the_members_has_their_custom_status() {
+        let src = include_str!("conversation.rs").replace("\r\n", "\n");
+        // At a line's start, so this test's own text, which comes first in the file, doesn't match.
+        let held = &src[src.find("\npub(crate) fn with_held_text(").unwrap()..];
+        let fill = &held[..held.find("let written").unwrap()];
+        assert!(fill.contains("is_bot: member.user.is_bot.unwrap_or(false), status_text: member.user.status_text.clone(), status_emoji: member.user.status_emoji.clone(), ..Default::default() });"));
+    }
+}
+
 /// directMessageToMessage over a conversation's list: each row drawn from what this device holds of it (heldText).
 /// A text or voice message numbered by the API draws the core's text from the author the API names, or the text the
 /// person typed of their own; until the engine applied its number and its row was read, it's loading; applied and not
@@ -339,10 +353,11 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
     let leaf = crate::e2e::content::joined(id);
     let mut wanted = vec![];
     for m in messages.iter_mut() {
-        // Its author as the message names them, or else as the conversation's members do.
+        // Its author as the message names them, or else as the conversation's members do, their custom status included
+        // (author_status, desktop#845).
         if m.user.is_none() {
             if let Some(member) = conv.members.iter().find(|x| Some(x.user_id.as_str()) == m.author_id.as_deref()) {
-                m.user = Some(crate::model::GatewayUser { id: member.user_id.clone(), username: member.user.username.clone(), alias: member.user.alias.clone(), avatar: member.user.avatar.clone(), is_bot: member.user.is_bot.unwrap_or(false), ..Default::default() });
+                m.user = Some(crate::model::GatewayUser { id: member.user_id.clone(), username: member.user.username.clone(), alias: member.user.alias.clone(), avatar: member.user.avatar.clone(), is_bot: member.user.is_bot.unwrap_or(false), status_text: member.user.status_text.clone(), status_emoji: member.user.status_emoji.clone(), ..Default::default() });
             }
         }
         let written = m.kind == 0 || m.kind == crate::chat::model::kind::VOICE;
