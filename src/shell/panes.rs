@@ -611,6 +611,7 @@ impl AppView {
                     let room_id = room.as_ref().map(|r| r.id.clone()).unwrap_or_default();
                     let open = self.pins_panel.as_ref().is_some_and(|p| p.room == room_id);
                     let entity = cx.entity().downgrade();
+                    let place = crate::chat::pins::pins_button_place(&self.pins_buttons, &room_id);
                     ui::icon_button(SharedString::from(format!("pins-{}", leaf.id)), "pin", Size::Md, open, false, move |ev, _, cx| {
                         // From the keyboard, as a click at the button's middle.
                         let at = match ev {
@@ -621,6 +622,7 @@ impl AppView {
                     }, cx)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
+                    .child(place)
                 })
                 .child(self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx))
                 // Its members, right before the More menu, as a conversation's are (conversation_actions).

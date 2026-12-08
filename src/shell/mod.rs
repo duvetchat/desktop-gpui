@@ -302,6 +302,8 @@ pub struct AppView {
     pub(crate) box_error: HashMap<String, String>,
     /// The pins list that's open, and the previews whose text shows whole (Show more).
     pub(crate) pins_panel: Option<crate::chat::pins::PinsPanel>,
+    /// Each chat's pins button in its pane's bar, by the chat's ID, as it was last drawn: the list opens under it.
+    pub(crate) pins_buttons: crate::chat::pins::PinsButtons,
     pub(crate) expanded_previews: std::collections::HashSet<String>,
     /// Each pane's search box and what it found, by the pane's leaf.
     pub(crate) searches: HashMap<String, crate::chat::search::SearchBox>,
@@ -529,6 +531,7 @@ impl AppView {
             plus_menu: None,
             box_error: HashMap::new(),
             pins_panel: None,
+            pins_buttons: Default::default(),
             expanded_previews: std::collections::HashSet::new(),
             searches: HashMap::new(),
             thread: None,
