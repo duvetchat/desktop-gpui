@@ -1076,6 +1076,7 @@ impl AppView {
             // Its parts' menus (#445): a member's Mention in this chat's own box.
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: Some(room_id.to_string()), conversation: conversation.as_ref().map(|c| c.id.clone()) })),
             inert_mentions: false,
+            duvet: true,
         });
         // The chips' names: the Space's members, the rooms the user can view, every custom emoji (buildHtml's lookups).
         let names = crate::ui::message_box::ChipNames {
@@ -2375,6 +2376,8 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
             let name = names.users.get(by).cloned().unwrap_or_else(|| by.chars().take(8).collect());
             body.push(div().px(px(4.)).text_size(px(11.)).text_color(th.c.ink2).child(tv("e2e_shared_by", &[("name", name.into())])).into_any_element());
         }
+        // MessageCards: the cards of the text's Duvet links, then its link previews.
+        body.extend(crate::chat::duvet_cards::cards(&content, &place, names, th, cx));
         for (i, e) in m.embeds.iter().flatten().enumerate() {
             body.extend(crate::chat::embeds::embed_card(e, &format!("e{i}"), &place, th, cx));
         }
@@ -2775,7 +2778,8 @@ impl AppView {
 /// The names a room's chips and mentions show: the Space's members, every room the user can view, every custom emoji.
 /// MessageText's clicks: a link opens in the browser; an @mention opens the member's profile beside its chip (the same
 /// chip closes it); a room mention opens the room, first closing the pins list or a thread it was clicked in, as what
-/// a preview opens elsewhere does (onOpenElsewhere). The search panel stays.
+/// a preview opens elsewhere does (onOpenElsewhere); one of Duvet's own links, what it names (openDuvetLink). The
+/// search panel stays.
 pub(crate) fn text_clicks(space: Option<String>, view: WeakEntity<AppView>) -> crate::chat::markdown::OnClick {
     Rc::new(move |target, at, _, cx| match target {
         crate::chat::markdown::Target::Link(url) => cx.open_url(url),
@@ -2790,6 +2794,9 @@ pub(crate) fn text_clicks(space: Option<String>, view: WeakEntity<AppView>) -> c
                 this.thread = None;
                 this.open_room(&sp.id.clone(), room, crate::shell::pane::OpenHow::Here, cx);
             });
+        }
+        crate::chat::markdown::Target::Duvet(link) => {
+            let _ = view.update(cx, |this, cx| this.open_duvet_link(link, cx));
         }
         // Custom emojis and code blocks take no click.
         crate::chat::markdown::Target::Emoji(_) | crate::chat::markdown::Target::Code(_) => {}

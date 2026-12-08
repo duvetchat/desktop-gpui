@@ -54,6 +54,8 @@ pub struct BotUser {
     pub alias: Option<String>,
     pub avatar: Option<String>,
     pub banner: Option<String>,
+    /// A bot invite's check (getBotUser's is_bot): a user who isn't a bot is no bot to add.
+    pub is_bot: bool,
 }
 
 /// A bot's fields as they're being edited, and its pictures picked.

@@ -573,7 +573,7 @@ pub struct PartsOf {
 /// MessagePartItems: what a right-click on a part of a message's text opens where messages are drawn (the chat, a
 /// thread, the pins, the search's results): a member's mention, their member menu, its Profile beside the mention; a
 /// room's, the room's menu while the user can view it; a custom emoji, Copy and the Space it comes from; a code block,
-/// Copy code; a link, the default menu.
+/// Copy code; a link, the default menu; one of Duvet's own links (its chip or button), Open and Copy link.
 pub fn part_menu(view: WeakEntity<AppView>, of: PartsOf) -> crate::chat::markdown::OnClick {
     let link = crate::chat::default_menu::link_menu(view.clone());
     Rc::new(move |target, at, window, cx| {
@@ -605,6 +605,17 @@ pub fn part_menu(view: WeakEntity<AppView>, of: PartsOf) -> crate::chat::markdow
             Target::Code(code) => {
                 let code = code.clone();
                 let items: Items = Rc::new(move |_, _, _| vec![vec![Item::copy("copy", crate::i18n::t("chat_code_copy"), code.clone())]]);
+                view.update(cx, |this, cx| this.open_context_menu(at, items, window, cx)).unwrap_or(false)
+            }
+            Target::Duvet(link) => {
+                let link = link.clone();
+                let items: Items = Rc::new(move |_, _, _| {
+                    let open = link.clone();
+                    vec![vec![
+                        Item::new("external-link", crate::i18n::t("shell_menu_open"), move |this, _, cx| this.open_duvet_link(&open, cx)),
+                        Item::copy("link", crate::i18n::t("shell_menu_copy_link"), crate::chat::duvet_links::duvet_link_url(&link)),
+                    ]]
+                });
                 view.update(cx, |this, cx| this.open_context_menu(at, items, window, cx)).unwrap_or(false)
             }
         };
@@ -642,6 +653,17 @@ impl AppView {
         let message = link.message.clone();
         crate::store::store(cx).update(cx, |s, cx| s.jump_to(&chat, &message, cx));
         cx.notify();
+    }
+
+    /// openDuvetLink: what one of Duvet's own links names, from its chip or button in a message's text, or its menu's
+    /// Open: a message jumps there, a bot's invite opens Add a bot to a Space, a Space's Space invite.
+    pub(crate) fn open_duvet_link(&mut self, link: &crate::chat::duvet_links::DuvetLink, cx: &mut Context<Self>) {
+        use crate::chat::duvet_links::DuvetLink;
+        match link {
+            DuvetLink::Message(m) => self.jump_to_link(m, cx),
+            DuvetLink::Bot(bot) => self.open_bot_invite(bot, cx),
+            DuvetLink::Invite(code) => self.open_space_invite(code, cx),
+        }
     }
 
     /// A member's mention's menu (MessagePartItems' MemberMenu): who it names, as the list has them (by the name the

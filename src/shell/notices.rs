@@ -71,6 +71,7 @@ fn notice_names(notice: &MentionNotice, st: &crate::store::state::State) -> crat
         on_click: None,
         on_menu: None,
         inert_mentions: false,
+        duvet: false,
     }
 }
 

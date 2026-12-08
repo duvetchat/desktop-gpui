@@ -117,6 +117,7 @@ impl AppView {
             on_click: Some(crate::chat::view::text_clicks(space.as_ref().map(|s| s.id.clone()), cx.entity().downgrade())),
             on_menu: Some(crate::chat::context_menus::part_menu(cx.entity().downgrade(), crate::chat::context_menus::PartsOf { space: space.as_ref().map(|s| s.id.clone()), mention_room: None, conversation: st.conversations.iter().find(|c| c.id == tv_.room).map(|c| c.id.clone()) })),
             inert_mentions: false,
+            duvet: true,
         };
         let entity = cx.entity().downgrade();
         let seen = crate::chat::embeds::Seen::of(self);

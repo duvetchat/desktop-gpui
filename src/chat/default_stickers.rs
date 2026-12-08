@@ -137,13 +137,14 @@ static FETCHING: Mutex<()> = Mutex::new(());
 /// Wakes the windows' redraw.
 static WAKE: OnceLock<smol::channel::Sender<()>> = OnceLock::new();
 
-fn redraw() {
+/// Draws the windows again, from any thread: what a sticker's or a Duvet link's card (duvet_cards.rs) waited for came.
+pub(crate) fn redraw() {
     if let Some(tx) = WAKE.get() {
         let _ = tx.try_send(());
     }
 }
 
-/// The loop that draws the windows again once a manifest or a sticker came, or gave up.
+/// The loop that draws the windows again once a manifest, a sticker or a card came, or gave up.
 pub fn init(cx: &mut App) {
     let (tx, rx) = smol::channel::bounded::<()>(16);
     let _ = WAKE.set(tx);

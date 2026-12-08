@@ -465,6 +465,7 @@ impl AppView {
                 })),
                 on_menu: Some(crate::chat::default_menu::link_menu(cx.entity().downgrade())),
                 inert_mentions: true,
+                duvet: false,
             };
             // At the frames' 11 px (ProfileBio's textSize).
             sections = sections.child(

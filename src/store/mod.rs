@@ -552,8 +552,10 @@ impl Store {
                         cx.notify();
                     })
                     .ok();
-                    // The default stickers that gave up are tried again as they're next drawn.
+                    // The default stickers that gave up are tried again as they're next drawn, and Duvet's links' cards
+                    // are all asked for again.
                     crate::chat::default_stickers::forget_failed();
+                    crate::chat::duvet_cards::forget();
                     let (emojis, stickers, invites, _buckets) = cx
                         .background_spawn(async { (lists::my_emojis(), lists::my_stickers(), lists::team_invites(), lists::buckets()) })
                         .await;

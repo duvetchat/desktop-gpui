@@ -11,8 +11,9 @@ pub mod pane;
 mod panes;
 pub mod new_chat;
 pub(crate) mod create_chooser;
-mod add_space;
+pub(crate) mod add_space;
 pub mod invite;
+pub(crate) mod invite_modals;
 pub mod prompt;
 pub mod sidebar_menus;
 pub mod status_menu;
@@ -334,6 +335,11 @@ pub struct AppView {
     /// Add a Space, open (AddSpaceModal), and Join a Space, which its Join half opens (JoinInviteModal).
     pub(crate) add_space: Option<add_space::AddSpace>,
     pub(crate) join_invite: Option<add_space::JoinInvite>,
+    /// What one of Duvet's own links opens: Space invite (SpaceInviteModal) and Add a bot to a Space (BotInviteModal).
+    pub(crate) space_invite: Option<invite_modals::SpaceInvite>,
+    pub(crate) bot_invite: Option<invite_modals::BotInvite>,
+    /// Each invite card's join, by its message and code (InviteEmbed's joining, joined and joinError).
+    pub(crate) card_joins: std::collections::HashMap<String, crate::chat::duvet_cards::CardJoin>,
     /// The Add people sheet of a group, open.
     pub(crate) add_member: Option<crate::chat::conversation::AddMember>,
     /// A contact's security number, open (SafetyNumberDialog).
@@ -553,6 +559,9 @@ impl AppView {
             create_chooser: None,
             add_space: None,
             join_invite: None,
+            space_invite: None,
+            bot_invite: None,
+            card_joins: Default::default(),
             add_member: None,
             safety: None,
             share_ask: None,
@@ -781,6 +790,8 @@ impl AppView {
             || self.create_chooser.is_some()
             || self.add_space.is_some()
             || self.join_invite.is_some()
+            || self.space_invite.is_some()
+            || self.bot_invite.is_some()
             || self.add_member.is_some()
             || self.safety.is_some()
             || self.share_ask.is_some()
@@ -1226,6 +1237,8 @@ impl Render for AppView {
             .children(self.create_chooser_view(window, cx))
             .children(self.add_space_view(window, cx))
             .children(self.join_invite_view(window, cx))
+            .children(self.space_invite_view(window, cx))
+            .children(self.bot_invite_view(window, cx))
             .children(self.add_member_view(window, cx))
             .children(self.safety_view(window, cx))
             .children(self.share_history_view(window, cx))
