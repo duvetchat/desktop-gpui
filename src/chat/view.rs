@@ -1174,7 +1174,7 @@ impl AppView {
             }
         };
         let all_rows = rows.clone();
-        let list_el = list(list_state, move |ix, _window, cx| {
+        let list_el = list(list_state.clone(), move |ix, _window, cx| {
             let th = theme(cx).clone();
             if with_intro && ix == 0 {
                 if let Some(intro) = &conversation_intro {
@@ -1208,7 +1208,19 @@ impl AppView {
         } else if loading && rows.is_empty() {
             skeleton(&th).into_any_element()
         } else {
-            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).into_any_element()
+            // MessageList's jump to the newest message, once the list is JUMP_BUTTON_FROM px or more above its bottom or on
+            // a jump's pages, with how many are new. Drawn after the rows and what they draw over the rows after them (a
+            // row's bar), so it's above them (#443).
+            let jump = (!rows.is_empty() && (more_below || (!following && from_bottom(&list_state) >= px(JUMP_BUTTON_FROM)))).then(|| {
+                let (list, room, entity) = (list_state.clone(), room_id.to_string(), cx.entity().downgrade());
+                jump_button(unread_count, &th).on_click(move |_, _, cx| {
+                    // From a jump's pages, the list goes to the present first.
+                    store(cx).update(cx, |s, cx| s.to_present(&room, cx));
+                    scroll_list(&list, ListScroll::End(true));
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                })
+            });
+            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = &rows.iter().find(|r| r.message.id == id)?.message;
@@ -1707,6 +1719,41 @@ fn message_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markd
         Some(n) => div().w_full().flex().flex_col().child(unread_divider(n, th)).child(inner).into_any_element(),
         None => inner,
     }
+}
+
+/// JUMP_BUTTON_FROM: how far above its bottom a list shows the jump to the newest message.
+const JUMP_BUTTON_FROM: f32 = 320.;
+
+/// How far above its bottom a list shows, in px: 0 at its end.
+fn from_bottom(list: &ListState) -> gpui::Pixels {
+    let max = list.max_offset_for_scrollbar().height;
+    max - (-list.scroll_px_offset_for_scrollbar().y).min(max)
+}
+
+/// The jump to the newest message: a round 40 px floating card (FLOATING_CARD) at the list's bottom right, 12 px over
+/// the message box and the chat's padding plus 2 px from its side, with an arrow down and, while messages are new, their
+/// count in the accent's badge (countBadgeClass) on its corner.
+fn jump_button(count: usize, th: &Theme) -> ui::focus::Stop<gpui::Stateful<gpui::Div>> {
+    div()
+        .id("jump-newest")
+        .absolute()
+        .right(px(30.))
+        .bottom(px(12.))
+        .size(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(th.c.card)
+        .border_1()
+        .border_color(th.c.line)
+        .shadow(th.shadow.float.clone())
+        .cursor_pointer()
+        .occlude()
+        .tooltip(ui::tooltip::tip(t("chat_jump_newest"), None))
+        .child(ui::lucide("arrow-down", 16., th.c.ink))
+        .when(count > 0, |d| d.child(div().absolute().top(px(-5.)).right(px(-5.)).child(crate::shell::sidebar::chip(crate::i18n::format_number(count as u64), th.c.accent, th.c.on_accent))))
+        .focus_stop(px(20.), None)
 }
 
 /// The "new messages" line over the first unread message.
@@ -3985,5 +4032,30 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
         assert!(chat.contains(".relative()\n                    // Under a line across the chat (border-t border-duvet-line), which tells the box from the messages (#440).\n                    .border_t_1()\n                    .border_color(th.c.line)\n                    .flex_none()\n                    .px(px(28.))\n                    .child(gpui::canvas(move |b, _, _| noted.set(b)"));
+    }
+
+    /// MessageList's jump to the newest message (#443): shown once the list is 320 px or more above its bottom, or on a
+    /// jump's pages, while it has messages; drawn after the rows and what they draw over the rows after them (a row's
+    /// bar), so it's above them; a round 40 px floating card with an arrow down and the count of new messages in the
+    /// accent's badge. Its click takes a jump's pages to the present, as a message sent from there does, then the list to
+    /// its end.
+    #[test]
+    fn the_jump_to_the_newest_message_shows_above_the_rows_bars() {
+        assert_eq!(super::JUMP_BUTTON_FROM, 320.);
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let jump = (!rows.is_empty() && (more_below || (!following && from_bottom(&list_state) >= px(JUMP_BUTTON_FROM)))).then(|| {"));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).into_any_element()"));
+        let click = &code[code.find("jump_button(unread_count, &th).on_click(move |_, _, cx| {").unwrap()..];
+        let click = &click[..click.find("})\n            });").unwrap()];
+        let (present, end, drawn) = (click.find("s.to_present(&room, cx)").unwrap(), click.find("scroll_list(&list, ListScroll::End(true));").unwrap(), click.find("cx.notify()").unwrap());
+        assert!(present < end && end < drawn);
+        let button = &code[code.find("fn jump_button(").unwrap()..code.find("/// The \"new messages\" line").unwrap()];
+        for part in [".right(px(30.))", ".bottom(px(12.))", ".size(px(40.))", ".rounded_full()", ".bg(th.c.card)", ".border_1()", ".border_color(th.c.line)", ".shadow(th.shadow.float.clone())", ".occlude()", "t(\"chat_jump_newest\")", "ui::lucide(\"arrow-down\", 16., th.c.ink)", ".when(count > 0,", "crate::i18n::format_number(count as u64), th.c.accent, th.c.on_accent"] {
+            assert!(button.contains(part), "{part}");
+        }
+        // A message sent from a jump's pages goes to the present the same way.
+        let store = source(include_str!("../store/messages.rs"));
+        assert!(store.contains("    fn send_room_with(&mut self, room: &str, nonce: String, out: Outgoing, cx: &mut Context<Self>) {\n        // A message sent from a jump's pages takes the list to the room's newest page.\n        self.to_present(room, cx);"));
     }
 }
