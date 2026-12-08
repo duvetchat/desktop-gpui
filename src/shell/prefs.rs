@@ -170,6 +170,17 @@ pub fn group_spaces(ids: &[String], pinned: &[String], has_news: impl Fn(&str) -
     }
 }
 
+/// frozenNews (SpaceNav.svelte): the selected Space stays in the group it was in when it was selected, as its row moving
+/// behind the quiet Spaces' row would take its rooms' tree away. `kept` is the Space the news were kept for, and whether
+/// it had any; they're taken again once another Space is selected.
+pub fn keep_selected_news(kept: Option<(String, bool)>, selected: Option<&str>, news_now: impl Fn(&str) -> Option<bool>) -> Option<(String, bool)> {
+    match (kept, selected) {
+        (Some(k), Some(id)) if k.0 == id => Some(k),
+        (_, Some(id)) => news_now(id).map(|news| (id.to_string(), news)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpaceRow {
     Space(String),
@@ -212,6 +223,23 @@ mod tests {
         assert_eq!(g, SpaceGroups { pinned: vec!["c".into()], news: vec!["a".into()], quiet: vec!["b".into()] });
         assert_eq!(space_list_rows(&g, false, None), vec![SpaceRow::Space("c".into()), SpaceRow::Space("a".into()), SpaceRow::Quiet(1)]);
         assert_eq!(space_list_rows(&g, false, Some("b")).len(), 4);
+    }
+
+    // frozenNews (#433): the selected Space keeps whether it had news when it was selected, read or not since, until
+    // another is selected.
+    #[test]
+    fn the_selected_space_keeps_the_group_it_was_in() {
+        let kept = keep_selected_news(None, Some("a"), |_| Some(true));
+        assert_eq!(kept, Some(("a".into(), true)));
+        // Its rooms read meanwhile: it stays with news.
+        let kept = keep_selected_news(kept, Some("a"), |_| Some(false));
+        assert_eq!(kept, Some(("a".into(), true)));
+        // Another selected: its news as they are then.
+        let kept = keep_selected_news(kept, Some("b"), |_| Some(false));
+        assert_eq!(kept, Some(("b".into(), false)));
+        // None selected, or a Space gone: nothing kept.
+        assert_eq!(keep_selected_news(kept, None, |_| Some(true)), None);
+        assert_eq!(keep_selected_news(None, Some("c"), |_| None), None);
     }
 
     #[test]
