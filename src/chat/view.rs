@@ -1273,6 +1273,9 @@ impl AppView {
             .child(
                 div()
                     .relative()
+                    // Under a line across the chat (border-t border-duvet-line), which tells the box from the messages (#440).
+                    .border_t_1()
+                    .border_color(th.c.line)
                     .flex_none()
                     .px(px(28.))
                     .child(gpui::canvas(move |b, _, _| noted.set(b), |_, _, _, _| {}).absolute().inset_0())
@@ -3973,5 +3976,14 @@ mod tests {
         let wrapper = &editor[editor.rfind("    div()").unwrap()..];
         assert!(wrapper.contains(stretch) && wrapper.contains(".max_w(px(760.))") && wrapper.contains(".child(editor)"));
         assert!(!wrapper.contains("w_full()"));
+    }
+
+    /// The composer bar starts with a line across the chat, in the theme's line colour, as the source's (`border-t
+    /// border-duvet-line`): without it the message box wasn't told apart from the messages above it (#440).
+    #[test]
+    fn the_message_boxs_bar_has_a_line_over_it() {
+        let view = source(include_str!("view.rs"));
+        let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
+        assert!(chat.contains(".relative()\n                    // Under a line across the chat (border-t border-duvet-line), which tells the box from the messages (#440).\n                    .border_t_1()\n                    .border_color(th.c.line)\n                    .flex_none()\n                    .px(px(28.))\n                    .child(gpui::canvas(move |b, _, _| noted.set(b)"));
     }
 }
