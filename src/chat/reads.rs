@@ -127,6 +127,9 @@ pub(crate) struct PaneReads {
     last_seen: Option<String>,
     end: Option<ListEnd>,
     newer_below: bool,
+    /// The window went away (unfocused or hidden) since the list last drew with it focused: what it draws first on its
+    /// return came while the reader wasn't looking, as a hidden window may draw nothing until it's focused again.
+    away: bool,
     /// The lines this visit scrolled to (scrolledUnreadIds): one placed later is scrolled to once.
     scrolled: HashSet<String>,
     /// channelUnreadAfter: each chat's read position its line goes after ("0": above all of it).
@@ -309,9 +312,13 @@ impl AppView {
         let end = ListEnd::of(messages);
         let before = r.end.replace(end.clone());
         let newer_below = std::mem::replace(&mut r.newer_below, more_below);
+        let following = r.at_bottom && visible && !r.away;
+        if visible {
+            r.away = false;
+        }
         if let Some(before) = before {
             let read = if conversation { read_up_to(st, chat, true) } else { None };
-            if came_unread(&before, &end, me, r.at_bottom && visible, newer_below, read) {
+            if came_unread(&before, &end, me, following, newer_below, read) {
                 if let Some(seen) = r.last_seen.clone() {
                     r.unread_after.entry(chat.to_string()).or_insert(seen);
                 }
@@ -366,6 +373,13 @@ impl AppView {
                 r.unread_after.remove(chat);
                 self.ack_newest(pane, chat, newest, cx);
             }
+        }
+    }
+
+    /// The window went away: what comes to the chats on screen until they draw again with it focused comes unseen.
+    pub(crate) fn window_went_away(&mut self) {
+        for r in self.pane_reads.values_mut() {
+            r.away = true;
         }
     }
 

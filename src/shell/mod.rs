@@ -432,9 +432,12 @@ impl AppView {
         // What waited for the first READY's lists (levelsComing).
         cx.observe_in(&s, window, |this, _, window, cx| this.notify_waiting(window, cx)).detach();
         // Whether the window is focused (pageVisible), which a notice waited for goes by, and which the chats on screen read
-        // by: the window coming back draws them again, so one at its bottom is read then.
+        // by: what comes while it's away is unseen, and its coming back draws them again, so one at its bottom is read then.
         cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
+            if !this.window_active {
+                this.window_went_away();
+            }
             cx.notify();
         })
         .detach();
