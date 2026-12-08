@@ -12,7 +12,7 @@ use crate::common::avatar_url;
 use crate::i18n::{t, tv};
 use crate::model::{Conversation, GatewayRoom, ROOM_CATEGORY, ROOM_TEXT, ROOM_VOICE, Space};
 use crate::permissions::{flag, has_permission, shown_rooms};
-use crate::shell::prefs::{Filter, LATEST_CHATS, SpaceRow, chip_count, group_spaces, monogram, space_list_rows};
+use crate::shell::prefs::{Filter, LATEST_CHATS, SpaceRow, chip_count, group_spaces, keep_selected_news, monogram, space_list_rows};
 use crate::shell::AppView;
 use crate::shell::pane::{OpenHow, open_how};
 use crate::store::state::State;
@@ -637,16 +637,21 @@ impl AppView {
     fn spaces_section(&mut self, st: &State, cx: &mut Context<Self>) -> Div {
         let th = theme(cx).clone();
         let ids: Vec<String> = st.spaces.iter().map(|s| s.id.clone()).collect();
-        let news_of = |id: &str| -> bool {
-            st.space(id)
-                .map(|sp| {
-                    let quiet = |room: &str| crate::shell::room_quiet(&st.notification_levels, &sp.id, sp.default_notifications, room);
-                    let n = space_news(sp, st, &quiet);
-                    n.unread || n.mentions > 0 || n.in_voice > 0
-                })
-                .unwrap_or(false)
+        // A Space's news are its text rooms', unread or mentioned (spaceNews's `unread`): its voice rooms' people aren't.
+        let news_now = |id: &str| -> Option<bool> {
+            st.space(id).map(|sp| {
+                let quiet = |room: &str| crate::shell::room_quiet(&st.notification_levels, &sp.id, sp.default_notifications, room);
+                space_news(sp, st, &quiet).unread
+            })
         };
-        let groups = group_spaces(&ids, &self.pins.spaces, news_of);
+        // The selected Space is the sidebar's (sidebarGuild: its Space, else the first).
+        let selected = self.sidebar_space.clone().filter(|id| st.space(id).is_some()).or_else(|| st.spaces.first().map(|s| s.id.clone()));
+        self.frozen_news = keep_selected_news(self.frozen_news.take(), selected.as_deref(), news_now);
+        let frozen = self.frozen_news.clone();
+        let groups = group_spaces(&ids, &self.pins.spaces, |id| match &frozen {
+            Some((kept, news)) if kept == id => *news,
+            _ => news_now(id).unwrap_or(false),
+        });
         let open_space = self.selected_space_id();
         let rows = space_list_rows(&groups, self.space_tree.quiet_open, open_space.as_deref());
         let mut list = div().flex().flex_col();

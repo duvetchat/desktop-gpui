@@ -264,3 +264,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 221 | 50745fc | merge #851 | merge | 7a3bf04 | ✅ #423 |
 | 222 | 32522cd | #852 | version | 1.2.29 | ✅ #425 (`APP_VERSION` 1.2.29) |
 | 223 | 82a3030 | merge #853 | merge | 32522cd | ✅ #425, with the version |
+| 224 | 3b800ba | #855 | app, tests | a message of the user's own, from any of their devices, leaves its chat read up to it, as the API reads it for them (api#473): a room off screen has its read position moved to it, only forward, and loses its unread mark and mentions, unless a newer message is known there (`readOwnRoomMessage`); a conversation goes through what a seen call's notice takes, now `readConversationUpTo`; someone else's message is news as before | ✅ #434 (`read_own_room_message`, `read_conversation_up_to`) |
+| 225 | e01592a | merge #856 | merge | 3b800ba | ✅ #434 |

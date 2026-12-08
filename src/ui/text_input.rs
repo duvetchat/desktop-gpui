@@ -880,3 +880,21 @@ mod word_tests {
         assert_eq!(line_scroll(end, line, line, width, false), px(0.));
     }
 }
+
+// Copy on Wayland (#430): GPUI takes the selection with the latest press's serial, of a key or of the pointer, and skips
+// the request while there's none, as upstream's #61454 does (vendor/gpui.patch). 0.2.2 took the latest key press's, 0
+// before any, which the compositor refuses: a Copy clicked before any key copied nothing.
+#[cfg(test)]
+mod clipboard_tests {
+    #[test]
+    fn a_copy_on_wayland_names_the_latest_press() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let client = src(include_str!("../../vendor/gpui/src/platform/linux/wayland/client.rs"));
+        let serial = src(include_str!("../../vendor/gpui/src/platform/linux/wayland/serial.rs"));
+        assert_eq!(client.matches("let Some(serial) = state.serial_tracker.selection_serial() else {").count(), 2);
+        assert!(!client.contains("state.serial_tracker.get(SerialKind::KeyPress)"));
+        assert!(client.contains("if key_state == wl_keyboard::KeyState::Pressed {\n                    state.serial_tracker.update(SerialKind::KeyPress, serial);"));
+        assert!(client.contains("if button_state == wl_pointer::ButtonState::Pressed {\n                    state.serial_tracker.update(SerialKind::MousePress, serial);"));
+        assert!(serial.contains("if matches!(kind, SerialKind::KeyPress | SerialKind::MousePress) {\n            self.latest_press = Some(value);"));
+    }
+}

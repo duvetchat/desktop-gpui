@@ -42,7 +42,10 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   does: `Window::drop_image` holds the drop of one that a surface painted last frame or leaving shows, and takes it out
   once none does (`drop_held_images`), as its exit would otherwise draw a tile that's gone. A surface's pictures are
   those the frame painted in it (`Frame::images`), a cached view's replayed in it included; a change of the window's
-  scale ends the exits, whose paint is in the old scale's pixels.
+  scale ends the exits, whose paint is in the old scale's pixels. On Wayland a clipboard or primary selection request
+  names the latest press's serial, of a key or of the pointer, and is skipped while there's none, as upstream's #61454
+  does: 0.2.2 named the latest key press's, 0 before any, which the compositor refused, so a Copy clicked before any key
+  copied nothing (#430).
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

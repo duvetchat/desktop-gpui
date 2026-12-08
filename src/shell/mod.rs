@@ -196,6 +196,8 @@ pub struct AppView {
     restored: bool,
     /// The sidebar's Space (sidebarSpaceId).
     pub(crate) sidebar_space: Option<String>,
+    /// frozenNews: the selected Space and whether it had news when it was selected, the group it stays in meanwhile.
+    pub(crate) frozen_news: Option<(String, bool)>,
     /// The pane whose More menu is open, and its More button, which the menu opens under.
     pub(crate) pane_menu: Option<(String, gpui::Bounds<gpui::Pixels>)>,
     pub(crate) now_prefs: now::NowPrefs,
@@ -468,6 +470,7 @@ impl AppView {
             focused,
             restored: false,
             sidebar_space: None,
+            frozen_news: None,
             pane_menu: None,
             now_prefs: now::load_now_prefs(),
             answering: Default::default(),

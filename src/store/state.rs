@@ -393,10 +393,16 @@ impl State {
     fn read_call_notice(&mut self, conv: &str, notice: &str, call: &crate::chat::calls::CallNotice, open: bool) {
         let answered = self.call_answers.remove(conv);
         let seen = self.me().is_some_and(|me| crate::chat::calls::call_notice_seen(call, me, answered));
+        self.read_conversation_up_to(conv, notice, seen, open);
+    }
+
+    /// readConversationUpTo: a conversation's read state once a message comes that the user saw, or not: a call notice
+    /// (read_call_notice), or one of their own, from any of their devices, which the API reads for them (api#473).
+    fn read_conversation_up_to(&mut self, conv: &str, message: &str, seen: bool, open: bool) {
         let listed = self.room_messages.get(conv).map(|l| l.messages.as_slice()).unwrap_or_default();
-        let newest = crate::chat::calls::newest_besides_notice(notice, listed, self.newest_known.get(conv).map(String::as_str));
+        let newest = crate::chat::calls::newest_besides_notice(message, listed, self.newest_known.get(conv).map(String::as_str));
         let last_read = self.last_read_convs.as_ref().and_then(|p| p.get(conv)).cloned();
-        let (unread, read_to) = crate::chat::calls::read_after_call_notice(self.unread_conversations.contains(conv), last_read.as_deref(), notice, seen, newest.as_deref());
+        let (unread, read_to) = crate::chat::calls::read_after_call_notice(self.unread_conversations.contains(conv), last_read.as_deref(), message, seen, newest.as_deref());
         if let (Some(positions), Some(to)) = (self.last_read_convs.as_mut(), read_to) {
             positions.insert(conv.to_string(), to);
         }
@@ -409,6 +415,24 @@ impl State {
             self.unread_conversations.remove(conv);
             // Read, its mentions are too: the API counts only those after the read position.
             self.mention_counts.remove(conv);
+        }
+    }
+
+    /// readOwnRoomMessage: a room's read state once a message of the user's own comes from another of their devices,
+    /// which the API reads for them (api#473): read up to it, unread only for a newer message known there. For a room off
+    /// screen: the one on screen acks as it shows, and keeps its line for the visit.
+    fn read_own_room_message(&mut self, room: &str, message: &str) {
+        let listed = self.room_messages.get(room).map(|l| l.messages.as_slice()).unwrap_or_default();
+        let newest = crate::chat::calls::newest_besides_notice(message, listed, self.newest_known.get(room).map(String::as_str));
+        let (unread, read_to) = crate::chat::calls::read_after_call_notice(self.unread_rooms.contains(room), self.last_read_rooms.get(room).map(String::as_str), message, true, newest.as_deref());
+        if let Some(to) = read_to {
+            self.last_read_rooms.insert(room.to_string(), to);
+        }
+        if unread {
+            self.unread_rooms.insert(room.to_string());
+        } else {
+            self.unread_rooms.remove(room);
+            self.mention_counts.remove(room);
         }
     }
 
@@ -809,7 +833,11 @@ impl State {
                 self.know(&room, &message.id);
                 // An ephemeral message, which a bot sent this user alone, isn't one of the room's: it leaves the room read.
                 if !self.reading.contains(&room) && !message.is_ephemeral() {
-                    self.unread_rooms.insert(room.clone());
+                    if message.author_id.is_some() && message.author_id.as_deref() == self.me() {
+                        self.read_own_room_message(&room, &message.id);
+                    } else {
+                        self.unread_rooms.insert(room.clone());
+                    }
                 }
                 // Their message ends their notice.
                 if let Some(list) = self.typing.get_mut(&room) {
@@ -1171,6 +1199,7 @@ impl State {
                 let open = self.reading.contains(&conv);
                 match notice.as_ref().and_then(|n| n.call.as_ref()) {
                     Some(call) => self.read_call_notice(&conv, &message.id, call, open),
+                    None if message.author_id.is_some() && message.author_id.as_deref() == self.me() => self.read_conversation_up_to(&conv, &message.id, true, open),
                     None if !open => {
                         self.unread_conversations.insert(conv.clone());
                     }
@@ -1558,6 +1587,41 @@ mod tests {
     // desktop#342: a bot's ephemeral message, to this user alone, isn't one of its room's: it stays apart from the room's
     // list, loaded or not, comes as a message does and leaves the room read. Its update keeps what it answered, one after
     // it went brings nothing back, the bot's deletion takes it away, and a room keeps its newest 50.
+    // The API reads a message for its author (api#473): one of the user's own that comes from another of their devices
+    // leaves its chat read, as the API has it, never unread; someone else's makes it unread.
+    #[test]
+    fn the_users_own_message_from_another_device_leaves_its_chat_read() {
+        let mut st = State::default();
+        st.apply(
+            "READY",
+            &json!({"user": {"id": "a", "username": "alice"}, "sessionToken": "s", "guild_ids": [],
+                "unread_rooms": ["r1", "r2"], "last_read_rooms": {"r1": "m10", "r2": "m10", "r3": "m10"}, "last_msg_rooms": {"r1": "m20", "r2": "m40"},
+                "unread_convs": ["c1"], "last_read_convs": {"c1": "m10", "c2": "m10"}, "last_msg_convs": {"c1": "m20"}}),
+        );
+        st.mention_counts.insert("r1".into(), 2);
+        st.mention_counts.insert("c1".into(), 1);
+        // Read up to it, its mentions with it.
+        st.apply("MESSAGE_CREATE", &json!({"id": "m30", "room_id": "r1", "author_id": "a", "content": "mine"}));
+        assert!(!st.unread_rooms.contains("r1"));
+        assert_eq!(st.last_read_rooms["r1"], "m30");
+        assert!(!st.mention_counts.contains_key("r1"));
+        // But for a newer message known there: one whose files took their time comes after newer ones.
+        st.apply("MESSAGE_CREATE", &json!({"id": "m31", "room_id": "r2", "author_id": "a", "content": "mine"}));
+        assert!(st.unread_rooms.contains("r2"));
+        assert_eq!(st.last_read_rooms["r2"], "m31");
+        // A conversation too.
+        st.apply("DM_MESSAGE_CREATE", &json!({"id": "m32", "conversation_id": "c1", "author_id": "a", "content": ""}));
+        assert!(!st.unread_conversations.contains("c1"));
+        assert_eq!(st.last_read_convs.as_ref().unwrap()["c1"], "m32");
+        assert!(!st.mention_counts.contains_key("c1"));
+        // Someone else's makes the chat unread.
+        st.apply("MESSAGE_CREATE", &json!({"id": "m33", "room_id": "r3", "author_id": "b", "content": "hi"}));
+        st.apply("DM_MESSAGE_CREATE", &json!({"id": "m34", "conversation_id": "c2", "author_id": "b", "content": "hi"}));
+        assert!(st.unread_rooms.contains("r3"));
+        assert!(st.unread_conversations.contains("c2"));
+        assert_eq!(st.last_read_rooms["r3"], "m10");
+    }
+
     #[test]
     fn a_bots_ephemeral_message_stays_apart_from_its_rooms_list() {
         use crate::chat::model::flags::{EPHEMERAL, LOADING};

@@ -917,7 +917,7 @@ impl AppView {
                 }
             }
             if let Some(e) = &d.error {
-                body.push(recipes::callout(Tone::Danger, cx).0.child(e.clone()).into_any_element());
+                body.push(recipes::callout_text(Tone::Danger, e.clone(), cx).into_any_element());
             }
             let close = {
                 let view = cx.entity().downgrade();
@@ -993,7 +993,7 @@ impl AppView {
             if fl.loading {
                 list = list.child(div().flex().flex_col().gap(px(4.)).children((0..3).map(|_| div().h(px(48.)).rounded(radius::ROW).bg(th.c.secondary_fill))));
             } else if let Some(e) = &fl.error {
-                list = list.child(recipes::callout(Tone::Danger, cx).0.child(e.clone()));
+                list = list.child(recipes::callout_text(Tone::Danger, e.clone(), cx));
             } else if fl.files.is_empty() {
                 list = list.child(div().py(px(24.)).text_center().text_size(px(14.)).text_color(th.c.ink2).child(t("storage_transfer_failures_empty")));
             } else if fl.has_more {
