@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `b1e05d3` (dev,
-2026-12-06, version 1.2.28): 216 in all, the 73 merges into `dev`, the 27 merges inside a pull request, and the 116
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `82a3030` (dev,
+2026-12-06, version 1.2.29): 223 in all, the 76 merges into `dev`, the 27 merges inside a pull request, and the 120
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -262,3 +262,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 219 | d80aa5a | #845 | app, tests | a custom status's emoji right after a person's name and its tags, at the name's text size, with the whole status as its tooltip: on a message's author line, flat and over a group's first bubble, in the members list and on a direct message's row of the chats list, whose lines under the name keep the status's text alone, so an emoji alone leaves them to what shows without one; each place goes by a Space's or a conversation's members, else by the status the author's message brought, which USER_UPDATE now keeps current; after a name, a custom emoji that's gone goes | ✅ #423 (the source's chats list puts the emoji before a row's pinned and muted marks, which the port's rows don't draw) |
 | 220 | 7a3bf04 | #845 | app, tests | the emoji after names in the rest of the places beside messages and people: the previews of a thread's messages, of pins and of search results (the chat's member's status, else the message's), the Friends page's friends and requests, and the user's own row, whose line keeps the status's words, or the status chosen for an emoji alone | ✅ #423 |
 | 221 | 50745fc | merge #851 | merge | 7a3bf04 | ✅ #423 |
+| 222 | 32522cd | #852 | version | 1.2.29 | ✅ #425 (`APP_VERSION` 1.2.29) |
+| 223 | 82a3030 | merge #853 | merge | 32522cd | ✅ #425, with the version |
