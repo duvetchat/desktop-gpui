@@ -60,21 +60,20 @@ pub struct PaneList {
     list: ListState,
     first: Option<String>,
     last: Option<String>,
-    count: usize,
+    /// What its items were at the last frame, none before the first.
+    shape: Option<Shape>,
     /// The jump the list last scrolled to.
     scrolled_to: Option<String>,
     /// The message whose edit a step opened, brought into view as the list next draws.
     pub(crate) reveal_edit: Option<String>,
-    /// Its rows as the list drew them last, and whether the chat's start was above them (its first item): what the
-    /// steps and keyboard navigation go through.
+    /// Its rows as the list drew them last: what the steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
-    with_intro: bool,
 }
 
 impl PaneList {
     fn new(chat: &str) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-        Self { chat: chat.to_string(), list, first: None, last: None, count: 0, scrolled_to: None, reveal_edit: None, rows: Rc::default(), with_intro: false }
+        Self { chat: chat.to_string(), list, first: None, last: None, shape: None, scrolled_to: None, reveal_edit: None, rows: Rc::default() }
     }
 
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
@@ -98,7 +97,7 @@ impl PaneList {
     /// is.
     pub(crate) fn reveal(&self, id: &str) {
         let Some(i) = self.rows.iter().position(|r| r.message.id == id) else { return };
-        let ix = i + usize::from(self.with_intro);
+        let ix = ABOVE + i;
         let below = ix > self.list.logical_scroll_top().item_ix;
         match bring(crate::shell::keyboard::drawn_at(id), self.list.viewport_bounds(), below) {
             Bring::Stay => {}
@@ -501,7 +500,7 @@ fn scroll_list(list: &ListState, s: ListScroll) {
 }
 
 /// The items a list shows by the heights it measured, from the one at its top to the last whose top is above its
-/// bottom: what its scroll handler gets as its visible range, for a scroll the keys made, which it doesn't hear.
+/// bottom, once a scroll is in: its scroll handler gets the range from before the scroll, and doesn't hear the keys'.
 fn in_view(list: &ListState) -> std::ops::Range<usize> {
     let top = list.logical_scroll_top().item_ix;
     let bottom = list.viewport_bounds().bottom();
@@ -513,9 +512,95 @@ fn in_view(list: &ListState) -> std::ops::Range<usize> {
 }
 
 /// handleScroll's pages: the older page once the list shows an item within 2 of its start, the newer one once it shows
-/// one within 2 of its end, of its `count` items (the chat's start and the room under its newest message among them).
+/// one within 2 of its end, of its `count` items (the rows above and under its messages, and the room under its newest
+/// message, among them).
 fn pages_for(in_view: &std::ops::Range<usize>, count: usize, has_more: bool, more_below: bool) -> (bool, bool) {
     (has_more && in_view.start <= 2, more_below && in_view.end + 2 >= count)
+}
+
+/// The pages a chat's list asks for as it shows now (pages_for).
+fn ask_pages(list: &ListState, room: &str, has_more: bool, more_below: bool, cx: &mut App) {
+    let (older, newer) = pages_for(&in_view(list), list.item_count(), has_more, more_below);
+    if older {
+        store(cx).update(cx, |s, cx| s.load_older(room, cx));
+    }
+    if newer {
+        store(cx).update(cx, |s, cx| s.load_newer(room, cx));
+    }
+}
+
+/// The list's items above its messages (#452): one, MessageList's top sentinel while there are older messages, else the
+/// chat's start, else nothing (its first page failed). A message's item is its row's index past it.
+const ABOVE: usize = 1;
+
+/// What a chat's list holds: its rows, then on a jump's pages the row that says newer messages are below (`below`), then
+/// the room it leaves over the composer bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    rows: usize,
+    below: usize,
+}
+
+impl Shape {
+    fn count(self) -> usize {
+        ABOVE + self.rows + self.below + 1
+    }
+}
+
+/// The list's items brought from what it held at the last frame (`was`) to what it holds now, keeping the reader's
+/// place: `first_kept` and `last_kept` say whether its oldest message, and its newest one not being sent, stayed.
+/// - An older page goes in under the row above the messages. A reader on that row (its spinner) gets the page's newest
+///   message in its place, as the browser, which never anchors on the source's sentinel, keeps the message under it.
+/// - Messages that came, or a newer page, go in under the last message. A reader at the bottom of a jump's pages stays
+///   where they are, the page under what they see: the source's bottom sentinel isn't the browser's anchor either.
+/// - Anything else (a jump's pages, a list cut back) lays the list out anew.
+fn splice_list(list: &ListState, was: Option<Shape>, now: Shape, first_kept: bool, last_kept: bool) {
+    let Some(was) = was else {
+        list.reset(now.count());
+        return;
+    };
+    if !first_kept && last_kept && now.rows > was.rows {
+        let came = now.rows - was.rows;
+        let top = list.logical_scroll_top();
+        list.splice(ABOVE..ABOVE, came);
+        if top.item_ix < ABOVE {
+            list.scroll_to(gpui::ListOffset { item_ix: ABOVE + came - 1, offset_in_item: top.offset_in_item });
+        }
+    } else if first_kept && now.rows > was.rows {
+        if was.below > 0 && list.logical_scroll_top().item_ix >= list.item_count() {
+            hold_place(list);
+        }
+        list.splice(ABOVE + was.rows..ABOVE + was.rows, now.rows - was.rows);
+    } else if !(first_kept && last_kept && now.rows == was.rows) {
+        list.reset(now.count());
+        return;
+    }
+    if now.below != was.below {
+        list.splice(ABOVE + now.rows..ABOVE + now.rows + was.below, now.below);
+    }
+}
+
+/// A list that follows its end (GPUI's bottom-aligned list without a scroll top of its own) held where it shows: its
+/// scroll top set to the item at its top, a viewport above its end, so what goes in under it doesn't move it.
+fn hold_place(list: &ListState) {
+    list.scroll_by(-list.viewport_bounds().size.height);
+}
+
+/// MessageList's top sentinel (#452): above the oldest message while there are older ones, 16 px over and under the
+/// LoaderCircle that turns while they load (`py-4`, `size-5 animate-spin text-duvet-ink2`).
+fn top_sentinel(loading: bool, th: &Theme) -> AnyElement {
+    div().w_full().flex().justify_center().py(px(16.)).when(loading, |d| d.child(ui::loader_circle("older-messages", 20., th.c.ink2))).into_any_element()
+}
+
+/// MessageList's bottom sentinel (#452): under the newest message of a jump's pages, 44 px whether it turns or not
+/// (`h-11`): the LoaderCircle while the page below loads, else «Newer messages below» (`text-xs text-duvet-ink2`).
+fn bottom_sentinel(loading: bool, th: &Theme) -> AnyElement {
+    let inside = if loading {
+        ui::loader_circle("newer-messages", 20., th.c.ink2).into_any_element()
+    } else {
+        div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(t("chat_list_newer_below")).into_any_element()
+    };
+    div().w_full().h(px(44.)).flex_none().flex().flex_col().items_center().justify_center().child(inside).into_any_element()
 }
 
 /// Whether the row of `id` is MessageList's highlighted message as Chat hands it (`replyTo?.id ?? highlightedMessageId`):
@@ -996,12 +1081,14 @@ impl AppView {
         let has_more = room_list.has_more && (!before_joining || crate::chat::conversation::pages_past_joining(cx.entity().downgrade(), room_id, oldest_seq, cx));
         let more_below = room_list.has_more_below;
         let loading = room_list.loading;
+        let loading_below = room_list.loading_below;
         let failed = room_list.failed;
         // The chat's start shows above its oldest message once there's nothing older.
         let with_intro = !has_more && !failed;
-        // The list's last row is the 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's
-        // field (#769), so it needs no room here.
-        let count = rows.len() + usize::from(with_intro) + 1;
+        // Under the messages, on a jump's pages, the row that says newer ones are below; then the list's last item, the
+        // 14 px it leaves over the composer bar: who's typing shows in the bar, under the box's field (#769), so it needs
+        // no room here.
+        let shape = Shape { rows: rows.len(), below: usize::from(more_below) };
         let editing_here = self.editing.contains_key(room_id);
         let view = self.room_view(room_id, window, cx);
         // Chat's effects on replyTo and editing: with no reply, or no edit here, the steps start over.
@@ -1019,22 +1106,12 @@ impl AppView {
         let view = pane_list(&mut self.pane_lists, pane, room_id);
         let first = rows.first().map(|r| r.message.id.clone());
         let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
-        if view.count != count || view.first != first || view.last != last {
-            if view.count == 0 || count == 0 {
-                view.list.reset(count);
-            } else if view.first != first && view.last == last && count > view.count {
-                // An older page came in above.
-                view.list.splice(0..0, count - view.count);
-            } else if view.first == first && count > view.count {
-                // Messages came, or a newer page, below.
-                view.list.splice(view.count - 1..view.count - 1, count - view.count);
-            } else if view.first == first && view.last == last && count < view.count {
-                view.list.reset(count);
-            } else {
-                // A jump's pages took the list's place.
-                view.list.reset(count);
-            }
-            view.count = count;
+        if view.shape != Some(shape) || view.first != first || view.last != last {
+            splice_list(&view.list, view.shape, shape, view.first == first, view.last == last);
+            // Drawn again once the list has measured what came, which what reads its heights goes by: the jump to the
+            // newest message, with a page that went in under the reader.
+            window.request_animation_frame();
+            view.shape = Some(shape);
             view.first = first;
             view.last = last;
         }
@@ -1042,7 +1119,7 @@ impl AppView {
         if let Some(h) = room_list.highlighted.clone() {
             if view.scrolled_to.as_deref() != Some(h.as_str()) {
                 if let Some(i) = rows.iter().position(|r| r.message.id == h) {
-                    view.list.scroll_to_reveal_item(i + usize::from(with_intro));
+                    view.list.scroll_to_reveal_item(ABOVE + i);
                     view.scrolled_to = Some(h);
                 }
             }
@@ -1054,12 +1131,12 @@ impl AppView {
         if newly_replied(was_lit.as_deref(), replying.as_deref()) {
             if let Some(i) = rows.iter().position(|r| Some(r.message.id.as_str()) == replying.as_deref()) {
                 let on_screen = drawn.rows.iter().any(|(id, _)| Some(id.as_str()) == replying.as_deref());
-                scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());
+                scroll_to_middle(&view.list, ABOVE + i, on_screen, i + 1 == rows.len());
             }
         }
         // The edit a step opened, as its box takes the focus (InlineMessageEditor's focus() scrolls it into view).
         if let Some(i) = view.reveal_edit.take().and_then(|id| rows.iter().position(|r| r.message.id == id)) {
-            view.list.scroll_to_reveal_item(i + usize::from(with_intro));
+            view.list.scroll_to_reveal_item(ABOVE + i);
         }
         let list_state = view.list.clone();
         let has_files = !draft_files.is_empty();
@@ -1100,17 +1177,19 @@ impl AppView {
         let room = room_id.to_string();
         let newest = newest_confirmed(rows.iter().map(|r| &r.message));
         {
-            let room = room.clone();
-            list_state.set_scroll_handler(move |ev, _, cx| {
-                let (older, newer) = pages_for(&ev.visible_range, ev.count, has_more, more_below);
-                if older {
-                    let room = room.clone();
-                    store(cx).update(cx, |s, cx| s.load_older(&room, cx));
-                }
-                if newer {
-                    let room = room.clone();
-                    store(cx).update(cx, |s, cx| s.load_newer(&room, cx));
-                }
+            let (room, entity, pane) = (room.clone(), entity.clone(), pane.to_string());
+            list_state.set_scroll_handler(move |_, _, cx| {
+                // The pages for the items in view once the scroll is in (#452), as the source reads its sentinels after
+                // the browser scrolled: GPUI hands its handler the items in view before the scroll, so a list brought to
+                // its top in one scroll asked at the next, and holds the list while it runs.
+                let (room, entity, pane) = (room.clone(), entity.clone(), pane.clone());
+                cx.defer(move |cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        if let Some(list) = this.pane_lists.get(&pane).map(|v| v.list.clone()) {
+                            ask_pages(&list, &room, has_more, more_below, cx);
+                        }
+                    });
+                });
             });
         }
         // A bottom-aligned list that nobody scrolled up follows its end (its logical top is past its last item): its
@@ -1125,14 +1204,13 @@ impl AppView {
         }
         // The visit placed at its line, and the chat read at its bottom while the panes show and the window is focused: the
         // line goes to the top with the message it goes after (else the line's own row), unless a jump places the visit.
-        let target = line.as_deref().and_then(|after| rows.iter().position(|r| r.message.id == after).or(unread_from)).map(|i| i + usize::from(with_intro));
+        let target = line.as_deref().and_then(|after| rows.iter().position(|r| r.message.id == after).or(unread_from)).map(|i| ABOVE + i);
         self.read_after_rows(pane, room_id, newest.as_deref(), st.room_messages.get(room_id), &list_state, target, room_list.highlighted.is_some(), window, cx);
         let rows = Rc::new(rows);
         // What the steps and keyboard navigation go by: the rows as drawn, and in the focused pane where the list lays
         // them out.
         if let Some(v) = self.pane_lists.get_mut(pane) {
             v.rows = rows.clone();
-            v.with_intro = with_intro;
         }
         if focused {
             crate::shell::keyboard::chat_drawn_anew();
@@ -1148,7 +1226,7 @@ impl AppView {
         let intro_view = cx.entity().downgrade();
         let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
         // The list's keys while it has the focus itself (rowKeys), and a press in it, whose focus shows no ring.
-        let list_keys = ListKeys { rows: rows.clone(), room: room.clone(), space: space_id.clone(), list: list_state.clone(), with_intro, has_more, more_below };
+        let list_keys = ListKeys { rows: rows.clone(), room: room.clone(), space: space_id.clone(), list: list_state.clone(), has_more, more_below };
         let on_key = {
             let (entity, handle) = (entity.clone(), handle.clone());
             move |ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -1177,15 +1255,22 @@ impl AppView {
         let all_rows = rows.clone();
         let list_el = list(list_state.clone(), move |ix, _window, cx| {
             let th = theme(cx).clone();
-            if with_intro && ix == 0 {
+            if ix < ABOVE {
+                if has_more {
+                    return top_sentinel(loading, &th);
+                }
+                if !with_intro {
+                    return div().into_any_element();
+                }
                 if let Some(intro) = &conversation_intro {
                     return crate::chat::conversation::conversation_intro(intro, intro_view.clone(), &intro_th, cx);
                 }
                 return chat_intro(&room_name_s, &space_name, intro_invite.clone(), &intro_th).into_any_element();
             }
-            let i = ix - usize::from(with_intro);
+            let i = ix - ABOVE;
             match all_rows.get(i) {
                 Some(row) => message_row(row, &room, &space_id, &md_names, &seen, &entity, &th, cx),
+                None if more_below && i == all_rows.len() => bottom_sentinel(loading_below, &th),
                 None => div().h(px(14.)).into_any_element(),
             }
         })
@@ -2842,7 +2927,6 @@ struct ListKeys {
     room: String,
     space: String,
     list: ListState,
-    with_intro: bool,
     has_more: bool,
     more_below: bool,
 }
@@ -2893,13 +2977,7 @@ impl AppView {
         // text. The pages past where it goes come as its scroll would bring them; the focus stays where it is.
         if let Some(scroll) = scroll_key(k, on.is_some() || (lf.text && !lf.keyboard)) {
             scroll_list(&l.list, scroll);
-            let (older, newer) = pages_for(&in_view(&l.list), l.list.item_count(), l.has_more, l.more_below);
-            if older {
-                store(cx).update(cx, |s, cx| s.load_older(&l.room, cx));
-            }
-            if newer {
-                store(cx).update(cx, |s, cx| s.load_newer(&l.room, cx));
-            }
+            ask_pages(&l.list, &l.room, l.has_more, l.more_below, cx);
             cx.notify();
             return true;
         }
@@ -2970,7 +3048,7 @@ impl AppView {
             lf.last = Some(to.to_string());
             lf.keyboard = true;
             lf.bar_at = None;
-            reveal(&l.list, ix + usize::from(l.with_intro), place, ix + 1 == l.rows.len());
+            reveal(&l.list, ABOVE + ix, place, ix + 1 == l.rows.len());
             // The pages past it come as the list's scroll would bring them.
             if ix <= 2 && l.has_more {
                 store(cx).update(cx, |s, cx| s.load_older(&l.room, cx));
@@ -2996,7 +3074,7 @@ impl AppView {
             Some(menu) => self.message_menu = Some(menu),
             None => {
                 if !drawn {
-                    reveal(&l.list, at + usize::from(l.with_intro), None, false);
+                    reveal(&l.list, ABOVE + at, None, false);
                 }
                 lf.menu_soon = Some((row.message.id.clone(), on, MENU_FRAMES));
             }
@@ -3131,7 +3209,7 @@ mod tests {
         let chat = &view[view.find("pub(crate) fn room_chat(").unwrap()..view.find("/// A conversation's call notice").unwrap()];
         let lights = chat.find("row.highlighted = lit_row(replying.as_deref(), row.highlighted, &row.message.id);").unwrap();
         let jump = chat.find("// scrollIntoView of a jump's message, once per jump.").unwrap();
-        let middle = chat.find("scroll_to_middle(&view.list, i + usize::from(with_intro), on_screen, i + 1 == rows.len());").unwrap();
+        let middle = chat.find("scroll_to_middle(&view.list, ABOVE + i, on_screen, i + 1 == rows.len());").unwrap();
         assert!(lights < jump && jump < middle && middle < chat.find("v.rows = rows.clone();").unwrap());
     }
 
@@ -3479,8 +3557,74 @@ mod tests {
         let keys = &code[code.find("    fn list_key(").unwrap()..];
         let scroll = keys.find("if let Some(scroll) = scroll_key(k, on.is_some() || (lf.text && !lf.keyboard)) {").unwrap();
         assert!(keys.find("if k.key == \"tab\"").unwrap() < scroll && scroll < keys.find("if lf.text && !lf.keyboard {").unwrap());
-        assert!(keys.contains("scroll_list(&l.list, scroll);\n            let (older, newer) = pages_for(&in_view(&l.list), l.list.item_count(), l.has_more, l.more_below);"));
-        assert!(code.contains("let (older, newer) = pages_for(&ev.visible_range, ev.count, has_more, more_below);"));
+        assert!(keys.contains("scroll_list(&l.list, scroll);\n            ask_pages(&l.list, &l.room, l.has_more, l.more_below, cx);"));
+        // The wheel's, once its scroll is in (#452): GPUI's handler gets the items in view before it.
+        assert!(code.contains("cx.defer(move |cx| {\n                    let _ = entity.update(cx, |this, cx| {\n                        if let Some(list) = this.pane_lists.get(&pane).map(|v| v.list.clone()) {\n                            ask_pages(&list, &room, has_more, more_below, cx);"));
+        assert!(code.contains("fn ask_pages(list: &ListState, room: &str, has_more: bool, more_below: bool, cx: &mut App) {\n    let (older, newer) = pages_for(&in_view(list), list.item_count(), has_more, more_below);"));
+    }
+
+    // #452: MessageList's sentinels. Above the oldest message while there are older ones, a row of 16 px over and under
+    // the LoaderCircle that turns while they load; under the newest one of a jump's pages, a row of 44 px with the
+    // LoaderCircle while the page below loads, else «Newer messages below». The list keeps the reader's place as pages
+    // go in: an older page under the row above, a reader on that row getting the page's newest message in its place; a
+    // newer page under the last message, a reader at the bottom of a jump's pages held where they are.
+    #[test]
+    fn a_list_shows_its_pages_loading_and_keeps_the_reader_as_they_come() {
+        use super::{ABOVE, Shape, splice_list};
+        use gpui::{ListAlignment, ListOffset, ListState, px};
+        let at = |list: &ListState| {
+            let top = list.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        };
+        // The first frame: the row above, the first page, the room over the composer bar.
+        let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+        let first = Shape { rows: 100, below: 0 };
+        splice_list(&list, None, first, false, false);
+        assert_eq!(list.item_count(), 102);
+        // A reader on a message: an older page goes in above it, and the message stays where it was.
+        list.scroll_to(ListOffset { item_ix: ABOVE + 3, offset_in_item: px(5.) });
+        let older = Shape { rows: 200, below: 0 };
+        splice_list(&list, Some(first), older, false, true);
+        assert_eq!((list.item_count(), at(&list)), (202, (ABOVE + 103, px(5.))));
+        // A reader on the row above, its spinner: the page's newest message takes the row's place.
+        list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(7.) });
+        let oldest = Shape { rows: 250, below: 0 };
+        splice_list(&list, Some(older), oldest, false, true);
+        assert_eq!((list.item_count(), at(&list)), (252, (ABOVE + 49, px(7.))));
+        // At the present, at the list's end: a message that comes is followed.
+        list.scroll_to(ListOffset { item_ix: list.item_count(), offset_in_item: px(0.) });
+        let came = Shape { rows: 251, below: 0 };
+        splice_list(&list, Some(oldest), came, true, false);
+        assert_eq!(list.item_count(), 253);
+        assert!(list.logical_scroll_top().item_ix >= list.item_count());
+        // A jump's pages take the list's place, the row under them with them.
+        let jumped = Shape { rows: 201, below: 1 };
+        splice_list(&list, Some(came), jumped, false, false);
+        assert_eq!(list.item_count(), 204);
+        // The page below goes in under the last message, above the row under them, and the reader stays.
+        list.scroll_to(ListOffset { item_ix: ABOVE + 150, offset_in_item: px(2.) });
+        let below = Shape { rows: 301, below: 1 };
+        splice_list(&list, Some(jumped), below, true, false);
+        assert_eq!((list.item_count(), at(&list)), (304, (ABOVE + 150, px(2.))));
+        // The last page below came back empty: the row under them goes, and the reader stays.
+        let ended = Shape { rows: 301, below: 0 };
+        splice_list(&list, Some(below), ended, true, true);
+        assert_eq!((list.item_count(), at(&list)), (303, (ABOVE + 150, px(2.))));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        // The rows, as the list's items: the one above for older messages, the one under them on a jump's pages.
+        assert!(code.contains("if ix < ABOVE {\n                if has_more {\n                    return top_sentinel(loading, &th);\n                }"));
+        assert!(code.contains("None if more_below && i == all_rows.len() => bottom_sentinel(loading_below, &th),"));
+        assert!(code.contains("div().w_full().flex().justify_center().py(px(16.)).when(loading, |d| d.child(ui::loader_circle(\"older-messages\", 20., th.c.ink2))).into_any_element()"));
+        assert!(code.contains("ui::loader_circle(\"newer-messages\", 20., th.c.ink2).into_any_element()"));
+        assert!(code.contains("div().text_size(px(12.)).line_height(px(16.)).text_color(th.c.ink2).child(t(\"chat_list_newer_below\")).into_any_element()"));
+        assert!(code.contains("div().w_full().h(px(44.)).flex_none().flex().flex_col().items_center().justify_center().child(inside).into_any_element()"));
+        // A reader at the bottom of a jump's pages (the list following its end) is held where they are before the page
+        // below goes in, which GPUI would follow as it follows a message that comes.
+        assert!(code.contains("if was.below > 0 && list.logical_scroll_top().item_ix >= list.item_count() {\n            hold_place(list);\n        }\n        list.splice(ABOVE + was.rows..ABOVE + was.rows, now.rows - was.rows);"));
+        assert!(code.contains("fn hold_place(list: &ListState) {\n    list.scroll_by(-list.viewport_bounds().size.height);\n}"));
+        let ui = source(include_str!("../ui/mod.rs"));
+        assert!(ui.contains("pub fn loader_circle(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {\n    turning(id, lucide(\"loader-circle\", size, color))\n}"));
     }
 
     #[test]
