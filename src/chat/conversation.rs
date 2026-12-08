@@ -568,9 +568,11 @@ pub(crate) fn conversation_intro(intro: &Intro, view: gpui::WeakEntity<AppView>,
     let mut lines = div().max_w_full().flex().flex_col().items_center().gap(px(4.)).text_size(px(12.5)).text_color(th.c.ink2).text_center();
     match &intro.other {
         Some((_, _, username, status, mobile_only)) => {
+            // userStatusToString: away reads as such (desktop#775), anything but these three as offline.
             let status_key = match status {
                 1 => "online",
                 2 => "dnd",
+                3 => "idle",
                 _ => "offline",
             };
             let mut row = div().flex().flex_wrap().items_center().justify_center().gap_x(px(12.)).gap_y(px(4.));

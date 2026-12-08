@@ -94,7 +94,8 @@ pub fn member_groups(members: &[Member]) -> Vec<(String, Vec<Member>)> {
 pub fn member_groups_in(members: &[Member], in_space: bool) -> Vec<(String, Vec<Member>)> {
     if !in_space {
         let groups = vec![
-            (t("people_presence_online"), members.iter().filter(|m| m.status == 1).cloned().collect::<Vec<_>>()),
+            // Online holds the away too, as only do not disturb has a group of its own (desktop#775).
+            (t("people_presence_online"), members.iter().filter(|m| m.status == 1 || m.status == 3).cloned().collect::<Vec<_>>()),
             (t("people_presence_dnd"), members.iter().filter(|m| m.status == 2).cloned().collect()),
             (t("people_presence_offline"), members.iter().filter(|m| m.status == 0).cloned().collect()),
         ];
@@ -637,5 +638,17 @@ mod tests {
         assert!(button.contains("None => {\n                        let st = crate::store::store(cx).read(cx).state.clone();\n                        tv(\"people_members_label\""));
         assert_eq!(tv("people_members_label", &[("online", 2usize.into())]), "Members, 2 online");
         assert_eq!([t("people_members_show"), t("people_members_hide")], ["Show members", "Hide members"]);
+    }
+
+    // desktop#775: away is online. In a conversation, which has no roles, the away are under Online with the online,
+    // do not disturb has its group and offline is last; in a Space they're online with the rest.
+    #[test]
+    fn away_members_are_online() {
+        let member = |name: &str, status: u8| Member { user_id: name.into(), member_id: None, name: name.into(), username: name.into(), banner: None, avatar: None, status, mobile: false, roles: vec![], owner: false, bot: false, status_text: None, status_emoji: None };
+        let members = [member("ana", 1), member("bob", 3), member("dave", 2), member("eve", 0)];
+        let names = |groups: Vec<(String, Vec<Member>)>| groups.into_iter().map(|(title, list)| (title, list.into_iter().map(|m| m.name).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let (online, dnd, offline) = (t("people_presence_online"), t("people_presence_dnd"), t("people_presence_offline"));
+        assert_eq!(names(member_groups_in(&members, false)), [(online.clone(), vec!["ana".to_string(), "bob".into()]), (dnd, vec!["dave".into()]), (offline.clone(), vec!["eve".into()])]);
+        assert_eq!(names(member_groups_in(&members, true)), [(online, vec!["ana".to_string(), "bob".into(), "dave".into()]), (offline, vec!["eve".into()])]);
     }
 }

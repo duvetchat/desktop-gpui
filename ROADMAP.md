@@ -153,6 +153,7 @@ The source's commits from `4844d6f` to `b1e05d3` (version 1.2.28), each checked 
 - ✅ Version 1.2.27 in `X-Duvet-Client` and the identify, and the port's own 0.2.25 ([#415](https://github.com/duvetchat/desktop-gpui/pull/415))
 - ✅ A profile's popover after the Duvet profiles frames: a 352 px card whose banner fades into it, round buttons over the banner (Edit profile on one's own; Verify, the friend request and Message on someone else's), a 100 px avatar whose own status dot opens the statuses to choose from, the custom status as a thought over the avatar, and About me, the activities and the roles in boxes (desktop#844) ([#417](https://github.com/duvetchat/desktop-gpui/pull/417))
 - ✅ Version 1.2.28 in `X-Duvet-Client` and the identify, and the port's own 0.2.26 ([#419](https://github.com/duvetchat/desktop-gpui/pull/419))
+- ✅ The statuses to choose from are Online, Do not disturb, Away and Invisible, each with its note: Away a moon, Invisible the offline ring where the user's own choice shows, and a 0 about the user while connected reads as Invisible (desktop#775) ([#422](https://github.com/duvetchat/desktop-gpui/pull/422))
 
 ## Found by using it
 

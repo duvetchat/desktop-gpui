@@ -257,3 +257,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 214 | 339185b | merge #846 | merge | f413c87 | ✅ #417 |
 | 215 | 4a6a934 | #847 | version | 1.2.28 | ✅ #419 (`APP_VERSION` 1.2.28) |
 | 216 | b1e05d3 | merge #848 | merge | 4a6a934 | ✅ #419, with the version |
+| 217 | e8d7894 | #775 | app, tests, translations | the statuses to choose from: Online, Do not disturb, Away (3, the API's «idle») and Invisible (4), in that order, each with its note, in the status menu, the user's own right-click menu and a profile's status pill; Away drawn as a moon, the warning colour less a circle of what's behind the dot moved right by 44% of its width, and Invisible as the offline ring wherever the user's own choice shows; a 0 about the user while connected read as Invisible (`ownStatus`); Away online under a conversation's Online, on the Now section's faces and under a DM's start; the pill's four dots 6 px apart in its 145 px; both words and their notes in every language, Ukrainian's Away «Не на місці» | ✅ #422 (the moon is a path GPUI fills, as it clips to rectangles only) |
+| 218 | f61b238 | merge #850 | merge | e8d7894 | ✅ #422 |
