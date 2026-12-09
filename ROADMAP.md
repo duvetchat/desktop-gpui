@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `ae3a911` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `15ab057` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `ae3a911` (version 1.2.32), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `15ab057` (version 1.2.33), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -163,6 +163,7 @@ The source's commits from `4844d6f` to `ae3a911` (version 1.2.32), each checked 
 - ✅ A chat's list keeps the window its reader rests on, the messages in view and 25 more the way they were going, and loads the rest again with its loading rows as they come back to it; the app keeps the message lists of the 10 chats used last, rooms and conversations together (desktop#865, desktop#866) ([#458](https://github.com/duvetchat/desktop-gpui/pull/458))
 - ✅ Version 1.2.32 in `X-Duvet-Client` and the identify, and the port's own 0.2.33 ([#460](https://github.com/duvetchat/desktop-gpui/pull/460))
 - ✅ As each page of a chat's list lands, the rows behind its reader go, so a reader who scrolls on through the chat without resting no longer keeps every page they passed (desktop#871) ([#463](https://github.com/duvetchat/desktop-gpui/pull/463))
+- ✅ Version 1.2.33 in `X-Duvet-Client` and the identify, and the port's own 0.2.34 ([#465](https://github.com/duvetchat/desktop-gpui/pull/465))
 
 ## Found by using it
 
