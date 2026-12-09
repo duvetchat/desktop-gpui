@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `037b5fd` (dev,
-2026-12-09, version 1.2.33): 242 in all, the 85 merges into `dev`, the 27 merges inside a pull request, and the 130
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `4f715d3` (dev,
+2026-12-09, version 1.2.34): 244 in all, the 86 merges into `dev`, the 27 merges inside a pull request, and the 131
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -283,3 +283,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 240 | 15ab057 | merge #874 | merge | ca56a1d | ✅ #465, with the version |
 | 241 | abc44cf | #876 | app, tests | only the keyboard's focus keeps its message in the window (`mustStay` goes by `focusedMessageId`, a `:focus-visible` focus): a click gives a message's row the focus, and the window kept that row and every row between it and the reader, so a message clicked near the bottom kept the list whole on the way up and the way back down asked for nothing until it passed it; the page takes the focus back as the clicked row goes | ✅ #467 (the port's list takes the focus on any press, its stop the pressed message or, once that one is gone, the newest one the list holds: only `keyed`, the keyboard's focus, keeps its row now) |
 | 242 | 037b5fd | merge #877 | merge | abc44cf | ✅ #467 |
+| 243 | 1312177 | #878 | version | 1.2.34 | ✅ #469 (`APP_VERSION` 1.2.34) |
+| 244 | 4f715d3 | merge #879 | merge | 1312177 | ✅ #469, with the version |
