@@ -34,17 +34,17 @@ pub fn key_heading(key: &str) -> Option<Heading> {
 }
 
 /// windowRows: the rows a list keeps of its `count` rows (indices, oldest first), its reader seeing those from `first`
-/// to `last`: those, and WINDOW_MARGIN more above them while the reader goes up, or below them while they go down, and
-/// the few past them the other way. At its bottom, a list keeps all of its bottom and goes up from there. A row that
-/// must stay (`stays`: a video playing, the list's focus) keeps itself and the rows between it and the window. None
-/// when every row stays.
-pub fn window_rows(count: usize, first: usize, last: usize, heading: Heading, at_bottom: bool, stays: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+/// to `last`: those, and `ahead` more above them while the reader goes up, or below them while they go down (WINDOW_MARGIN
+/// at a rest; all of them as a page lands, #871), and the few past them the other way. At its bottom, a list keeps all
+/// of its bottom and goes up from there. A row that must stay (`stays`: a video playing, the list's focus) keeps itself
+/// and the rows between it and the window. None when every row stays.
+pub fn window_rows(count: usize, first: usize, last: usize, heading: Heading, at_bottom: bool, stays: impl Fn(usize) -> bool, ahead: usize) -> Option<(usize, usize)> {
     if last < first || last >= count {
         return None;
     }
     let up = at_bottom || heading == Heading::Up;
-    let mut from = first.saturating_sub(if up { WINDOW_MARGIN } else { BEHIND_ABOVE });
-    let mut to = if at_bottom { count - 1 } else { (last + if up { BEHIND_BELOW } else { WINDOW_MARGIN }).min(count - 1) };
+    let mut from = first.saturating_sub(if up { ahead } else { BEHIND_ABOVE });
+    let mut to = if at_bottom { count - 1 } else { last.saturating_add(if up { BEHIND_BELOW } else { ahead }).min(count - 1) };
     if let Some(row) = (0..from).find(|row| stays(*row)) {
         from = row;
     }
@@ -73,25 +73,38 @@ mod tests {
     #[test]
     fn the_window_keeps_the_rows_in_view_and_25_the_way_the_reader_goes() {
         let none = |_| false;
-        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, none), Some((75, 113)));
-        assert_eq!(window_rows(300, 10, 22, Heading::Up, false, none), Some((0, 23)));
-        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, none), Some((98, 137)));
-        assert_eq!(window_rows(300, 280, 292, Heading::Down, false, none), Some((278, 299)));
-        assert_eq!(window_rows(100, 80, 99, Heading::Down, true, none), Some((55, 99)));
+        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, none, WINDOW_MARGIN), Some((75, 113)));
+        assert_eq!(window_rows(300, 10, 22, Heading::Up, false, none, WINDOW_MARGIN), Some((0, 23)));
+        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, none, WINDOW_MARGIN), Some((98, 137)));
+        assert_eq!(window_rows(300, 280, 292, Heading::Down, false, none, WINDOW_MARGIN), Some((278, 299)));
+        assert_eq!(window_rows(100, 80, 99, Heading::Down, true, none, WINDOW_MARGIN), Some((55, 99)));
         // Nothing goes: every row stays.
-        assert_eq!(window_rows(30, 3, 28, Heading::Up, false, none), None);
-        assert_eq!(window_rows(30, 3, 20, Heading::Up, true, none), None);
+        assert_eq!(window_rows(30, 3, 28, Heading::Up, false, none, WINDOW_MARGIN), None);
+        assert_eq!(window_rows(30, 3, 20, Heading::Up, true, none, WINDOW_MARGIN), None);
         // A view that isn't in the rows.
-        assert_eq!(window_rows(30, 20, 3, Heading::Up, false, none), None);
-        assert_eq!(window_rows(30, 3, 30, Heading::Up, false, none), None);
+        assert_eq!(window_rows(30, 20, 3, Heading::Up, false, none, WINDOW_MARGIN), None);
+        assert_eq!(window_rows(30, 3, 30, Heading::Up, false, none, WINDOW_MARGIN), None);
+    }
+
+    // #871: as a page lands, the rows behind the reader go and all those ahead stay: the page just loaded among them.
+    #[test]
+    fn as_a_page_lands_every_row_ahead_stays() {
+        let none = |_| false;
+        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, none, usize::MAX), Some((0, 113)));
+        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, none, usize::MAX), Some((98, 299)));
+        // At its bottom nothing goes, as nothing is behind the reader; nor when the only rows behind are those that stay.
+        assert_eq!(window_rows(100, 80, 99, Heading::Down, true, none, usize::MAX), None);
+        assert_eq!(window_rows(300, 100, 298, Heading::Up, false, none, usize::MAX), None);
+        // A row that must stay behind the reader still keeps itself and those between.
+        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, |row| row == 200, usize::MAX), Some((0, 200)));
     }
 
     // A row that must stay keeps itself and those between it and the window.
     #[test]
     fn a_row_that_must_stay_keeps_the_rows_between_it_and_the_window() {
-        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, |row| row == 10 || row == 250), Some((10, 250)));
-        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, |row| row == 50), Some((50, 137)));
-        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, |row| row == 0 || row == 299), None);
+        assert_eq!(window_rows(300, 100, 112, Heading::Up, false, |row| row == 10 || row == 250, WINDOW_MARGIN), Some((10, 250)));
+        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, |row| row == 50, WINDOW_MARGIN), Some((50, 137)));
+        assert_eq!(window_rows(300, 100, 112, Heading::Down, false, |row| row == 0 || row == 299, WINDOW_MARGIN), None);
     }
 
     // The ends as listed messages: none on a side where nothing goes, and messages being sent are no end.
