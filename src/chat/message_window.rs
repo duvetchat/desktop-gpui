@@ -36,8 +36,8 @@ pub fn key_heading(key: &str) -> Option<Heading> {
 /// windowRows: the rows a list keeps of its `count` rows (indices, oldest first), its reader seeing those from `first`
 /// to `last`: those, and `ahead` more above them while the reader goes up, or below them while they go down (WINDOW_MARGIN
 /// at a rest; all of them as a page lands, #871), and the few past them the other way. At its bottom, a list keeps all
-/// of its bottom and goes up from there. A row that must stay (`stays`: a video playing, the list's focus) keeps itself
-/// and the rows between it and the window. None when every row stays.
+/// of its bottom and goes up from there. A row that must stay (`stays`: a video playing, the list's keyboard focus)
+/// keeps itself and the rows between it and the window. None when every row stays.
 pub fn window_rows(count: usize, first: usize, last: usize, heading: Heading, at_bottom: bool, stays: impl Fn(usize) -> bool, ahead: usize) -> Option<(usize, usize)> {
     if last < first || last >= count {
         return None;

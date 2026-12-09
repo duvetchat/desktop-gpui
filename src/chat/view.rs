@@ -625,8 +625,8 @@ fn hold_place(list: &ListState) {
 }
 
 /// The window's cut (#865) of a chat's list as it shows now: the rows in view, `ahead` more the way its reader goes and
-/// the few past them the other way (chat::message_window), with the rows that must stay (a video playing, the one
-/// holding the list's `focus`); the others go from the chat's list (Store::cut_room) after the frame.
+/// the few past them the other way (chat::message_window), with the rows that must stay (a video playing, the one the
+/// list's keyboard focus is on, `focus`); the others go from the chat's list (Store::cut_room) after the frame.
 #[allow(clippy::too_many_arguments)]
 fn cut_to_window(list: &ListState, rows: &[Row], heading: Heading, at_bottom: bool, focus: Option<&str>, ahead: usize, chat: &str, cx: &mut App) {
     let shown = in_view(list);
@@ -873,12 +873,13 @@ impl AppView {
 
     /// restSoon and rest (#865): a list keeps only its window once it stood still WINDOW_REST_MS: what its reader sees,
     /// WINDOW_MARGIN more the way they were going, and the few past it the other way (chat::message_window). The rest
-    /// goes from the chat's list (Store::cut_room), to load again with the loading rows as the reader comes back to it. A
-    /// move or a change starts the rest over, and a timer draws the list again once it could have stood. Not while a page
-    /// is on its way, an edit or a thread is open, before the visit is placed, nor while another pane shows the chat. A
-    /// row whose video plays, and the one holding the list's focus (`focus`), stay with the rows between them and the
-    /// window. A reader who scrolls on never rests (#871): as a page lands, the rows behind them go on the next frame that
-    /// laid it out (in_view goes by the last layout), all those ahead, the page among them, staying until the rest.
+    /// goes from the chat's list (Store::cut_room), to load again with the loading rows as the reader comes back to it.
+    /// A move or a change starts the rest over, and a timer draws the list again once it could have stood. Not while a
+    /// page is on its way, an edit or a thread is open, before the visit is placed, nor while another pane shows the
+    /// chat. A row whose video plays, and the one the list's keyboard focus is on (`focus`), stay with the rows between
+    /// them and the window. A reader who scrolls on never rests (#871): as a page lands, the rows behind them go on the
+    /// next frame that laid it out (in_view goes by the last layout), all those ahead, the page among them, staying
+    /// until the rest.
     #[allow(clippy::too_many_arguments)]
     fn rest_list(&mut self, pane: &str, chat: &str, rows: &[Row], loading: bool, editing: bool, focus: Option<&str>, cx: &mut Context<Self>) {
         let thread = self.thread.is_some();
@@ -1426,7 +1427,9 @@ impl AppView {
             v.rows = rows.clone();
         }
         // The window (#865), and Arrow Up's edit once the list reached the present: a newest page that failed drops it.
-        let focus_row = if held { stop.as_deref() } else { None };
+        // The keyboard's focus keeps its row in the window, a press's keeps none (#876): one press near the bottom kept
+        // every row between the stop and the reader.
+        let focus_row = if keyed { stop.as_deref() } else { None };
         self.rest_list(pane, room_id, &rows, loading || loading_below, editing_here, focus_row, cx);
         if let Some(v) = self.pane_lists.get_mut(pane).filter(|v| v.edit_when_present) {
             if failed {
@@ -3857,6 +3860,17 @@ mod tests {
         // The rest keeps WINDOW_MARGIN ahead, as before.
         assert!(rest.contains("cut_to_window(&v.list, rows, v.heading, at_bottom, focus, WINDOW_MARGIN, chat, cx);"));
         assert!(code.contains("let Some(kept) = window_rows(rows.len(), first, last, heading, at_bottom, stays, ahead) else { return };"));
+    }
+
+    // #876: a press gives the list the focus, and its stop kept every row between it and the reader in the window. Only
+    // the keyboard's focus keeps its row: a press takes the keyboard's mark off the list's focus.
+    #[test]
+    fn only_the_keyboards_focus_keeps_its_row_in_the_window() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        assert!(code.contains("let keyed = held && lf.keyboard;"));
+        assert!(code.contains("let focus_row = if keyed { stop.as_deref() } else { None };"));
+        assert!(code.contains("if lf.keyboard || lf.bar_at.is_some() || lf.text != text {\n                        lf.keyboard = false;"));
     }
 
     // #865's mustStay: a row whose video plays, its file's or its embeds' and components', stays in the window.
