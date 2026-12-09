@@ -7,11 +7,14 @@ macro_rules! font {
     };
 }
 
+/// Inter at its regular weight, the interface's face, which an SVG's text is drawn in too (ui::picture's `svg_frames`).
+pub static INTER: &[u8] = include_bytes!("../assets/fonts/inter-400.ttf");
+
 pub fn load(cx: &gpui::App) {
     let fonts = vec![
         // Each weight with every subset the source ships of it, in one file (tools/fonts.py): GPUI's text systems take a
         // face whole, where the browser picks a family's file by its unicode-range.
-        font!("inter-400.ttf"),
+        Cow::Borrowed(INTER),
         font!("inter-500.ttf"),
         font!("inter-600.ttf"),
         font!("inter-700.ttf"),

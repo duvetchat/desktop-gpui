@@ -229,11 +229,21 @@ fn is_svg(bytes: &[u8]) -> bool {
     head.trim_start().starts_with("<svg") || (head.trim_start().starts_with("<?xml") && head.contains("<svg"))
 }
 
+/// usvg's options with a face for an SVG's text, the interface's as sans-serif (an activity's «?», activity.rs'
+/// FALLBACK_SVG): their default's font database is empty, so no text was drawn.
+static SVG_OPTIONS: LazyLock<resvg::usvg::Options<'static>> = LazyLock::new(|| {
+    let mut options = resvg::usvg::Options::default();
+    let faces = options.fontdb_mut();
+    faces.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(crate::fonts::INTER)));
+    faces.set_sans_serif_family("Inter");
+    options
+});
+
 /// An SVG rastered to fit a `box_w`×`box_h` box, as one straight-alpha BGRA frame (GPUI's own SVG path swaps red and
 /// blue: ui/svg_image.rs).
 pub fn svg_frames(bytes: &[u8], box_w: u32, box_h: u32) -> anyhow::Result<SmallVec<[Frame; 1]>> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())?;
+    let tree = usvg::Tree::from_data(bytes, &SVG_OPTIONS)?;
     let size = tree.size();
     let k = (box_w as f32 / size.width()).min(box_h as f32 / size.height());
     let (w, h) = (((size.width() * k).ceil() as u32).max(1), ((size.height() * k).ceil() as u32).max(1));
@@ -595,10 +605,16 @@ impl Asset for BytesLoader {
 
     fn load(source: Self::Source, _cx: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         async move {
-            let frames = shrink_frames(&source.image.bytes, source.width, source.height, source.fit)?;
+            let frames = bytes_frames(&source.image, source.width, source.height, source.fit)?;
             Ok(Arc::new(Frames::new(frames)?))
         }
     }
+}
+
+/// A picture's bytes as frames for its box: an SVG (an activity's image, or its «?») rastered, as the image crate
+/// reads none, anything else decoded and shrunk.
+fn bytes_frames(image: &gpui::Image, box_w: u32, box_h: u32, fit: Fit) -> anyhow::Result<SmallVec<[Frame; 1]>> {
+    if image.format == gpui::ImageFormat::Svg { svg_frames(&image.bytes, box_w, box_h) } else { shrink_frames(&image.bytes, box_w, box_h, fit) }
 }
 
 /// `picture` for a picture's bytes. While it's shrunk, nothing shows: drawing the bytes as `img` draws them meanwhile
@@ -1064,6 +1080,32 @@ mod tests {
         assert_eq!(buf.dimensions(), (16, 16));
         // Red in BGRA: blue's place holds 255.
         assert_eq!(buf.get_pixel(8, 8).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn an_activitys_svg_image_is_drawn() {
+        use base64::Engine as _;
+        // The VS Code extension's image for a terminal, material-icon-theme's `console` as it sends it (the gateway's
+        // vscode_icons_test.go).
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#ff7043" d="M2 2a1 1 0 0 0-1 1v10c0 .554.446 1 1 1h12c.554 0 1-.446 1-1V3a1 1 0 0 0-1-1zm0 3h12v8H2zm1 2 2 2-2 2 1 1 3-3-3-3zm5 3.5V12h5v-1.5z"/></svg>"##;
+        let uri = format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg));
+        let image = crate::activity::image_of(Some(uri.as_str()), false).unwrap();
+        let frames = bytes_frames(&image, 18, 18, Fit::Contain).unwrap();
+        let buf = frames[0].buffer();
+        assert_eq!(buf.dimensions(), (18, 18));
+        // Its title bar's orange, in BGRA.
+        assert_eq!(buf.get_pixel(9, 4).0, [0x43, 0x70, 0xff, 255]);
+    }
+
+    #[test]
+    fn an_activity_without_a_large_image_shows_its_question_mark() {
+        // activity.rs' FALLBACK_SVG: a grey square whose «?» is text, drawn in the interface's face.
+        let image = crate::activity::image_of(None, true).unwrap();
+        let frames = bytes_frames(&image, 65, 65, Fit::Cover).unwrap();
+        let buf = frames[0].buffer();
+        assert_eq!(buf.get_pixel(4, 32).0, [0x55, 0x55, 0x55, 255]);
+        let glyph = buf.pixels().filter(|p| p.0 == [0x99, 0x99, 0x99, 255]).count();
+        assert!(glyph > 20, "the «?» drew {glyph} pixels");
     }
 
     use image::ImageEncoder;
