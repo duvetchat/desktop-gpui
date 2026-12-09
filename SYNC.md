@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `8261884` (dev,
-2026-12-08, version 1.2.32): 236 in all, the 82 merges into `dev`, the 27 merges inside a pull request, and the 127
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `ae3a911` (dev,
+2026-12-08, version 1.2.32): 238 in all, the 83 merges into `dev`, the 27 merges inside a pull request, and the 128
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -277,3 +277,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 234 | af9b6e4 | merge #867 | merge | f358778 | ✅ #458 |
 | 235 | c359fe1 | #868 | version | 1.2.32 | ✅ #460 (`APP_VERSION` 1.2.32) |
 | 236 | 8261884 | merge #869 | merge | c359fe1 | ✅ #460, with the version |
+| 237 | 4c79712 | #871 | app, tests | as each page of a chat's list lands (a page no longer on its way), the rows behind its reader go at once, two frames on, all those ahead (the page among them) staying until the rest, which keeps 25 of them as before (`rest(Infinity)`, `windowRows`' new `ahead`): a reader who scrolls on through the chat without resting no longer keeps every page they passed | ✅ #463 (the port cuts on a later frame that laid the page out, its items unchanged since, as `in_view` goes by the last layout, with a frame 50 ms on when nothing else draws one; the source's two frames are for Chrome's scroll anchoring, which GPUI's splice doesn't go through) |
+| 238 | ae3a911 | merge #872 | merge | 4c79712 | ✅ #463 |
