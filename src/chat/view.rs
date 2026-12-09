@@ -14,7 +14,7 @@ use gpui::{
 use crate::motion::Moving;
 use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
 use crate::chat::markdown::Tone;
-use crate::chat::message_window::{Heading, WINDOW_REST_MS, key_heading, window_ends, window_rows};
+use crate::chat::message_window::{Heading, WINDOW_MARGIN, WINDOW_REST_MS, key_heading, window_ends, window_rows};
 use crate::chat::model::{GatewayMessage, MessageReaction, kind};
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -76,6 +76,8 @@ pub struct PaneList {
     headed: bool,
     rest: Option<(Rest, std::time::Instant, bool)>,
     rest_timer: bool,
+    /// A page landed and the rows behind its reader are still to go (#871), on a frame that laid the page out.
+    landed: bool,
     /// The «new messages» count at its most, by the read position the line goes after: the window takes away messages
     /// after the line that are still new, and the count holds until the line moves (#865).
     unread_peak: (Option<String>, usize),
@@ -99,6 +101,7 @@ impl PaneList {
             headed: false,
             rest: None,
             rest_timer: false,
+            landed: false,
             unread_peak: (None, 0),
             edit_when_present: false,
         }
@@ -621,6 +624,27 @@ fn hold_place(list: &ListState) {
     list.scroll_by(-list.viewport_bounds().size.height);
 }
 
+/// The window's cut (#865) of a chat's list as it shows now: the rows in view, `ahead` more the way its reader goes and
+/// the few past them the other way (chat::message_window), with the rows that must stay (a video playing, the one
+/// holding the list's `focus`); the others go from the chat's list (Store::cut_room) after the frame.
+#[allow(clippy::too_many_arguments)]
+fn cut_to_window(list: &ListState, rows: &[Row], heading: Heading, at_bottom: bool, focus: Option<&str>, ahead: usize, chat: &str, cx: &mut App) {
+    let shown = in_view(list);
+    if shown.end <= ABOVE || shown.start >= ABOVE + rows.len() {
+        return;
+    }
+    let first = shown.start.max(ABOVE) - ABOVE;
+    let last = shown.end.min(ABOVE + rows.len()) - ABOVE - 1;
+    let playing = crate::media::player::playing();
+    let stays = |i: usize| rows.get(i).is_some_and(|r| focus == Some(r.message.id.as_str()) || plays_video(&r.message, &playing));
+    let Some(kept) = window_rows(rows.len(), first, last, heading, at_bottom, stays, ahead) else { return };
+    let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
+    let listed = |id: &str| rows.iter().any(|r| r.message.id == id && !r.message.is_pending() && !r.message.is_ephemeral());
+    let Some((from, to)) = window_ends(&ids, kept, listed) else { return };
+    let chat = chat.to_string();
+    cx.defer(move |cx| store(cx).update(cx, |s, cx| s.cut_room(&chat, from.as_deref(), to.as_deref(), cx)));
+}
+
 /// What a list's rest goes by (restSoon's triggers, #865): where it shows, its items and their ends, a page on its way,
 /// an edit or a thread open, whether its visit is placed and whether it's the only list of its chat on screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -853,7 +877,8 @@ impl AppView {
     /// move or a change starts the rest over, and a timer draws the list again once it could have stood. Not while a page
     /// is on its way, an edit or a thread is open, before the visit is placed, nor while another pane shows the chat. A
     /// row whose video plays, and the one holding the list's focus (`focus`), stay with the rows between them and the
-    /// window.
+    /// window. A reader who scrolls on never rests (#871): as a page lands, the rows behind them go on the next frame that
+    /// laid it out (in_view goes by the last layout), all those ahead, the page among them, staying until the rest.
     #[allow(clippy::too_many_arguments)]
     fn rest_list(&mut self, pane: &str, chat: &str, rows: &[Row], loading: bool, editing: bool, focus: Option<&str>, cx: &mut Context<Self>) {
         let thread = self.thread.is_some();
@@ -869,6 +894,21 @@ impl AppView {
         }
         let top = v.list.logical_scroll_top();
         let state = Rest { top: (top.item_ix, f32::from(top.offset_in_item)), shape: v.shape, first: v.first.clone(), last: v.last.clone(), loading, editing, thread, placed, alone };
+        let (was_loading, drawn) = v.rest.as_ref().map_or((false, false), |(was, _, _)| (was.loading, was.shape == state.shape));
+        if was_loading && !loading {
+            v.landed = true;
+            // A frame to cut on, rest or not: the page is laid out by then.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        } else if v.landed && drawn && !loading {
+            v.landed = false;
+            if !editing && !thread && placed && alone && !rows.is_empty() {
+                cut_to_window(&v.list, rows, v.heading, at_bottom, focus, usize::MAX, chat, cx);
+            }
+        }
         let now = std::time::Instant::now();
         let kept = v.rest.as_ref().filter(|(was, _, _)| *was == state).map(|(_, at, tried)| (*at, *tried));
         let since = match kept {
@@ -904,20 +944,7 @@ impl AppView {
         if loading || editing || thread || !placed || !alone || rows.is_empty() {
             return;
         }
-        let shown = in_view(&v.list);
-        if shown.end <= ABOVE || shown.start >= ABOVE + rows.len() {
-            return;
-        }
-        let first = shown.start.max(ABOVE) - ABOVE;
-        let last = shown.end.min(ABOVE + rows.len()) - ABOVE - 1;
-        let playing = crate::media::player::playing();
-        let stays = |i: usize| rows.get(i).is_some_and(|r| focus == Some(r.message.id.as_str()) || plays_video(&r.message, &playing));
-        let Some(kept) = window_rows(rows.len(), first, last, v.heading, at_bottom, stays) else { return };
-        let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
-        let listed = |id: &str| rows.iter().any(|r| r.message.id == id && !r.message.is_pending() && !r.message.is_ephemeral());
-        let Some((from, to)) = window_ends(&ids, kept, listed) else { return };
-        let chat = chat.to_string();
-        cx.defer(move |cx| store(cx).update(cx, |s, cx| s.cut_room(&chat, from.as_deref(), to.as_deref(), cx)));
+        cut_to_window(&v.list, rows, v.heading, at_bottom, focus, WINDOW_MARGIN, chat, cx);
     }
 
     fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
@@ -3813,6 +3840,23 @@ mod tests {
         splice_out(&list, full, cut, &[(0, 100), (200, 100)]);
         let top = list.logical_scroll_top();
         assert_eq!((list.item_count(), top.item_ix, top.offset_in_item), (ABOVE + 100 + 1 + 1, ABOVE + 50, px(2.)));
+    }
+
+    // #871: a reader who scrolls on never rests, and every page they passed stayed. As a page lands (no page on its way
+    // any more), the rows behind them go on a later frame that laid it out, all those ahead staying until the rest.
+    #[test]
+    fn as_a_page_lands_the_rows_behind_the_reader_go() {
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let rest = &code[code.find("    fn rest_list(").unwrap()..code.find("    fn room_view(").unwrap()];
+        assert!(rest.contains("let (was_loading, drawn) = v.rest.as_ref().map_or((false, false), |(was, _, _)| (was.loading, was.shape == state.shape));"));
+        assert!(rest.contains("if was_loading && !loading {\n            v.landed = true;"));
+        // The frame comes without a scroll too: 50 ms on, the page is laid out.
+        assert!(rest.contains("timer(std::time::Duration::from_millis(50)).await;\n                let _ = this.update(cx, |_, cx| cx.notify());"));
+        assert!(rest.contains("} else if v.landed && drawn && !loading {\n            v.landed = false;\n            if !editing && !thread && placed && alone && !rows.is_empty() {\n                cut_to_window(&v.list, rows, v.heading, at_bottom, focus, usize::MAX, chat, cx);"));
+        // The rest keeps WINDOW_MARGIN ahead, as before.
+        assert!(rest.contains("cut_to_window(&v.list, rows, v.heading, at_bottom, focus, WINDOW_MARGIN, chat, cx);"));
+        assert!(code.contains("let Some(kept) = window_rows(rows.len(), first, last, heading, at_bottom, stays, ahead) else { return };"));
     }
 
     // #865's mustStay: a row whose video plays, its file's or its embeds' and components', stays in the window.
