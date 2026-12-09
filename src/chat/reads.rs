@@ -138,6 +138,13 @@ pub(crate) struct PaneReads {
     acked: HashMap<String, String>,
 }
 
+impl PaneReads {
+    /// Whether the visit of `chat` is placed (placeVisit): before it is, its list keeps all it has (#865).
+    pub(crate) fn placed_on(&self, chat: &str) -> bool {
+        self.placed && self.shown.as_deref() == Some(chat)
+    }
+}
+
 /// The chat a pane reads while the panes show: its active tab's text room, in a Space the app has, or its conversation.
 fn read_chat(leaf: &PaneLeaf, st: &State) -> Option<String> {
     let tab = leaf.tabs.iter().find(|t| Some(&t.channel_id) == leaf.active_channel_id.as_ref())?;

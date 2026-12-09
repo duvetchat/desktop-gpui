@@ -19,6 +19,7 @@ pub mod image_preview;
 pub mod markdown;
 pub mod member_menu;
 pub mod members;
+pub mod message_window;
 pub mod moderation;
 pub mod picker;
 pub mod profile;

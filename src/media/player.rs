@@ -132,6 +132,11 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// The keys of the videos playing now: their rows stay in their list's window (#865).
+pub fn playing() -> Vec<String> {
+    store().iter().filter(|(_, p)| p.playing).map(|(k, _)| k.clone()).collect()
+}
+
 /// What a view draws; a video never asked for is idle.
 pub fn view(key: &str) -> View {
     let s = store();

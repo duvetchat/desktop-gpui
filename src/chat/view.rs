@@ -14,6 +14,7 @@ use gpui::{
 use crate::motion::Moving;
 use crate::chat::groups::{GroupShape, day_label, group_shapes, head_time, short_clock_time};
 use crate::chat::markdown::Tone;
+use crate::chat::message_window::{Heading, WINDOW_REST_MS, key_heading, window_ends, window_rows};
 use crate::chat::model::{GatewayMessage, MessageReaction, kind};
 use crate::common::avatar_url;
 use crate::i18n::{t, tv};
@@ -68,12 +69,46 @@ pub struct PaneList {
     pub(crate) reveal_edit: Option<String>,
     /// Its rows as the list drew them last: what the steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
+    /// The window (#865): the way its reader goes, from the wheel and the keys (set first as the visit is placed,
+    /// `headed`); what the list was as it last moved or changed, since when, and whether its window was tried since, as
+    /// it keeps only its window once that stood WINDOW_REST_MS; and whether a timer to draw it again then is out.
+    heading: Heading,
+    headed: bool,
+    rest: Option<(Rest, std::time::Instant, bool)>,
+    rest_timer: bool,
+    /// The «new messages» count at its most, by the read position the line goes after: the window takes away messages
+    /// after the line that are still new, and the count holds until the line moves (#865).
+    unread_peak: (Option<String>, usize),
+    /// Arrow Up's edit on a list that didn't reach the present, waiting for its newest page (#865).
+    edit_when_present: bool,
 }
 
 impl PaneList {
     fn new(chat: &str) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
-        Self { chat: chat.to_string(), list, first: None, last: None, shape: None, scrolled_to: None, reveal_edit: None, rows: Rc::default() }
+        Self {
+            chat: chat.to_string(),
+            list,
+            first: None,
+            last: None,
+            shape: None,
+            scrolled_to: None,
+            reveal_edit: None,
+            rows: Rc::default(),
+            heading: Heading::Up,
+            headed: false,
+            rest: None,
+            rest_timer: false,
+            unread_peak: (None, 0),
+            edit_when_present: false,
+        }
+    }
+
+    /// tryEditLastMessage on a list that doesn't reach the present (#865): it goes to its end, as the jump to the newest
+    /// message takes it, and the edit opens once its newest page is in.
+    pub(crate) fn edit_once_present(&mut self) {
+        self.edit_when_present = true;
+        scroll_list(&self.list, ListScroll::End(true));
     }
 
     /// The messages its list drew last, oldest first, as the chat shows them: a conversation's with the text this
@@ -586,6 +621,67 @@ fn hold_place(list: &ListState) {
     list.scroll_by(-list.viewport_bounds().size.height);
 }
 
+/// What a list's rest goes by (restSoon's triggers, #865): where it shows, its items and their ends, a page on its way,
+/// an edit or a thread open, whether its visit is placed and whether it's the only list of its chat on screen.
+#[derive(Clone, Debug, PartialEq)]
+struct Rest {
+    top: (usize, f32),
+    shape: Option<Shape>,
+    first: Option<String>,
+    last: Option<String>,
+    loading: bool,
+    editing: bool,
+    thread: bool,
+    placed: bool,
+    alone: bool,
+}
+
+/// MessageList's isAtBottom: within 50 px of its end, where the window keeps all of the list's bottom (#865).
+const AT_BOTTOM: f32 = 50.;
+
+/// The runs of rows `was` had that `now` doesn't, as (start, length) in `was`, when `now` is `was` with rows taken out
+/// and none added or moved (a window's cut, a deletion); none otherwise.
+fn removed_runs(was: &[&str], now: &[&str]) -> Option<Vec<(usize, usize)>> {
+    if now.len() >= was.len() {
+        return None;
+    }
+    let (mut runs, mut i, mut j) = (vec![], 0, 0);
+    while i < was.len() {
+        if now.get(j) == Some(&was[i]) {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let start = i;
+        while i < was.len() && now.get(j) != Some(&was[i]) {
+            i += 1;
+        }
+        runs.push((start, i - start));
+    }
+    (j == now.len()).then_some(runs)
+}
+
+/// Rows taken out of a list (`runs`, in what it held: a window's cut, a deletion): each run leaves its items, the last
+/// first, and the reader's place stays, as GPUI moves its top for what goes above it; then the row under the messages
+/// comes or goes.
+fn splice_out(list: &ListState, was: Shape, now: Shape, runs: &[(usize, usize)]) {
+    for &(start, len) in runs.iter().rev() {
+        list.splice(ABOVE + start..ABOVE + start + len, 0);
+    }
+    if now.below != was.below {
+        list.splice(ABOVE + now.rows..ABOVE + now.rows + was.below, now.below);
+    }
+}
+
+/// mustStay's player (#865): whether a message's row plays a video, one of its files' (`file-<attachment>`) or of its
+/// embeds and components (`embed-<message>-…`, `media-<message>-…`), by the keys their players go by.
+fn plays_video(m: &GatewayMessage, playing: &[String]) -> bool {
+    playing.iter().any(|k| {
+        let of_message = |prefix: &str| k.strip_prefix(prefix).and_then(|rest| rest.strip_prefix(m.id.as_str())).is_some_and(|tail| tail.starts_with('-'));
+        of_message("embed-") || of_message("media-") || k.strip_prefix("file-").is_some_and(|id| m.attachments.iter().flatten().any(|a| a.id == id))
+    })
+}
+
 /// MessageList's top sentinel (#452): above the oldest message while there are older ones, 16 px over and under the
 /// LoaderCircle that turns while they load (`py-4`, `size-5 animate-spin text-duvet-ink2`).
 fn top_sentinel(loading: bool, th: &Theme) -> AnyElement {
@@ -749,6 +845,79 @@ impl AppView {
             return self.pane_lists.get_mut(&self.focused);
         }
         self.pane_lists.values_mut().find(|l| l.chat == chat)
+    }
+
+    /// restSoon and rest (#865): a list keeps only its window once it stood still WINDOW_REST_MS: what its reader sees,
+    /// WINDOW_MARGIN more the way they were going, and the few past it the other way (chat::message_window). The rest
+    /// goes from the chat's list (Store::cut_room), to load again with the loading rows as the reader comes back to it. A
+    /// move or a change starts the rest over, and a timer draws the list again once it could have stood. Not while a page
+    /// is on its way, an edit or a thread is open, before the visit is placed, nor while another pane shows the chat. A
+    /// row whose video plays, and the one holding the list's focus (`focus`), stay with the rows between them and the
+    /// window.
+    #[allow(clippy::too_many_arguments)]
+    fn rest_list(&mut self, pane: &str, chat: &str, rows: &[Row], loading: bool, editing: bool, focus: Option<&str>, cx: &mut Context<Self>) {
+        let thread = self.thread.is_some();
+        let placed = self.pane_reads.get(pane).is_some_and(|r| r.placed_on(chat));
+        let alone = self.pane_lists.values().filter(|l| l.chat == chat).count() == 1;
+        let Some(v) = self.pane_lists.get_mut(pane) else { return };
+        let following = v.list.logical_scroll_top().item_ix >= v.list.item_count();
+        let at_bottom = following || from_bottom(&v.list) <= px(AT_BOTTOM);
+        // Placed at its bottom, the reader can only go up; at its line, a jump or a place kept, they read on down.
+        if placed && !v.headed {
+            v.headed = true;
+            v.heading = if at_bottom { Heading::Up } else { Heading::Down };
+        }
+        let top = v.list.logical_scroll_top();
+        let state = Rest { top: (top.item_ix, f32::from(top.offset_in_item)), shape: v.shape, first: v.first.clone(), last: v.last.clone(), loading, editing, thread, placed, alone };
+        let now = std::time::Instant::now();
+        let kept = v.rest.as_ref().filter(|(was, _, _)| *was == state).map(|(_, at, tried)| (*at, *tried));
+        let since = match kept {
+            Some((_, true)) => return,
+            Some((at, false)) => at,
+            None => {
+                v.rest = Some((state, now, false));
+                now
+            }
+        };
+        let wait = std::time::Duration::from_millis(WINDOW_REST_MS);
+        let stood = now.duration_since(since);
+        if stood < wait {
+            if !v.rest_timer {
+                v.rest_timer = true;
+                let pane = pane.to_string();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait - stood).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(v) = this.pane_lists.get_mut(&pane) {
+                            v.rest_timer = false;
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        if let Some((_, _, tried)) = v.rest.as_mut() {
+            *tried = true;
+        }
+        if loading || editing || thread || !placed || !alone || rows.is_empty() {
+            return;
+        }
+        let shown = in_view(&v.list);
+        if shown.end <= ABOVE || shown.start >= ABOVE + rows.len() {
+            return;
+        }
+        let first = shown.start.max(ABOVE) - ABOVE;
+        let last = shown.end.min(ABOVE + rows.len()) - ABOVE - 1;
+        let playing = crate::media::player::playing();
+        let stays = |i: usize| rows.get(i).is_some_and(|r| focus == Some(r.message.id.as_str()) || plays_video(&r.message, &playing));
+        let Some(kept) = window_rows(rows.len(), first, last, v.heading, at_bottom, stays) else { return };
+        let ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
+        let listed = |id: &str| rows.iter().any(|r| r.message.id == id && !r.message.is_pending() && !r.message.is_ephemeral());
+        let Some((from, to)) = window_ends(&ids, kept, listed) else { return };
+        let chat = chat.to_string();
+        cx.defer(move |cx| store(cx).update(cx, |s, cx| s.cut_room(&chat, from.as_deref(), to.as_deref(), cx)));
     }
 
     fn room_view(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) -> &mut RoomView {
@@ -928,6 +1097,16 @@ impl AppView {
         let shapes = group_shapes(&messages, unread_from);
         let colors: std::collections::HashMap<String, Option<gpui::Hsla>> = members.iter().map(|m| (m.user_id.clone(), crate::chat::members::name_color(m))).collect();
         let unread_count = unread_from.map(|i| messages.len() - i).unwrap_or(0);
+        // The count holds the most it reached until the line moves (#865): the window takes away messages after the line
+        // that are still new, as the reader rests away from them.
+        let unread_count = {
+            let peak = &mut pane_list(&mut self.pane_lists, pane, room_id).unread_peak;
+            if peak.0 != line {
+                *peak = (line.clone(), 0);
+            }
+            peak.1 = peak.1.max(unread_count);
+            peak.1
+        };
         let runs = mention_runs(&messages, &shapes, unread_from, me.as_deref());
         let bubbles = crate::settings::app_media::message_layout() == "bubbles";
         // The part of the window the list is drawn in: each pane's list keeps its own hover, focus and fades (#334).
@@ -1107,7 +1286,14 @@ impl AppView {
         let first = rows.first().map(|r| r.message.id.clone());
         let last = rows.iter().rev().find(|r| !r.message.is_pending()).map(|r| r.message.id.clone());
         if view.shape != Some(shape) || view.first != first || view.last != last {
-            splice_list(&view.list, view.shape, shape, view.first == first, view.last == last);
+            // Rows that went (a window's cut, a deletion) leave their items where they were, the reader's place kept
+            // (#865); anything else is spliced as what came, or laid out anew.
+            let was_ids: Vec<&str> = view.rows.iter().map(|r| r.message.id.as_str()).collect();
+            let now_ids: Vec<&str> = rows.iter().map(|r| r.message.id.as_str()).collect();
+            match (view.shape, removed_runs(&was_ids, &now_ids)) {
+                (Some(was), Some(runs)) => splice_out(&view.list, was, shape, &runs),
+                _ => splice_list(&view.list, view.shape, shape, view.first == first, view.last == last),
+            }
             // Drawn again once the list has measured what came, which what reads its heights goes by: the jump to the
             // newest message, with a page that went in under the reader.
             window.request_animation_frame();
@@ -1212,6 +1398,18 @@ impl AppView {
         if let Some(v) = self.pane_lists.get_mut(pane) {
             v.rows = rows.clone();
         }
+        // The window (#865), and Arrow Up's edit once the list reached the present: a newest page that failed drops it.
+        let focus_row = if held { stop.as_deref() } else { None };
+        self.rest_list(pane, room_id, &rows, loading || loading_below, editing_here, focus_row, cx);
+        if let Some(v) = self.pane_lists.get_mut(pane).filter(|v| v.edit_when_present) {
+            if failed {
+                v.edit_when_present = false;
+            } else if !loading && !more_below {
+                v.edit_when_present = false;
+                let room = room_id.to_string();
+                cx.defer_in(window, move |this, window, cx| this.edit_last(&room, window, cx));
+            }
+        }
         if focused {
             crate::shell::keyboard::chat_drawn_anew();
         }
@@ -1226,7 +1424,7 @@ impl AppView {
         let intro_view = cx.entity().downgrade();
         let intro_invite = can_invite.then(|| (cx.entity().downgrade(), space_id.clone(), room_id.to_string(), room_name.to_string()));
         // The list's keys while it has the focus itself (rowKeys), and a press in it, whose focus shows no ring.
-        let list_keys = ListKeys { rows: rows.clone(), room: room.clone(), space: space_id.clone(), list: list_state.clone(), has_more, more_below };
+        let list_keys = ListKeys { rows: rows.clone(), room: room.clone(), space: space_id.clone(), list: list_state.clone(), has_more, more_below, pane: pane.to_string() };
         let on_key = {
             let (entity, handle) = (entity.clone(), handle.clone());
             move |ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -1250,6 +1448,20 @@ impl AppView {
                         cx.notify();
                     }
                 });
+            }
+        };
+        // The way the wheel takes the reader, for the list's window (#865): up toward older messages, or down.
+        let on_wheel = {
+            let (entity, pane) = (entity.clone(), pane.to_string());
+            move |ev: &gpui::ScrollWheelEvent, _: &mut Window, cx: &mut App| {
+                let y = ev.delta.pixel_delta(px(20.)).y;
+                if y != px(0.) {
+                    let _ = entity.update(cx, |this, _| {
+                        if let Some(v) = this.pane_lists.get_mut(&pane) {
+                            v.heading = if y > px(0.) { Heading::Up } else { Heading::Down };
+                        }
+                    });
+                }
             }
         };
         let all_rows = rows.clone();
@@ -1306,7 +1518,7 @@ impl AppView {
                     let _ = entity.update(cx, |_, cx| cx.notify());
                 })
             });
-            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).into_any_element()
+            div().flex_1().min_h_0().flex().flex_col().track_focus(&handle).on_key_down(on_key).on_any_mouse_down(on_press).child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).on_scroll_wheel(on_wheel).into_any_element()
         };
         let reply_bar = reply.and_then(|(id, mention)| {
             let row = &rows.iter().find(|r| r.message.id == id)?.message;
@@ -2929,6 +3141,8 @@ struct ListKeys {
     list: ListState,
     has_more: bool,
     more_below: bool,
+    /// The pane whose list it is: the way the keys take the reader is its window's (#865).
+    pane: String,
 }
 
 impl AppView {
@@ -2939,6 +3153,12 @@ impl AppView {
         // A menu or a dialog over it has the keys.
         if self.dialog_or_menu_open(cx) {
             return false;
+        }
+        // keyHeading (#865): the way a key takes the reader, for the list's window.
+        if let Some(heading) = key_heading(&k.key) {
+            if let Some(v) = self.pane_lists.get_mut(&l.pane) {
+                v.heading = heading;
+            }
         }
         let Some(lf) = self.list_focus.get_mut(&region) else { return false };
         let ids: Vec<&str> = l.rows.iter().rev().map(|r| r.message.id.as_str()).collect();
@@ -3561,6 +3781,51 @@ mod tests {
         // The wheel's, once its scroll is in (#452): GPUI's handler gets the items in view before it.
         assert!(code.contains("cx.defer(move |cx| {\n                    let _ = entity.update(cx, |this, cx| {\n                        if let Some(list) = this.pane_lists.get(&pane).map(|v| v.list.clone()) {\n                            ask_pages(&list, &room, has_more, more_below, cx);"));
         assert!(code.contains("fn ask_pages(list: &ListState, room: &str, has_more: bool, more_below: bool, cx: &mut App) {\n    let (older, newer) = pages_for(&in_view(list), list.item_count(), has_more, more_below);"));
+    }
+
+    // #865: rows taken out of a list (a window's cut, a deletion) leave their items and the reader stays where they are; a
+    // cut below brings the row under the messages. Anything but rows taken out isn't one.
+    #[test]
+    fn rows_taken_out_leave_the_reader_where_they_are() {
+        use super::{ABOVE, Shape, removed_runs, splice_list, splice_out};
+        use gpui::{ListAlignment, ListOffset, ListState, px};
+        let ids: Vec<String> = (0..300).map(|i| format!("m{i:03}")).collect();
+        let was: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let now: Vec<&str> = was[100..200].to_vec();
+        assert_eq!(removed_runs(&was, &now), Some(vec![(0, 100), (200, 100)]));
+        let mut gone = was.clone();
+        gone.remove(150);
+        assert_eq!(removed_runs(&was, &gone), Some(vec![(150, 1)]));
+        assert_eq!(removed_runs(&now, &was), None);
+        assert_eq!(removed_runs(&was, &was), None);
+        let mut moved = now.clone();
+        moved.swap(0, 1);
+        assert_eq!(removed_runs(&was, &moved), None);
+        let mut other = now.clone();
+        other.push("new");
+        assert_eq!(removed_runs(&was, &other), None);
+        // The reader on message 150, 2 px into it: the window keeps messages 100 to 199.
+        let list = ListState::new(0, ListAlignment::Bottom, px(800.));
+        let full = Shape { rows: 300, below: 0 };
+        splice_list(&list, None, full, false, false);
+        list.scroll_to(ListOffset { item_ix: ABOVE + 150, offset_in_item: px(2.) });
+        let cut = Shape { rows: 100, below: 1 };
+        splice_out(&list, full, cut, &[(0, 100), (200, 100)]);
+        let top = list.logical_scroll_top();
+        assert_eq!((list.item_count(), top.item_ix, top.offset_in_item), (ABOVE + 100 + 1 + 1, ABOVE + 50, px(2.)));
+    }
+
+    // #865's mustStay: a row whose video plays, its file's or its embeds' and components', stays in the window.
+    #[test]
+    fn a_row_plays_a_video_by_its_players_keys() {
+        use super::plays_video;
+        let m = crate::chat::model::GatewayMessage { id: "m1".into(), attachments: Some(vec![crate::chat::model::Attachment { id: "a1".into(), ..Default::default() }]), ..Default::default() };
+        let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<String>>();
+        assert!(plays_video(&m, &keys(&["file-a1"])));
+        assert!(plays_video(&m, &keys(&["embed-m1-0"])));
+        assert!(plays_video(&m, &keys(&["media-m1-2"])));
+        assert!(!plays_video(&m, &keys(&["file-a2", "embed-m10-0", "media-m2-1"])));
+        assert!(!plays_video(&m, &[]));
     }
 
     // #452: MessageList's sentinels. Above the oldest message while there are older ones, a row of 16 px over and under
@@ -4196,7 +4461,9 @@ mod tests {
         let view = source(include_str!("view.rs"));
         let code = &view[..view.find("mod tests {").unwrap()];
         assert!(code.contains("let jump = (!rows.is_empty() && (more_below || (!following && from_bottom(&list_state) >= px(JUMP_BUTTON_FROM)))).then(|| {"));
-        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).into_any_element()"));
+        assert!(code.contains(".child(list_el).child(paint_over_rows(over_rows)).child(hover).children(jump).on_scroll_wheel(on_wheel).into_any_element()"));
+        // The wheel says which way the reader goes, for the list's window (#865): a delta up is toward older messages.
+        assert!(code.contains("v.heading = if y > px(0.) { Heading::Up } else { Heading::Down };"));
         let click = &code[code.find("jump_button(unread_count, &th).on_click(move |_, _, cx| {").unwrap()..];
         let click = &click[..click.find("})\n            });").unwrap()];
         let (present, end, drawn) = (click.find("s.to_present(&room, cx)").unwrap(), click.find("scroll_list(&list, ListScroll::End(true));").unwrap(), click.find("cx.notify()").unwrap());
