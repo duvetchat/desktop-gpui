@@ -127,14 +127,32 @@ pub fn refresh_all() {
     schedule(c);
 }
 
-/// The conversation's list let go of its rows: so does this, to read them again if they show again.
-pub fn let_go(conversation: &str) {
-    let mut c = content();
-    c.asked.remove(conversation);
-    c.next.remove(conversation);
-    c.held.remove(conversation);
-    c.through.remove(conversation);
-    c.joined.remove(conversation);
+/// letGo: the conversation's list let go of its rows, all of them or those not in `keep` (a list cut back, its window):
+/// so does this, to read them again if they show again.
+pub fn let_go(conversation: &str, keep: Option<&HashSet<String>>) {
+    let_go_in(&mut content(), conversation, keep);
+}
+
+fn let_go_in(c: &mut Content, conversation: &str, keep: Option<&HashSet<String>>) {
+    let kept = |id: &String| keep.is_some_and(|k| k.contains(id));
+    for ids in [&mut c.asked, &mut c.next] {
+        if let Some(set) = ids.get_mut(conversation) {
+            set.retain(|id| kept(id));
+            if set.is_empty() {
+                ids.remove(conversation);
+            }
+        }
+    }
+    if let Some(rows) = c.held.get_mut(conversation) {
+        rows.retain(|id, _| kept(id));
+        if rows.is_empty() {
+            c.held.remove(conversation);
+        }
+    }
+    if keep.is_none() {
+        c.through.remove(conversation);
+        c.joined.remove(conversation);
+    }
 }
 
 /// Everything read and typed goes: the engine stopped.
@@ -195,4 +213,30 @@ pub fn take_rows(conversation: &str, ids: &[String], rows: Vec<Value>, applied: 
 /// A batch that couldn't be read: asked for again with the next change, or as the device is ready.
 pub fn read_failed() {
     content().scheduled = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // letGo with what the list keeps: the rows, and the asks, of the messages it no longer has go; how far the queue is
+    // applied stays, as the conversation's list is still there. Without `keep`, everything of the conversation goes.
+    #[test]
+    fn a_list_cut_lets_go_of_the_rows_it_no_longer_has() {
+        let mut c = Content::default();
+        let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        c.asked.insert("conv".into(), ids(&["a", "b", "c"]));
+        c.next.insert("conv".into(), ids(&["c"]));
+        c.held.insert("conv".into(), [("a".to_string(), None), ("b".to_string(), Some(serde_json::json!({"status": "ok"})))].into_iter().collect());
+        c.through.insert("conv".into(), Some(7));
+        c.asked.insert("other".into(), ids(&["z"]));
+        let_go_in(&mut c, "conv", Some(&ids(&["b"])));
+        assert_eq!(c.asked.get("conv"), Some(&ids(&["b"])));
+        assert!(!c.next.contains_key("conv"));
+        assert_eq!(c.held.get("conv").map(|r| r.keys().cloned().collect::<HashSet<_>>()), Some(ids(&["b"])));
+        assert_eq!(c.through.get("conv"), Some(&Some(7)));
+        assert_eq!(c.asked.get("other"), Some(&ids(&["z"])));
+        let_go_in(&mut c, "conv", None);
+        assert!(!c.asked.contains_key("conv") && !c.held.contains_key("conv") && !c.through.contains_key("conv"));
+    }
 }

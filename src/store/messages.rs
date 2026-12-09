@@ -19,9 +19,9 @@ pub const PAGE: usize = 100;
 /// (LIST_ON_SCREEN_MAX, #326): the rows above, out of sight, were drawn from every message the list held.
 pub const LIST_ON_SCREEN_MAX: usize = 200;
 
-/// How many chats' lists are kept (MessageListsStore's 50): past it, those used least recently go, never one a pane
-/// shows.
-pub const LISTS_MAX: usize = 50;
+/// How many chats' lists are kept, rooms and conversations together (capLists' 10, #866): past it, those used least
+/// recently go, never one a pane shows.
+pub const LISTS_MAX: usize = 10;
 
 /// How many messages a list no pane shows takes before it goes (released, #326).
 pub const LIST_RELEASED_MAX: usize = 100;
@@ -60,6 +60,33 @@ pub fn newest_page(list: &mut Vec<GatewayMessage>) {
     let oldest_kept = sent[sent.len() - PAGE].clone();
     list.retain(|m| m.is_pending() || m.id >= oldest_kept);
 }
+/// cut (#865): a list cut to its messages from `from` to `to` (by ID: UUIDv7s go by time), an open end where none, and
+/// those being sent: its window (chat::message_window). What went before `from` loads again above (has_more), and what
+/// went after `to` below, from the newest message kept (has_more_below, loaded_below_to), as a jump's pages load.
+/// Whether it cut: not while a page is on its way, whose place the cut could take, nor when the newer messages would go
+/// with none of the list's own kept to load them again after.
+pub fn cut_list(list: &mut RoomList, from: Option<&str>, to: Option<&str>) -> bool {
+    if list.loading || list.loading_below {
+        return false;
+    }
+    let keeps = |m: &GatewayMessage| m.is_pending() || (from.is_none_or(|f| m.id.as_str() >= f) && to.is_none_or(|t| m.id.as_str() <= t));
+    let older = from.is_some_and(|f| list.messages.iter().any(|m| !m.is_pending() && m.id.as_str() < f));
+    let newer = to.is_some_and(|t| list.messages.iter().any(|m| !m.is_pending() && m.id.as_str() > t));
+    let newest_kept = list.messages.iter().filter(|m| !m.is_pending() && keeps(*m)).map(|m| m.id.clone()).max();
+    if (!older && !newer) || (newer && newest_kept.is_none()) {
+        return false;
+    }
+    list.messages.retain(keeps);
+    if older {
+        list.has_more = true;
+    }
+    if let (true, Some(newest)) = (newer, newest_kept) {
+        list.has_more_below = true;
+        list.loaded_below_to = newest;
+    }
+    true
+}
+
 const ACK_INTERVAL: Duration = Duration::from_millis(3000);
 
 fn page(path: &str) -> anyhow::Result<Vec<GatewayMessage>> {
@@ -167,7 +194,29 @@ impl Store {
         let Some(list) = self.state_mut().room_messages.get_mut(room) else { return };
         newest_page(&mut list.messages);
         list.has_more = true;
+        self.let_go_rows(room);
         cx.notify();
+    }
+
+    /// The chat's list cut to its window once its reader rests (cut_list, #865): read here and copied only when it cuts,
+    /// as its view asks from its frame, while other views still hold the state.
+    pub fn cut_room(&mut self, room: &str, from: Option<&str>, to: Option<&str>, cx: &mut Context<Self>) {
+        let Some(mut list) = self.state.room_messages.get(room).cloned() else { return };
+        if !cut_list(&mut list, from, to) {
+            return;
+        }
+        self.state_mut().room_messages.insert(room.to_string(), list);
+        self.let_go_rows(room);
+        cx.notify();
+    }
+
+    /// letGo (#326, #865): a conversation's list that lost messages, cut back or to its window: the rows this device read
+    /// of them go from memory too, read again if they show again.
+    fn let_go_rows(&self, chat: &str) {
+        if let Some(list) = self.state.room_messages.get(chat).filter(|_| self.is_conversation(chat)) {
+            let kept: std::collections::HashSet<String> = list.messages.iter().map(|m| m.id.clone()).collect();
+            crate::e2e::content::let_go(chat, Some(&kept));
+        }
     }
 
     /// keep and release (#320, #326): the chats the panes show now. A list a pane let go of is cut to its newest page when
@@ -684,6 +733,17 @@ mod tests {
         assert_eq!((jumped.messages.len(), jumped.released), (250, Some(0)));
     }
 
+    // capLists (#866): the lists of the 10 chats used last, rooms and conversations together in the one map; a list a pane
+    // shows never goes.
+    #[test]
+    fn the_lists_of_the_ten_chats_used_last_stay() {
+        assert_eq!(LISTS_MAX, 10);
+        let lists: std::collections::BTreeMap<String, RoomList> = (0..12u64).map(|i| (format!("chat{i:02}"), RoomList { touched: 100 - i, ..Default::default() })).collect();
+        let held: std::collections::HashSet<String> = ["chat11".to_string()].into();
+        // chat11 was used least recently but a pane shows it: the next two least used go.
+        assert_eq!(least_used(&lists, &held, LISTS_MAX), vec!["chat10".to_string(), "chat09".to_string()]);
+    }
+
     #[test]
     fn past_the_limit_the_lists_used_least_recently_go_never_a_shown_one() {
         let lists: std::collections::BTreeMap<String, RoomList> = [("a", 1), ("b", 5), ("c", 2), ("d", 9)].into_iter().map(|(c, t)| (c.to_string(), RoomList { touched: t, ..Default::default() })).collect();
@@ -707,6 +767,37 @@ mod tests {
             st.came_to("shown");
         }
         assert!(st.room_messages.contains_key("shown"));
+    }
+
+    // cut (#865): the window's messages and those being sent stay; older ones load again above, newer ones below from
+    // the newest kept; nothing goes while a page is on its way, nor newer ones with no message of the list's kept.
+    #[test]
+    fn a_list_cut_to_its_window_loads_the_rest_again_from_its_ends() {
+        let list_of = |n: usize| RoomList { messages: (0..n).map(|i| message(&format!("0193{i:04}"), None)).collect(), ..Default::default() };
+        let mut list = list_of(300);
+        list.messages.push(message("ffff-sending", Some("ffff-sending")));
+        assert!(cut_list(&mut list, Some("01930100"), Some("01930150")));
+        let sent: Vec<&str> = list.messages.iter().filter(|m| !m.is_pending()).map(|m| m.id.as_str()).collect();
+        assert_eq!((sent.len(), sent[0], sent[50]), (51, "01930100", "01930150"));
+        assert_eq!(list.messages.iter().filter(|m| m.is_pending()).count(), 1);
+        assert_eq!((list.has_more, list.has_more_below, list.loaded_below_to.as_str()), (true, true, "01930150"));
+        // Cut above alone: nothing newer goes, and the list stays at the present.
+        let mut top = list_of(200);
+        assert!(cut_list(&mut top, Some("01930120"), None));
+        assert_eq!((top.messages.len(), top.has_more, top.has_more_below), (80, true, false));
+        // Nothing to cut.
+        let mut same = list_of(50);
+        assert!(!cut_list(&mut same, Some("01930000"), Some("01930049")));
+        assert!(!cut_list(&mut same, None, None));
+        // Not while a page is on its way.
+        let mut loading = RoomList { loading: true, ..list_of(300) };
+        assert!(!cut_list(&mut loading, Some("01930100"), None));
+        assert_eq!(loading.messages.len(), 300);
+        // Newer ones never go with none of the list's own kept: nothing would load them again.
+        let mut only_sending = list_of(3);
+        only_sending.messages.push(message("ffff-sending", Some("ffff-sending")));
+        assert!(!cut_list(&mut only_sending, None, Some("0192")));
+        assert_eq!(only_sending.messages.len(), 4);
     }
 
     #[test]

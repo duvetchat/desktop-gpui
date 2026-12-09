@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `b4d55c2` (dev,
-2026-12-08, version 1.2.31): 231 in all, the 80 merges into `dev`, the 27 merges inside a pull request, and the 124
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `af9b6e4` (dev,
+2026-12-08, version 1.2.31): 234 in all, the 81 merges into `dev`, the 27 merges inside a pull request, and the 126
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -272,3 +272,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 229 | 2609a8d | merge #861 | merge | 144e2f7 | ✅ #444 |
 | 230 | 50f81f7 | #862 | version | 1.2.31 | ✅ #447 (`APP_VERSION` 1.2.31) |
 | 231 | b4d55c2 | merge #863 | merge | 50f81f7 | ✅ #447, with the version |
+| 232 | 5316272 | #866 | app, tests | the message lists of the 10 chats used last kept, rooms and conversations together in one order of use (`capLists`), where each of the two stores kept 50: a list a view holds never goes, a view letting go of a list counts as a use, and a chat whose list went loads its newest page again as it's shown | ✅ #458 (the port keeps both kinds of chat in one map: `LISTS_MAX` goes from 50 to 10) |
+| 233 | f358778 | #865 | app, tests | a chat's list keeps the window its reader rests on: a second after its last scroll or change, the messages in view, 25 more the way the reader was going (from the wheel, a key, a finger, the scrollbar) and the one past them the other way, which keeps the loading row out of view; at its bottom, all of the bottom and 25 above; the rest leaves the list (`MessageListsStore.cut`) and loads again with the loading rows, older messages above and newer ones below as a jump's pages load; nothing goes while a page loads, an edit or a thread is open, text is selected in the list, before the visit is placed, while the list is hidden or another view holds it; a row whose player plays or that holds the focus stays with the rows between it and the window, and so do messages being sent and ephemeral ones; the reader's place kept by measuring; another view of the chat goes on from the window (`keepJump`); a conversation lets go of the decrypted rows it no longer has; the divider's count holds its most until the line moves; Arrow Up on a list that doesn't reach the present takes it there first and edits there | ✅ #458 (the port keeps two rows above the view where the source keeps one, as it asks for the older page once an item within 2 of its start shows; it has no finger, scrollbar or text selection in the list to go by; GPUI keeps the reader's place as rows go, and another pane on the chat goes on from the window already, as it lists the store's list; a conversation's rows now go as its list is cut back too, which the port missed) |
+| 234 | af9b6e4 | merge #867 | merge | f358778 | ✅ #458 |

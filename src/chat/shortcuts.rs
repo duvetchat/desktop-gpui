@@ -194,8 +194,17 @@ impl AppView {
         }
     }
 
-    /// tryEditLastMessage: ↑ in the empty box edits the newest of the user's own messages there.
+    /// tryEditLastMessage: ↑ in the empty box edits the newest of the user's own messages there. A list that doesn't
+    /// reach the present (a jump's pages, or its window cut below its reader, #865) goes there first, as the jump to the
+    /// newest message takes it, and the edit opens once its newest page is in.
     pub(crate) fn edit_last(&mut self, room: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if store(cx).read(cx).state.room_messages.get(room).is_some_and(|l| l.has_more_below) {
+            if let Some(l) = self.list_of(room) {
+                l.edit_once_present();
+            }
+            store(cx).update(cx, |s, cx| s.to_present(room, cx));
+            return;
+        }
         let own = self.own_messages_in(room, cx);
         self.edit_at(room, &own, 0, window, cx);
     }
