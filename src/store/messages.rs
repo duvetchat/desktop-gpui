@@ -19,9 +19,9 @@ pub const PAGE: usize = 100;
 /// (LIST_ON_SCREEN_MAX, #326): the rows above, out of sight, were drawn from every message the list held.
 pub const LIST_ON_SCREEN_MAX: usize = 200;
 
-/// How many chats' lists are kept (MessageListsStore's 50): past it, those used least recently go, never one a pane
-/// shows.
-pub const LISTS_MAX: usize = 50;
+/// How many chats' lists are kept, rooms and conversations together (capLists' 10, #866): past it, those used least
+/// recently go, never one a pane shows.
+pub const LISTS_MAX: usize = 10;
 
 /// How many messages a list no pane shows takes before it goes (released, #326).
 pub const LIST_RELEASED_MAX: usize = 100;
@@ -682,6 +682,17 @@ mod tests {
         let mut jumped = RoomList { messages: (0..250).map(|i| message(&format!("0193{i:04}"), None)).collect(), has_more_below: true, ..Default::default() };
         let_go_of(&mut jumped, 7);
         assert_eq!((jumped.messages.len(), jumped.released), (250, Some(0)));
+    }
+
+    // capLists (#866): the lists of the 10 chats used last, rooms and conversations together in the one map; a list a pane
+    // shows never goes.
+    #[test]
+    fn the_lists_of_the_ten_chats_used_last_stay() {
+        assert_eq!(LISTS_MAX, 10);
+        let lists: std::collections::BTreeMap<String, RoomList> = (0..12u64).map(|i| (format!("chat{i:02}"), RoomList { touched: 100 - i, ..Default::default() })).collect();
+        let held: std::collections::HashSet<String> = ["chat11".to_string()].into();
+        // chat11 was used least recently but a pane shows it: the next two least used go.
+        assert_eq!(least_used(&lists, &held, LISTS_MAX), vec!["chat10".to_string(), "chat09".to_string()]);
     }
 
     #[test]
