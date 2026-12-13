@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `4f715d3` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `eb6be97` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `4f715d3` (version 1.2.34), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `eb6be97`, each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -166,6 +166,7 @@ The source's commits from `4844d6f` to `4f715d3` (version 1.2.34), each checked 
 - ✅ Version 1.2.33 in `X-Duvet-Client` and the identify, and the port's own 0.2.34 ([#465](https://github.com/duvetchat/desktop-gpui/pull/465))
 - ✅ Only the keyboard's focus keeps its message in the window, so a message pressed near the bottom no longer keeps the list whole on the way up (desktop#876) ([#467](https://github.com/duvetchat/desktop-gpui/pull/467))
 - ✅ Version 1.2.34 in `X-Duvet-Client` and the identify, and the port's own 0.2.35 ([#469](https://github.com/duvetchat/desktop-gpui/pull/469))
+- ✅ Discord is sent the activity of a game Duvet hands over to it, which the game may not send again (desktop#609) ([#476](https://github.com/duvetchat/desktop-gpui/pull/476))
 
 ## Found by using it
 
@@ -222,3 +223,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ Duvet's own links as the source draws them: a message link as a chip and an invite or a bot's invite as a button in the text, their cards under it, and the Space invite and Add a bot to a Space sheets ([#445](https://github.com/duvetchat/desktop-gpui/pull/445))
 - ✅ Settings' and a Space's attachments lists lay out only the rows in view and let go of each thumbnail, its frames and its file's bytes, once it's out of view, so a list left gives back what it took ([#449](https://github.com/duvetchat/desktop-gpui/pull/449))
 - ✅ An activity's SVG images, the VS Code extension's icons among them, and the «?» of one without a large image draw as the source's: an SVG's bytes are rastered through resvg, its text in Inter ([#471](https://github.com/duvetchat/desktop-gpui/pull/471))
+- ✅ On Windows every game's connection to `discord-ipc-0` ended as it began, and an answer over 512 bytes never went ([#476](https://github.com/duvetchat/desktop-gpui/pull/476))
