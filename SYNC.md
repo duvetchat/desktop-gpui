@@ -1,8 +1,8 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `eb6be97` (dev,
-2026-12-13): 248 in all, the 87 merges into `dev`, the 28 merges inside a pull request, and the 133 commits they bring.
-Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `339979a` (dev,
+2026-12-13, version 1.2.35): 250 in all, the 88 merges into `dev`, the 28 merges inside a pull request, and the 134
+commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -289,3 +289,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 246 | 033c6df | #609 | tests | the tests' game sends a long frame whole, whatever its socket takes at once | ✅ #476 (`game_sends`, a piece at a time) |
 | 247 | 822d81e | merge in #802 | merge | dev into the branch, no conflict | ➖ |
 | 248 | eb6be97 | merge #802 | merge | 71e0bad and 033c6df | ✅ #476 |
+| 249 | c827418 | #881 | version | 1.2.35 | ✅ #478 (`APP_VERSION` 1.2.35) |
+| 250 | 339979a | merge #882 | merge | c827418 | ✅ #478, with the version |
