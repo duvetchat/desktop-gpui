@@ -3,9 +3,9 @@
 //! Privacy lets it (`duvet_share_game_activity`), and each connection's activity shows as an IPC app's does. With
 //! Discord running, it's on the next free pipe: each connection is relayed to it byte for byte and its activity copied,
 //! so both show it. Without Discord, Duvet answers as Discord would, and once Discord comes up it ends those
-//! connections, so their games reconnect through the relay, their last activity carried a minute for them. An
-//! activity comes without a name: it's its application's, which Discord's public API gives by client_id, with the IDs
-//! of its images.
+//! connections, so their games reconnect through the relay, their last activity carried a minute for them: Duvet shows
+//! it, and sends it to Discord, as its game may not send it again (#609). An activity comes without a name: it's its
+//! application's, which Discord's public API gives by client_id, with the IDs of its images.
 //!
 //! Each connection is one thread over non-blocking sockets, so letting go of the pipe ends them all at once.
 use std::collections::HashMap;
@@ -19,6 +19,7 @@ use interprocess::local_socket::{ListenerNonblockingMode, ListenerOptions, Strea
 use serde_json::{Map, Value, json};
 
 use super::{fit_activity, images, ipc};
+use crate::e2e::engine::send::uuid_v4;
 
 /// Discord's IPC opcodes. A frame is its opcode and its JSON's length, each a little-endian u32, then the JSON.
 pub mod op {
@@ -251,9 +252,19 @@ struct Pipe {
 
 static PIPE: Mutex<Option<Pipe>> = Mutex::new(None);
 
+/// A game's activity, on its way to its next connection when Duvet ends this one.
+#[derive(Clone)]
+struct Carried {
+    /// Its SET_ACTIVITY's arguments as the game sent them: its pid and its activity.
+    args: Value,
+    /// Whether Discord is sent it: not one it didn't take from Duvet before (it answered nothing yet, refused it, or
+    /// ended the connection, perhaps over it), which a game's every connection would send it, and end over, otherwise.
+    for_discord: bool,
+}
+
 /// The activities of connections Duvet ended, by application, for each game's next connection.
-fn carried() -> std::sync::MutexGuard<'static, HashMap<String, (Value, Instant)>> {
-    static C: OnceLock<Mutex<HashMap<String, (Value, Instant)>>> = OnceLock::new();
+fn carried() -> std::sync::MutexGuard<'static, HashMap<String, (Carried, Instant)>> {
+    static C: OnceLock<Mutex<HashMap<String, (Carried, Instant)>>> = OnceLock::new();
     C.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -361,6 +372,64 @@ impl Outbox {
     }
 }
 
+/// AnswerFilter: Discord's bytes on their way to a game while Discord's answer to a frame of Duvet's own, by its nonce,
+/// is awaited: whole frames only, and not that one, which the game never asked for. Once it came, or a frame is over
+/// MAX_FRAME, too long to follow, the bytes go as they come. It starts between two of Discord's frames.
+struct AnswerFilter {
+    nonce: String,
+    /// Part of a frame, at most 8 + MAX_FRAME bytes of it.
+    held: Vec<u8>,
+    /// Whether the bytes go as they come from now on: nothing is held then.
+    done: bool,
+    /// Discord's answer, once it came.
+    answer: Option<Value>,
+}
+
+impl AnswerFilter {
+    fn new(nonce: String) -> Self {
+        Self { nonce, held: vec![], done: false, answer: None }
+    }
+
+    /// The bytes for the game that `chunk` completes: those held before it go first.
+    fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if self.done {
+            return chunk.to_vec();
+        }
+        self.held.extend_from_slice(chunk);
+        let mut at = 0;
+        while let Some(head) = self.held.get(at..at + 8) {
+            let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+            let end = at + 8 + len;
+            if len > MAX_FRAME {
+                self.done = true;
+                return std::mem::take(&mut self.held);
+            }
+            let Some(frame) = self.held.get(at..end) else { break };
+            if frame[..4] == op::FRAME.to_le_bytes() {
+                let message = serde_json::from_slice::<Value>(&frame[8..]).ok();
+                self.answer = message.filter(|m| m["nonce"].as_str() == Some(&self.nonce));
+                if self.answer.is_some() {
+                    self.done = true;
+                    self.held.drain(at..end);
+                    return std::mem::take(&mut self.held);
+                }
+            }
+            at = end;
+        }
+        let rest = self.held.split_off(at);
+        std::mem::replace(&mut self.held, rest)
+    }
+}
+
+/// What a peer said, for the log: a number, or a string's start with nothing but printable ASCII.
+fn printable(said: &Value) -> String {
+    match said {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.chars().take(200).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect(),
+        _ => "?".into(),
+    }
+}
+
 /// One game's connection: relayed to Discord's pipe, or answered here when Discord doesn't run.
 struct Link {
     id: u64,
@@ -371,19 +440,46 @@ struct Link {
     frames: FrameReader,
     client_id: Option<String>,
     changes: Arc<AtomicU64>,
-    last_activity: Option<Value>,
+    /// The game's last activity, to carry to its next connection; none when it has none.
+    last_activity: Option<Carried>,
+    /// Whether `last_activity` came from the game's last connection and Discord is still to be sent it (`send_again`).
+    again: bool,
+    /// Discord's bytes while its answer to the frame Duvet sent it is awaited: that answer isn't the game's.
+    own_answer: Option<AnswerFilter>,
     discord_spoke: bool,
+    discord_ready: bool,
     discord_unclear: bool,
+    /// An application by its ID: `lookup`, but in the tests.
+    app: fn(&str) -> Option<App>,
 }
 
 impl Link {
+    fn new(id: u64, game: Stream, discord: Option<Stream>, app: fn(&str) -> Option<App>) -> Self {
+        Self {
+            id,
+            game,
+            to_game: Outbox::default(),
+            answered: discord.is_none(),
+            discord: discord.map(|s| (s, Outbox::default(), FrameReader::default())),
+            frames: FrameReader::default(),
+            client_id: None,
+            changes: Arc::default(),
+            last_activity: None,
+            again: false,
+            own_answer: None,
+            discord_spoke: false,
+            discord_ready: false,
+            discord_unclear: false,
+            app,
+        }
+    }
+
     fn run(id: u64, game: Stream, stop: Arc<AtomicBool>, answered_list: Arc<Mutex<Vec<(u64, Arc<AtomicBool>)>>>) {
         if game.set_nonblocking(true).is_err() {
             return;
         }
-        let discord = find_discord().map(|s| (s, Outbox::default(), FrameReader::default()));
         let end = Arc::new(AtomicBool::new(false));
-        let mut link = Link { id, game, to_game: Outbox::default(), answered: discord.is_none(), discord, frames: FrameReader::default(), client_id: None, changes: Arc::default(), last_activity: None, discord_spoke: false, discord_unclear: false };
+        let mut link = Link::new(id, game, find_discord(), lookup);
         if link.answered {
             answered_list.lock().unwrap_or_else(|e| e.into_inner()).push((id, end.clone()));
         }
@@ -400,32 +496,10 @@ impl Link {
             if link.client_id.is_none() && started.elapsed() >= HANDSHAKE {
                 break Some("no handshake");
             }
-            let mut idle = true;
-            let mut buf = [0u8; 8192];
-            match link.game.read(&mut buf) {
-                Ok(0) => break Some("it closed"),
-                Ok(n) => {
-                    idle = false;
-                    if let Err(why) = link.from_game(&buf[..n]) {
-                        break Some(why);
-                    }
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => break Some("it failed"),
-            }
-            if let Some(why) = link.pump_discord(&mut buf, &answered_list, &end) {
-                break Some(why);
-            }
-            if link.to_game.flush(&mut link.game).is_err() {
-                break Some("it doesn't read");
-            }
-            if let Some((d, out, _)) = link.discord.as_mut() {
-                if out.flush(d).is_err() {
-                    break Some("Discord doesn't read");
-                }
-            }
-            if idle {
-                std::thread::sleep(Duration::from_millis(10));
+            match link.turn(&answered_list, &end) {
+                Ok(true) => std::thread::sleep(Duration::from_millis(10)),
+                Ok(false) => {}
+                Err(why) => break Some(why),
             }
         };
         answered_list.lock().unwrap_or_else(|e| e.into_inner()).retain(|(i, _)| *i != id);
@@ -436,34 +510,111 @@ impl Link {
         }
     }
 
+    /// What came from each side, read and passed on: whether the game sent nothing, or why the connection ends.
+    fn turn(&mut self, answered_list: &Arc<Mutex<Vec<(u64, Arc<AtomicBool>)>>>, end: &Arc<AtomicBool>) -> Result<bool, &'static str> {
+        let mut idle = true;
+        let mut buf = [0u8; 8192];
+        match self.game.read(&mut buf) {
+            Ok(0) => return Err("it closed"),
+            Ok(n) => {
+                idle = false;
+                self.from_game(&buf[..n])?;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+            Err(_) => return Err("it failed"),
+        }
+        if let Some(why) = self.pump_discord(&mut buf, answered_list, end) {
+            return Err(why);
+        }
+        self.send_again()?;
+        self.to_game.flush(&mut self.game).map_err(|_| "it doesn't read")?;
+        if let Some((d, out, _)) = self.discord.as_mut() {
+            out.flush(d).map_err(|_| "Discord doesn't read")?;
+        }
+        Ok(idle)
+    }
+
     /// What Discord sent, on to the game; Discord's end hands the game to Duvet when it can (discordClosed).
     fn pump_discord(&mut self, buf: &mut [u8], answered_list: &Arc<Mutex<Vec<(u64, Arc<AtomicBool>)>>>, end: &Arc<AtomicBool>) -> Option<&'static str> {
         let (discord, _, frames) = self.discord.as_mut()?;
         match discord.read(buf) {
             Ok(0) => self.discord_closed(answered_list, end),
             Ok(n) => {
-                if !self.to_game.send(&buf[..n]) {
-                    return Some("it doesn't read what it's sent");
-                }
                 if !self.discord_unclear {
                     match frames.push(&buf[..n]) {
                         // One too long to follow, or Discord's own close: the game isn't Duvet's to answer then.
                         None => self.discord_unclear = true,
                         Some(fs) => {
-                            for (op, _) in fs {
+                            for (op, message) in fs {
                                 self.discord_spoke = true;
                                 if op == op::CLOSE {
                                     self.discord_unclear = true;
+                                } else if op == op::FRAME && message["evt"] == "READY" {
+                                    self.discord_ready = true;
                                 }
                             }
                         }
                     }
+                }
+                let for_game = self.without_own_answer(&buf[..n]);
+                if !self.to_game.send(&for_game) {
+                    return Some("it doesn't read what it's sent");
                 }
                 None
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => None,
             Err(_) => self.discord_closed(answered_list, end),
         }
+    }
+
+    /// Sends Discord the activity carried to this connection, which the game may not send again (#609): as the game sent
+    /// it, with its pid, under a nonce of Duvet's own, whose answer is kept from the game. Once Discord said READY, and
+    /// between two frames each way, so that neither side's bytes are cut; never once the game sent an activity itself,
+    /// which is newer.
+    fn send_again(&mut self) -> Result<(), &'static str> {
+        if !self.again || !self.discord_ready || self.discord_unclear || self.frames.pending() {
+            return Ok(());
+        }
+        let (Some((_, out, from_discord)), Some(last)) = (self.discord.as_mut(), self.last_activity.as_mut()) else { return Ok(()) };
+        if from_discord.pending() {
+            return Ok(());
+        }
+        self.again = false;
+        let who = format!("#{} ({})", self.id, self.client_id.as_deref().unwrap_or(""));
+        let nonce = format!("duvet-{}", uuid_v4());
+        let frame = encode_frame(op::FRAME, &json!({ "cmd": "SET_ACTIVITY", "args": last.args, "nonce": nonce }));
+        // Written out again, with Duvet's nonce, it may be longer than the game's frame was: no frame goes over the most
+        // a game's own may have.
+        if frame.len() > 8 + MAX_FRAME {
+            log::info!("[Discord IPC] {who}: its last activity is too long to send Discord again");
+            return Ok(());
+        }
+        if !out.send(&frame) {
+            return Err("Discord doesn't read what it's sent");
+        }
+        last.for_discord = false; // until Discord takes it
+        self.own_answer = Some(AnswerFilter::new(nonce));
+        log::info!("[Discord IPC] {who}: sent Discord the activity its last connection had");
+        Ok(())
+    }
+
+    /// `chunk` of Discord's without its answer to Duvet's frame. Once that came, Discord's bytes go as they come again.
+    fn without_own_answer(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let Some(filter) = self.own_answer.as_mut() else { return chunk.to_vec() };
+        let for_game = filter.push(chunk);
+        if !filter.done {
+            return for_game;
+        }
+        // No answer when the filter gave up on a frame too long to follow.
+        if let Some(answer) = self.own_answer.take().and_then(|f| f.answer) {
+            if answer["evt"] == "ERROR" {
+                let (code, message) = (printable(&answer["data"]["code"]), printable(&answer["data"]["message"]));
+                log::info!("[Discord IPC] #{} ({}): Discord refused the activity sent again: {code} {message}", self.id, self.client_id.as_deref().unwrap_or(""));
+            } else if let Some(last) = self.last_activity.as_mut() {
+                last.for_discord = true;
+            }
+        }
+        for_game
     }
 
     /// Discord ended its side: Duvet answers the game from then on once it has had Discord's READY and Discord's bytes
@@ -475,6 +626,8 @@ impl Link {
             return Some("Discord ended it");
         }
         self.discord = None;
+        self.again = false;
+        self.own_answer = None;
         self.answered = true;
         answered_list.lock().unwrap_or_else(|e| e.into_inner()).push((self.id, end.clone()));
         log::info!("[Discord IPC] #{} ({}): Discord ended its side, so it's answered here from now on", self.id, self.client_id.as_deref().unwrap_or(""));
@@ -519,22 +672,25 @@ impl Link {
                 let id = body["client_id"].as_str().unwrap_or_default().to_string();
                 self.client_id = Some(id.clone());
                 // Its name and images, ahead of its first activity.
-                let ask = id.clone();
-                std::thread::spawn(move || {
-                    lookup(&ask);
-                });
+                let (ask, app) = (id.clone(), self.app);
+                std::thread::spawn(move || app(&ask));
                 if self.answered {
                     self.send(op::FRAME, &ready())?;
                 }
-                // The activity its last connection had, when Duvet ended that one: the game may not send it again.
+                // The activity its last connection had, when Duvet ended that one: the game may not send it again, so
+                // Duvet shows it, and sends it to Discord when this connection goes through it.
                 let kept = carried().remove(&id).filter(|(_, until)| *until > Instant::now()).map(|(a, _)| a);
                 if let Some(a) = kept {
-                    self.copy_activity(&id, &json!({ "activity": a }));
+                    self.copy_activity(&id, &a.args);
+                    self.again = a.for_discord && !self.answered;
+                    self.last_activity = Some(a);
                 }
                 continue;
             }
             if op == op::FRAME && body.get("cmd").and_then(Value::as_str) == Some("SET_ACTIVITY") {
                 if let Some(id) = self.client_id.clone() {
+                    // The game's own, which Discord has from it: the one carried is older.
+                    self.again = false;
                     self.copy_activity(&id, body.get("args").unwrap_or(&Value::Null));
                 }
             }
@@ -565,15 +721,15 @@ impl Link {
     fn copy_activity(&mut self, client_id: &str, args: &Value) {
         let change = self.changes.fetch_add(1, Ordering::SeqCst) + 1;
         let activity = args.get("activity").filter(|a| a.is_object()).cloned();
-        self.last_activity = activity.clone();
+        self.last_activity = activity.is_some().then(|| Carried { args: args.clone(), for_discord: true });
         let Some(activity) = activity else {
             ipc::set(self.id, None);
             return;
         };
-        let (id, client, changes) = (self.id, client_id.to_string(), self.changes.clone());
+        let (id, client, changes, app_of) = (self.id, client_id.to_string(), self.changes.clone(), self.app);
         std::thread::spawn(move || {
             loop {
-                let app = lookup(&client);
+                let app = app_of(&client);
                 if changes.load(Ordering::SeqCst) != change {
                     return;
                 }
@@ -640,5 +796,235 @@ mod tests {
         assert_eq!(r["data"]["code"], 4002);
         assert!(answer(None, &Value::Null, &Value::Null, &json!({})).is_none());
         assert!(is_snowflake(&json!("1234")) && !is_snowflake(&json!("12a")) && !is_snowflake(&json!(12)));
+    }
+
+    #[test]
+    fn discords_answer_to_duvet_is_kept_from_the_game_however_its_bytes_are_cut() {
+        let event = encode_frame(op::FRAME, &json!({ "cmd": "DISPATCH", "evt": "ACTIVITY_JOIN", "data": { "nonce": "duvet's" }, "nonce": null }));
+        let reply = json!({ "cmd": "SET_ACTIVITY", "data": { "state": "Idle" }, "evt": null, "nonce": "duvet's" });
+        let later = encode_frame(op::FRAME, &json!({ "cmd": "SET_ACTIVITY", "data": null, "evt": null, "nonce": "2" }));
+        let all = [event.clone(), encode_frame(op::FRAME, &reply), later.clone()].concat();
+        for cut in 0..=all.len() {
+            let mut f = AnswerFilter::new("duvet's".into());
+            let out = [f.push(&all[..cut]), f.push(&all[cut..])].concat();
+            assert_eq!(out, [event.clone(), later.clone()].concat(), "cut at {cut}");
+            assert_eq!(f.answer.as_ref(), Some(&reply));
+        }
+        // Whole frames only until the answer comes, and the bytes as they come from then on.
+        let mut f = AnswerFilter::new("duvet's".into());
+        assert_eq!(f.push(&event[..12]), b"");
+        assert_eq!(f.push(&event[12..]), event);
+        assert_eq!(f.push(&[encode_frame(op::FRAME, &reply), later[..12].to_vec()].concat()), later[..12]);
+        assert_eq!(f.push(&later[12..14]), later[12..14]);
+        // Not a frame that isn't JSON, nor Discord's close, whatever it says.
+        let others = [[op::FRAME.to_le_bytes(), 3u32.to_le_bytes()].concat(), b"{x}".to_vec(), encode_frame(op::CLOSE, &reply)].concat();
+        assert_eq!(AnswerFilter::new("duvet's".into()).push(&others), others);
+        // A frame too long to follow goes as it comes, and so does what follows.
+        let head = [op::FRAME.to_le_bytes(), (MAX_FRAME as u32 + 1).to_le_bytes()].concat();
+        let mut f = AnswerFilter::new("duvet's".into());
+        assert_eq!(f.push(&[event.clone(), head.clone()].concat()), [event, head].concat());
+        assert!(f.done && f.answer.is_none());
+    }
+
+    /// Both ends of a connection, as a game and Duvet, or Duvet and Discord, have them.
+    fn pair() -> (Stream, Stream) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("duvet-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
+        let name = if cfg!(windows) {
+            name.to_ns_name::<interprocess::local_socket::GenericNamespaced>()
+        } else {
+            std::env::temp_dir().join(name).to_fs_name::<interprocess::local_socket::GenericFilePath>().map(|n| n.into_owned())
+        }
+        .unwrap();
+        let listener = ListenerOptions::new().name(name.clone()).create_sync().unwrap();
+        let ends = (Stream::connect(name).unwrap(), listener.accept().unwrap());
+        ends.0.set_nonblocking(true).unwrap();
+        ends.1.set_nonblocking(true).unwrap();
+        ends
+    }
+
+    /// A game's connection to Duvet with both its other ends, gone through a turn at a time.
+    struct Played {
+        link: Link,
+        game: Stream,
+        discord: Option<Stream>,
+    }
+
+    impl Played {
+        /// Relayed to a Discord, or answered by Duvet, with the game's handshake sent.
+        fn new(client_id: &str, relayed: bool) -> Self {
+            let (game, near) = pair();
+            let (discord, far) = if relayed { Some(pair()).unzip() } else { (None, None) };
+            let mut played = Self { link: Link::new(0, near, far, |_| None), game, discord };
+            played.game_sends(op::HANDSHAKE, json!({ "v": 1, "client_id": client_id }));
+            played
+        }
+
+        fn turn(&mut self) {
+            self.link.turn(&Arc::default(), &Arc::default()).unwrap();
+        }
+
+        /// A piece at a time, each read before the next: a socket's buffer may hold only a few KiB.
+        fn game_sends(&mut self, op: u32, payload: Value) {
+            for piece in encode_frame(op, &payload).chunks(4096) {
+                self.game.write_all(piece).unwrap();
+                self.turn();
+            }
+        }
+
+        fn discord_sends(&mut self, payload: Value) {
+            self.discord.as_mut().unwrap().write_all(&encode_frame(op::FRAME, &payload)).unwrap();
+            self.turn();
+        }
+
+        /// The messages the game got, since it last looked.
+        fn game_got(&mut self) -> Vec<Value> {
+            got(&mut self.game)
+        }
+
+        fn discord_got(&mut self) -> Vec<Value> {
+            got(self.discord.as_mut().unwrap())
+        }
+    }
+
+    fn got(end: &mut Stream) -> Vec<Value> {
+        let (mut all, mut buf) = (vec![], [0u8; 8192]);
+        while let Ok(n @ 1..) = end.read(&mut buf) {
+            all.extend_from_slice(&buf[..n]);
+        }
+        let mut frames = FrameReader::default();
+        let got = frames.push(&all).unwrap().into_iter().map(|(_, message)| message).collect();
+        assert!(!frames.pending(), "part of a frame");
+        got
+    }
+
+    fn set_activity(state: &str, nonce: &str) -> Value {
+        json!({ "cmd": "SET_ACTIVITY", "args": { "pid": 4242, "activity": { "state": state } }, "nonce": nonce })
+    }
+
+    /// The game's connection ends as Discord comes up, with `state` as its activity.
+    fn hand_over(client_id: &str, state: &str) {
+        let mut answered = Played::new(client_id, false);
+        answered.game_sends(op::FRAME, set_activity(state, "1"));
+        answered.link.carry();
+    }
+
+    /// The nonce of the activity Duvet sent Discord by itself, the last thing Discord got.
+    fn sent_again(discord_got: &[Value]) -> Option<String> {
+        let last = discord_got.last()?;
+        let nonce = last["nonce"].as_str().filter(|n| n.starts_with("duvet-"))?;
+        assert_eq!(*last, set_activity("Idle", nonce));
+        Some(nonce.into())
+    }
+
+    #[test]
+    fn a_game_handed_over_to_discord_has_its_activity_sent_there_once() {
+        hand_over("6091", "Idle");
+        let mut next = Played::new("6091", true);
+        // Not before Discord's READY.
+        assert_eq!(next.discord_got(), [json!({ "v": 1, "client_id": "6091" })]);
+        next.discord_sends(ready());
+        let nonce = sent_again(&next.discord_got()).unwrap();
+        assert_eq!(next.game_got(), [ready()]);
+        // Discord's answer isn't the game's; the one to the game's own next command is.
+        next.discord_sends(json!({ "cmd": "SET_ACTIVITY", "data": {}, "evt": null, "nonce": nonce }));
+        next.game_sends(op::FRAME, set_activity("Playing", "2"));
+        let reply = json!({ "cmd": "SET_ACTIVITY", "data": {}, "evt": null, "nonce": "2" });
+        next.discord_sends(reply.clone());
+        assert_eq!(next.game_got(), [reply]);
+        assert_eq!(next.discord_got(), [set_activity("Playing", "2")]);
+    }
+
+    #[test]
+    fn the_games_own_activity_goes_before_the_one_it_had() {
+        hand_over("6092", "Idle");
+        let mut next = Played::new("6092", true);
+        next.game_sends(op::FRAME, set_activity("Playing", "2"));
+        next.discord_sends(ready());
+        assert_eq!(sent_again(&next.discord_got()), None);
+        // The newer one is the one its next connection has.
+        next.link.carry();
+        let (kept, _) = carried().remove("6092").unwrap();
+        assert!(kept.for_discord && kept.args["activity"]["state"] == "Playing");
+    }
+
+    #[test]
+    fn duvets_frame_goes_between_two_of_the_games() {
+        hand_over("6093", "Idle");
+        let mut next = Played::new("6093", true);
+        let ping = encode_frame(op::PING, &json!("still there?"));
+        next.game.write_all(&ping[..10]).unwrap();
+        next.discord_sends(ready());
+        // Half of the game's ping went to Discord: nothing goes into it.
+        let mut buf = [0u8; 8192];
+        let shake = encode_frame(op::HANDSHAKE, &json!({ "v": 1, "client_id": "6093" }));
+        let n = next.discord.as_mut().unwrap().read(&mut buf).unwrap();
+        assert_eq!(buf[..n], [shake, ping[..10].to_vec()].concat());
+        next.game.write_all(&ping[10..]).unwrap();
+        next.turn();
+        let n = next.discord.as_mut().unwrap().read(&mut buf).unwrap();
+        assert_eq!(buf[..ping.len() - 10], ping[10..]);
+        assert!(sent_again(&[FrameReader::default().push(&buf[ping.len() - 10..n]).unwrap().remove(0).1]).is_some());
+    }
+
+    #[test]
+    fn duvets_frame_waits_for_the_end_of_discords_and_for_a_connection_it_keeps() {
+        hand_over("6098", "Idle");
+        let mut next = Played::new("6098", true);
+        next.discord_got();
+        // Discord's READY with half of an event after it.
+        let event = json!({ "cmd": "DISPATCH", "evt": "ACTIVITY_JOIN", "data": { "secret": "s" }, "nonce": null });
+        let bytes = encode_frame(op::FRAME, &event);
+        next.discord.as_mut().unwrap().write_all(&[encode_frame(op::FRAME, &ready()), bytes[..10].to_vec()].concat()).unwrap();
+        next.turn();
+        assert_eq!(next.discord_got(), Vec::<Value>::new());
+        next.discord.as_mut().unwrap().write_all(&bytes[10..]).unwrap();
+        next.turn();
+        assert!(sent_again(&next.discord_got()).is_some());
+        assert_eq!(next.game_got(), [ready(), event]);
+        // With Discord's close of the connection after it, nothing goes.
+        hand_over("6099", "Idle");
+        let mut closed = Played::new("6099", true);
+        closed.discord_got();
+        closed.discord.as_mut().unwrap().write_all(&[encode_frame(op::FRAME, &ready()), encode_frame(op::CLOSE, &json!({ "code": 4000 }))].concat()).unwrap();
+        closed.turn();
+        assert_eq!(closed.discord_got(), Vec::<Value>::new());
+    }
+
+    #[test]
+    fn an_activity_discord_didnt_take_isnt_sent_again() {
+        // Refused, never answered, and taken: whether its next connection sends it.
+        for (client_id, evt, again) in [("6094", Some(json!("ERROR")), false), ("6095", None, false), ("6096", Some(Value::Null), true)] {
+            hand_over(client_id, "Idle");
+            let mut next = Played::new(client_id, true);
+            next.discord_sends(ready());
+            let nonce = sent_again(&next.discord_got()).unwrap();
+            if let Some(evt) = evt {
+                next.discord_sends(json!({ "cmd": "SET_ACTIVITY", "data": { "code": 4000, "message": "no" }, "evt": evt, "nonce": nonce }));
+            }
+            next.link.carry();
+            let mut third = Played::new(client_id, true);
+            third.discord_sends(ready());
+            assert_eq!(sent_again(&third.discord_got()).is_some(), again, "{client_id}");
+            // Duvet shows it all the same.
+            assert_eq!(third.link.last_activity.unwrap().args["activity"]["state"], "Idle");
+        }
+    }
+
+    #[test]
+    fn nothing_longer_than_a_games_own_frame_is_sent_again() {
+        let room = MAX_FRAME - set_activity("", "1").to_string().len();
+        hand_over("6097", &"x".repeat(room));
+        let mut next = Played::new("6097", true);
+        next.discord_sends(ready());
+        assert_eq!(next.discord_got().len(), 1);
+    }
+
+    #[test]
+    fn what_discord_says_of_a_refusal_is_one_readable_line() {
+        assert_eq!(printable(&json!(4000)), "4000");
+        assert_eq!(printable(&json!("a\n\u{1b}[31mb")), "a??[31mb");
+        assert_eq!(printable(&json!("y".repeat(300))).len(), 200);
+        assert_eq!(printable(&json!({})), "?");
     }
 }
