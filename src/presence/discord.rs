@@ -14,8 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use interprocess::local_socket::Stream;
 use interprocess::local_socket::prelude::*;
-use interprocess::local_socket::{ListenerNonblockingMode, ListenerOptions, Stream};
+#[cfg(windows)]
+use interprocess::os::windows::named_pipe::{self, pipe_mode::Bytes};
 use serde_json::{Map, Value, json};
 
 use super::{fit_activity, images, ipc};
@@ -33,6 +35,8 @@ pub mod op {
 pub const MAX_FRAME: usize = 64 << 10;
 /// MAX_WAITING_BYTES: what may wait to go out on a socket that doesn't read it.
 const MAX_WAITING: usize = 1 << 20;
+/// What a Windows pipe of Discord's holds each way, and so Duvet's: the most it takes in one write.
+const PIPE_HOLDS: usize = 64 << 10;
 const RETRY_PIPE: Duration = Duration::from_secs(30);
 const DISCORD_CHECK: Duration = Duration::from_secs(5);
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -227,22 +231,78 @@ pub fn answer(cmd: Option<&str>, evt: &Value, nonce: &Value, args: &Value) -> Op
     }
 }
 
-fn pipe_name(index: u32) -> std::io::Result<interprocess::local_socket::Name<'static>> {
+/// Discord's pipe by its index: a named pipe's name on Windows, else a socket file's path.
+fn pipe(index: u32) -> String {
     if cfg!(windows) {
-        format!("discord-ipc-{index}").to_ns_name::<interprocess::local_socket::GenericNamespaced>()
+        format!("discord-ipc-{index}")
     } else {
-        format!("{}/discord-ipc-{index}", ipc::runtime_dir(|k| std::env::var(k).ok()).trim_end_matches('/')).to_fs_name::<interprocess::local_socket::GenericFilePath>()
+        format!("{}/discord-ipc-{index}", ipc::runtime_dir(|k| std::env::var(k).ok()).trim_end_matches('/'))
     }
+}
+
+fn socket_name(pipe: String) -> std::io::Result<interprocess::local_socket::Name<'static>> {
+    if cfg!(windows) {
+        pipe.to_ns_name::<interprocess::local_socket::GenericNamespaced>()
+    } else {
+        pipe.to_fs_name::<interprocess::local_socket::GenericFilePath>()
+    }
+}
+
+#[cfg(not(windows))]
+type Listener = interprocess::local_socket::Listener;
+#[cfg(windows)]
+type Listener = named_pipe::PipeListener<Bytes, Bytes>;
+
+/// A listener on `pipe`, non-blocking, and its connections too.
+#[cfg(not(windows))]
+fn listen(pipe: String) -> std::io::Result<Listener> {
+    use interprocess::local_socket::{ListenerNonblockingMode, ListenerOptions};
+    ListenerOptions::new().name(socket_name(pipe)?).try_overwrite(true).nonblocking(ListenerNonblockingMode::Both).create_sync()
+}
+
+/// On Windows with a pipe as large as Discord's, which the crate's local sockets don't ask for: a frame goes into it
+/// whole or not at all, and Discord's library drops the connection over one that isn't all there.
+#[cfg(windows)]
+fn listen(pipe: String) -> std::io::Result<Listener> {
+    let holds = PIPE_HOLDS as u32;
+    named_pipe::PipeListenerOptions::new().path(format!(r"\\.\pipe\{pipe}")).nonblocking(true).input_buffer_size_hint(holds).output_buffer_size_hint(holds).create_duplex()
+}
+
+#[cfg(not(windows))]
+fn accept(from: &Listener) -> std::io::Result<Stream> {
+    from.accept()
+}
+#[cfg(windows)]
+fn accept(from: &Listener) -> std::io::Result<Stream> {
+    from.accept().map(|pipe| named_pipe::local_socket::Stream::from(pipe).into())
+}
+
+/// What a non-blocking end has to read: WouldBlock when nothing is there, 0 bytes once the other end is gone. On Windows
+/// the crate gives 0 bytes for both, so the pipe is asked first.
+fn read_now(from: &mut Stream, buf: &mut [u8]) -> std::io::Result<usize> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows::Win32::{Foundation::HANDLE, System::Pipes::PeekNamedPipe};
+        let Stream::NamedPipe(pipe) = &*from;
+        let mut there = 0;
+        // SAFETY: the handle is the stream's own, open while it's borrowed.
+        let open = unsafe { PeekNamedPipe(HANDLE(pipe.as_handle().as_raw_handle()), None, 0, None, Some(&mut there), None) }.is_ok();
+        if open && there == 0 {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+    }
+    from.read(buf)
 }
 
 /// The first of Discord's pipes (1 to 9) that answers, non-blocking.
 fn find_discord() -> Option<Stream> {
-    (1..=9).find_map(|n| pipe_name(n).and_then(Stream::connect).ok()).filter(|s| s.set_nonblocking(true).is_ok())
+    (1..=9).find_map(|n| socket_name(pipe(n)).and_then(Stream::connect).ok()).filter(|s| s.set_nonblocking(true).is_ok())
 }
 
 /// freeToListen on discord-ipc-0 (ipc.rs's, a second at most).
 fn free_to_listen() -> bool {
-    pipe_name(0).map(|n| ipc::free_to_listen(n, !cfg!(windows))).unwrap_or(false)
+    socket_name(pipe(0)).map(|n| ipc::free_to_listen(n, !cfg!(windows))).unwrap_or(false)
 }
 
 /// The pipe while it's wanted: its stop, and the connections answered here (which Discord coming up ends).
@@ -297,7 +357,7 @@ fn serve(stop: Arc<AtomicBool>) {
             return;
         }
         if free_to_listen() {
-            match pipe_name(0).and_then(|n| ListenerOptions::new().name(n).try_overwrite(true).nonblocking(ListenerNonblockingMode::Both).create_sync()) {
+            match listen(pipe(0)) {
                 Ok(l) => break l,
                 Err(e) => log::warn!("[Discord IPC] can't listen: {e}"),
             }
@@ -312,7 +372,7 @@ fn serve(stop: Arc<AtomicBool>) {
     let mut last_check = Instant::now();
     static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
     while !stop.load(Ordering::SeqCst) {
-        match listener.accept() {
+        match accept(&listener) {
             Ok(stream) => {
                 let id = NEXT.fetch_add(1, Ordering::SeqCst);
                 let (stop, answered) = (stop.clone(), answered.clone());
@@ -359,8 +419,9 @@ impl Outbox {
 
     fn flush(&mut self, to: &mut Stream) -> std::io::Result<()> {
         while !self.waiting.is_empty() {
-            match to.write(&self.waiting) {
-                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            match to.write(&self.waiting[..self.waiting.len().min(PIPE_HOLDS)]) {
+                // A Windows pipe without the room for it: it goes once its reader made some.
+                Ok(0) => return Ok(()),
                 Ok(n) => {
                     self.waiting.drain(..n);
                 }
@@ -514,7 +575,7 @@ impl Link {
     fn turn(&mut self, answered_list: &Arc<Mutex<Vec<(u64, Arc<AtomicBool>)>>>, end: &Arc<AtomicBool>) -> Result<bool, &'static str> {
         let mut idle = true;
         let mut buf = [0u8; 8192];
-        match self.game.read(&mut buf) {
+        match read_now(&mut self.game, &mut buf) {
             Ok(0) => return Err("it closed"),
             Ok(n) => {
                 idle = false;
@@ -537,7 +598,7 @@ impl Link {
     /// What Discord sent, on to the game; Discord's end hands the game to Duvet when it can (discordClosed).
     fn pump_discord(&mut self, buf: &mut [u8], answered_list: &Arc<Mutex<Vec<(u64, Arc<AtomicBool>)>>>, end: &Arc<AtomicBool>) -> Option<&'static str> {
         let (discord, _, frames) = self.discord.as_mut()?;
-        match discord.read(buf) {
+        match read_now(discord, buf) {
             Ok(0) => self.discord_closed(answered_list, end),
             Ok(n) => {
                 if !self.discord_unclear {
@@ -829,17 +890,11 @@ mod tests {
     /// Both ends of a connection, as a game and Duvet, or Duvet and Discord, have them.
     fn pair() -> (Stream, Stream) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let name = format!("duvet-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let name = if cfg!(windows) {
-            name.to_ns_name::<interprocess::local_socket::GenericNamespaced>()
-        } else {
-            std::env::temp_dir().join(name).to_fs_name::<interprocess::local_socket::GenericFilePath>().map(|n| n.into_owned())
-        }
-        .unwrap();
-        let listener = ListenerOptions::new().name(name.clone()).create_sync().unwrap();
-        let ends = (Stream::connect(name).unwrap(), listener.accept().unwrap());
+        let pipe = format!("duvet-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
+        let pipe = if cfg!(windows) { pipe } else { std::env::temp_dir().join(pipe).display().to_string() };
+        let listener = listen(pipe.clone()).unwrap();
+        let ends = (Stream::connect(socket_name(pipe).unwrap()).unwrap(), accept(&listener).unwrap());
         ends.0.set_nonblocking(true).unwrap();
-        ends.1.set_nonblocking(true).unwrap();
         ends
     }
 
@@ -915,6 +970,48 @@ mod tests {
         let nonce = last["nonce"].as_str().filter(|n| n.starts_with("duvet-"))?;
         assert_eq!(*last, set_activity("Idle", nonce));
         Some(nonce.into())
+    }
+
+    #[test]
+    fn a_connection_lasts_while_its_game_says_nothing() {
+        let Played { mut link, game, discord } = Played::new("6090", true);
+        let mut turn = || link.turn(&Arc::default(), &Arc::default());
+        assert_eq!(turn(), Ok(true));
+        drop(game);
+        // A Windows pipe closes a moment after.
+        let until = Instant::now() + Duration::from_secs(5);
+        while turn() == Ok(true) && Instant::now() < until {}
+        assert_eq!(turn(), Err("it closed"));
+        drop(discord);
+    }
+
+    #[test]
+    fn what_a_reader_has_no_room_for_waits_for_it() {
+        let (mut game, mut near) = pair();
+        let mut out = Outbox::default();
+        let all: Vec<u8> = (0..MAX_WAITING).map(|i| (i / 251) as u8).collect();
+        assert!(out.send(&all));
+        out.flush(&mut near).unwrap();
+        assert!(!out.waiting.is_empty());
+        let (mut got, mut buf) = (vec![], [0u8; 8192]);
+        while got.len() < all.len() {
+            let n = read_now(&mut game, &mut buf).unwrap();
+            got.extend_from_slice(&buf[..n]);
+            out.flush(&mut near).unwrap();
+        }
+        assert!(got == all);
+    }
+
+    /// Discord's library reads a frame's length, then its JSON, and drops the connection unless it's all there.
+    #[cfg(windows)]
+    #[test]
+    fn a_frame_is_there_whole_for_a_windows_game() {
+        let (mut game, mut near) = pair();
+        let frame = encode_frame(op::FRAME, &json!("x".repeat(60 << 10)));
+        let mut out = Outbox::default();
+        assert!(out.send(&frame));
+        out.flush(&mut near).unwrap();
+        assert_eq!(game.read(&mut vec![0; 2 * MAX_FRAME]).unwrap(), frame.len());
     }
 
     #[test]
