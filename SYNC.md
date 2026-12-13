@@ -1,8 +1,8 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `4f715d3` (dev,
-2026-12-09, version 1.2.34): 244 in all, the 86 merges into `dev`, the 27 merges inside a pull request, and the 131
-commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `eb6be97` (dev,
+2026-12-13): 248 in all, the 87 merges into `dev`, the 28 merges inside a pull request, and the 133 commits they bring.
+Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -285,3 +285,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 242 | 037b5fd | merge #877 | merge | abc44cf | ✅ #467 |
 | 243 | 1312177 | #878 | version | 1.2.34 | ✅ #469 (`APP_VERSION` 1.2.34) |
 | 244 | 4f715d3 | merge #879 | merge | 1312177 | ✅ #469, with the version |
+| 245 | 71e0bad | #609 | app, tests | the activity of a game Duvet hands over to Discord is sent there once, on the game's next connection, as the game may not send it again: after Discord's READY, between two frames each way, under a nonce of Duvet's own, whose answer is kept from the game (`AnswerFilter`); not one the game sent anew, one Discord didn't take, nor one longer than a game's frame may be | ✅ #476 |
+| 246 | 033c6df | #609 | tests | the tests' game sends a long frame whole, whatever its socket takes at once | ✅ #476 (`game_sends`, a piece at a time) |
+| 247 | 822d81e | merge in #802 | merge | dev into the branch, no conflict | ➖ |
+| 248 | eb6be97 | merge #802 | merge | 71e0bad and 033c6df | ✅ #476 |
