@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `4199e99` (dev,
-2026-12-14, version 1.2.36): 254 in all, the 90 merges into `dev`, the 28 merges inside a pull request, and the 136
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `95517f8` (dev,
+2026-12-14, version 1.2.37): 258 in all, the 92 merges into `dev`, the 28 merges inside a pull request, and the 138
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -295,3 +295,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 252 | a7e12f6 | merge #886 | merge | 09551b4 | ✅ #491 |
 | 253 | 7cfaadd | #887 | version | 1.2.36 | ✅ #494 (`APP_VERSION` 1.2.36) |
 | 254 | 4199e99 | merge #888 | merge | 7cfaadd | ✅ #494, with the version |
+| 255 | 372c179 | #890 | app, tests | a conversation's group is opened once a view, as it's mounted: an effect read its ID off an object each message, presence and profile replaces, so each opened it again, with two requests for its members' identities | ➖ the port opens a conversation in the engine once an engine session (`open_in_engine`) |
+| 256 | 92c9975 | merge #891 | merge | 372c179 | ➖ |
+| 257 | 92179d2 | #892 | version | 1.2.37 | ✅ #497 (`APP_VERSION` 1.2.37) |
+| 258 | 95517f8 | merge #893 | merge | 92179d2 | ✅ #497, with the version |
