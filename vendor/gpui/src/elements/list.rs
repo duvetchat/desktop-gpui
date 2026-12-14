@@ -375,6 +375,7 @@ impl ListState {
         } else {
             let mut cursor = state.items.cursor::<ListItemSummary>(());
             cursor.seek(&Count(ix + 1), Bias::Right);
+            let unmeasured = cursor.start().unrendered_count;
             let bottom = cursor.start().height + padding.top;
             let goal_top = px(0.).max(bottom - height + padding.bottom);
 
@@ -382,7 +383,14 @@ impl ListState {
             let start_ix = cursor.start().count;
             let start_item_top = cursor.start().height;
 
-            if start_ix >= scroll_top.item_ix {
+            // duvet: an item not laid out yet has no height, so where `ix` reaches the list's bottom
+            // is known only with every item from there to `ix` measured. Past one that isn't, `ix`
+            // goes to the list's top: GPUI 0.2.2 stopped short of it by the height of those items.
+            cursor.seek(&Count(start_ix.max(scroll_top.item_ix)), Bias::Right);
+            if cursor.start().unrendered_count < unmeasured {
+                scroll_top.item_ix = ix;
+                scroll_top.offset_in_item = px(0.);
+            } else if start_ix >= scroll_top.item_ix {
                 scroll_top.item_ix = start_ix;
                 scroll_top.offset_in_item = goal_top - start_item_top;
             }
@@ -1388,5 +1396,76 @@ mod test {
         }
         // Its end, which it follows again, 100 items on.
         assert_eq!(scrolls, 11);
+    }
+
+    #[gpui::test]
+    fn test_reveal_an_item_past_unmeasured_items(cx: &mut TestAppContext) {
+        use crate::{
+            AppContext, Context, Element, IntoElement, ListOffset, ListState, Pixels, Render,
+            Styled, VisualTestContext, Window, div, list, point, px, size,
+        };
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(10.)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+        // Ten items show, and as many are measured on each side of them.
+        fn draw(state: &ListState, cx: &mut VisualTestContext) {
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
+                cx.new(|_| TestView(state.clone()))
+            });
+        }
+        fn top(state: &ListState) -> (usize, Pixels) {
+            let top = state.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        }
+        fn start(state: &ListState) {
+            state.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+        }
+
+        let cx = cx.add_empty_window();
+        let state = ListState::new(100, crate::ListAlignment::Bottom, px(50.));
+        start(&state);
+        draw(&state, cx);
+
+        // Items 20 to 60 aren't measured: item 60 goes to the top, and stays there once they're
+        // laid out around it.
+        state.scroll_to_reveal_item(60);
+        draw(&state, cx);
+        assert_eq!(top(&state), (60, px(0.)));
+        // Every item to 75 is measured now: it goes to the bottom, after the ten that fit. One in
+        // view moves nothing.
+        state.scroll_to_reveal_item(75);
+        assert_eq!(top(&state), (65, px(10.)));
+        draw(&state, cx);
+        state.scroll_to_reveal_item(70);
+        assert_eq!(top(&state), (65, px(10.)));
+
+        // Items 20 to 49 still aren't. An item with those that fit over it measured goes to the
+        // bottom past them, and one without them to the top.
+        start(&state);
+        draw(&state, cx);
+        state.scroll_to_reveal_item(70);
+        assert_eq!(top(&state), (60, px(10.)));
+        start(&state);
+        draw(&state, cx);
+        state.scroll_to_reveal_item(55);
+        assert_eq!(top(&state), (55, px(0.)));
+
+        // The last item fits with those over it: the list is at its end, and follows it.
+        start(&state);
+        draw(&state, cx);
+        state.scroll_to_reveal_item(99);
+        draw(&state, cx);
+        assert_eq!(top(&state), (100, px(0.)));
     }
 }

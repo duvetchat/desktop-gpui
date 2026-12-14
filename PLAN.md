@@ -50,7 +50,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   1.3 KB, and Settings → Attachments, its rows all laid out, kept over 15 MB in the two frames for the window's life
   (#448). A list's scroll by the wheel or the keys stops at the last row it measured, and its next layout measures on
   from there, at least what shows on each side (`StateInner::scroll_within_measured`): 0.2.2 counted a row not laid out
-  yet as 0 px, so one scroll past the 800 px measured above the reader went over a page that had just come (#462).
+  yet as 0 px, so one scroll past the 800 px measured above the reader went over a page that had just come (#462). For
+  the same reason `ListState::scroll_to_reveal_item` stopped short of an item past rows not laid out yet: it goes to the
+  list's top now (#482).
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which
