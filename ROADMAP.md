@@ -227,3 +227,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ On Windows every game's connection to `discord-ipc-0` ended as it began, and an answer over 512 bytes never went ([#476](https://github.com/duvetchat/desktop-gpui/pull/476))
 - ✅ A scroll over a page of messages that had just come went past every one of them to its other end ([#479](https://github.com/duvetchat/desktop-gpui/pull/479))
 - ✅ Going to a message far below what shows, by a jump or the keys, stopped a screen down, short of it ([#483](https://github.com/duvetchat/desktop-gpui/pull/483))
+- ✅ A room opened at its «new messages» line let go of the messages under it after a second, and fetched them again as its reader went down ([#487](https://github.com/duvetchat/desktop-gpui/pull/487))
