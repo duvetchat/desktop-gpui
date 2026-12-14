@@ -370,6 +370,10 @@ impl AppView {
             }
         }
         if moved {
+            // Its reader reads on down from the line, whichever way they went before it (rest_list, #488).
+            if let Some(v) = self.pane_lists.get_mut(pane) {
+                v.headed = false;
+            }
             // The next frame reads where the list went: GPUI takes a list back to its end when what's below the line fits.
             r.at_bottom = false;
             window.request_animation_frame();

@@ -69,11 +69,12 @@ pub struct PaneList {
     pub(crate) reveal_edit: Option<String>,
     /// Its rows as the list drew them last: what the steps and keyboard navigation go through.
     rows: Rc<Vec<Row>>,
-    /// The window (#865): the way its reader goes, from the wheel and the keys (set first as the visit is placed,
-    /// `headed`); what the list was as it last moved or changed, since when, and whether its window was tried since, as
-    /// it keeps only its window once that stood WINDOW_REST_MS; and whether a timer to draw it again then is out.
+    /// The window (#865): the way its reader goes, from the wheel and the keys (set first as the visit is placed, and
+    /// again as its list goes to its line, `headed`); what the list was as it last moved or changed, since when, and
+    /// whether its window was tried since, as it keeps only its window once that stood WINDOW_REST_MS; and whether a
+    /// timer to draw it again then is out.
     heading: Heading,
-    headed: bool,
+    pub(crate) headed: bool,
     rest: Option<(Rest, std::time::Instant, bool)>,
     rest_timer: bool,
     /// A page landed and the rows behind its reader are still to go (#871), on a frame that laid the page out.
@@ -3919,6 +3920,19 @@ mod tests {
         assert!(rest.contains("v.heading = if following { Heading::Up } else { Heading::Down };"));
         // With messages 30 to 35 of 54 in view, every one below stays.
         assert_eq!(window_rows(54, 29, 34, Heading::Down, false, |_| false, WINDOW_MARGIN), Some((27, 53)));
+    }
+
+    // #488: a line placed later in the visit (messages that came while the window was away), or as the panes show again,
+    // took the list to it with its reader's way still up, from the bottom, and the list let go of what was under it.
+    #[test]
+    fn a_list_that_goes_to_its_line_turns_its_reader_down() {
+        let reads = source(include_str!("reads.rs"));
+        let code = &reads[..reads.find("mod tests {").unwrap()];
+        let after = &code[code.find("    pub(crate) fn read_after_rows(").unwrap()..];
+        assert!(after.contains("if moved {\n            // Its reader reads on down from the line, whichever way they went before it (rest_list, #488).\n            if let Some(v) = self.pane_lists.get_mut(pane) {\n                v.headed = false;"));
+        // rest_list sets the way from there, later in the same frame.
+        let view = source(include_str!("view.rs"));
+        assert!(view.find("self.read_after_rows(pane, room_id,").unwrap() < view.find("self.rest_list(pane, room_id, &rows,").unwrap());
     }
 
     // #876: a press gives the list the focus, and its stop kept every row between it and the reader in the window. Only
