@@ -894,10 +894,11 @@ impl AppView {
         let Some(v) = self.pane_lists.get_mut(pane) else { return };
         let following = v.list.logical_scroll_top().item_ix >= v.list.item_count();
         let at_bottom = following || from_bottom(&v.list) <= px(AT_BOTTOM);
-        // Placed at its bottom, the reader can only go up; at its line, a jump or a place kept, they read on down.
+        // Placed at its bottom, the reader can only go up; at its line, a jump or a place kept, they read on down. That
+        // frame hasn't laid the list out, and from_bottom says 0 px without its heights (#484).
         if placed && !v.headed {
             v.headed = true;
-            v.heading = if at_bottom { Heading::Up } else { Heading::Down };
+            v.heading = if following { Heading::Up } else { Heading::Down };
         }
         let top = v.list.logical_scroll_top();
         let state = Rest { top: (top.item_ix, f32::from(top.offset_in_item)), shape: v.shape, first: v.first.clone(), last: v.last.clone(), loading, editing, thread, placed, alone };
@@ -3901,6 +3902,23 @@ mod tests {
         // The rest keeps WINDOW_MARGIN ahead, as before.
         assert!(rest.contains("cut_to_window(&v.list, rows, v.heading, at_bottom, focus, WINDOW_MARGIN, chat, cx);"));
         assert!(code.contains("let Some(kept) = window_rows(rows.len(), first, last, heading, at_bottom, stays, ahead) else { return };"));
+    }
+
+    // #484: the visit is placed on a frame that hasn't laid its list out, where a reader put at their line counted as at
+    // its bottom, going up: a second later the list let go of the messages they were about to read.
+    #[test]
+    fn a_reader_placed_at_their_line_goes_down() {
+        use super::{ABOVE, AT_BOTTOM, Heading, WINDOW_MARGIN, from_bottom, window_rows};
+        use gpui::{ListAlignment, ListOffset, ListState, px};
+        let list = ListState::new(ABOVE + 54 + 1, ListAlignment::Bottom, px(800.));
+        list.scroll_to(ListOffset { item_ix: ABOVE + 29, offset_in_item: px(0.) });
+        assert!(from_bottom(&list) <= px(AT_BOTTOM));
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let rest = &code[code.find("    fn rest_list(").unwrap()..code.find("    fn room_view(").unwrap()];
+        assert!(rest.contains("v.heading = if following { Heading::Up } else { Heading::Down };"));
+        // With messages 30 to 35 of 54 in view, every one below stays.
+        assert_eq!(window_rows(54, 29, 34, Heading::Down, false, |_| false, WINDOW_MARGIN), Some((27, 53)));
     }
 
     // #876: a press gives the list the focus, and its stop kept every row between it and the reader in the window. Only
