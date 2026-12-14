@@ -1,8 +1,8 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `a7e12f6` (dev,
-2026-12-14): 252 in all, the 89 merges into `dev`, the 28 merges inside a pull request, and the 135 commits they bring.
-Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `4199e99` (dev,
+2026-12-14, version 1.2.36): 254 in all, the 90 merges into `dev`, the 28 merges inside a pull request, and the 136
+commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -293,3 +293,5 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 250 | 339979a | merge #882 | merge | c827418 | ✅ #478, with the version |
 | 251 | 09551b4 | #884, #885 | app, tests | a line placed later in the visit (messages that came while the window was away) is gone to as a visit opens on one: nothing counts as read, and the window lets go of nothing, until the list is there, and from there its reader goes down. It waits for a hidden page to show, whose last message read stays in the list meanwhile; and what comes to a reader at the bottom without taking them down to it turns them down | ✅ #491 (`read_after_rows`, the Friends view's return too). A window that's away draws nothing here, so nothing goes from its list, nor counts as read, until it's back at the line; and on screen without the focus the port's list follows its end, where nothing is left under its reader to go |
 | 252 | a7e12f6 | merge #886 | merge | 09551b4 | ✅ #491 |
+| 253 | 7cfaadd | #887 | version | 1.2.36 | ✅ #494 (`APP_VERSION` 1.2.36) |
+| 254 | 4199e99 | merge #888 | merge | 7cfaadd | ✅ #494, with the version |
