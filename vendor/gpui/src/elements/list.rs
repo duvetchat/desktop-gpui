@@ -206,6 +206,9 @@ struct Count(usize);
 #[derive(Clone, Debug, Default)]
 struct Height(Pixels);
 
+/// duvet: a place in the list by how many of the items before it aren't measured.
+struct Unmeasured(usize);
+
 impl ListState {
     /// Construct a new list state, for storage on a view.
     ///
@@ -499,26 +502,8 @@ impl StateInner {
             return;
         }
 
-        let padding = self.last_padding.unwrap_or_default();
-        let scroll_max =
-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
-
-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.logical_scroll_top = None;
-        } else {
-            let (start, ..) =
-                self.items
-                    .find::<ListItemSummary, _>((), &Height(new_scroll_top), Bias::Right);
-            let item_ix = start.count;
-            let offset_in_item = new_scroll_top - start.height;
-            self.logical_scroll_top = Some(ListOffset {
-                item_ix,
-                offset_in_item,
-            });
-        }
+        let new_scroll_top = self.scroll_top(scroll_top) - delta.y;
+        self.scroll_within_measured(scroll_top, new_scroll_top, height);
 
         if self.scroll_handler.is_some() {
             let visible_range = self.visible_range(height, scroll_top);
@@ -557,6 +542,44 @@ impl StateInner {
             Bias::Right,
         );
         start.height + logical_scroll_top.offset_in_item
+    }
+
+    /// duvet: scrolls from `from` to `scroll_top`, in the heights measured so far, within the
+    /// list's ends and the items measured around `from`: the layout that follows measures on from
+    /// there. An item not laid out yet has no height, so GPUI 0.2.2 went over every one of them as
+    /// a scroll passed the last one measured.
+    fn scroll_within_measured(&mut self, from: &ListOffset, scroll_top: Pixels, height: Pixels) {
+        let (from, ..) =
+            self.items
+                .find::<ListItemSummary, _>((), &Count(from.item_ix), Bias::Right);
+        let around = Unmeasured(from.unrendered_count);
+        let (first, ..) = self
+            .items
+            .find::<ListItemSummary, _>((), &around, Bias::Left);
+        let (last, _, unmeasured) = self
+            .items
+            .find::<ListItemSummary, _>((), &around, Bias::Right);
+        if first.height == last.height {
+            return;
+        }
+
+        let padding = self.last_padding.unwrap_or_default();
+        let at_end = unmeasured.is_none();
+        let bottom = if at_end { padding.bottom } else { px(0.) };
+        let scroll_max = (last.height + padding.top + bottom - height).max(first.height);
+        let scroll_top = scroll_top.max(first.height).min(scroll_max);
+
+        if self.alignment == ListAlignment::Bottom && at_end && scroll_top == scroll_max {
+            self.logical_scroll_top = None;
+        } else {
+            let (start, ..) =
+                self.items
+                    .find::<ListItemSummary, _>((), &Height(scroll_top), Bias::Right);
+            self.logical_scroll_top = Some(ListOffset {
+                item_ix: start.count,
+                offset_in_item: scroll_top - start.height,
+            });
+        }
     }
 
     fn layout_all_items(
@@ -617,6 +640,8 @@ impl StateInner {
         let mut max_item_width = px(0.);
         let mut scroll_top = self.logical_scroll_top();
         let mut rendered_focused_item = false;
+        // duvet: what shows, at least, so that a scroll by a page stays within what's measured.
+        let overdraw = self.overdraw.max(available_height);
 
         let available_item_space = size(
             available_width.map_or(AvailableSpace::MinContent, |width| {
@@ -631,7 +656,7 @@ impl StateInner {
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
         for (ix, item) in cursor.by_ref().enumerate() {
             let visible_height = rendered_height - scroll_top.offset_in_item;
-            if visible_height >= available_height + self.overdraw {
+            if visible_height >= available_height + overdraw {
                 break;
             }
 
@@ -719,7 +744,7 @@ impl StateInner {
 
         // Measure items in the leading overdraw
         let mut leading_overdraw = scroll_top.offset_in_item;
-        while leading_overdraw < self.overdraw {
+        while leading_overdraw < overdraw {
             cursor.prev();
             if let Some(item) = cursor.item() {
                 let size = if let ListItem::Measured { size, .. } = item {
@@ -873,30 +898,15 @@ impl StateInner {
         let Some(bounds) = self.last_layout_bounds else {
             return;
         };
-        let height = bounds.size.height;
 
-        let padding = self.last_padding.unwrap_or_default();
         let content_height = self.items.summary().height;
-        let scroll_max = (content_height + padding.top + padding.bottom - height).max(px(0.));
         let drag_offset =
             // if dragging the scrollbar, we want to offset the point if the height changed
             content_height - self.scrollbar_drag_start_height.unwrap_or(content_height);
-        let new_scroll_top = (point.y - drag_offset).abs().max(px(0.)).min(scroll_max);
+        let new_scroll_top = (point.y - drag_offset).abs();
 
-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.logical_scroll_top = None;
-        } else {
-            let (start, _, _) =
-                self.items
-                    .find::<ListItemSummary, _>((), &Height(new_scroll_top), Bias::Right);
-
-            let item_ix = start.count;
-            let offset_in_item = new_scroll_top - start.height;
-            self.logical_scroll_top = Some(ListOffset {
-                item_ix,
-                offset_in_item,
-            });
-        }
+        let scroll_top = self.logical_scroll_top();
+        self.scroll_within_measured(&scroll_top, new_scroll_top, bounds.size.height);
     }
 }
 
@@ -1180,6 +1190,12 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
     }
 }
 
+impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Unmeasured {
+    fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
+        self.0.partial_cmp(&other.unrendered_count).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod test {
 
@@ -1283,5 +1299,94 @@ mod test {
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 0);
         assert_eq!(offset.offset_in_item, px(0.));
+    }
+
+    #[gpui::test]
+    fn test_scroll_stops_before_unmeasured_items(cx: &mut TestAppContext) {
+        use crate::{
+            AppContext, Context, Element, IntoElement, ListOffset, ListState, Pixels, Render,
+            Styled, VisualTestContext, Window, div, list, point, px, size,
+        };
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(10.)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+        // Ten items show, and as many are measured on each side of them.
+        fn draw(state: &ListState, cx: &mut VisualTestContext) {
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
+                cx.new(|_| TestView(state.clone()))
+            });
+        }
+        fn wheel(by: f32, cx: &mut VisualTestContext) {
+            cx.simulate_event(ScrollWheelEvent {
+                position: point(px(1.), px(1.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+        }
+        fn top(state: &ListState) -> (usize, Pixels) {
+            let top = state.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        }
+
+        let cx = cx.add_empty_window();
+        let state = ListState::new(30, crate::ListAlignment::Bottom, px(50.));
+        state.scroll_to(ListOffset {
+            item_ix: 1,
+            offset_in_item: px(0.),
+        });
+        draw(&state, cx);
+
+        // A page goes in under the first item, which was measured: one long scroll up goes no
+        // further than the items measured since, and each one goes on from there.
+        state.splice(1..1, 100);
+        draw(&state, cx);
+        assert_eq!(top(&state), (101, px(0.)));
+        wheel(5000., cx);
+        assert_eq!(top(&state), (91, px(0.)));
+        draw(&state, cx);
+        wheel(5000., cx);
+        assert_eq!(top(&state), (81, px(0.)));
+        draw(&state, cx);
+        // Over items measured already it goes as far as it's asked to.
+        wheel(-195., cx);
+        assert_eq!(top(&state), (100, px(5.)));
+        draw(&state, cx);
+        wheel(35., cx);
+        assert_eq!(top(&state), (97, px(0.)));
+        // A place in the heights stops there too, at the first item measured when item 81 was at
+        // the top.
+        draw(&state, cx);
+        state.set_offset_from_scrollbar(point(px(0.), px(0.)));
+        assert_eq!(top(&state), (71, px(0.)));
+
+        // The same down, past a page that goes in over the last item.
+        let state = ListState::new(30, crate::ListAlignment::Bottom, px(50.));
+        draw(&state, cx);
+        wheel(100., cx);
+        draw(&state, cx);
+        assert_eq!(top(&state), (10, px(0.)));
+        state.splice(29..29, 100);
+        draw(&state, cx);
+        wheel(-5000., cx);
+        assert_eq!(top(&state), (20, px(0.)));
+        let mut scrolls = 1;
+        while state.logical_scroll_top().item_ix < state.item_count() {
+            let before = state.logical_scroll_top().item_ix;
+            draw(&state, cx);
+            wheel(-5000., cx);
+            let after = state.logical_scroll_top().item_ix;
+            assert!(after == state.item_count() || after == before + 10);
+            scrolls += 1;
+        }
+        // Its end, which it follows again, 100 items on.
+        assert_eq!(scrolls, 11);
     }
 }

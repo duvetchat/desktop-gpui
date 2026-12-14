@@ -48,7 +48,9 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   copied nothing (#430). A frame's map and list of element states give back their room once it's four times what the
   frame used (`Frame::clear`): each state is kept by its element's whole id, a `SmallVec` of 32 `ElementId`s of about
   1.3 KB, and Settings → Attachments, its rows all laid out, kept over 15 MB in the two frames for the window's life
-  (#448).
+  (#448). A list's scroll by the wheel or the keys stops at the last row it measured, and its next layout measures on
+  from there, at least what shows on each side (`StateInner::scroll_within_measured`): 0.2.2 counted a row not laid out
+  yet as 0 px, so one scroll past the 800 px measured above the reader went over a page that had just come (#462).
 - Screenshots: `tools/shot.sh <out.png> [seconds] [VAR=value…] [-- link]` runs the app in a headless sway:
   `target/debug/duvet-desktop`, or the binary `DUVET_BIN` names. Without a local build, CI's Linux build of a pull
   request (ci.yml's artifact `duvet-desktop-linux`, kept a day; the head merged into `main`, as CI builds it), which

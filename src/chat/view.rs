@@ -517,24 +517,26 @@ const LINE_STEP: f32 = 40.;
 const PAGE_STEP: f32 = 0.875;
 
 /// Where a key's scroll takes a list whose top is `now` px down its content, `height` px of which show and `max` px of
-/// which are past what shows: within its ends.
-fn scrolled_to(s: ListScroll, now: gpui::Pixels, height: gpui::Pixels, max: gpui::Pixels) -> gpui::Pixels {
+/// which are past what shows: within its ends. None for Home and End, which go by the list's items.
+fn scrolled_to(s: ListScroll, now: gpui::Pixels, height: gpui::Pixels, max: gpui::Pixels) -> Option<gpui::Pixels> {
     let to = match s {
         ListScroll::Line(down) => now + if down { px(LINE_STEP) } else { -px(LINE_STEP) },
         ListScroll::Page(down) => now + if down { height * PAGE_STEP } else { -(height * PAGE_STEP) },
-        ListScroll::End(down) => if down { max } else { px(0.) },
+        ListScroll::End(_) => return None,
     };
-    to.min(max).max(px(0.))
+    Some(to.min(max).max(px(0.)))
 }
 
 /// A key's scroll, made as the wheel's is (set_offset_from_scrollbar keeps the list within its ends, and following its
 /// end again once it's there), from where the list shows now: its end while it follows it, its logical top past its
-/// last item then.
+/// last item then. It stops where the rows aren't measured yet, so Home and End name the item they go to.
 fn scroll_list(list: &ListState, s: ListScroll) {
     let max = list.max_offset_for_scrollbar().height;
     let now = (-list.scroll_px_offset_for_scrollbar().y).min(max);
-    let to = scrolled_to(s, now, list.viewport_bounds().size.height, max);
-    list.set_offset_from_scrollbar(gpui::point(px(0.), -to));
+    match scrolled_to(s, now, list.viewport_bounds().size.height, max) {
+        Some(to) => list.set_offset_from_scrollbar(gpui::point(px(0.), -to)),
+        None => list.scroll_to(gpui::ListOffset { item_ix: if s == ListScroll::End(true) { list.item_count() } else { 0 }, offset_in_item: px(0.) }),
+    }
 }
 
 /// The items a list shows by the heights it measured, from the one at its top to the last whose top is above its
@@ -3774,8 +3776,8 @@ mod tests {
     // stays the box's, and a key with a modifier scrolls nothing.
     #[test]
     fn the_keys_the_row_leaves_scroll_the_list_as_the_browser_does() {
-        use super::{ListScroll, pages_for, scroll_key, scrolled_to};
-        use gpui::px;
+        use super::{ListScroll, pages_for, scroll_key, scroll_list, scrolled_to};
+        use gpui::{ListAlignment, ListState, px};
         let key = |k: &str| gpui::Keystroke::parse(k).expect("a keystroke");
         assert_eq!(scroll_key(&key("pageup"), false), Some(ListScroll::Page(false)));
         assert_eq!(scroll_key(&key("pagedown"), false), Some(ListScroll::Page(true)));
@@ -3791,12 +3793,16 @@ mod tests {
             assert_eq!(scroll_key(&key(k), true), None, "{k} on a button of the bar");
         }
         let (height, max) = (px(400.), px(1000.));
-        assert_eq!(scrolled_to(ListScroll::Line(true), px(100.), height, max), px(140.));
-        assert_eq!(scrolled_to(ListScroll::Line(false), px(10.), height, max), px(0.));
-        assert_eq!(scrolled_to(ListScroll::Page(false), px(600.), height, max), px(250.));
-        assert_eq!(scrolled_to(ListScroll::Page(true), px(900.), height, max), max);
-        assert_eq!(scrolled_to(ListScroll::End(false), px(600.), height, max), px(0.));
-        assert_eq!(scrolled_to(ListScroll::End(true), px(0.), height, max), max);
+        assert_eq!(scrolled_to(ListScroll::Line(true), px(100.), height, max), Some(px(140.)));
+        assert_eq!(scrolled_to(ListScroll::Line(false), px(10.), height, max), Some(px(0.)));
+        assert_eq!(scrolled_to(ListScroll::Page(false), px(600.), height, max), Some(px(250.)));
+        assert_eq!(scrolled_to(ListScroll::Page(true), px(900.), height, max), Some(max));
+        // Home and End, over rows no layout measured.
+        let list = ListState::new(40, ListAlignment::Bottom, px(800.));
+        scroll_list(&list, ListScroll::End(false));
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        scroll_list(&list, ListScroll::End(true));
+        assert_eq!(list.logical_scroll_top().item_ix, 40);
         // handleScroll's pages, for the keys' scroll as for the wheel's: within 2 items of an end, while there's a
         // page.
         assert_eq!(pages_for(&(2..9), 40, true, true), (true, false));
@@ -3811,6 +3817,22 @@ mod tests {
         // The wheel's, once its scroll is in (#452): GPUI's handler gets the items in view before it.
         assert!(code.contains("cx.defer(move |cx| {\n                    let _ = entity.update(cx, |this, cx| {\n                        if let Some(list) = this.pane_lists.get(&pane).map(|v| v.list.clone()) {\n                            ask_pages(&list, &room, has_more, more_below, cx);"));
         assert!(code.contains("fn ask_pages(list: &ListState, room: &str, has_more: bool, more_below: bool, cx: &mut App) {\n    let (older, newer) = pages_for(&in_view(list), list.item_count(), has_more, more_below);"));
+    }
+
+    // #462: a scroll by the wheel or the keys stops at the last row the list measured, and its next layout measures on from
+    // there, as vendor/gpui.patch has it (GPUI's list has the test that scrolls one): 0.2.2 counted a row it hadn't laid out
+    // as 0 px, so a scroll past the 800 px it measures went over a whole page that had just come.
+    #[test]
+    fn a_scroll_stops_where_the_rows_arent_measured_yet() {
+        let list = source(include_str!("../../vendor/gpui/src/elements/list.rs"));
+        let body = |name: &str| {
+            let start = list.find(name).unwrap_or_else(|| panic!("{name}"));
+            &list[start..start + list[start..].find("\n    }\n").unwrap()]
+        };
+        assert!(body("    fn scroll(\n").contains("self.scroll_within_measured(scroll_top, new_scroll_top, height);"));
+        assert!(body("    fn set_offset_from_scrollbar(&mut self").contains("self.scroll_within_measured(&scroll_top, new_scroll_top, bounds.size.height);"));
+        // A page's scroll stays within what's measured, however tall the list.
+        assert!(body("    fn layout_items(\n").contains("let overdraw = self.overdraw.max(available_height);"));
     }
 
     // #865: rows taken out of a list (a window's cut, a deletion) leave their items and the reader stays where they are; a
