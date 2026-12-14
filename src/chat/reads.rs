@@ -3,7 +3,8 @@
 //!
 //! A chat is read only at the bottom of a list that reaches its newest message, while the panes show and the window is
 //! focused (`pageVisible`). Opening it takes its unread mark off, and an unread one opens at its line; what someone else
-//! sends while the reader is away from the bottom, or the window is, puts the line after the newest message they saw.
+//! sends while the reader is away from the bottom, or the window is, puts the line after the newest message they saw. A
+//! list at its bottom goes to that line, and follows what comes with the window away only while the line stays in view.
 //! Leaving it at its bottom acks it, and leaving it above its newest messages with a line leaves it unread.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -132,6 +133,9 @@ pub(crate) struct PaneReads {
     away: bool,
     /// The lines this visit scrolled to (scrolledUnreadIds): one placed later is scrolled to once.
     scrolled: HashSet<String>,
+    /// The list went to its line with the window away and shows its end, as all under the line fits (#492): it's kept at
+    /// the line as more comes, until its reader moves it or comes back.
+    pub(crate) at_line: bool,
     /// channelUnreadAfter: each chat's read position its line goes after ("0": above all of it).
     unread_after: HashMap<String, String>,
     /// ackedMsgIds: the newest message this pane acked in each chat.
@@ -350,6 +354,8 @@ impl AppView {
         let loading = list.is_none_or(|l| l.loading);
         let more_below = list.is_some_and(|l| l.has_more_below);
         let line = r.unread_after.get(chat).cloned();
+        let at_end = list_state.logical_scroll_top().item_ix >= list_state.item_count();
+        r.at_line &= at_end;
         let mut moved = false;
         if !r.placed {
             if loading || newest.is_none() {
@@ -363,7 +369,9 @@ impl AppView {
                 moved = true;
             }
         } else if let (Some(line), Some(ix)) = (line.as_ref(), target) {
-            if r.at_bottom && !r.scrolled.contains(line) {
+            // As the reader comes back to a list kept at its line, it goes there once more before anything counts as read:
+            // the next frame says whether all that came shows (#492).
+            if (r.at_bottom && !r.scrolled.contains(line)) || (r.at_line && visible) {
                 r.scrolled.insert(line.clone());
                 list_state.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
                 moved = true;
@@ -376,10 +384,11 @@ impl AppView {
             }
             // The next frame reads where the list went: GPUI takes a list back to its end when what's below the line fits.
             r.at_bottom = false;
+            r.at_line = !visible;
             window.request_animation_frame();
             return;
         }
-        r.at_bottom = list_state.logical_scroll_top().item_ix >= list_state.item_count();
+        r.at_bottom = at_end;
         let newest_seen = r.end.as_ref().and_then(|e| e.newest_id().map(str::to_string));
         if r.at_bottom && (visible || r.last_seen.is_none()) && newest_seen.is_some() {
             r.last_seen = newest_seen;
