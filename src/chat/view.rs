@@ -141,7 +141,11 @@ impl PaneList {
             Bring::Stay => {}
             Bring::ToRow(then) => {
                 self.list.scroll_to_reveal_item(ix);
-                self.list.scroll_by(then);
+                // At the list's top the row has its hint's room under it.
+                let top = self.list.logical_scroll_top();
+                if top.item_ix != ix || top.offset_in_item > px(0.) {
+                    self.list.scroll_by(then);
+                }
             }
             Bring::Down(by) => self.list.scroll_by(by),
         }
@@ -159,7 +163,7 @@ enum Bring {
     /// The row shows whole, its hint's room under it.
     Stay,
     /// The list scrolls to the row (scroll_to_reveal_item: a row above what shows to the list's top, one below to its
-    /// bottom), then down by this much more.
+    /// bottom, or to its top past rows not measured yet), then down by this much more from its bottom.
     ToRow(gpui::Pixels),
     /// The list scrolls down by this much: the row's bottom comes up to the hint's room over the list's bottom, its top
     /// no higher than the list's.
@@ -3833,6 +3837,21 @@ mod tests {
         assert!(body("    fn set_offset_from_scrollbar(&mut self").contains("self.scroll_within_measured(&scroll_top, new_scroll_top, bounds.size.height);"));
         // A page's scroll stays within what's measured, however tall the list.
         assert!(body("    fn layout_items(\n").contains("let overdraw = self.overdraw.max(available_height);"));
+    }
+
+    // #482: a row past others the list hasn't measured goes to the list's top, where it shows whatever their heights
+    // (vendor/gpui.patch; GPUI's list has the test that lays one out): 0.2.2 counted them as 0 px, and stopped short of
+    // the row by as much. The cursor's hint has its room under the row there, so placeCursor goes no further down.
+    #[test]
+    fn a_row_past_others_not_measured_yet_comes_into_view() {
+        use super::{ABOVE, PaneList};
+        let mut pane = PaneList::new("room");
+        pane.rows = std::rc::Rc::new((0..200).map(|i| row_of(crate::chat::model::GatewayMessage { id: format!("m{i:03}"), ..Default::default() }, false)).collect());
+        pane.list.reset(ABOVE + 200 + 1);
+        pane.list.scroll_to(gpui::ListOffset { item_ix: ABOVE + 3, offset_in_item: gpui::px(5.) });
+        pane.reveal("m150");
+        let top = pane.list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (ABOVE + 150, gpui::px(0.)));
     }
 
     // #865: rows taken out of a list (a window's cut, a deletion) leave their items and the reader stays where they are; a

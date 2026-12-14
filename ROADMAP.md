@@ -226,3 +226,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ An activity's SVG images, the VS Code extension's icons among them, and the «?» of one without a large image draw as the source's: an SVG's bytes are rastered through resvg, its text in Inter ([#471](https://github.com/duvetchat/desktop-gpui/pull/471))
 - ✅ On Windows every game's connection to `discord-ipc-0` ended as it began, and an answer over 512 bytes never went ([#476](https://github.com/duvetchat/desktop-gpui/pull/476))
 - ✅ A scroll over a page of messages that had just come went past every one of them to its other end ([#479](https://github.com/duvetchat/desktop-gpui/pull/479))
+- ✅ Going to a message far below what shows, by a jump or the keys, stopped a screen down, short of it ([#483](https://github.com/duvetchat/desktop-gpui/pull/483))
