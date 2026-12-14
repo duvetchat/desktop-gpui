@@ -1439,6 +1439,12 @@ impl AppView {
         // every row between the stop and the reader.
         let focus_row = if keyed { stop.as_deref() } else { None };
         self.rest_list(pane, room_id, &rows, loading || loading_below, editing_here, focus_row, cx);
+        // A list kept at its line (#492) goes there with each frame, and its layout takes it back down while all under the
+        // line fits: nothing that comes, nor a row that grows, takes the line out of view. After the rest, which goes by
+        // what the list shows.
+        if let Some(ix) = target.filter(|_| self.pane_reads.get(pane).is_some_and(|r| r.at_line)) {
+            list_state.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
         if let Some(v) = self.pane_lists.get_mut(pane).filter(|v| v.edit_when_present) {
             if failed {
                 v.edit_when_present = false;
@@ -3933,6 +3939,27 @@ mod tests {
         // rest_list sets the way from there, later in the same frame.
         let view = source(include_str!("view.rs"));
         assert!(view.find("self.read_after_rows(pane, room_id,").unwrap() < view.find("self.rest_list(pane, room_id, &rows,").unwrap());
+    }
+
+    // #492: on screen without the focus, the list went to its line once. All under it fit, so GPUI took the list back to its
+    // end, which follows what comes: it ran on past the line, and all of it counted as read as the focus came back.
+    #[test]
+    fn a_list_is_kept_at_its_line_while_its_reader_is_away() {
+        let reads = source(include_str!("reads.rs"));
+        let code = &reads[..reads.find("mod tests {").unwrap()];
+        let after = &code[code.find("    pub(crate) fn read_after_rows(").unwrap()..];
+        // Until the reader moves it, or the line is at its top with more under it than fits.
+        assert!(after.contains("let at_end = list_state.logical_scroll_top().item_ix >= list_state.item_count();\n        r.at_line &= at_end;"));
+        assert!(after.contains("r.at_line = !visible;\n            window.request_animation_frame();\n            return;"));
+        // As they come back, it goes there once more before anything counts as read.
+        let again = after.find("if (r.at_bottom && !r.scrolled.contains(line)) || (r.at_line && visible) {").unwrap();
+        assert!(again < after.find("if shown && visible && r.at_bottom && !loading && !more_below {").unwrap());
+        // With each frame, between the window's rest, which goes by what the list shows, and the list's layout.
+        let view = source(include_str!("view.rs"));
+        let code = &view[..view.find("mod tests {").unwrap()];
+        let kept = code.find("if let Some(ix) = target.filter(|_| self.pane_reads.get(pane).is_some_and(|r| r.at_line)) {\n            list_state.scroll_to(").unwrap();
+        assert!(code.find("self.rest_list(pane, room_id, &rows,").unwrap() < kept);
+        assert!(kept < code.find("let list_el = list(list_state.clone(),").unwrap());
     }
 
     // #876: a press gives the list the focus, and its stop kept every row between it and the reader in the window. Only
