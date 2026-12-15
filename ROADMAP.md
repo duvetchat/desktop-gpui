@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `95517f8` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `bdaf092` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `95517f8` (version 1.2.37), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `bdaf092` (version 1.2.38), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -171,6 +171,7 @@ The source's commits from `4844d6f` to `95517f8` (version 1.2.37), each checked 
 - ✅ Messages that came while the window was away, or the Friends view over their chat, stay under their «new messages» line as its reader comes back, instead of going from the list and loading again (desktop#884, desktop#885) ([#491](https://github.com/duvetchat/desktop-gpui/pull/491))
 - ✅ Version 1.2.36 in `X-Duvet-Client` and the identify, and the port's own 0.2.41 ([#494](https://github.com/duvetchat/desktop-gpui/pull/494))
 - ✅ Version 1.2.37 in `X-Duvet-Client` and the identify, and the port's own 0.2.42 ([#497](https://github.com/duvetchat/desktop-gpui/pull/497))
+- ✅ Version 1.2.38 in `X-Duvet-Client` and the identify, and the port's own 0.2.43 ([#499](https://github.com/duvetchat/desktop-gpui/pull/499))
 
 ## Found by using it
 
