@@ -21,6 +21,8 @@ jobs:
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
+          # All of them are Ubuntu's: without Microsoft's list, which the runner's image adds, its outages don't end the job (#503).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \

@@ -38,11 +38,15 @@ Each phase lands as a pull request with screenshots of its views. A box is ticke
   mark goes only where its row shows, not under what's drawn over it (#343). `Window::paint_moving` paints a surface
   moved (its opacity, a scale and a move, which the scene applies to each primitive as it's inserted), and keeps what
   it painted last: once a frame no longer paints it, that goes on showing over the frame for its exit, with no hitbox,
-  listener or focus of its own (`motion::surface`, #400). A picture such a surface shows stays in the atlas while it
-  does: `Window::drop_image` holds the drop of one that a surface painted last frame or leaving shows, and takes it out
-  once none does (`drop_held_images`), as its exit would otherwise draw a tile that's gone. A surface's pictures are
-  those the frame painted in it (`Frame::images`), a cached view's replayed in it included; a change of the window's
-  scale ends the exits, whose paint is in the old scale's pixels. On Wayland a clipboard or primary selection request
+  listener or focus of its own (`motion::surface`, #400). A picture the window still shows stays in the atlas while it
+  does: `Window::drop_image` holds the drop of one that the last frame, the one being drawn or a surface leaving shows,
+  and takes it out once a frame shows it nowhere (`drop_held_images`). A surface's exit would otherwise draw a tile
+  that's gone, and so would a cached view's last paint on a frame where another view drew: a shared screen's frame left
+  the atlas while the chat's last paint still showed it, and the renderer ended the app (#501). A frame's pictures are those painted in it
+  (`Frame::images`), a cached view's replayed included, and a surface's those painted in it; a change of the window's
+  scale ends the exits, whose paint is in the old scale's pixels. `cargo test --manifest-path vendor/gpui/Cargo.toml
+  --lib dropped_pictures` draws it: CI doesn't run the copy's tests, and the run leaves a `vendor/gpui/Cargo.lock` to
+  delete. On Wayland a clipboard or primary selection request
   names the latest press's serial, of a key or of the pointer, and is skipped while there's none, as upstream's #61454
   does: 0.2.2 named the latest key press's, 0 before any, which the compositor refused, so a Copy clicked before any key
   copied nothing (#430). A frame's map and list of element states give back their room once it's four times what the
