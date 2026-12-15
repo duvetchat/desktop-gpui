@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `95517f8` (dev,
-2026-12-14, version 1.2.37): 258 in all, the 92 merges into `dev`, the 28 merges inside a pull request, and the 138
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `bdaf092` (dev,
+2026-12-14, version 1.2.38): 262 in all, the 94 merges into `dev`, the 28 merges inside a pull request, and the 140
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -299,3 +299,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 256 | 92c9975 | merge #891 | merge | 372c179 | ➖ |
 | 257 | 92179d2 | #892 | version | 1.2.37 | ✅ #497 (`APP_VERSION` 1.2.37) |
 | 258 | 95517f8 | merge #893 | merge | 92179d2 | ✅ #497, with the version |
+| 259 | 823a500 | #895 | app, tests | a chat on screen without the focus stays at its new messages line while what came fits under it, and what doesn't waits below it, unread: at its very bottom the browser followed what came past the line, and all of it was read as the focus came back | ➖ the port does it since #495 |
+| 260 | 5f20d38 | merge #896 | merge | 823a500 | ➖ |
+| 261 | 2dbe6f8 | #897 | version | 1.2.38 | ✅ #499 (`APP_VERSION` 1.2.38) |
+| 262 | bdaf092 | merge #898 | merge | 2dbe6f8 | ✅ #499, with the version |
