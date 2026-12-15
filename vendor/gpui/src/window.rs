@@ -959,7 +959,8 @@ pub struct Window {
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     leaving: Vec<Leaving>,
-    /// The pictures dropped while a surface still showed them (`drop_image`), which go once none does.
+    /// The pictures dropped while the frame or a surface leaving still showed them (`drop_image`), which go once neither
+    /// does.
     held_images: Vec<Arc<RenderImage>>,
     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
@@ -2305,12 +2306,13 @@ impl Window {
         }
     }
 
-    /// Takes out of the atlas the pictures whose drop waited for the surfaces showing them (`drop_image`), once none
-    /// of the surfaces painted or leaving (`paint_leaving`) shows them.
+    /// Takes out of the atlas the pictures whose drop waited for what shows them (`drop_image`), once neither the frame
+    /// just painted, the paint it keeps of the last one included, nor a surface leaving (`paint_leaving`) does.
     fn drop_held_images(&mut self) {
-        let (leaving, atlas) = (&self.leaving, &*self.sprite_atlas);
+        let (drawn, leaving, atlas) = (&self.next_frame.images, &self.leaving, &*self.sprite_atlas);
         self.held_images.retain(|data| {
-            let shown = leaving.iter().any(|l| l.capture.images.contains(&data.id));
+            let shown = drawn.iter().any(|(_, id)| *id == data.id)
+                || leaving.iter().any(|l| l.capture.images.contains(&data.id));
             if !shown {
                 remove_image(atlas, data);
             }
@@ -3410,9 +3412,8 @@ impl Window {
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();
 
-        // duvet: a surface that can leave keeps the pictures painted in it in the atlas while it shows them
-        // (`paint_moving`, `drop_image`); one dropped while a surface showed it, drawn again, stays, as GPUI keeps one
-        // drawn again after its drop.
+        // duvet: a picture stays in the atlas while the frame, or a surface that can leave (`paint_moving`), shows it
+        // (`drop_image`); one whose drop waits, drawn again, stays, as GPUI keeps one drawn again after its drop.
         self.next_frame.images.push((self.next_frame.scene.len(), data.id));
         self.held_images.retain(|held| held.id != data.id);
 
@@ -3451,12 +3452,18 @@ impl Window {
         });
     }
 
-    /// Removes an image from the sprite atlas: at once, or once no surface leaving (`paint_moving`) shows it.
+    /// Removes an image from the sprite atlas: at once, or once neither the frame nor a surface leaving
+    /// (`paint_moving`) shows it.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        // duvet: a surface leaving draws what it painted last, its pictures' tiles too, until it's gone: a picture it
-        // shows goes then (`drop_held_images`), or a frame would draw a tile that's gone. A drop comes before the paint
-        // that makes the surfaces' new captures, so this looks at what they painted last, which `leaving` holds.
-        if self.leaving.iter().any(|l| l.capture.images.contains(&data.id)) {
+        // duvet: what a frame keeps of the last one, a cached view's paint (`reuse_paint`) or a surface leaving, draws
+        // its pictures' tiles again, until it draws anew or is gone: a picture shown there goes then
+        // (`drop_held_images`), or a frame would draw a tile that's gone. A drop comes before the paint that makes the
+        // surfaces' new captures, so this looks at what they painted last, which `leaving` holds.
+        let drawn = |frame: &Frame| frame.images.iter().any(|(_, id)| *id == data.id);
+        if drawn(&self.rendered_frame)
+            || drawn(&self.next_frame)
+            || self.leaving.iter().any(|l| l.capture.images.contains(&data.id))
+        {
             self.held_images.push(data);
             return Ok(());
         }
@@ -5355,5 +5362,124 @@ pub fn outline(
         border_widths: (1.).into(),
         border_color: border_color.into(),
         border_style,
+    }
+}
+
+// duvet: run with `cargo test --manifest-path vendor/gpui/Cargo.toml --lib dropped_pictures` (PLAN.md).
+#[cfg(test)]
+mod dropped_pictures {
+    use super::*;
+    use crate::{self as gpui, ParentElement, StyleRefinement, Styled, TestAppContext, canvas, div};
+
+    /// A part of the window kept from one frame to the next (`AnyView::cached`), which draws a picture.
+    struct Part(Arc<RenderImage>);
+
+    impl Render for Part {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picture = self.0.clone();
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    window
+                        .paint_image(bounds, Corners::default(), picture, 0, false)
+                        .unwrap()
+                },
+            )
+            .size_full()
+        }
+    }
+
+    /// The window's view, which drops a picture as it draws.
+    struct Root {
+        part: Entity<Part>,
+        drop: Option<Arc<RenderImage>>,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            if let Some(gone) = self.drop.take() {
+                window.drop_image(gone).unwrap();
+            }
+            div()
+                .size_full()
+                .child(AnyView::from(self.part.clone()).cached(StyleRefinement::default().size_full()))
+        }
+    }
+
+    fn picture() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(2, 2),
+        )]))
+    }
+
+    fn in_atlas(window: &Window, picture: &RenderImage) -> bool {
+        let params = RenderImageParams {
+            image_id: picture.id,
+            frame_index: 0,
+        };
+        window
+            .sprite_atlas
+            .get_or_insert_with(&params.into(), &mut || Ok(None))
+            .unwrap()
+            .is_some()
+    }
+
+    // A video's frame replaced while the window draws, but not the part that shows it: that part's last paint goes on
+    // the new frame as it was, so the picture has to be in the atlas still, or the renderer finds no texture for it.
+    #[gpui::test]
+    fn a_picture_a_kept_part_shows_stays_until_that_part_draws_again(cx: &mut TestAppContext) {
+        let (first, second) = (picture(), picture());
+        let part = cx.new(|_| Part(first.clone()));
+        let (root, cx) = cx.add_window_view(|_, _| Root {
+            part: part.clone(),
+            drop: None,
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| in_atlas(window, &first)));
+
+        root.update(cx, |root, cx| {
+            root.drop = Some(first.clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| assert!(root.drop.is_none(), "the window drew"));
+        assert!(
+            cx.update(|window, _| in_atlas(window, &first)),
+            "the part's last paint, on this frame too, shows it"
+        );
+
+        part.update(cx, |part, cx| {
+            part.0 = second.clone();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            !cx.update(|window, _| in_atlas(window, &first)),
+            "no part shows it any more"
+        );
+        assert!(cx.update(|window, _| in_atlas(window, &second)));
+    }
+
+    #[gpui::test]
+    fn a_picture_no_frame_shows_goes_at_once(cx: &mut TestAppContext) {
+        let (shown, other) = (picture(), picture());
+        let part = cx.new(|_| Part(shown.clone()));
+        let (_, cx) = cx.add_window_view(|_, _| Root { part, drop: None });
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let params = RenderImageParams {
+                image_id: other.id,
+                frame_index: 0,
+            };
+            let mut bytes = || Ok(Some((other.size(0), Cow::Owned(vec![0; 16]))));
+            window
+                .sprite_atlas
+                .get_or_insert_with(&params.into(), &mut bytes)
+                .unwrap();
+            assert!(in_atlas(window, &other));
+            window.drop_image(other.clone()).unwrap();
+            assert!(!in_atlas(window, &other));
+            assert!(in_atlas(window, &shown));
+        });
     }
 }

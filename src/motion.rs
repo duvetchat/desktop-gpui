@@ -548,14 +548,16 @@ mod tests {
         }
     }
 
-    // A surface leaving draws what it painted last, its pictures' tiles too (#400): a picture it shows stays in the
-    // atlas until it's gone. A drop (`Window::drop_image`, which a video's next frame and an animated picture's make)
-    // waits while a surface painted last frame or leaving shows the picture, and goes once none does, after the
-    // frame's leaving surfaces are painted; a picture drawn again after its drop stays, as GPUI keeps it. A surface's
-    // pictures are those the frame painted in it, a cached view's replayed in it included. A change of scale ends the
-    // exits, whose paint is in the old scale's pixels.
+    // What a frame keeps of the last one draws its pictures' tiles again: a surface leaving, what it painted last
+    // (#400), and a part of the window kept between frames (shell/region.rs), its last paint (#501). A picture they show
+    // stays in the atlas until they don't. A drop (`Window::drop_image`, which a video's next frame and an animated
+    // picture's make) waits while the last frame, the one being drawn or a surface leaving shows the picture, and goes
+    // once neither the frame painted nor a surface leaving does, after the frame's leaving surfaces are painted; a
+    // picture drawn again after its drop stays, as GPUI keeps it. A surface's pictures are those the frame painted in
+    // it, a cached view's replayed in it included. A change of scale ends the exits, whose paint is in the old scale's
+    // pixels. GPUI's copy has a test that draws it (`dropped_pictures`, PLAN.md).
     #[test]
-    fn a_picture_a_leaving_surface_shows_stays_until_it_goes() {
+    fn a_picture_the_window_still_shows_stays_until_it_does_not() {
         fn body<'a>(code: &'a str, name: &str) -> &'a str {
             let start = code.find(name).unwrap_or_else(|| panic!("{name}"));
             &code[start..start + code[start..].find("\n    }\n").unwrap()]
@@ -566,7 +568,7 @@ mod tests {
         }
         let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
         let window = read("vendor/gpui/src/window.rs");
-        let kept = "if self.leaving.iter().any(|l| l.capture.images.contains(&data.id)) {\n            self.held_images.push(data);\n            return Ok(());";
+        let kept = "let drawn = |frame: &Frame| frame.images.iter().any(|(_, id)| *id == data.id);\n        if drawn(&self.rendered_frame)\n            || drawn(&self.next_frame)\n            || self.leaving.iter().any(|l| l.capture.images.contains(&data.id))\n        {\n            self.held_images.push(data);\n            return Ok(());";
         assert!(before(body(&window, "pub fn drop_image("), kept, "remove_image(&*self.sprite_atlas, &data);"));
         let painted = body(&window, "pub fn paint_image(");
         assert!(painted.contains("self.next_frame.images.push((self.next_frame.scene.len(), data.id));"));
@@ -578,7 +580,8 @@ mod tests {
         assert!(reused.contains("let from = images.partition_point(|(index, _)| *index < range.start.scene_index);"));
         assert!(reused.contains(".map(|(index, id)| (start + index - range.start.scene_index, *id)),"));
         let released = body(&window, "fn drop_held_images(");
-        assert!(released.contains("let shown = leaving.iter().any(|l| l.capture.images.contains(&data.id));\n            if !shown {\n                remove_image(atlas, data);"));
+        assert!(released.contains("let (drawn, leaving, atlas) = (&self.next_frame.images, &self.leaving, &*self.sprite_atlas);"));
+        assert!(released.contains("let shown = drawn.iter().any(|(_, id)| *id == data.id)\n                || leaving.iter().any(|l| l.capture.images.contains(&data.id));\n            if !shown {\n                remove_image(atlas, data);"));
         assert!(body(&window, "fn draw_roots(").contains("self.paint_leaving();\n        self.drop_held_images();"));
         assert!(before(body(&window, "fn bounds_changed("), "if scale_factor != self.scale_factor {\n            self.leaving.clear();\n        }", "self.scale_factor = scale_factor;"));
         assert!(read("vendor/gpui/src/scene.rs").contains("if let Some(capture) = self.captures.last_mut() {\n            capture.primitives.push(primitive.clone());"));
