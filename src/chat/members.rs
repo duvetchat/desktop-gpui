@@ -385,8 +385,8 @@ impl AppView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(2.))
-                                        .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
-                                        .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
+                                        .when(tp.recording, |d| d.child(crate::shell::typing::recording_mic("bubble", 8., th.c.danger)))
+                                        .when(!tp.recording, |d| d.children(crate::shell::typing::typing_dots("bubble", 2., 2., th.c.ink2)))
                                         .into_any_element()),
                                     // An offline member has no dot, as the Offline heading says it (PersonButton's
                                     // offlineDot, desktop#773).

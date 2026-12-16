@@ -73,26 +73,34 @@ pub fn typing_sentence(typers: &[Typer]) -> Option<String> {
     })
 }
 
-/// TypingMark: three 4 px dots bouncing in turn (typing-bounce, 1.2 s, each 0.2 s after the one before), or the danger
-/// microphone, pulsing, while all of them record; `size` square.
-pub fn typing_mark(key: &str, typers: &[Typer], size: f32, ink: Hsla, danger: Hsla) -> AnyElement {
-    let all_recording = typers.iter().all(|t| t.recording);
-    let mark = div().size(px(size)).flex_none().flex().items_center().justify_center().gap(px(1.));
-    if all_recording {
-        return mark
-            .child(div().child(ui::lucide("mic", size, danger)).moving(SharedString::from(format!("typing-mic-{key}")), Animation::new(Duration::from_millis(2000)).repeat(), move |d, t| d.opacity(0.5 + 0.5 * (std::f32::consts::TAU * t).cos().abs())))
-            .into_any_element();
-    }
+/// typing-bounce: how far up dot `i` of three is (0 to 1) at `turn` of its 1.2 s: up by 30 %, back by 60 %, at rest after,
+/// each dot 0.2 s after the one before.
+fn hop(i: usize, turn: f32) -> f32 {
+    let p = (turn + 1. - i as f32 / 6.) % 1.;
+    let up = if p < 0.3 { p / 0.3 } else if p < 0.6 { 1. - (p - 0.3) / 0.3 } else { 0. };
+    up * up * (3. - 2. * up)
+}
+
+/// The three dots of someone typing, `size` px each, that hop `rise` px in turn.
+pub fn typing_dots(key: &str, size: f32, rise: f32, ink: Hsla) -> Vec<AnyElement> {
     let dot = |i: usize| {
-        div().size(px(4.)).rounded_full().bg(ink).moving(SharedString::from(format!("typing-dot-{key}-{i}")), Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
-            // ease-in-out up to -4 px at 30 %, back by 60 %, resting after; each dot 0.2 s later.
-            let p = (t + 1. - i as f32 / 6.) % 1.;
-            let up = if p < 0.3 { p / 0.3 } else if p < 0.6 { 1. - (p - 0.3) / 0.3 } else { 0. };
-            let e = up * up * (3. - 2. * up);
-            d.mt(px(-4. * e)).opacity(0.5 + 0.5 * e)
+        div().size(px(size)).rounded_full().bg(ink).moving(SharedString::from(format!("typing-dot-{key}-{i}")), Animation::new(Duration::from_millis(1200)).repeat(), move |d, t| {
+            // By its inset: a margin moves what's centred in its row by half.
+            d.relative().top(px(-rise * hop(i, t))).opacity(0.5 + 0.5 * hop(i, t))
         })
     };
-    mark.child(dot(0)).child(dot(1)).child(dot(2)).into_any_element()
+    (0..3).map(dot).collect()
+}
+
+/// The microphone of someone recording, which pulses: down to half its opacity and back every 2 s (animate-pulse).
+pub fn recording_mic(key: &str, size: f32, danger: Hsla) -> AnyElement {
+    div().child(ui::lucide("mic", size, danger)).moving(SharedString::from(format!("typing-mic-{key}")), Animation::new(Duration::from_secs(2)).repeat(), |d, t| d.opacity(0.75 + 0.25 * (std::f32::consts::TAU * t).cos()))
+}
+
+/// TypingMark: three 4 px dots, or the microphone while all of them record; `size` square.
+pub fn typing_mark(key: &str, typers: &[Typer], size: f32, ink: Hsla, danger: Hsla) -> AnyElement {
+    let mark = div().size(px(size)).flex_none().flex().items_center().justify_center().gap(px(1.));
+    if typers.iter().all(|t| t.recording) { mark.child(recording_mic(key, size, danger)) } else { mark.children(typing_dots(key, 4., 4., ink)) }.into_any_element()
 }
 
 impl AppView {
@@ -137,6 +145,20 @@ mod tests {
         assert!(one.contains("Ana"), "{one}");
         let both = typing_sentence(&[typer("Ana", false), typer("Ben", true)]).unwrap();
         assert!(both.contains("Ana") && both.contains("Ben"), "{both}");
+    }
+
+    // #510: the members list's dots were still, and the tabs' and rows' hopped half as far as the source's: 2 px of 4.
+    #[test]
+    fn the_dots_hop_in_turn_as_far_as_the_sources() {
+        assert_eq!([hop(0, 0.), hop(0, 0.65), hop(0, 0.95)], [0.; 3]);
+        for i in 0..3 {
+            let top = 0.3 + i as f32 / 6.;
+            assert!(hop(i, top) > 0.999 && hop(i, top - 0.1) < 0.9 && hop(i, top + 0.1) < 0.9, "{i}");
+        }
+        let code = |text: &str| text.replace("\r\n", "\n").split("mod tests {").next().unwrap_or_default().to_string();
+        assert!(code(include_str!("typing.rs")).contains("d.relative().top(px(-rise * hop(i, t)))"));
+        let list = code(include_str!("../chat/members.rs"));
+        assert!(list.contains("typing_dots(\"bubble\", 2., 2., th.c.ink2)") && list.contains("recording_mic(\"bubble\", 8., th.c.danger)"));
     }
 
     // #509: the user's own typing showed nowhere. It shows until TYPING_TIMEOUT after their last key, whose end draws the
