@@ -1008,8 +1008,7 @@ impl Render for AppView {
             .child(if self.show_friends {
                 self.region("friends", region::filling(), |this, window, cx| this.friends_view(window, cx).into_any_element(), cx)
             } else {
-                // The panes' width: the window's, less the sidebar while it's docked.
-                let width = f32::from(window.viewport_size().width) - if docked { width } else { 0. };
+                let width = self.page_width(window);
                 self.pane_view(&self.root.clone(), width, title_line, window, cx)
             });
         // One main column, placed by whichever layout is on.

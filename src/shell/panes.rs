@@ -10,7 +10,7 @@ use crate::common::avatar_url;
 use crate::i18n::{Piece, rich, t, tv};
 use crate::shell::pane::{self, OpenHow, PaneLeaf, PaneNode, Tab, make_leaf, make_split, update_leaf};
 use crate::shell::prefs::chip_count;
-use crate::shell::sidebar::{group_mark, kbd, space_icon};
+use crate::shell::sidebar::{group_mark, kbd, space_icon, word_width};
 use crate::shell::AppView;
 use crate::shell::keyboard;
 use crate::shell::{ShellKey, shell_keys};
@@ -318,6 +318,17 @@ impl AppView {
         div().h_full().flex_none().flex().items_center().gap(px(6.)).pl(px(10.)).children(show_sidebar).children(show_tabs)
     }
 
+    /// The page's width: the window's, less the sidebar's while it's docked.
+    pub(super) fn page_width(&self, window: &Window) -> f32 {
+        f32::from(window.viewport_size().width) - if self.nav_docked() { self.sidebar_prefs.width } else { 0. }
+    }
+
+    /// title_start's width while the tabs are hidden: its own room and Show tabs, with Show sidebar before it while the
+    /// sidebar isn't docked.
+    pub(super) fn title_start_width(&self) -> f32 {
+        10. + 30. + if self.nav_docked() { 0. } else { 30. + 6. }
+    }
+
     /// A tab of the strip: its mark, its name (bold while unread), its mentions or unread dot, then Close, which shows
     /// on the active tab, or on another while it's pointed at; on macOS the tab's ⌘ digit stands in Close's place
     /// until then, the active tab's too (closeSlot).
@@ -603,7 +614,7 @@ impl AppView {
         let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
         let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
         if let Some(c) = conv.as_ref() {
-            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, roomy, window, cx));
+            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, pane_width, window, cx));
         }
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
@@ -980,15 +991,30 @@ pub(super) fn title_end(th: &Theme, cx: &mut Context<AppView>) -> Div {
     div().h_full().flex_none().flex().items_center().gap(px(6.)).pr(px(10.)).children(update_button(th, cx))
 }
 
+/// title_end's width: its own room, and Restart to update before it when there is one (update_button's padding, icon and
+/// gap, and its words).
+pub(super) fn title_end_width(window: &Window) -> f32 {
+    10. + crate::updates::offer().map_or(0., |offer| 12. + 13. + 6. + word_width(&update_words(&offer.how), FontWeight::MEDIUM, window) + 12.)
+}
+
+/// What Restart to update says.
+fn update_words(how: &crate::updates::How) -> String {
+    match how {
+        crate::updates::How::Download => t("shell_update_download"),
+        crate::updates::How::Restart if crate::updates::restarting() => t("shell_update_restarting"),
+        crate::updates::How::Restart => t("shell_update_restart"),
+    }
+}
+
 /// A newer version downloaded and verified (updates.rs, UpdateOffer): the title line's end offers to restart into it,
 /// or to download it where the app can't put it in place itself. Restarting… while the app closes.
 fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
     let offer = crate::updates::offer()?;
     let restarting = crate::updates::restarting();
     let version = offer.version.clone();
-    let (icon, label, title) = match offer.how {
-        crate::updates::How::Download => ("download", t("shell_update_download"), tv("shell_update_download_title", &[("version", version.into())])),
-        crate::updates::How::Restart => ("rotate-cw", if restarting { t("shell_update_restarting") } else { t("shell_update_restart") }, tv("shell_update_ready_title", &[("version", version.into())])),
+    let (icon, title) = match offer.how {
+        crate::updates::How::Download => ("download", tv("shell_update_download_title", &[("version", version.into())])),
+        crate::updates::How::Restart => ("rotate-cw", tv("shell_update_ready_title", &[("version", version.into())])),
     };
     Some(
         div()
@@ -1009,7 +1035,7 @@ fn update_button(th: &Theme, cx: &mut Context<AppView>) -> Option<AnyElement> {
             .when(!restarting, |d| d.cursor_pointer().on_click(cx.listener(|_, _, _, cx| crate::updates::take(cx))))
             .tooltip(ui::tooltip::tip(title, None))
             .child(ui::lucide(icon, 13., th.c.on_accent))
-            .child(label)
+            .child(update_words(&offer.how))
             // A button with the app's default ring, disabled while the app restarts.
             .focus_stop(px(14.), None)
             .skip(restarting)

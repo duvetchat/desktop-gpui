@@ -21,8 +21,8 @@ use crate::theme::theme;
 use crate::ui::{self, focus::FocusStop, menu};
 
 impl AppView {
-    /// The conversation's actions, as ConversationView hands them to the pane's bar.
-    pub(crate) fn conversation_actions(&mut self, conv: &Conversation, leaf: &str, column_open: bool, roomy: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The conversation's actions, as ConversationView hands them to the bar of a pane `pane_width` wide.
+    pub(crate) fn conversation_actions(&mut self, conv: &Conversation, leaf: &str, column_open: bool, pane_width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let st = store(cx).read(cx).state.clone();
         // Nothing while the user is in a call, places one or one rings them, nor while their own call there still rings
@@ -127,12 +127,12 @@ impl AppView {
             .tooltip(ui::tooltip::tip(t("chat_pins_title"), None))
             .child(place),
         );
-        row = row.child(self.search_field(leaf, &id, false, window, cx));
+        row = row.child(self.search_field(leaf, &id, pane_width < 768., window, cx));
         // The chat's members, as a room's: a group's column where the pane has room for one; a DM's members, or a narrow
         // pane's, in the popover. The last of the chat's actions, right before the pane's More, where a room's is
         // (panes.rs): one place in every chat.
         let title = if conv.kind == 2 { crate::shell::pane::conversation_title(conv, st.me()) } else { t("people_members_title") };
-        let column = (conv.kind == 2 && roomy).then_some(true);
+        let column = (conv.kind == 2 && pane_width >= crate::chat::members::MEMBERS_COLUMN_MIN_PANE).then_some(true);
         row = row.child(self.members_button_of(column, column_open, crate::chat::members::MembersOf::Conversation(id.clone()), title, Some(id.clone()), cx));
         if let Some(at) = call_open {
             let (v, vid) = (id.clone(), id.clone());
@@ -306,6 +306,21 @@ mod sticker_tests {
 /// Whether this platform shows a conversation's chat: not where the engine says it has no encryption (`no_e2e_here`).
 pub(crate) fn chats_here() -> bool {
     !matches!(crate::e2e::app::state(), crate::e2e::engine::EngineState::Update { minimum: None } | crate::e2e::engine::EngineState::Unsupported)
+}
+
+#[cfg(test)]
+mod bar_tests {
+    // #517: a conversation's search was 192 px wide in any pane. It folds to its icon in a narrow one, as a room's does.
+    #[test]
+    fn a_conversations_search_folds_in_a_narrow_pane_as_a_rooms_does() {
+        let src = |s: &str| s.replace("\r\n", "\n");
+        let chat = src(include_str!("conversation.rs"));
+        let actions = &chat[chat.find("pub(crate) fn conversation_actions(").unwrap()..chat.find("#[cfg(test)]").unwrap()];
+        assert!(actions.contains("self.search_field(leaf, &id, pane_width < 768., window, cx)"));
+        let panes = src(include_str!("../shell/panes.rs"));
+        assert!(panes.contains("self.conversation_actions(c, &leaf.id, conv_column, pane_width, window, cx)"));
+        assert!(panes.contains("self.search_field(&leaf.id, &space.id, pane_width < 768., window, cx)"));
+    }
 }
 
 #[cfg(test)]

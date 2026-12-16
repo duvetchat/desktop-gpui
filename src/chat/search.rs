@@ -694,7 +694,8 @@ impl AppView {
         b.request += 1;
     }
 
-    /// The box in the pane's bar: 192 px, 256 while focused or open; in a narrow pane its icon until focused.
+    /// The box in the pane's bar: 192 px, 256 while focused or open; in a narrow pane its icon until focused. The Friends
+    /// page's gives its room to the rest of its bar before any other part does, and keeps 144 px to type in (#514).
     pub(crate) fn search_field(&mut self, leaf: &str, space: &str, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let th = theme(cx).clone();
         let b = self.search_box(leaf, space, window, cx);
@@ -713,6 +714,10 @@ impl AppView {
             .w(px(width))
             .h(px(30.))
             .flex_none()
+            .when(space == EVERYWHERE, |mut d| {
+                d.style().flex_shrink = Some(999.);
+                d.min_w(px(width.min(144.)))
+            })
             .flex()
             .items_center()
             .overflow_hidden()
