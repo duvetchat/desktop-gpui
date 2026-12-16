@@ -303,6 +303,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 260 | 5f20d38 | merge #896 | merge | 823a500 | ➖ |
 | 261 | 2dbe6f8 | #897 | version | 1.2.38 | ✅ #499 (`APP_VERSION` 1.2.38) |
 | 262 | bdaf092 | merge #898 | merge | 2dbe6f8 | ✅ #499, with the version |
-| 263 | db66202 | #900 | app, tests | on the web, a page the browser brings back (its back/forward cache, a tab it had put to sleep) goes on showing what comes: it stops following its focus as it's left, and joins the other tabs again as it comes back | ➖ the port is no page of a browser |
+| 263 | db66202 | #900 | app, tests | on the web, a page the browser brings back from its back/forward cache goes on showing what comes: it stops following its focus as it's left, and joins the other tabs again as it comes back | ➖ the port is no page of a browser |
 | 264 | e44333f | #901 | app, tests | a voice recording's 36 bars share out one turn of theirs, one wave along the whole row, where nine delays came four times over | ✅ #513 |
 | 265 | 26e2115 | merge #902 | merge | db66202, e44333f | ✅ #513 |
