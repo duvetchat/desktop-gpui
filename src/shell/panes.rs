@@ -614,7 +614,7 @@ impl AppView {
         let conv = active.as_ref().filter(|t| t.is_conversation()).and_then(|t| st.conversations.iter().find(|c| c.id == t.channel_id).cloned());
         let conv_column = conv.as_ref().is_some_and(|c| c.kind == 2) && roomy && self.layout.members_column.groups;
         if let Some(c) = conv.as_ref() {
-            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, roomy, window, cx));
+            chat_actions = chat_actions.child(self.conversation_actions(c, &leaf.id, conv_column, pane_width, window, cx));
         }
         if let Some(space) = text_space.as_ref() {
             chat_actions = chat_actions
