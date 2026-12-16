@@ -97,6 +97,9 @@ jobs:
       # and never the release's, it must write the very manifest sign-update writes for these files.
       - name: scripts/sign-update.ts signs as sign-update does
         shell: bash
+        env:
+          # Git Bash would make a Windows path of a public key that starts with a slash, as 1 in 64 does (#521).
+          MSYS_NO_PATHCONV: "1"
         run: |
           set -euo pipefail
           signer=target/release/sign-update
