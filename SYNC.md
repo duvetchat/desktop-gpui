@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `e0775f9` (dev,
-2026-12-15, version 1.2.39): 267 in all, the 96 merges into `dev`, the 28 merges inside a pull request, and the 143
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `e008bae` (dev,
+2026-12-16, version 1.2.40): 271 in all, the 98 merges into `dev`, the 28 merges inside a pull request, and the 145
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -308,3 +308,7 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 265 | 26e2115 | merge #902 | merge | db66202, e44333f | ✅ #513 |
 | 266 | 5660d3c | #903 | version | 1.2.39 | ✅ #516 (`APP_VERSION` 1.2.39) |
 | 267 | e0775f9 | merge #904 | merge | 5660d3c | ✅ #516, with the version |
+| 268 | 58f3b1e | #906 | app, tests | in a narrow window the Friends bar folds between the window's corners: its search to its icon, then Add friend to its own, then the title's words, and past that the lists scroll, where Add friend, and with the tabs hidden the window's own buttons, went past the edge | ✅ #518 |
+| 269 | 7121ec5 | merge #907 | merge | 58f3b1e | ✅ #518 |
+| 270 | 28b2854 | #908 | version | 1.2.40 | ✅ #520 (`APP_VERSION` 1.2.40) |
+| 271 | e008bae | merge #909 | merge | 28b2854 | ✅ #520, with the version |

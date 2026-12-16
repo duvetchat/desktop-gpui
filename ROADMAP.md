@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `e0775f9` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `e008bae` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `e0775f9` (version 1.2.39), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `e008bae` (version 1.2.40), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -174,6 +174,8 @@ The source's commits from `4844d6f` to `e0775f9` (version 1.2.39), each checked 
 - ✅ Version 1.2.38 in `X-Duvet-Client` and the identify, and the port's own 0.2.43 ([#499](https://github.com/duvetchat/desktop-gpui/pull/499))
 - ✅ A voice recording's bars are one wave along the whole row, where a short one came four times (desktop#901) ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
 - ✅ Version 1.2.39 in `X-Duvet-Client` and the identify, and the port's own 0.2.45 ([#516](https://github.com/duvetchat/desktop-gpui/pull/516))
+- ✅ In a narrow window the Friends bar folds, its search to its icon and then Add friend to its own, where Add friend went past the window's edge (desktop#906) ([#518](https://github.com/duvetchat/desktop-gpui/pull/518))
+- ✅ Version 1.2.40 in `X-Duvet-Client` and the identify, and the port's own 0.2.46 ([#520](https://github.com/duvetchat/desktop-gpui/pull/520))
 
 ## Found by using it
 
@@ -239,3 +241,4 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ The message box draws a custom emoji as its picture, where its name showed on a chip, and the keyboard's emojis at a message's size; Ctrl+← and Ctrl+→ take a mention whole, where they went inside its ID and the next key replaced it ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
 - ✅ An emoji the line break puts first on a line is drawn there, in a message and in the message box, where it was drawn at the end of the line before ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
 - ✅ The members list shows the user's own typing and recording on their own row, and its typing bubble moves as the source's; a tab's and a row's typing dots hop 4 px, where they hopped 2 ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
+- ✅ A conversation's search is its icon in a pane narrower than 768 px, as a room's, where it kept its 192 px ([#518](https://github.com/duvetchat/desktop-gpui/pull/518))
