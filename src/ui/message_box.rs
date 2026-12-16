@@ -226,6 +226,12 @@ pub fn raw_of(pieces: &[Piece], shown: usize) -> usize {
     pieces.last().map(|p| p.raw.end).unwrap_or(0)
 }
 
+/// A word's edge in the raw text, past the chip it's in: a chip is one word, whatever words its ID holds, as an edit
+/// inside it would take the whole of it (`whole_chips`).
+fn past_chip(pieces: &[Piece], edge: usize, back: bool) -> usize {
+    pieces.iter().find(|p| p.chip && p.raw.start < edge && edge < p.raw.end).map_or(edge, |p| if back { p.raw.start } else { p.raw.end })
+}
+
 /// pressedPoint (lib/message-box.ts, desktop#803): for a press round a box's text, the point of the text's room nearest
 /// it, 1 px inside it, where the box (`shown`, its padding taken in) finds the place in the text for it; None for a
 /// press under the box, whose caret goes to the text's end.
@@ -896,21 +902,28 @@ impl MessageBox {
         self.select_to(to, cx);
     }
 
+    /// Where Ctrl+← (`back`) or Ctrl+→ goes from the caret.
+    fn word_edge(&self, back: bool) -> usize {
+        let at = self.cursor_offset();
+        let to = if back { crate::ui::text_input::word_start_before(&self.content, at) } else { crate::ui::text_input::word_end_after(&self.content, at) };
+        past_chip(&self.pieces().1, to, back)
+    }
+
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
+        self.move_to(self.word_edge(true), cx);
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+        self.move_to(self.word_edge(false), cx);
     }
 
     /// Ctrl+Shift+← and →: the selection grows (or shrinks) to the word's start or end, as a browser field's.
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
+        self.select_to(self.word_edge(true), cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+        self.select_to(self.word_edge(false), cx);
     }
 
     fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
@@ -918,9 +931,7 @@ impl MessageBox {
             return;
         }
         if self.selected_range.is_empty() {
-            let at = self.cursor_offset();
-            let to = self.content.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0);
-            self.select_to(to, cx);
+            self.select_to(self.word_edge(true), cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -992,7 +1003,7 @@ impl MessageBox {
             return;
         }
         if self.selected_range.is_empty() {
-            self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+            self.select_to(self.word_edge(false), cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -1756,6 +1767,23 @@ mod tests {
         let file = include_str!("message_box.rs");
         let code = &file[..file.find("#[cfg(test)]").unwrap()];
         assert!(code.contains("display(&self.content, &self.names, true)") && code.contains("display(&raw, &self.names, false).0"));
+    }
+
+    // #512: Ctrl+← after a mention went inside its ID, beside the chip by the look of it, and the next key replaced it.
+    #[test]
+    fn a_word_jump_takes_a_chip_whole() {
+        use crate::ui::text_input::{word_end_after, word_start_before};
+        let id = "01920000-0000-7000-8000-00000000b0b1";
+        let raw = format!("hey <@{id}> and <:{id}:>bye");
+        let mut names = ChipNames::default();
+        names.emojis.insert(id.into(), "oki".into());
+        let pieces = display(&raw, &names, true).1;
+        let chips: Vec<_> = pieces.iter().filter(|p| p.chip).map(|p| p.raw.clone()).collect();
+        let (and, bye) = (raw.find("and").unwrap(), raw.len() - 3);
+        let left = |at| past_chip(&pieces, word_start_before(&raw, at), true);
+        let right = |at| past_chip(&pieces, word_end_after(&raw, at), false);
+        assert_eq!((left(raw.len()), left(bye), left(chips[1].start), left(and), left(chips[0].start)), (bye, chips[1].start, and, chips[0].start, 0));
+        assert_eq!((right(0), right(3), right(chips[0].end), right(and + 3), right(bye)), (3, chips[0].end, and + 3, chips[1].end, raw.len()));
     }
 
     // Unseen where the picture goes, in the face its width is measured in, whatever the box's own is.
