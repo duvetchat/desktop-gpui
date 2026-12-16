@@ -79,7 +79,13 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let mut last: Option<Instant> = None;
             loop {
-                let state = this.update(cx, |this, _| this.recordings.get(&room).map(|r| r.paused()));
+                let state = this.update(cx, |this, cx| {
+                    let paused = this.recordings.get(&room).map(|r| r.paused());
+                    if paused == Some(false) {
+                        this.note_own_typing(&room, true, cx);
+                    }
+                    paused
+                });
                 match state {
                     Ok(Some(false)) => {
                         if last.is_none_or(|at| at.elapsed() >= NOTICE_EVERY) {
