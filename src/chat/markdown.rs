@@ -28,7 +28,7 @@ pub const UNKNOWN: u32 = 256;
 pub const LINK: u32 = 512;
 /// A search's word in a result (::highlight(search-hit)).
 pub const HIT: u32 = 1024;
-/// A custom emoji drawn as its picture: its text is the room it takes in the line (CUSTOM_ROOM), its data its ID.
+/// A custom emoji drawn as its picture: its data is its ID, and its text a space, which says nothing in a notification.
 pub const CUSTOM: u32 = 2048;
 /// MessageText's note after a message's text: its text is the room it takes at the end of the last line (note_room),
 /// unseen, its data the note, drawn over that room (note_layer).
@@ -55,11 +55,9 @@ const NOTE_SIZE: f32 = 11.;
 const NOTE_MARGIN: f32 = 4.;
 const NOTE_SHARE: f32 = 0.6;
 
-/// The room a custom emoji takes in a line, in Roboto's widths: an em space and a third of one, 1.36 em (the source's
-/// `.emoji-img` is 1.375 em wide); in a message of emojis alone, an em space, 41 px at 40 px (JUMBO_EMOJI's 40 px
-/// emojis).
-const CUSTOM_ROOM: &str = "\u{2003}\u{2004}";
-const CUSTOM_ROOM_LARGE: &str = "\u{2003}";
+/// The room an emoji takes in a message of emojis alone: an em space of Roboto's, 41 px at 40 px (JUMBO_EMOJI's 40 px
+/// emojis). In any other line it takes twemoji::ROOM.
+const LARGE_ROOM: &str = "\u{2003}";
 
 
 /// A piece of inline text and its style; `atomic` pieces (code, mentions, links) aren't read for markers again.
@@ -271,7 +269,7 @@ fn mentions(segs: Vec<Seg>, names: &Names) -> Vec<Seg> {
                         // Drawn from the API's /emojis/{id}, a Space's the reader isn't in too; one whose picture
                         // didn't load reads as its name, `:emoji:` when the reader's Spaces don't have it.
                         if crate::common::is_uuid(id) && !crate::ui::twemoji::failed(&format!("{}/emojis/{id}", crate::common::host_url())) {
-                            Some(Seg::atom(CUSTOM_ROOM, seg.style | CUSTOM, Some(id.to_string())))
+                            Some(Seg::atom(" ", seg.style | CUSTOM, Some(id.to_string())))
                         } else {
                             let name = names.emojis.get(id).cloned().unwrap_or_else(|| crate::i18n::t("chat_emoji_unknown"));
                             Some(Seg::atom(format!(":{name}:"), seg.style, Some(id.to_string())))
@@ -688,7 +686,7 @@ fn styled(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, ton
             runs.push(TextRun { len: s.text.len(), font: gpui::font(faces::CONTENT), color: gpui::transparent_black(), background_color: None, underline: None, strikethrough: None });
             continue;
         }
-        let room = if size >= 40. { CUSTOM_ROOM_LARGE } else { CUSTOM_ROOM };
+        let room = if size >= 40. { LARGE_ROOM } else { crate::ui::twemoji::ROOM };
         if s.style & CUSTOM != 0 {
             let start = text.len();
             text.push_str(room);
@@ -843,7 +841,8 @@ fn custom_emojis_layer(layout: gpui::TextLayout, customs: Vec<(Range<usize>, Str
             let moving = crate::ui::focus::keyed_focus_in() || text.as_ref().is_some_and(|text| crate::ui::picture::pointed_at(text, window));
             crate::ui::picture::moving_while(moving, || {
                 for (range, url) in &customs {
-                    let Some(at) = layout.position_for_index(range.start) else { continue };
+                    let (Some(start), Some(end)) = (layout.position_for_index(range.start), layout.position_for_index(range.end)) else { continue };
+                    let at = crate::ui::twemoji::drawn_at(start, end, layout.bounds().left());
                     let origin = gpui::point(at.x, at.y + (line_height - px(side)) / 2.);
                     crate::ui::twemoji::paint_picture(url, gpui::Bounds::new(origin, gpui::size(px(side), px(side))), window, cx);
                 }
@@ -933,7 +932,7 @@ fn text_el(segs: &[Seg], size: f32, base_weight: FontWeight, ink: gpui::Hsla, to
     // note over the room it left it.
     let mut layers: Vec<AnyElement> = vec![];
     if !customs.is_empty() {
-        layers.push(custom_emojis_layer(layout.clone(), customs, if size >= 40. { 40. } else { size * 1.375 }).into_any_element());
+        layers.push(custom_emojis_layer(layout.clone(), customs, if size >= 40. { 40. } else { size * crate::ui::twemoji::SIDE }).into_any_element());
     }
     if let Some((room, note)) = segs.last().filter(|s| s.style & NOTE != 0).and_then(|s| Some((s.text.len(), s.data.clone()?))) {
         layers.push(note_layer(layout.clone(), room, note, ink).into_any_element());
@@ -1360,7 +1359,7 @@ pub fn custom_status_at(text: Option<&str>, emoji: Option<&str>, emojis: &HashMa
         // The emoji beside the text, which is clamped to one line: inside a clamped line GPUI breaks right after an
         // emoji, and the line kept would be the emoji alone. Not a no-wrap ellipsis either: GPUI measures that before
         // the row has a width, and clips it there.
-        let side = size * 1.375;
+        let side = size * crate::ui::twemoji::SIDE;
         let picture = |face: &Face| -> AnyElement {
             match face {
                 Face::Custom(id) => crate::ui::picture::picture(format!("{}/emojis/{id}", crate::common::host_url()), side, side, gpui::ObjectFit::Contain).size(px(side)).flex_none().into_any_element(),
@@ -1382,7 +1381,7 @@ pub fn custom_status_at(text: Option<&str>, emoji: Option<&str>, emojis: &HashMa
     }
     let mut segs = vec![];
     match &face {
-        Some(Face::Custom(id)) => segs.push(Seg::atom(CUSTOM_ROOM, CUSTOM, Some(id.clone()))),
+        Some(Face::Custom(id)) => segs.push(Seg::atom(" ", CUSTOM, Some(id.clone()))),
         Some(Face::Unicode(e)) => segs.push(Seg::plain(e.clone(), 0)),
         Some(Face::Named(n)) => segs.push(Seg::plain(n.clone(), 0)),
         None => {}
@@ -2028,6 +2027,19 @@ mod tests {
         assert!(matches!(&b[1], Block::List(false, items) if items.len() == 2));
         assert!(matches!(&b[2], Block::Code(Some(l), c) if l == "rs" && c == "fn x() {}"));
         assert!(matches!(&b[3], Block::Line(t) if t == "end"));
+    }
+
+    // #511: each emoji's picture goes on the line its room is on, the line's first one too.
+    #[test]
+    fn an_emojis_picture_goes_where_the_line_puts_its_room() {
+        let th = Theme::new(crate::theme::Mode::Dark);
+        let room = crate::ui::twemoji::ROOM.len();
+        let segs = [Seg::plain("a🔥", 0), Seg::atom(" ", CUSTOM, Some("0190a1b2-0000-7000-8000-000000000001".into()))];
+        let customs = styled(&segs, 16., FontWeight::NORMAL, th.c.ink, Tone::Page, &th).2;
+        assert_eq!(customs.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), [1..1 + room, 1 + room..1 + 2 * room]);
+        let file = include_str!("markdown.rs").replace("\r\n", "\n");
+        let layer = &file[file.find("fn custom_emojis_layer(").unwrap()..file.find("fn note_room(").unwrap()];
+        assert!(layer.contains("let at = crate::ui::twemoji::drawn_at(start, end, layout.bounds().left());\n                    let origin = gpui::point(at.x, "));
     }
 
     // MessageText's note (#335) goes inline after a line of text, where the source's span after the text sits on its

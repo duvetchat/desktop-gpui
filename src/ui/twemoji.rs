@@ -63,6 +63,22 @@ pub fn twemoji_url(emoji: &str, large: bool) -> String {
     if large { format!("{TWEMOJI_ASSETS}/svg/{name}.svg") } else { format!("{TWEMOJI_ASSETS}/72x72/{name}.png") }
 }
 
+/// The room an emoji's picture takes in a line of text, in Roboto's widths (faces::CONTENT): an em space and a caret,
+/// 1.44 em, about the source's `.emoji-img` with its margins (1.415 em). Its run is transparent, as the picture goes over
+/// it. A line breaks before it and never inside it: GPUI takes the caret for a character of a word, so it stays with
+/// the space, where a second space began a line of its own (#511).
+pub const ROOM: &str = "\u{2003}^";
+
+/// The picture's side, in ems: `.emoji-img`'s.
+pub const SIDE: f32 = 1.375;
+
+/// Where an emoji's picture goes, from where its layout puts the two ends of its room: at the room's start, which for the
+/// first emoji of a wrapped line is the line's own (`left`). There, the place of the room's first index is the end of
+/// the line before, as a caret's (#511).
+pub fn drawn_at(start: gpui::Point<Pixels>, end: gpui::Point<Pixels>, left: Pixels) -> gpui::Point<Pixels> {
+    if end.y > start.y { gpui::point(left, end.y) } else { start }
+}
+
 /// The pictures that didn't load, by URL: their emojis show in the font.
 static FAILED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
@@ -132,6 +148,19 @@ mod tests {
         for t in ["✓", "©", "1", "a", "™", "❤"] {
             assert!(!is_emoji(t), "{t}");
         }
+    }
+
+    // #511: the first emoji of a wrapped line was drawn at the end of the line before, and its room could be cut in two.
+    #[test]
+    fn a_lines_first_emoji_is_drawn_at_its_start_and_its_room_is_never_cut() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert_eq!(drawn_at(at(40., 23.), at(63., 23.), px(8.)), at(40., 23.));
+        assert_eq!(drawn_at(at(520., 23.), at(23., 46.), px(8.)), at(8., 46.));
+        // GPUI breaks a line before whatever is no character of a word: the room's space, not its caret.
+        assert_eq!(ROOM, "\u{2003}^");
+        let wrapper = include_str!("../../vendor/gpui/src/text_system/line_wrapper.rs");
+        let words = &wrapper[wrapper.find("fn is_word_char(").unwrap()..wrapper.find("fn width_for_char(").unwrap()];
+        assert!(words.contains("'^'") && !words.contains("2003"));
     }
 
     #[test]

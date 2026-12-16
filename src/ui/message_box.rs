@@ -1559,10 +1559,9 @@ impl Element for BoxElement {
                 if !is_emoji || crate::ui::twemoji::failed(&url) {
                     continue;
                 }
-                let (a, b) = (layout.position(p.shown.start + r.start), layout.position(p.shown.start + r.end));
-                // One that the wrap cut between lines takes its own line's room.
-                let width = if b.y == a.y { b.x - a.x } else { layout.line_height };
-                emojis.push((a, width, url));
+                let (start, end) = (layout.position(p.shown.start + r.start), layout.position(p.shown.start + r.end));
+                let at = crate::ui::twemoji::drawn_at(start, end, px(0.));
+                emojis.push((at, end.x - at.x, url));
             }
         }
         let caret = shown_of(&pieces, input.cursor_offset());
