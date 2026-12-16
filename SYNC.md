@@ -1,8 +1,8 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `bdaf092` (dev,
-2026-12-14, version 1.2.38): 262 in all, the 94 merges into `dev`, the 28 merges inside a pull request, and the 140
-commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `26e2115` (dev,
+2026-12-15): 265 in all, the 95 merges into `dev`, the 28 merges inside a pull request, and the 142 commits they bring.
+Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -303,3 +303,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 260 | 5f20d38 | merge #896 | merge | 823a500 | ➖ |
 | 261 | 2dbe6f8 | #897 | version | 1.2.38 | ✅ #499 (`APP_VERSION` 1.2.38) |
 | 262 | bdaf092 | merge #898 | merge | 2dbe6f8 | ✅ #499, with the version |
+| 263 | db66202 | #900 | app, tests | on the web, a page the browser brings back from its back/forward cache goes on showing what comes: it stops following its focus as it's left, and joins the other tabs again as it comes back | ➖ the port is no page of a browser |
+| 264 | e44333f | #901 | app, tests | a voice recording's 36 bars share out one turn of theirs, one wave along the whole row, where nine delays came four times over | ✅ #513 |
+| 265 | 26e2115 | merge #902 | merge | db66202, e44333f | ✅ #513 |

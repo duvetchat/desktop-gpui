@@ -19,6 +19,17 @@ use crate::ui::{self, LitHover, focus::FocusStop};
 /// How often a recording says so to the room.
 const NOTICE_EVERY: Duration = Duration::from_secs(3);
 
+/// The bars of a recording's wave.
+const BARS: usize = 36;
+
+/// rec-bar: how tall a bar is at `turn` (0 to 1) of the 1.4 s it takes from 6 to 22 px and back. The bars share out one
+/// turn, so the row is one wave from end to end (desktop#901).
+fn bar_height(bar: usize, turn: f32) -> f32 {
+    let t = (turn + bar as f32 / BARS as f32).fract();
+    let up = 1. - (2. * t - 1.).abs();
+    6. + 16. * up * up * (3. - 2. * up)
+}
+
 pub struct Recording {
     recorder: Option<Recorder>,
     /// How long it has recorded before its last pause, and since when it records now.
@@ -68,7 +79,13 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let mut last: Option<Instant> = None;
             loop {
-                let state = this.update(cx, |this, _| this.recordings.get(&room).map(|r| r.paused()));
+                let state = this.update(cx, |this, cx| {
+                    let paused = this.recordings.get(&room).map(|r| r.paused());
+                    if paused == Some(false) {
+                        this.note_own_typing(&room, true, cx);
+                    }
+                    paused
+                });
                 match state {
                     Ok(Some(false)) => {
                         if last.is_none_or(|at| at.elapsed() >= NOTICE_EVERY) {
@@ -155,20 +172,13 @@ impl AppView {
             dot.moving("rec-dot", Animation::new(Duration::from_millis(1200)).repeat(), |d, t| d.opacity(1. - 0.65 * (1. - (2. * t - 1.).abs())))
         };
         let time = div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(crate::audio::decode::format_duration(seconds as f64));
-        // rec-bar: each bar grows from 6 to 22 px and back over 1.4 s, nine phases 80 ms apart.
         let mut bars = div().flex().flex_1().min_w_0().h(px(22.)).items_center().gap(px(2.)).overflow_hidden();
-        for i in 0..36usize {
+        for i in 0..BARS {
             let bar = div().w(px(2.5)).h(px(6.)).flex_none().rounded_full().bg(th.c.accent_text);
             bars = bars.child(if paused {
                 bar.into_any_element()
             } else {
-                let phase = (i % 9) as f32 * 0.08 / 1.4;
-                bar.moving(SharedString::from(format!("rec-bar-{i}")), Animation::new(Duration::from_millis(1400)).repeat(), move |d, t| {
-                    let t = (t + phase).fract();
-                    let up = 1. - (2. * t - 1.).abs();
-                    let eased = up * up * (3. - 2. * up);
-                    d.h(px(6. + 16. * eased))
-                })
+                bar.moving(SharedString::from(format!("rec-bar-{i}")), Animation::new(Duration::from_millis(1400)).repeat(), move |d, t| d.h(px(bar_height(i, t))))
             });
         }
         let state = div().flex_none().text_size(px(12.)).text_color(th.c.ink2).child(if paused { t("chat_recording_paused") } else { t("chat_recording_on") });
@@ -217,6 +227,18 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // #507: the bars drew one short wave four times over, as their nine phases came again every nine bars.
+    #[test]
+    fn the_bars_are_one_wave_from_end_to_end() {
+        for turn in [0., 0.31, 0.72] {
+            let row: Vec<f32> = (0..BARS).map(|bar| bar_height(bar, turn)).collect();
+            let crests = (0..BARS).filter(|&i| row[i] > row[(i + BARS - 1) % BARS] && row[i] >= row[(i + 1) % BARS]).count();
+            assert_eq!(crests, 1, "{row:?}");
+            assert!(row.iter().all(|h| (6. ..=22.).contains(h)), "{row:?}");
+        }
+        assert_eq!((bar_height(0, 0.), bar_height(0, 0.5), bar_height(BARS / 2, 0.)), (6., 22., 22.));
+    }
 
     #[test]
     fn a_pause_stops_the_count() {

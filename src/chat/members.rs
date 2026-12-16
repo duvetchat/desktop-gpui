@@ -264,8 +264,13 @@ impl AppView {
         let st = crate::store::store(cx).read(cx).state.clone();
         let now = crate::common::now_ms();
         let emoji_names = crate::chat::emoji_data::emoji_names(&st);
-        // Who's typing in the list's chat (typingNow): their avatar says it in place of their presence.
-        let typers: Vec<crate::store::state::Typer> = room.as_ref().and_then(|r| st.typing.get(r)).map(|l| l.iter().filter(|t| now - t.at < crate::store::state::TYPING_TIMEOUT_MS).cloned().collect()).unwrap_or_default();
+        // Who's typing in the list's chat, whose avatar says it in place of their presence: the others as its tabs and rows
+        // show them (typingNow), and the user on their own row, the one place their own typing shows (ownTyping).
+        let mut typers = room.as_ref().map(|r| crate::shell::typing::typers_at(&st, r, now)).unwrap_or_default();
+        let own = room.as_ref().and_then(|r| crate::store::store(cx).read(cx).own_typing.recording(r, now));
+        if let (Some(me), Some(recording)) = (st.me(), own) {
+            typers.push(crate::store::state::Typer { user_id: me.to_string(), name: String::new(), recording, at: now });
+        }
         let groups = member_groups_in(&members, in_space);
         // The part of the list in view: from where it's scrolled to (within what it holds now, as GPUI keeps the scroll
         // only once this is drawn), as far down as the window is tall. The list's own height is measured as it's laid
@@ -380,8 +385,8 @@ impl AppView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(2.))
-                                        .when(tp.recording, |d| d.child(ui::lucide("mic", 8., th.c.danger)))
-                                        .when(!tp.recording, |d| d.children((0..3).map(|_| div().size(px(2.)).rounded_full().bg(th.c.ink2))))
+                                        .when(tp.recording, |d| d.child(crate::shell::typing::recording_mic("bubble", 8., th.c.danger)))
+                                        .when(!tp.recording, |d| d.children(crate::shell::typing::typing_dots("bubble", 2., 2., th.c.ink2)))
                                         .into_any_element()),
                                     // An offline member has no dot, as the Offline heading says it (PersonButton's
                                     // offlineDot, desktop#773).

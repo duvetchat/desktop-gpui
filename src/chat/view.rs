@@ -1024,8 +1024,10 @@ impl AppView {
             let in_thread = thread.is_some();
             cx.subscribe_in(&input, window, move |this, input, ev: &MessageBoxEvent, window, cx| match ev {
                 MessageBoxEvent::Changed => {
-                    // noteOwnTyping: a notice at most every 3 s in each chat (lib/typing.ts' noticeDue).
+                    // notifyTyping: the user's own row of the members list shows it, and the others are told at most every
+                    // 3 s in each chat (lib/typing.ts' noticeDue).
                     if !input.read(cx).text().is_empty() {
+                        this.note_own_typing(&room_id, false, cx);
                         let due = this.sent_notices.get(&room_id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(3000));
                         if due {
                             this.sent_notices.insert(room_id.clone(), std::time::Instant::now());

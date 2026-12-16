@@ -79,6 +79,8 @@ pub struct Store {
     pub connection: u64,
     /// failedNonces: the sends that failed, whose copies show Retry and Dismiss.
     pub failed_nonces: std::collections::HashSet<String>,
+    /// The chats the user is typing in, for their own row of the members list.
+    pub own_typing: crate::shell::typing::OwnTyping,
     /// What each send took, by its nonce, for a Retry (retryData): kept while it may be asked again.
     pub retry_data: std::collections::HashMap<String, (String, crate::store::messages::Outgoing)>,
     /// The Spaces whose first page of members this session loaded.
@@ -111,6 +113,7 @@ impl Store {
             silence_before_last: Duration::ZERO,
             connection: 0,
             failed_nonces: Default::default(),
+            own_typing: Default::default(),
             retry_data: Default::default(),
             members_loaded: Default::default(),
             pages: Default::default(),
@@ -464,8 +467,9 @@ impl Store {
         cx.notify();
     }
 
-    /// What an event does to the member pagers: a new session forgets them all, a Space left its own, and a member
-    /// joining means more to load (forgetMemberPages, memberJoined).
+    /// What an event does outside the state. To the member pagers: a new session forgets them all, a Space left its own,
+    /// and a member joining means more to load (forgetMemberPages, memberJoined). To the user's typing: their own message
+    /// ends it in its chat (endOwnTyping).
     fn after_event(&mut self, kind: &str, data: &Value) {
         self.bans_event(kind, data);
         match kind {
@@ -482,6 +486,12 @@ impl Store {
             "SPACE_MEMBER_ADD" => {
                 if let Some(space) = data.get("space_id").and_then(Value::as_str) {
                     self.member_joined(space);
+                }
+            }
+            "MESSAGE_CREATE" | "DM_MESSAGE_CREATE" => {
+                let field = |key: &str| data.get(key).and_then(Value::as_str);
+                if let Some(chat) = field("room_id").or_else(|| field("conversation_id")).filter(|_| field("author_id").is_some() && field("author_id") == self.state.me()) {
+                    self.own_typing.end(chat);
                 }
             }
             _ => {}
@@ -729,4 +739,25 @@ impl Store {
 pub fn init(cx: &mut App) {
     let s = cx.new(|_| Store::new());
     cx.set_global(GlobalStore(s));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #509: the user's message ends their typing in its chat, a room or a conversation; someone else's doesn't.
+    #[test]
+    fn ones_own_message_ends_ones_typing_in_its_chat() {
+        let mut s = Store::new();
+        s.state_mut().current_user = Some(crate::model::GatewayUser { id: "me".into(), ..Default::default() });
+        s.own_typing.note("room", false, 0);
+        s.own_typing.note("dm", true, 0);
+        let mut came = |author: &str| {
+            s.after_event("MESSAGE_CREATE", &serde_json::json!({ "room_id": "room", "author_id": author }));
+            s.after_event("DM_MESSAGE_CREATE", &serde_json::json!({ "conversation_id": "dm", "author_id": author }));
+            (s.own_typing.recording("room", 1), s.own_typing.recording("dm", 1))
+        };
+        assert_eq!(came("ana"), (Some(false), Some(true)));
+        assert_eq!(came("me"), (None, None));
+    }
 }

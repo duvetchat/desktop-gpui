@@ -1,6 +1,7 @@
-//! ChatInput's field (lib/message-box.ts): a wrapping, several-line text box over the message's raw text. A user's,
-//! a room's and a custom emoji's mention (`<@id>`, `<#id>`, `<:id:>`) shows as its name, a chip the caret steps over
-//! whole, while the text keeps the IDs, as the source rebuilds its HTML from the raw text on every input.
+//! ChatInput's field (lib/message-box.ts): a wrapping, several-line text box over the message's raw text. A user's and
+//! a room's mention (`<@id>`, `<#id>`) shows as its name, a chip, and an emoji, a custom one (`<:id:>`) too, as its
+//! picture; the caret steps over each whole, while the text keeps the IDs, as the source rebuilds its HTML from the raw
+//! text on every input (lib/message-rich.ts).
 //!
 //! Enter sends; Shift+Enter puts one line break at the caret. While a suggestions menu is open, Up, Down, Tab, Enter
 //! and Escape are the menu's (`MessageBoxEvent::MenuKey`), Tab with Shift too. Arrow Up in an empty box asks to edit
@@ -27,6 +28,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::{faces, mix_alpha, theme};
 use crate::ui::edit_history::{EditHistory, EditStep};
+use crate::ui::twemoji;
 
 actions!(
     message_box,
@@ -122,7 +124,8 @@ fn edits_last(arrow: bool, empty: bool, menu_open: bool) -> bool {
     arrow && empty && !menu_open
 }
 
-/// The names the chips show, by ID: a user or an emoji nobody knows shows its ID's first 8 characters, as the source.
+/// The names the chips show, by ID, as the source has them: a user nobody knows shows their ID's first 8 characters, and
+/// an emoji nobody knows stays as it's written.
 #[derive(Clone, Default, PartialEq)]
 pub struct ChipNames {
     pub users: HashMap<String, String>,
@@ -138,44 +141,40 @@ pub struct Piece {
     pub raw: Range<usize>,
     pub shown: Range<usize>,
     pub chip: bool,
+    /// An emoji's picture, by its URL, drawn over the room the piece shows as (twemoji::ROOM).
+    pub picture: Option<String>,
 }
 
-/// The text as it shows, and its pieces against the raw text.
-pub fn display(raw: &str, names: &ChipNames) -> (String, Vec<Piece>) {
-    let mut out = String::new();
-    let mut pieces = vec![];
-    let mut plain_from = 0;
-    let mut i = 0;
-    let b = raw.as_bytes();
-    while i < b.len() {
-        if b[i] == b'<' {
-            let rest = &raw[i..];
-            let chip = chip_at(rest, names);
-            if let Some((len, shown)) = chip {
-                if plain_from < i {
-                    let s = out.len();
-                    out.push_str(&raw[plain_from..i]);
-                    pieces.push(Piece { raw: plain_from..i, shown: s..out.len(), chip: false });
-                }
-                let s = out.len();
-                out.push_str(&shown);
-                pieces.push(Piece { raw: i..i + len, shown: s..out.len(), chip: true });
-                i += len;
-                plain_from = i;
-                continue;
-            }
+/// The text as it shows, and its pieces against the raw text. With `pictures`, as the box draws it, an emoji is the room
+/// its picture goes over; without, as a copy says it, it's itself, a custom one its `:name:`.
+pub fn display(raw: &str, names: &ChipNames, pictures: bool) -> (String, Vec<Piece>) {
+    let (mut out, mut pieces) = (String::new(), vec![]);
+    let mut put = |raw: Range<usize>, shown: &str, chip: bool, picture: Option<String>| {
+        let from = out.len();
+        out.push_str(shown);
+        pieces.push(Piece { raw, shown: from..out.len(), chip, picture });
+    };
+    let mut at = 0;
+    while at < raw.len() {
+        // The next chip, after the text before it, which the emojis cut.
+        let chip = raw[at..].match_indices('<').find_map(|(i, _)| Some((at + i, chip_at(&raw[at + i..], names, pictures)?)));
+        let text = &raw[at..chip.as_ref().map_or(raw.len(), |(start, _)| *start)];
+        for (r, is_emoji) in twemoji::emoji_graphemes(text) {
+            let piece = &text[r.clone()];
+            let picture = (pictures && is_emoji).then(|| twemoji::twemoji_url(piece, false)).filter(|url| !twemoji::failed(url));
+            put(at + r.start..at + r.end, if picture.is_some() { twemoji::ROOM } else { piece }, picture.is_some(), picture);
         }
-        i += 1;
-    }
-    if plain_from < raw.len() {
-        let s = out.len();
-        out.push_str(&raw[plain_from..]);
-        pieces.push(Piece { raw: plain_from..raw.len(), shown: s..out.len(), chip: false });
+        at += text.len();
+        if let Some((start, (len, shown, picture))) = chip {
+            put(start..start + len, &shown, true, picture);
+            at += len;
+        }
     }
     (out, pieces)
 }
 
-fn chip_at(rest: &str, names: &ChipNames) -> Option<(usize, String)> {
+/// The mention or the custom emoji `rest` starts with: its length, what it shows as, and its picture (`display`).
+fn chip_at(rest: &str, names: &ChipNames, pictures: bool) -> Option<(usize, String, Option<String>)> {
     let id_after = |prefix: &str, suffix: &str| -> Option<(usize, String)> {
         let body = rest.strip_prefix(prefix)?;
         let id = body.get(..36)?;
@@ -185,15 +184,16 @@ fn chip_at(rest: &str, names: &ChipNames) -> Option<(usize, String)> {
         Some((prefix.len() + 36 + suffix.len(), id.to_string()))
     };
     if let Some((len, id)) = id_after("<@", ">") {
-        return Some((len, format!("@{}", names.users.get(&id).cloned().unwrap_or_else(|| id[..8].to_string()))));
+        return Some((len, format!("@{}", names.users.get(&id).cloned().unwrap_or_else(|| id[..8].to_string())), None));
     }
     if let Some((len, id)) = id_after("<#", ">") {
-        return Some((len, format!("#{}", names.rooms.get(&id).cloned().unwrap_or_else(|| names.unknown_room.clone()))));
+        return Some((len, format!("#{}", names.rooms.get(&id).cloned().unwrap_or_else(|| names.unknown_room.clone())), None));
     }
-    if let Some((len, id)) = id_after("<:", ":>") {
-        return Some((len, format!(":{}:", names.emojis.get(&id).cloned().unwrap_or_else(|| id[..8].to_string()))));
-    }
-    None
+    let (len, id) = id_after("<:", ":>")?;
+    let name = names.emojis.get(&id)?;
+    // One whose picture didn't load shows its name.
+    let picture = pictures.then(|| format!("{}/emojis/{id}", crate::common::host_url())).filter(|url| !twemoji::failed(url));
+    Some((len, if picture.is_some() { twemoji::ROOM.to_string() } else { format!(":{name}:") }, picture))
 }
 
 /// A raw offset's place in the shown text: a chip's inside goes to its nearer end.
@@ -224,6 +224,12 @@ pub fn raw_of(pieces: &[Piece], shown: usize) -> usize {
         }
     }
     pieces.last().map(|p| p.raw.end).unwrap_or(0)
+}
+
+/// A word's edge in the raw text, past the chip it's in: a chip is one word, whatever words its ID holds, as an edit
+/// inside it would take the whole of it (`whole_chips`).
+fn past_chip(pieces: &[Piece], edge: usize, back: bool) -> usize {
+    pieces.iter().find(|p| p.chip && p.raw.start < edge && edge < p.raw.end).map_or(edge, |p| if back { p.raw.start } else { p.raw.end })
 }
 
 /// pressedPoint (lib/message-box.ts, desktop#803): for a press round a box's text, the point of the text's room nearest
@@ -758,7 +764,7 @@ impl MessageBox {
     }
 
     fn pieces(&self) -> (String, Vec<Piece>) {
-        display(&self.content, &self.names)
+        display(&self.content, &self.names, true)
     }
 
     fn push_undo(&mut self) {
@@ -896,21 +902,28 @@ impl MessageBox {
         self.select_to(to, cx);
     }
 
+    /// Where Ctrl+← (`back`) or Ctrl+→ goes from the caret.
+    fn word_edge(&self, back: bool) -> usize {
+        let at = self.cursor_offset();
+        let to = if back { crate::ui::text_input::word_start_before(&self.content, at) } else { crate::ui::text_input::word_end_after(&self.content, at) };
+        past_chip(&self.pieces().1, to, back)
+    }
+
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
+        self.move_to(self.word_edge(true), cx);
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+        self.move_to(self.word_edge(false), cx);
     }
 
     /// Ctrl+Shift+← and →: the selection grows (or shrinks) to the word's start or end, as a browser field's.
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(crate::ui::text_input::word_start_before(&self.content, self.cursor_offset()), cx);
+        self.select_to(self.word_edge(true), cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+        self.select_to(self.word_edge(false), cx);
     }
 
     fn backspace_word(&mut self, _: &BackspaceWord, window: &mut Window, cx: &mut Context<Self>) {
@@ -918,9 +931,7 @@ impl MessageBox {
             return;
         }
         if self.selected_range.is_empty() {
-            let at = self.cursor_offset();
-            let to = self.content.unicode_word_indices().rev().find(|(i, _)| *i < at).map(|(i, _)| i).unwrap_or(0);
-            self.select_to(to, cx);
+            self.select_to(self.word_edge(true), cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -992,7 +1003,7 @@ impl MessageBox {
             return;
         }
         if self.selected_range.is_empty() {
-            self.select_to(crate::ui::text_input::word_end_after(&self.content, self.cursor_offset()), cx);
+            self.select_to(self.word_edge(false), cx);
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -1260,7 +1271,7 @@ impl MessageBox {
             return None;
         }
         let raw = self.content[self.selected_range.clone()].to_string();
-        let shown = display(&raw, &self.names).0;
+        let shown = display(&raw, &self.names, false).0;
         Some(ClipboardItem::new_string_with_json_metadata(shown, raw))
     }
 
@@ -1413,18 +1424,17 @@ impl EntityInputHandler for MessageBox {
     }
 }
 
-/// The runs of the shown text: chips in the accent's ink on its tint, emoji in Twemoji, an IME's text underlined.
+/// The runs of the shown text: chips in the accent's ink on its tint, an emoji's room unseen, under its picture
+/// (BoxElement::paint), one whose picture didn't load in the Twemoji font, and an IME's text underlined.
 fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &gpui::TextStyle, chip_ink: Hsla, chip_bg: Hsla) -> Vec<TextRun> {
     let font = base.font();
     let mut runs: Vec<TextRun> = vec![];
-    // An emoji is its Twemoji glyph, which sets its width and the caret's places, drawn transparent under its picture
-    // (painted over it, BoxElement::paint); one whose picture didn't load shows the glyph.
-    let mut push = |len: usize, chip: bool, emoji: Option<bool>, underline: bool| {
+    let mut push = |len: usize, chip: bool, room: bool, emoji: bool, underline: bool| {
         if len == 0 {
             return;
         }
-        let mut f = font.clone();
-        if emoji.is_some() {
+        let mut f = if room { gpui::font(faces::CONTENT) } else { font.clone() };
+        if emoji {
             f.family = faces::EMOJI.into();
         }
         if chip {
@@ -1433,20 +1443,18 @@ fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &
         runs.push(TextRun {
             len,
             font: f,
-            color: if chip { chip_ink } else if emoji == Some(true) { gpui::transparent_black() } else { base.color },
+            color: if chip { chip_ink } else if room { gpui::transparent_black() } else { base.color },
             background_color: chip.then_some(chip_bg),
             underline: underline.then_some(UnderlineStyle { color: Some(base.color), thickness: px(1.), wavy: false }),
             strikethrough: None,
         });
     };
     for p in pieces {
-        let text = &shown[p.shown.clone()];
+        let room = p.picture.is_some();
         let mut at = p.shown.start;
-        for (r, is_emoji) in crate::ui::twemoji::emoji_graphemes(text) {
-            let piece = &text[r];
-            let emoji = is_emoji.then(|| !p.chip && !crate::ui::twemoji::failed(&crate::ui::twemoji::twemoji_url(piece, false)));
+        for (r, emoji) in twemoji::emoji_graphemes(&shown[p.shown.clone()]) {
             // An IME's composition is underlined: split the piece where it starts and ends.
-            let end = at + piece.len();
+            let end = at + r.len();
             let mut cuts = vec![at, end];
             if let Some(m) = marked.as_ref() {
                 for c in [m.start, m.end] {
@@ -1458,7 +1466,7 @@ fn runs_for(shown: &str, pieces: &[Piece], marked: Option<Range<usize>>, base: &
             cuts.sort_unstable();
             for w in cuts.windows(2) {
                 let underline = marked.as_ref().is_some_and(|m| m.start <= w[0] && w[1] <= m.end);
-                push(w[1] - w[0], p.chip, emoji, underline);
+                push(w[1] - w[0], p.chip && !room, room, emoji, underline);
             }
             at = end;
         }
@@ -1472,7 +1480,7 @@ struct BoxElement {
 
 struct Prepaint {
     layout: Option<Layout>,
-    /// Each emoji's picture: its glyph's place from the text's top left, its width, and its Twemoji URL.
+    /// Each emoji's picture: its room's place from the text's top left, its side and its URL.
     emojis: Vec<(Point<Pixels>, Pixels, String)>,
     cursor: Option<PaintQuad>,
     selections: Vec<PaintQuad>,
@@ -1487,7 +1495,7 @@ impl IntoElement for BoxElement {
 }
 
 /// The box's lines at `width`, in the text style of where it's placed (`style`).
-fn shape(input: &MessageBox, width: Pixels, style: &TextStyle, window: &mut Window, cx: &App) -> (Layout, String, Vec<Piece>) {
+fn shape(input: &MessageBox, width: Pixels, style: &TextStyle, window: &mut Window, cx: &App) -> (Layout, Vec<Piece>) {
     let th = theme(cx);
     let (shown, pieces) = input.pieces();
     let marked = input.marked_range.as_ref().map(|r| shown_of(&pieces, r.start)..shown_of(&pieces, r.end));
@@ -1497,7 +1505,7 @@ fn shape(input: &MessageBox, width: Pixels, style: &TextStyle, window: &mut Wind
     let lines: Vec<WrappedLine> = if shown.is_empty() {
         vec![]
     } else {
-        window.text_system().shape_text(shown.clone().into(), font_size, &runs, Some(width), None).map(|l| l.into_iter().collect()).unwrap_or_default()
+        window.text_system().shape_text(shown.into(), font_size, &runs, Some(width), None).map(|l| l.into_iter().collect()).unwrap_or_default()
     };
     let (lines, starts) = if lines.is_empty() {
         // An empty box still has its one line, for the caret.
@@ -1512,7 +1520,7 @@ fn shape(input: &MessageBox, width: Pixels, style: &TextStyle, window: &mut Wind
         }
         (lines, starts)
     };
-    (Layout { lines, starts, line_height }, shown, pieces)
+    (Layout { lines, starts, line_height }, pieces)
 }
 
 impl Element for BoxElement {
@@ -1540,7 +1548,7 @@ impl Element for BoxElement {
                 _ => px(600.),
             });
             let b = input.read(cx);
-            let (layout, _, _) = shape(b, width, &text, window, cx);
+            let (layout, _) = shape(b, width, &text, window, cx);
             let h = layout.height().min(b.max_height).max(text.line_height_in_pixels(window.rem_size()));
             size(width, h)
         });
@@ -1550,21 +1558,16 @@ impl Element for BoxElement {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepaint {
         let th = theme(cx).clone();
         let input = self.input.read(cx);
-        let (layout, shown, pieces) = shape(input, bounds.size.width, &window.text_style(), window, cx);
-        let mut emojis = vec![];
-        for p in pieces.iter().filter(|p| !p.chip) {
-            for (r, is_emoji) in crate::ui::twemoji::emoji_graphemes(&shown[p.shown.clone()]) {
-                let piece = &shown[p.shown.start + r.start..p.shown.start + r.end];
-                let url = crate::ui::twemoji::twemoji_url(piece, false);
-                if !is_emoji || crate::ui::twemoji::failed(&url) {
-                    continue;
-                }
-                let (a, b) = (layout.position(p.shown.start + r.start), layout.position(p.shown.start + r.end));
-                // One that the wrap cut between lines takes its own line's room.
-                let width = if b.y == a.y { b.x - a.x } else { layout.line_height };
-                emojis.push((a, width, url));
-            }
-        }
+        let (layout, pieces) = shape(input, bounds.size.width, &window.text_style(), window, cx);
+        // As big as in a message, and no taller than their line.
+        let side = (window.text_style().font_size.to_pixels(window.rem_size()) * twemoji::SIDE).min(layout.line_height);
+        let emojis = pieces
+            .iter()
+            .filter_map(|p| {
+                let url = p.picture.clone()?;
+                Some((twemoji::drawn_at(layout.position(p.shown.start), layout.position(p.shown.end), px(0.)), side, url))
+            })
+            .collect();
         let caret = shown_of(&pieces, input.cursor_offset());
         let sel = shown_of(&pieces, input.selected_range.start)..shown_of(&pieces, input.selected_range.end);
         // Scroll so the caret shows, once per move.
@@ -1628,14 +1631,12 @@ impl Element for BoxElement {
                 let _ = line.paint(o, layout.line_height, TextAlign::Left, None, window, cx);
                 y += line.size(layout.line_height).height;
             }
-            // The emojis' pictures, a square in each glyph's box (1.25 em at most: the source's 1.375 em, in its line). A
-            // message being written moves its emojis whatever motion is picked, as the source keeps no picture of its
-            // contenteditable still (#399).
+            // The emojis' pictures, each over its room, centred on its line. A message being written moves its emojis
+            // whatever motion is picked, as the source keeps no picture of its contenteditable still (#399).
             crate::ui::picture::moving_while(true, || {
-                for (at, width, url) in prepaint.emojis.drain(..) {
-                    let side = width.min(layout.line_height);
-                    let origin = point(bounds.left() + at.x + (width - side) / 2., bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
-                    crate::ui::twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
+                for (at, side, url) in prepaint.emojis.drain(..) {
+                    let origin = point(bounds.left() + at.x, bounds.top() - scroll + at.y + (layout.line_height - side) / 2.);
+                    twemoji::paint_picture(&url, Bounds::new(origin, size(side, side)), window, cx);
                 }
             });
             // A box that takes no typing shows no caret, as a text the page can't edit has none.
@@ -1729,7 +1730,7 @@ mod tests {
         let mut names = ChipNames::default();
         names.users.insert(id.into(), "bob".into());
         let raw = format!("hi <@{id}> there <@01920000-0000-7000-8000-000000000000> <@nope>");
-        let (shown, pieces) = display(&raw, &names);
+        let (shown, pieces) = display(&raw, &names, true);
         assert_eq!(shown, "hi @bob there @01920000 <@nope>");
         let chip = pieces.iter().find(|p| p.chip).unwrap();
         assert_eq!(&raw[chip.raw.clone()], format!("<@{id}>"));
@@ -1739,6 +1740,61 @@ mod tests {
         assert_eq!(raw_of(&pieces, 4), chip.raw.start);
         assert_eq!(raw_of(&pieces, 6), chip.raw.end);
         assert_eq!(raw_of(&pieces, 8), chip.raw.end + 1);
+    }
+
+    // #508: a custom emoji showed as its name, and the keyboard's at their glyph's size. Each is its picture, over a room
+    // the caret steps over whole, while a copy says a custom one's name; one nobody knows stays as it's written.
+    #[test]
+    fn an_emoji_shows_as_its_picture_and_is_copied_as_text() {
+        let (oki, gone) = ("01920000-0000-7000-8000-00000000e0e0", "01920000-0000-7000-8000-00000000e0e1");
+        let mut names = ChipNames::default();
+        names.emojis.insert(oki.into(), "oki".into());
+        let raw = format!("a <:{oki}:>🔥 <:{gone}:>");
+        let (shown, pieces) = display(&raw, &names, true);
+        let room = twemoji::ROOM;
+        assert_eq!(shown, format!("a {room}{room} <:{gone}:>"));
+        let pictures: Vec<&Piece> = pieces.iter().filter(|p| p.picture.is_some()).collect();
+        let urls = [format!("{}/emojis/{oki}", crate::common::host_url()), twemoji::twemoji_url("🔥", false)];
+        assert_eq!(pictures.iter().map(|p| p.picture.clone().unwrap()).collect::<Vec<_>>(), urls);
+        assert_eq!(pictures.iter().map(|p| &raw[p.raw.clone()]).collect::<Vec<_>>(), [format!("<:{oki}:>"), "🔥".into()]);
+        for p in pictures {
+            assert!(p.chip && shown[p.shown.clone()] == *room);
+            assert_eq!((shown_of(&pieces, p.raw.start), shown_of(&pieces, p.raw.end)), (p.shown.start, p.shown.end));
+            assert_eq!((raw_of(&pieces, p.shown.start), raw_of(&pieces, p.shown.end)), (p.raw.start, p.raw.end));
+        }
+        assert_eq!(display(&raw, &names, false).0, format!("a :oki:🔥 <:{gone}:>"));
+        // The box draws with the pictures, and its copy says the names.
+        let file = include_str!("message_box.rs");
+        let code = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("display(&self.content, &self.names, true)") && code.contains("display(&raw, &self.names, false).0"));
+    }
+
+    // #512: Ctrl+← after a mention went inside its ID, beside the chip by the look of it, and the next key replaced it.
+    #[test]
+    fn a_word_jump_takes_a_chip_whole() {
+        use crate::ui::text_input::{word_end_after, word_start_before};
+        let id = "01920000-0000-7000-8000-00000000b0b1";
+        let raw = format!("hey <@{id}> and <:{id}:>bye");
+        let mut names = ChipNames::default();
+        names.emojis.insert(id.into(), "oki".into());
+        let pieces = display(&raw, &names, true).1;
+        let chips: Vec<_> = pieces.iter().filter(|p| p.chip).map(|p| p.raw.clone()).collect();
+        let (and, bye) = (raw.find("and").unwrap(), raw.len() - 3);
+        let left = |at| past_chip(&pieces, word_start_before(&raw, at), true);
+        let right = |at| past_chip(&pieces, word_end_after(&raw, at), false);
+        assert_eq!((left(raw.len()), left(bye), left(chips[1].start), left(and), left(chips[0].start)), (bye, chips[1].start, and, chips[0].start, 0));
+        assert_eq!((right(0), right(3), right(chips[0].end), right(and + 3), right(bye)), (3, chips[0].end, and + 3, chips[1].end, raw.len()));
+    }
+
+    // Unseen where the picture goes, in the face its width is measured in, whatever the box's own is.
+    #[test]
+    fn an_emojis_room_is_a_transparent_run_in_the_content_face() {
+        let base = gpui::TextStyle { font_family: faces::SANS.into(), ..Default::default() };
+        let (shown, pieces) = display("a🔥", &ChipNames::default(), true);
+        let runs = runs_for(&shown, &pieces, None, &base, gpui::red(), gpui::blue());
+        assert_eq!(runs.iter().map(|r| r.len).collect::<Vec<_>>(), [1, twemoji::ROOM.len()]);
+        assert_eq!((&runs[1].font, runs[1].color, runs[1].background_color), (&gpui::font(faces::CONTENT), gpui::transparent_black(), None));
+        assert!(runs[0].font.family == faces::SANS && runs[0].color == base.color);
     }
 
     // message-box.test.ts's cases (#731): Ctrl+B drew a web view's own bold in the edit box, which no saved message had,

@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `bdaf092` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `26e2115` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `bdaf092` (version 1.2.38), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `26e2115`, each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -172,6 +172,7 @@ The source's commits from `4844d6f` to `bdaf092` (version 1.2.38), each checked 
 - ✅ Version 1.2.36 in `X-Duvet-Client` and the identify, and the port's own 0.2.41 ([#494](https://github.com/duvetchat/desktop-gpui/pull/494))
 - ✅ Version 1.2.37 in `X-Duvet-Client` and the identify, and the port's own 0.2.42 ([#497](https://github.com/duvetchat/desktop-gpui/pull/497))
 - ✅ Version 1.2.38 in `X-Duvet-Client` and the identify, and the port's own 0.2.43 ([#499](https://github.com/duvetchat/desktop-gpui/pull/499))
+- ✅ A voice recording's bars are one wave along the whole row, where a short one came four times (desktop#901) ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
 
 ## Found by using it
 
@@ -233,3 +234,7 @@ Gaps reported or found along the way, each fixed in the pull request named:
 - ✅ Going to a message far below what shows, by a jump or the keys, stopped a screen down, short of it ([#483](https://github.com/duvetchat/desktop-gpui/pull/483))
 - ✅ A room opened at its «new messages» line let go of the messages under it after a second, and fetched them again as its reader went down ([#487](https://github.com/duvetchat/desktop-gpui/pull/487))
 - ✅ On screen without the focus, a chat ran on past its «new messages» line, and all that came counted as read as the focus came back ([#495](https://github.com/duvetchat/desktop-gpui/pull/495))
+- ✅ The texts of Add friend's two cards ran past the cards' edge: they were laid out at the page's whole width, not at the card's 512 px ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
+- ✅ The message box draws a custom emoji as its picture, where its name showed on a chip, and the keyboard's emojis at a message's size; Ctrl+← and Ctrl+→ take a mention whole, where they went inside its ID and the next key replaced it ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
+- ✅ An emoji the line break puts first on a line is drawn there, in a message and in the message box, where it was drawn at the end of the line before ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))
+- ✅ The members list shows the user's own typing and recording on their own row, and its typing bubble moves as the source's; a tab's and a row's typing dots hop 4 px, where they hopped 2 ([#513](https://github.com/duvetchat/desktop-gpui/pull/513))

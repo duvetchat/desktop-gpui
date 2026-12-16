@@ -19,6 +19,11 @@ use crate::store::store;
 use crate::theme::{Theme, faces, radius, theme};
 use crate::ui::{self, LitHover, Size, Variant, avatar::avatar, focus::FocusStop, text_input::{InputEvent, TextInput}};
 
+/// The width of Add friend's two cards, or the page's when that's less. Never the page's with this as its most: GPUI's
+/// layout measures such a box at the page's whole width first, and when its height is the same at both it keeps what it
+/// laid out inside for that width, past the card's edge (#506).
+const CARD_WIDTH: gpui::Pixels = px(512.);
+
 #[derive(Default)]
 pub struct AddState {
     pub loading: bool,
@@ -614,8 +619,8 @@ impl AppView {
             .relative()
             .mx_auto()
             .mt(px(40.))
-            .max_w(px(512.))
-            .w_full()
+            .w(CARD_WIDTH)
+            .max_w_full()
             .px(px(24.))
             .pt(px(56.))
             .pb(px(24.))
@@ -648,8 +653,8 @@ impl AppView {
         div()
             .mx_auto()
             .mt(px(16.))
-            .max_w(px(512.))
-            .w_full()
+            .w(CARD_WIDTH)
+            .max_w_full()
             .p(px(24.))
             .rounded(radius::CARD)
             .bg(th.c.card)
@@ -774,4 +779,18 @@ fn code_image(id: &str, name: &str, avatar_src: Option<String>, th: &Theme) -> A
         .child(crate::ui::svg_image::svg_image(&crate::duvet_code::svg(id)).size(px(size)))
         .child(div().absolute().inset_0().flex().items_center().justify_center().child(avatar(SharedString::from(format!("code-{id}")), avatar_src, name, face)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    // #506: the code card's line ran past its edge, laid out for the page's width, as the card was full width with 512 px
+    // at most. Both cards have their own width, and the page's at most.
+    #[test]
+    fn add_friends_cards_are_laid_out_at_their_own_width() {
+        // The file as committed: a Windows checkout has CRLF.
+        let file = include_str!("friends.rs").replace("\r\n", "\n");
+        let view = &file[..file.find("#[cfg(test)]").unwrap()];
+        assert_eq!(view.matches(".w(CARD_WIDTH)\n            .max_w_full()").count(), 2);
+        assert!(!view.contains(".max_w(CARD_WIDTH)"));
+    }
 }
