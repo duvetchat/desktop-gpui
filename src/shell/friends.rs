@@ -24,6 +24,14 @@ use crate::ui::{self, LitHover, Size, Variant, avatar::avatar, focus::FocusStop,
 /// laid out inside for that width, past the card's edge (#506).
 const CARD_WIDTH: gpui::Pixels = px(512.);
 
+/// The room the bar's parts share on a page `page` wide, the source's `@container/pane` (#514): less the sidebar's 1 px
+/// line, and the bar's own padding or, while the bar is the window's title line, its `corners` and 12 px beside each.
+/// Under 768 px the search is its icon, under 672 Add friend is its own, and under 512 the title's words go; past that
+/// the lists scroll.
+fn bar_room(page: f32, docked: bool, corners: Option<f32>) -> f32 {
+    page - if docked { 1. } else { 0. } - corners.map_or(12. + 10., |corners| corners + 12. + 12.)
+}
+
 #[derive(Default)]
 pub struct AddState {
     pub loading: bool,
@@ -183,7 +191,11 @@ impl AppView {
             (FriendsTab::Pending, t("people_friends_tab_pending"), st.pending.len(), true),
             (FriendsTab::Sent, t("people_friends_tab_sent"), st.sent.len(), false),
         ];
-        let mut seg = div().flex_none().flex().items_center().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
+        // While the tabs are hidden, the bar is the window's title line, with both its corners (#834), as a pane's.
+        let hidden = self.layout.open_chats == "hidden";
+        let corners = hidden.then(|| self.title_start_width() + crate::shell::panes::title_end_width(window));
+        let room = bar_room(self.page_width(window), self.nav_docked(), corners);
+        let mut seg = div().id("friends-tabs").min_w_0().overflow_x_scroll().flex().items_center().p(px(3.)).rounded(radius::CONTROL).bg(th.c.seg_track);
         for (tab, label, count, alert) in tabs {
             let chosen = self.friends_tab == tab;
             let hover_ink = th.c.ink;
@@ -191,6 +203,7 @@ impl AppView {
                 div()
                     .id(SharedString::from(format!("friends-tab-{label}")))
                     .h(px(28.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -211,22 +224,24 @@ impl AppView {
                         let (bg, ink) = if alert { (th.c.accent, th.c.on_accent) } else { (th.c.secondary_fill, th.c.ink2) };
                         d.child(div().h(px(16.)).min_w(px(16.)).px(px(4.)).flex().items_center().justify_center().rounded_full().bg(bg).text_color(ink).text_size(px(10.5)).font_weight(FontWeight::BOLD).child(crate::i18n::format("{n, number}", &[("n", count.into())], None)))
                     })
-                    .focus_stop(px(8.), None),
+                    .focus_stop(px(8.), None)
+                    .ring_inside(px(0.)),
             );
         }
         let adding = self.friends_tab == FriendsTab::Add;
         let add_button = {
-            let b = ui::button("add-friend", t("people_friends_add"), if adding { Variant::Secondary } else { Variant::Primary }, Size::Md, false, cx);
+            let icon_only = room < 672.;
+            let words = if icon_only { String::new() } else { t("people_friends_add") };
+            let b = ui::button("add-friend", words, if adding { Variant::Secondary } else { Variant::Primary }, Size::Md, false, cx);
             let ink = if adding { th.c.accent_text } else { th.c.on_accent };
-            b.child(ui::lucide("user-plus", 16., ink)).flex_row_reverse().on_click(cx.listener(|this, _, _, cx| {
+            let b = b.child(ui::lucide("user-plus", 16., ink)).flex_row_reverse().tooltip(ui::tooltip::tip(t("people_friends_add"), None));
+            b.when(icon_only, |b| b.w(px(34.)).px(px(0.)).gap(px(0.))).on_click(cx.listener(|this, _, _, cx| {
                 this.friends_tab = FriendsTab::Add;
                 cx.notify();
             }))
         };
         // MessageSearch in its everywhere mode: every Space's messages (lib/search.ts's searchEverywhere).
-        let search_everywhere = self.search_field("friends-everywhere", crate::chat::search::EVERYWHERE, false, window, cx);
-        // While the tabs are hidden, the bar is the window's title line, with both its corners (#834), as a pane's.
-        let hidden = self.layout.open_chats == "hidden";
+        let search_everywhere = self.search_field("friends-everywhere", crate::chat::search::EVERYWHERE, room < 768., window, cx);
         let start = hidden.then(|| self.title_start(cx));
         let end = hidden.then(|| crate::shell::panes::title_end(&th, cx));
         let bar = div()
@@ -246,13 +261,15 @@ impl AppView {
                     .items_center()
                     .gap(px(10.))
                     .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded_full().bg(th.c.secondary_fill).child(ui::lucide("users", 16., th.c.accent_text)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(px(16.5)).line_height(relative(1.15)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("people_friends_title")))
-                            .child(div().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(tv("people_friends_online", &[("count", online.into())]))),
-                    ),
+                    .when(room >= 512., |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_size(px(16.5)).line_height(relative(1.15)).font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink).child(t("people_friends_title")))
+                                .child(div().text_size(px(11.5)).line_height(relative(1.3)).text_color(th.c.ink2).child(tv("people_friends_online", &[("count", online.into())]))),
+                        )
+                    }),
             )
             .child(seg)
             .child(div().flex_1())
@@ -783,6 +800,29 @@ fn code_image(id: &str, name: &str, avatar_src: Option<String>, th: &Theme) -> A
 
 #[cfg(test)]
 mod tests {
+    use super::bar_room;
+
+    // #514: the bar's title, its lists, the search and Add friend each took their own width, so in a narrow window Add
+    // friend went past its edge. They fold by the room the bar has, at the source's widths (desktop#906), and past that
+    // the lists scroll.
+    #[test]
+    fn in_a_narrow_window_the_bars_parts_fold_and_the_lists_scroll() {
+        // The app's smallest window, 940 px, beside the sidebar's 288, with the tabs shown, then hidden, whose bar holds
+        // the window's corners (Show tabs' 40 px, the end's 10); then with the sidebar hidden.
+        assert_eq!(bar_room(652., true, None), 629.);
+        assert_eq!(bar_room(652., true, Some(50.)), 577.);
+        assert_eq!(bar_room(940., false, None), 918.);
+        // The file as committed: a Windows checkout has CRLF.
+        let file = include_str!("friends.rs").replace("\r\n", "\n");
+        let view = &file[file.find("pub(super) fn friends_view(").unwrap()..file.find("fn friends_list(").unwrap()];
+        for fold in ["EVERYWHERE, room < 768., window, cx)", "let icon_only = room < 672.;", ".when(room >= 512., |d| {"] {
+            assert!(view.contains(fold), "{fold}");
+        }
+        assert!(view.contains("div().id(\"friends-tabs\").min_w_0().overflow_x_scroll()"));
+        let search = include_str!("../chat/search.rs").replace("\r\n", "\n");
+        assert!(search.contains(".when(space == EVERYWHERE, |mut d| {\n                d.style().flex_shrink = Some(999.);\n                d.min_w(px(width.min(144.)))"));
+    }
+
     // #506: the code card's line ran past its edge, laid out for the page's width, as the card was full width with 512 px
     // at most. Both cards have their own width, and the page's at most.
     #[test]

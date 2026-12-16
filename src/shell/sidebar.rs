@@ -267,10 +267,10 @@ pub fn words_fit(words: f32, room: f32) -> bool {
     words - room < 0.001
 }
 
-/// The width of the switch's word in its face, size and weight (12.5 px Inter, semibold), as the text system lays it
-/// out.
-fn switch_word_width(word: &str, window: &gpui::Window) -> f32 {
-    let font = gpui::Font { weight: FontWeight::SEMIBOLD, ..gpui::font(faces::SANS) };
+/// The width of a button's words in 12.5 px Inter of this weight (the switch's are semibold, Restart to update's medium),
+/// as the text system lays them out.
+pub(super) fn word_width(word: &str, weight: FontWeight, window: &gpui::Window) -> f32 {
+    let font = gpui::Font { weight, ..gpui::font(faces::SANS) };
     let run = gpui::TextRun { len: word.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(SharedString::from(word.to_string()), px(12.5), &[run], None).width)
 }
@@ -1390,7 +1390,7 @@ impl AppView {
         for (i, (value, label, title, glyph)) in options.into_iter().enumerate() {
             let chosen = value == picked;
             // The picked option's words, while the line has room for all of them.
-            let words = Some(t(label)).filter(|w| chosen && words_fit(switch_word_width(w, window), room));
+            let words = Some(t(label)).filter(|w| chosen && words_fit(word_width(w, FontWeight::SEMIBOLD, window), room));
             let ink = if chosen { th.c.ink } else { th.c.ink2 };
             let hover_ink = th.c.ink;
             let dot = filter_dot(value, picked, unread_chats, unread_rooms);
@@ -1652,9 +1652,10 @@ mod tests {
             assert!(switch.contains(part), "{part}");
         }
         // The picked option's words, measured in their face each time it's drawn, against that room.
-        assert!(switch.contains("let words = Some(t(label)).filter(|w| chosen && words_fit(switch_word_width(w, window), room));"));
+        assert!(switch.contains("let words = Some(t(label)).filter(|w| chosen && words_fit(word_width(w, FontWeight::SEMIBOLD, window), room));"));
         assert!(switch.contains(".when_some(words, |d, words| d.child(div().min_w_0().truncate().child(words)))"));
-        assert!(code.contains("let font = gpui::Font { weight: FontWeight::SEMIBOLD, ..gpui::font(faces::SANS) };") && switch.contains(".text_size(px(12.5))"));
+        let measure = &code[code.find("pub(super) fn word_width(").unwrap()..code.find("/// Kbd: a key").unwrap()];
+        assert!(measure.contains("let font = gpui::Font { weight, ..gpui::font(faces::SANS) };") && measure.contains("px(12.5)") && switch.contains(".text_size(px(12.5))"));
         // One rule at every width: no width of the sidebar's besides.
         assert!(!code.contains(&["NARROW", "SWITCH"].join("_")));
     }
