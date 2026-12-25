@@ -56,3 +56,17 @@ jobs:
       - name: The download
         shell: bash
         run: scripts/package.sh "target/debug/duvet-desktop${{ runner.os == 'Windows' && '.exe' || '' }}" "$RUNNER_TEMP/download"
+      # The Liquid Glass icon in that download (#527), which the script goes without where Xcode can't compile it: its
+      # Assets.car has the icon its Info.plist names, in light, dark and tinted, beside the iconset's .icns.
+      - name: The icon in the macOS download
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k "$RUNNER_TEMP/download/Duvet-macos-arm64.zip" "$RUNNER_TEMP/extracted"
+          contents="$RUNNER_TEMP/extracted/Duvet.app/Contents"
+          test -s "$contents/Resources/AppIcon.icns"
+          icon=$(plutil -extract CFBundleIconName raw "$contents/Info.plist")
+          xcrun assetutil --info "$contents/Resources/Assets.car" > "$RUNNER_TEMP/icon.json"
+          drawn=$(jq -r --arg icon "$icon" \
+            '[.[] | select(.AssetType == "IconImageStack" and .Name == $icon).Appearance] | sort | join(", ")' "$RUNNER_TEMP/icon.json")
+          echo "Duvet.app has the icon $icon in: ${drawn:-nothing}"
+          [ "$drawn" = "ISAppearanceTintable, NSAppearanceNameAqua, NSAppearanceNameDarkAqua" ]

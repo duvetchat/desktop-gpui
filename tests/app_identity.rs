@@ -1,5 +1,6 @@
 //! How the system names and shows the app: its window titled Duvet (#349), and on Windows a windowed program, with no
-//! console beside it (#347), whose exe carries the app's icon (#348) and version information naming it Duvet (#350).
+//! console beside it (#347), whose exe carries the app's icon (#348) and version information naming it Duvet (#350); on
+//! macOS, its icon in Liquid Glass (#527).
 
 /// The window is titled Duvet, as the source's is: the name the system shows it by (#349). Through the window, as
 /// GPUI gives Wayland and macOS no title from the window's options.
@@ -37,6 +38,25 @@ fn the_exe_names_itself_duvet() {
     assert_eq!(version_string(resources, "FileDescription"), "Duvet");
     assert_eq!(version_string(resources, "ProductName"), "Duvet");
     assert_eq!(version_string(resources, "FileVersion"), env!("CARGO_PKG_VERSION"));
+}
+
+/// macOS's icon in Liquid Glass (#527) draws the logo: its layers, from the back to the front, are the shapes of
+/// assets/brand/icon.svg as written there. What's compiled of it, CI checks in the download.
+#[test]
+fn the_macos_icon_draws_the_logo() {
+    // Each one's ghost is in its one `translate(0 -5)` group.
+    let drawing = |svg: &str| {
+        let ghost = svg.split_once(r#"<g transform="translate(0 -5)">"#).expect("the ghost").1.rsplit_once("</g>").expect("its end").0;
+        ghost.lines().map(str::trim).collect::<String>()
+    };
+    let layers = [
+        include_str!("../resources/macos/AppIcon.icon/Assets/ground.svg"),
+        include_str!("../resources/macos/AppIcon.icon/Assets/shadow.svg"),
+        include_str!("../resources/macos/AppIcon.icon/Assets/side.svg"),
+        include_str!("../resources/macos/AppIcon.icon/Assets/face.svg"),
+        include_str!("../resources/macos/AppIcon.icon/Assets/eyes.svg"),
+    ];
+    assert_eq!(layers.map(drawing).concat(), drawing(include_str!("../assets/brand/icon.svg")));
 }
 
 /// A little-endian number of `bytes` bytes at `at`.

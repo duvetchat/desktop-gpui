@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <defs>
+    <clipPath id="ghost-clip"><path d="M24 50 C24 35.6 35.6 24 50 24 C64.4 24 76 35.6 76 50 V74 Q69.5 84 63 74 Q56.5 84 50 74 Q43.5 84 37 74 Q33 80 25 86 Q24 78 24 68 Z"/></clipPath>
+  </defs>
+  <g transform="translate(0 -5)">
+    <g clip-path="url(#ghost-clip)"><path d="M24 50 C24 35.6 35.6 24 50 24 C64.4 24 76 35.6 76 50 V74 Q69.5 84 63 74 Q56.5 84 50 74 Q43.5 84 37 74 Q33 80 25 86 Q24 78 24 68 Z" fill="#F7F6F3" transform="translate(-3.2 -2.6)"/></g>
+  </g>
+</svg>
