@@ -4,6 +4,7 @@ pub mod auth;
 pub mod friends;
 pub mod lists;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -188,14 +189,42 @@ pub fn form_body(parts: &[Part]) -> (String, Vec<u8>) {
 /// formBytes: what a form sends, to refuse one over the API's 32 MiB before anything goes.
 pub const FORM_LIMIT: usize = 32 * 1024 * 1024;
 
+/// TooLargeError's words for a form of `size` bytes, over the limit. `what`: "file", "message" or, for its files, "files".
+pub fn too_large(what: &str, size: usize) -> String {
+    use crate::i18n::{chat_file_size, tv};
+    let over = size.saturating_sub(FORM_LIMIT) as u64;
+    tv("error_too_large", &[("what", what.to_string().into()), ("size", chat_file_size(size as u64).into()), ("over", chat_file_size(over).into()), ("limit", "32 MB".into())])
+}
+
+/// A form's bytes on their way up, until `stop` is set: the read then fails, and the upload with it.
+struct Upload<'a> {
+    left: &'a [u8],
+    stop: &'a AtomicBool,
+}
+
+impl std::io::Read for Upload<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.stop.load(Ordering::SeqCst) {
+            // Not Interrupted, which io::copy tries again.
+            return Err(std::io::Error::other("the upload was cancelled"));
+        }
+        std::io::Read::read(&mut self.left, buf)
+    }
+}
+
 /// A multipart request (an upload), blocking, with the session and the 401 renewal `request` has. Its answer time is
 /// the upload's: 60 s a file plus 2 s per 256 KiB.
 pub fn send_form(method: &str, path: &str, parts: &[Part]) -> anyhow::Result<Value> {
+    send_form_until(method, path, parts, &AtomicBool::new(false))
+}
+
+/// `send_form`, given up as soon as `stop` is set, while its bytes are still going up.
+pub fn send_form_until(method: &str, path: &str, parts: &[Part], stop: &AtomicBool) -> anyhow::Result<Value> {
     let (boundary, body) = form_body(parts);
     let files = parts.iter().filter(|p| matches!(p, Part::File { .. })).count().max(1) as u64;
     let ms = 60_000 * files + 2_000 * (body.len() as u64 / (256 * 1024));
     let url = format!("{}{}", host_url(), path);
-    let send = || with_session(agent(ms).request(method, &url)).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&body);
+    let send = || with_session(agent(ms).request(method, &url)).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).set("Content-Length", &body.len().to_string()).send(Upload { left: &body, stop });
     let sent_with = Storage::shared().get("duvet_session_token");
     match send() {
         Err(ureq::Error::Status(401, _)) if sent_with.is_some() => {
@@ -206,5 +235,32 @@ pub fn send_form(method: &str, path: &str, parts: &[Part]) -> anyhow::Result<Val
             read(send())
         }
         other => read(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+
+    #[test]
+    fn an_upload_reads_its_bytes_and_ends_as_soon_as_its_stopped() {
+        let stop = AtomicBool::new(false);
+        let mut sent = vec![];
+        Upload { left: b"hello", stop: &stop }.read_to_end(&mut sent).unwrap();
+        assert_eq!(sent, b"hello");
+        let mut upload = Upload { left: b"hello", stop: &stop };
+        assert_eq!(upload.read(&mut [0; 2]).unwrap(), 2);
+        stop.store(true, Ordering::SeqCst);
+        // An Interrupted read is one its reader makes again.
+        let ended = upload.read(&mut [0; 2]).unwrap_err();
+        assert_ne!(ended.kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn a_form_over_the_limit_says_by_how_much() {
+        let words = too_large("message", FORM_LIMIT + 1024 * 1024);
+        assert!(words.contains("33.0 MB") && words.contains("1.0 MB") && words.contains("32 MB"), "{words}");
     }
 }

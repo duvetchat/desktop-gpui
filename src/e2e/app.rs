@@ -294,6 +294,19 @@ pub fn send_message(out: super::engine::send::Outgoing) -> smol::channel::Receiv
     rx
 }
 
+/// A message that goes only when the person asks (send_asked: a forward's), for a caller off the main thread, which it
+/// blocks, with what stopped it as it is.
+pub fn send_asked(out: super::engine::send::Outgoing) -> anyhow::Result<Option<Value>> {
+    let none = Err(super::core::CoreError::new("not_ready", "no engine runs").into());
+    ask(none, move |e| e.send_asked(out))
+}
+
+/// The person is done with one of those, blocking its caller: whether it went after all.
+pub fn let_go(conversation: &str, nonce: &str) -> anyhow::Result<bool> {
+    let (conversation, nonce) = (conversation.to_string(), nonce.to_string());
+    ask(Ok(false), move |e| e.let_go(&conversation, &nonce))
+}
+
 /// An edit (with its text) or a deletion (none) of the person's message in a conversation, through the engine: its
 /// refusal in the app's words (unsentNote's), blocking its caller.
 pub fn change_message(conversation: &str, message: &str, text: Option<String>) -> Result<(), String> {
@@ -317,6 +330,14 @@ pub fn change_message(conversation: &str, message: &str, text: Option<String>) -
 /// What the person reads of a message or change that didn't go (unsentNote): the engine's and the core's refusals in
 /// the app's words, else the API's.
 pub fn unsent_words(err: &anyhow::Error) -> String {
+    unsent_words_naming(err, str::to_string)
+}
+
+/// `unsent_words`, naming a verified contact whose key changed by what `name_of` gives for their user ID.
+pub fn unsent_words_naming(err: &anyhow::Error, name_of: impl Fn(&str) -> String) -> String {
+    if super::engine::send::paused(err).is_some() {
+        return crate::i18n::t("e2e_paused");
+    }
     if let Some(core) = err.downcast_ref::<super::core::CoreError>() {
         let key = match core.code.as_str() {
             "not_ready" => Some("e2e_not_ready"),
@@ -326,7 +347,7 @@ pub fn unsent_words(err: &anyhow::Error) -> String {
             "other_tab" => Some("e2e_other_tab"),
             "files_gone" => Some("e2e_files_gone"),
             "key_changed" => {
-                let users: Vec<String> = core.extra.get("users").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let users: Vec<String> = core.extra.get("users").and_then(Value::as_array).map(|a| a.iter().filter_map(|u| u.as_str().map(&name_of)).collect()).unwrap_or_default();
                 return crate::i18n::tv("e2e_key_changed_verified", &[("name", crate::i18n::format_conjunction(&users).into())]);
             }
             _ => None,
