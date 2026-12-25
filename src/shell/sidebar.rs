@@ -1324,7 +1324,7 @@ impl AppView {
                 let key = ev.keystroke.key.as_str();
                 if key == "escape" {
                     this.close_output_menu(window, cx);
-                } else if let Some(v) = ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100.) {
+                } else if let Some(v) = ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100., 1.) {
                     crate::voice::set_output_volume(v / 100.);
                     if let Some(m) = this.output_menu.as_mut() {
                         m.keyboard = true;
@@ -1718,11 +1718,11 @@ mod tests {
         let menu = &code[code.find("pub(crate) fn output_menu_view(").unwrap()..code.find("fn filter_switch(").unwrap()];
         assert!(menu.contains(".track_focus(&focus)\n            .on_key_down("));
         assert!(menu.contains("if key == \"escape\" {\n                    this.close_output_menu(window, cx);"));
-        assert!(menu.contains("ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100.)"));
+        assert!(menu.contains("ui::slider::key_value(key, (crate::voice::output_volume() * 100.).round(), 0., 100., 1.)"));
         assert!(menu.contains("crate::voice::set_output_volume(v / 100.);\n                    if let Some(m) = this.output_menu.as_mut() {\n                        m.keyboard = true;"));
         assert!(menu.contains(".when(keyboard, |d| d.child(div().absolute().top(px(-4.)).left(px(-4.)).right(px(-4.)).bottom(px(-4.)).rounded(px(6.)).border(px(2.)).border_color(th.c.accent)))"));
         assert!(menu.contains("view.update(cx, |this, cx| this.close_output_menu(window, cx))"));
-        assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100.), Some(90.));
+        assert_eq!(crate::ui::slider::key_value("pagedown", 100., 0., 100., 1.), Some(90.));
     }
 
     // #267 (step 5): mute and deafen are stops, as the source's MediaButtons are, while they can't act too (MediaButton's
