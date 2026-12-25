@@ -149,6 +149,7 @@ static KNOWN: &[(&str, &str)] = &[
     ("message not found", "error_message_not_found"),
     ("cannot edit someone else's message", "error_edit_not_yours"),
     ("referenced message not found", "error_reply_target_not_found"),
+    ("forwarded message not found", "error_message_not_found"),
     ("this message is still being sent with this nonce: try again", "error_message_still_sending"),
     ("the message sent with this nonce has been deleted", "error_message_sent_then_deleted"),
     ("a value is longer than its field allows", "error_value_too_long"),
@@ -233,6 +234,8 @@ static UPLOAD_CAUSES: &[(&str, &str)] = &[
 /// What "you don't have permission to …" says the user may not do, in lower case, and the message for the sentence.
 static PERMISSIONS: &[(&str, &str)] = &[
     ("view this room", "error_no_permission_view_room"),
+    // A forward's original (#375), whose room the user lost: gone, as far as they can tell.
+    ("view the forwarded message", "error_message_not_found"),
     ("send messages in this room", "error_no_permission_send"),
     ("pin messages in this room", "error_no_permission_pin"),
     ("delete this message", "error_no_permission_delete_message"),
@@ -500,6 +503,9 @@ mod tests {
     fn however_the_api_cases_it() {
         assert_eq!(in_app_words("You are already a member of this space", ""), "You're already a member of this Space");
         assert_eq!(in_app_words("MESSAGE NOT FOUND", ""), "Message not found");
+        // A forward's original (#375), deleted, or in a room the user lost: they're told the same.
+        assert_eq!(in_app_words("forwarded message not found", ""), "Message not found");
+        assert_eq!(in_app_words("you don't have permission to view the forwarded message", ""), "Message not found");
         assert_eq!(in_app_words("Failed to upload Avatar: The file's storage failed", ""), "Failed to upload avatar: the file's storage failed");
         assert_eq!(
             in_app_words("failed to upload attachment: the disk caught fire", "Failed"),

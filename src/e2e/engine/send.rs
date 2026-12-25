@@ -10,6 +10,8 @@
 //!
 //! The desktop app runs one page: whoever wrote what waits is always this one (the source's Writer `here`).
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -40,6 +42,14 @@ pub struct Outgoing {
     pub clear: Map<String, Value>,
     /// The person's files, sealed as the message is made.
     pub files: Vec<crate::e2e::files::OutgoingFile>,
+    /// Whether it mentions nobody, whoever its text names: a copy of another message (a forward, #375), as the API's own
+    /// forwards mention nobody.
+    pub mentions_nobody: bool,
+    /// Whether it goes only when the person asks (a forward's, whose dialog says how it went, #375): one that failed never
+    /// goes by itself, with what waits in its conversation (send_asked).
+    pub asked: bool,
+    /// The person's Cancel while it's sent: set, it isn't sent any more, and an upload under way is given up.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 /// An edit or a deletion of the person's: its bytes, sent again as they are until an answer comes, while the group is
@@ -91,6 +101,29 @@ pub struct Sends {
     /// The sealed bytes of each message's files, by the nonce the person sent it with, until it goes: in memory only,
     /// so a message whose files the app no longer has after a start can only go (FilesGone).
     sealed: HashMap<String, crate::e2e::files::SealedFiles>,
+    /// The Cancel of the message being sent now, by the nonce the person sent it with.
+    stop: Option<(String, Arc<AtomicBool>)>,
+    /// The messages sent only when the person asks (Outgoing.asked) whose Try again is still theirs to press, by the nonce
+    /// they sent each with. One that waits and isn't here, as after the app closed, is let go of.
+    asking: HashSet<String>,
+}
+
+/// Whether a message that waits goes only when the person asks (Outgoing.asked).
+fn asked_only(kept: &Value) -> bool {
+    kept.get("asked").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether the API may have taken a message whose send ended in `e`: no word came on it, and it wasn't the pause's.
+fn may_have_gone(e: &anyhow::Error) -> bool {
+    unanswered(e) && paused(e).is_none()
+}
+
+/// Whom a message that waits tells they were mentioned: whom its text names, and nobody for a copy of another message.
+fn mentioned(kept: &Value, text: Option<&str>) -> Vec<String> {
+    if kept.get("mentions_nobody").and_then(Value::as_bool) == Some(true) {
+        return vec![];
+    }
+    text.map(mentions_in).unwrap_or_default()
 }
 
 /// Whom a message's text names: each `<@id>` outside code, once, 20 at most.
@@ -157,7 +190,7 @@ fn stale_answer(e: &anyhow::Error) -> bool {
 }
 
 /// The pause's 503, with what its Retry-After asks (60 s without one).
-fn paused(e: &anyhow::Error) -> Option<u64> {
+pub(crate) fn paused(e: &anyhow::Error) -> Option<u64> {
     (status_of(e) == Some(503)).then(|| retry_after_ms(e).unwrap_or(60_000))
 }
 
@@ -305,6 +338,12 @@ impl Engine {
             }
             let mut kept = Value::Object(out.clear.clone());
             kept["conversation_id"] = json!(id);
+            if out.mentions_nobody {
+                kept["mentions_nobody"] = json!(true);
+            }
+            if out.asked {
+                kept["asked"] = json!(true);
+            }
             self.keep_send(&nonce, kept);
             // Its files sealed, each under a key of its own, before the message is made of what they are.
             let files = if out.files.is_empty() { None } else { Some(crate::e2e::files::SealedFiles::of(&self.parts.core(), &out.files)?) };
@@ -326,7 +365,63 @@ impl Engine {
             return Ok(went.and_then(|m| api::message(&id, &m).ok()));
         }
         self.sends.refused.remove(&nonce);
-        self.flush(&id, Some(&nonce))
+        self.sends.stop = out.stop.map(|stop| (nonce.clone(), stop));
+        let sent = self.flush(&id, Some(&nonce));
+        self.sends.stop = None;
+        sent
+    }
+
+    /// A message that goes only when the person asks (#375): the API's message, or none when it went already. What fails
+    /// doesn't wait to go by itself: it's let go of in this same turn, so nothing sends it after its dialog said it failed,
+    /// and Try again makes it anew under its nonce. But one that may have reached the API with its answer lost keeps its
+    /// bytes until the conversation's queue can be read: Try again sends those, which the API posts once.
+    pub fn send_asked(&mut self, out: Outgoing) -> anyhow::Result<Option<Value>> {
+        if out.stop.as_ref().is_some_and(|stop| stop.load(Ordering::SeqCst)) {
+            // Cancelled while it waited for its turn: nothing of it is made.
+            anyhow::bail!("the person cancelled the message");
+        }
+        let (id, nonce) = (out.conversation.clone(), out.nonce.clone());
+        self.sends.asking.insert(nonce.clone());
+        let e = match self.send_message(Outgoing { asked: true, ..out }) {
+            Ok(message) => {
+                self.sends.asking.remove(&nonce);
+                return Ok(message);
+            }
+            Err(e) => e,
+        };
+        match self.settle_send(&id, &nonce, may_have_gone(&e)) {
+            // It went, its answer lost.
+            Ok(Some(_)) => Ok(None),
+            Ok(None) => Err(e),
+            Err(unread) => {
+                log::warn!("[e2e] Whether a message went isn't known yet: {unread}");
+                Err(e)
+            }
+        }
+    }
+
+    /// The person is done with a message that goes only when they ask, by the nonce they sent it with: whether it went after
+    /// all. One not known to have gone or not (the queue can't be read) is settled at the next READY, or the next start.
+    pub fn let_go(&mut self, id: &str, nonce: &str) -> anyhow::Result<bool> {
+        self.sends.asking.remove(nonce);
+        Ok(self.settle_send(id, nonce, true)?.is_some())
+    }
+
+    /// What became of a message whose send failed: the API's ID of it when it went, else none, and it's dropped. The queue
+    /// is read first; when it can't be, one that `may_have_gone` stays as it is, and this fails.
+    fn settle_send(&mut self, id: &str, nonce: &str, may_have_gone: bool) -> anyhow::Result<Option<String>> {
+        let record = self.send_record();
+        let waits = record.keys().any(|n| n == nonce || Self::first_of(&record, n) == nonce);
+        if waits {
+            if let Err(e) = self.sync(id, true) {
+                if may_have_gone {
+                    return Err(e);
+                }
+            }
+        }
+        let went = self.discard_message(id, nonce, false)?;
+        self.sends.asking.remove(nonce);
+        Ok(went)
     }
 
     /// What waits in the conversation, in its order, each by the nonce the person sent it with and its clear parts.
@@ -340,7 +435,7 @@ impl Engine {
                 if let Some(n) = nonce_of(&row) {
                     if let Some(kept) = record.get(&n).and_then(Value::as_object) {
                         for (k, v) in kept {
-                            if !["first", "place", "drawn", "here", "conversation_id"].contains(&k.as_str()) {
+                            if !["first", "place", "drawn", "here", "conversation_id", "asked"].contains(&k.as_str()) {
                                 row[k] = v.clone();
                             }
                         }
@@ -385,12 +480,22 @@ impl Engine {
         self.prune(id, &[rows, older].concat())?;
         self.sends.refused.remove(first);
         self.sends.remakes.remove(first);
+        self.sends.sealed.remove(first);
         let went = self.sends.went.remove(first);
         Ok(if its.is_empty() { went.map(|(_, m)| m) } else { None })
     }
 
     /// At the start and at each READY, the queues applied: what waits, in each conversation, and the changes.
     pub(super) fn resend_all(&mut self) {
+        let record = self.send_record();
+        for (nonce, kept) in record.iter().filter(|(_, kept)| asked_only(kept)) {
+            let (first, id) = (Self::first_of(&record, nonce), kept.get("conversation_id").and_then(Value::as_str).unwrap_or_default());
+            if !self.sends.asking.contains(&first) {
+                if let Err(e) = self.settle_send(id, &first, true) {
+                    log::warn!("[e2e] Whether a message went isn't known yet: {e}");
+                }
+            }
+        }
         let conversations: HashSet<String> = self.send_record().values().filter_map(|k| k.get("conversation_id").and_then(Value::as_str).map(str::to_string)).collect();
         for id in conversations {
             if !self.sends.paused.contains_key(&id) {
@@ -476,7 +581,7 @@ impl Engine {
             if !mine && kept.is_none() && text.is_none() {
                 continue;
             }
-            if !mine && self.sends.refused.contains(&first) {
+            if !mine && (self.sends.refused.contains(&first) || kept.as_ref().is_some_and(asked_only)) {
                 continue;
             }
             match self.deliver(id, &row, kept.unwrap_or_else(|| json!({ "conversation_id": id }))) {
@@ -553,7 +658,7 @@ impl Engine {
             return Err(keys_changed(&holding));
         }
         let mut sent = json!({ "ciphertext": made.ciphertext, "nonce": nonce });
-        let mentions = text.as_deref().map(mentions_in).unwrap_or_default();
+        let mentions = mentioned(&kept, text.as_deref());
         if !mentions.is_empty() {
             sent["mentions"] = json!(mentions);
         }
@@ -573,7 +678,11 @@ impl Engine {
             sent["attachment_ids"] = json!(files.ids);
             blobs = files.blobs.clone();
         }
-        let message = match api::send_message(id, &sent, blobs) {
+        let stop = self.sends.stop.as_ref().filter(|(n, _)| *n == first_nonce).map(|(_, stop)| stop.clone()).unwrap_or_default();
+        if stop.load(Ordering::SeqCst) {
+            return Err(anyhow::anyhow!("the person cancelled the message"));
+        }
+        let message = match api::send_message(id, &sent, blobs, &stop) {
             Ok(m) => m,
             Err(e) => {
                 if let Some(ms) = paused(&e) {
@@ -913,6 +1022,40 @@ mod tests {
         let text = format!("hi <@{a}> and `<@{b}>` and ```\n<@{b}>\n``` and <@{a}>");
         assert_eq!(mentions_in(&text), vec![a.to_string()]);
         assert_eq!(mentions_in("<@nope>"), Vec::<String>::new());
+    }
+
+    /// #375: a forward's copy names whom the first message did, and tells none of them, as the API's own forwards.
+    #[test]
+    fn a_copy_of_another_message_mentions_nobody() {
+        let a = "01234567-89ab-cdef-0123-456789abcdef";
+        let text = format!("the plan, <@{a}>");
+        assert_eq!(mentioned(&json!({ "conversation_id": "c" }), Some(&text)), vec![a.to_string()]);
+        assert_eq!(mentioned(&json!({ "conversation_id": "c", "mentions_nobody": true }), Some(&text)), Vec::<String>::new());
+        assert_eq!(mentioned(&json!({}), None), Vec::<String>::new());
+    }
+
+    /// #375: a forward that failed goes when the person says, and what waits in its conversation goes without it.
+    #[test]
+    fn a_message_that_goes_only_when_asked_stays_out_of_what_goes_by_itself() {
+        assert!(asked_only(&json!({ "conversation_id": "c", "asked": true })));
+        assert!(!asked_only(&json!({ "conversation_id": "c" })));
+        let send = include_str!("send.rs").replace("\r\n", "\n");
+        let of = |name: &str| send[send.find(&format!("fn {name}(")).unwrap()..].split_once("\n    }\n").unwrap().0.to_string();
+        assert!(of("flush").contains("if !mine && (self.sends.refused.contains(&first) || kept.as_ref().is_some_and(asked_only)) {\n                continue;"));
+        // One left by a closed app, or by a dialog that closed without a word on it, is settled before anything goes.
+        let all = of("resend_all");
+        assert!(all.find("if !self.sends.asking.contains(&first)").unwrap() < all.find("self.flush(&id, None)").unwrap());
+        // Its end is settled in the turn that sent it, so nothing goes in between.
+        assert!(of("send_asked").contains("match self.settle_send(&id, &nonce, may_have_gone(&e))"));
+    }
+
+    /// One whose answer may be lost keeps its bytes for the retry, which the API then posts once.
+    #[test]
+    fn only_a_message_without_a_word_on_it_may_have_gone() {
+        assert!(may_have_gone(&anyhow::anyhow!("the connection was lost")));
+        assert!(!may_have_gone(&keys_changed(&["ana".into()])));
+        assert!(!may_have_gone(&CoreError::new("not_ready", "no group yet").into()));
+        assert!(!may_have_gone(&CoreError::new("files_gone", "").into()));
     }
 
     #[test]
