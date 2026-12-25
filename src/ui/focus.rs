@@ -872,7 +872,7 @@ mod tests {
         assert!(body(&select, "pub fn pill(").ends_with(".focus_stop(radius::TILE, None)"));
         let slider = source(include_str!("slider.rs"));
         let stop = body(&slider, "pub fn slider(");
-        assert!(stop.contains(".focus_stop(px(2.), None)") && stop.contains("if let Some(v) = key_value(ev.keystroke.key.as_str(), value, min, max) {"));
+        assert!(stop.contains(".focus_stop(px(2.), None)") && stop.contains("if let Some(v) = key_value(ev.keystroke.key.as_str(), value, min, max, 1.) {"));
         assert!(!body(&slider, "pub fn slider_wide(").contains("focus_stop"), "the deafen menu's bar");
         let recipes = source(include_str!("../settings/recipes.rs"));
         assert!(body(&recipes, "pub fn nav_item(").ends_with(".focus_stop(radius::TILE, None)"));

@@ -435,7 +435,60 @@ pub fn sub_trigger(
             // No deferred of its own: the menu is deferred already, and GPUI can't defer within a deferred draw.
             .child(div().absolute().child(floating(beside).beside_drawn(drawn).child(surface(Surface::Float, "menu-sub-panel", sub))));
     }
-    Entry { element: Some(item), label, tint, skipped: false, chosen: false, sub: Some((open, on_open, on_close)) }.into_any_element()
+    Entry { element: Some(item), label, tint, skipped: false, chosen: false, sub: Some((open, on_open, on_close)), handle: None }.into_any_element()
+}
+
+/// MenuSlider: a menu's slider, in percent, from 0 to `max` in steps of `step`: its name and value over its bar. The bar
+/// is an item of the menu, so ↑ and ↓ reach it and leave it as any other, and the block is lit while it has the focus;
+/// ←, →, Page Up and Page Down move it, and stop there, as ← would close a submenu. Nothing here closes the menu.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_slider(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: f32,
+    max: f32,
+    step: f32,
+    on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id: ElementId = id.into();
+    let handle = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let (tint, ink2) = (theme(cx).c.accent_tint, theme(cx).c.ink2);
+    let keys = on_change.clone();
+    let bar = super::slider::slider_full(id, value, 0., max, step, on_change, window, cx).on_key_down(move |ev, window, cx| {
+        if let Some(v) = slider_key(ev.keystroke.key.as_str(), value, max, step) {
+            cx.stop_propagation();
+            keys(v, window, cx);
+        }
+    });
+    div()
+        .rounded(radius::TILE)
+        .when(handle.is_focused(window), |d| d.bg(tint))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .px(px(8.))
+        .pt(px(8.))
+        .pb(px(12.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(super::overline(label, cx).min_w_0().truncate())
+                .child(div().flex_none().text_size(px(11.)).text_color(ink2).child(crate::i18n::format_percent(value as f64))),
+        )
+        // The range input is 4 px tall, its thumb past it. It has no words of its own, so typeahead never goes to it.
+        .child(div().h(px(4.)).flex().items_center().child(entry(bar, "", gpui::transparent_black()).focused_by(handle)))
+        .into_any_element()
+}
+
+/// The keys a menu's slider takes, and what each makes of its value: the range input's own, but those the menu has of its
+/// items (↑, ↓, Home and End).
+fn slider_key(key: &str, value: f32, max: f32, step: f32) -> Option<f32> {
+    super::slider::key_value(key, value, 0., max, step).filter(|_| matches!(key, "left" | "right" | "pageup" | "pagedown"))
 }
 
 /// MenuSeparator: a hairline with room above and below.
@@ -762,11 +815,12 @@ pub struct Entry<E> {
     skipped: bool,
     chosen: bool,
     sub: Option<SubOpen>,
+    handle: Option<FocusHandle>,
 }
 
 /// `element` as a menu's item, labelled `label`, highlighted with `tint`.
 pub fn entry<E>(element: E, label: impl Into<SharedString>, tint: Hsla) -> Entry<E> {
-    Entry { element: Some(element), label: label.into(), tint, skipped: false, chosen: false, sub: None }
+    Entry { element: Some(element), label: label.into(), tint, skipped: false, chosen: false, sub: None, handle: None }
 }
 
 impl<E> Entry<E> {
@@ -779,6 +833,12 @@ impl<E> Entry<E> {
     /// A select's chosen option while `chosen`, which its list opens on (`Keys::List`).
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
+        self
+    }
+
+    /// Its focus `handle`, its maker's own, which lights more than the item with it (a menu's slider's block).
+    fn focused_by(mut self, handle: FocusHandle) -> Self {
+        self.handle = Some(handle);
         self
     }
 }
@@ -805,8 +865,9 @@ impl<E: Element + StatefulInteractiveElement> Element for Entry<E> {
         match (menu, id) {
             _ if self.skipped => {}
             (Some((content, items, menu)), Some(id)) => {
+                let own = self.handle.take();
                 let handle = window.with_element_state(id, |kept: Option<EntryKept>, _| {
-                    let EntryKept(handle) = kept.unwrap_or_else(|| EntryKept(cx.focus_handle()));
+                    let EntryKept(handle) = own.map(EntryKept).or(kept).unwrap_or_else(|| EntryKept(cx.focus_handle()));
                     (handle.clone(), EntryKept(handle))
                 });
                 items.borrow_mut().push(Listed { handle: handle.clone(), label: self.label.clone(), chosen: self.chosen, sub: self.sub.clone() });
@@ -1086,5 +1147,24 @@ pub(crate) mod tests {
         assert!(actions.contains("row = row.child(menu::entry(react, \"\", hover));") && actions.contains("row = row.child(menu::entry(more, \"\", hover));"));
         let status = include_str!("../shell/status_menu.rs").replace("\r\n", "\n");
         assert!(status.contains("menu::entry(row, t(label), th.c.accent_tint).skip(saving)"));
+    }
+
+    // desktop#696: a menu's slider is an item of it, which ↑, ↓, Home and End walk as any other; ←, →, Page Up and Page
+    // Down move it, and it keeps them from the menu, whose ← would close the submenu it's in.
+    #[test]
+    fn a_menus_slider_takes_the_keys_that_move_it_and_leaves_the_menu_its_own() {
+        let key = |k: &str| super::slider_key(k, 100., 200., 5.);
+        assert_eq!((key("left"), key("right")), (Some(95.), Some(105.)));
+        assert_eq!((key("pagedown"), key("pageup")), (Some(80.), Some(120.)));
+        for menus in ["up", "down", "home", "end", "escape", "tab", "enter", "space", "v"] {
+            assert_eq!(key(menus), None, "{menus}");
+        }
+        let source = include_str!("menu.rs").replace("\r\n", "\n");
+        let slider = &source[source.find("pub fn menu_slider(").unwrap()..source.find("fn slider_key(").unwrap()];
+        assert!(slider.contains("cx.stop_propagation();\n            keys(v, window, cx);"));
+        // Lit whole while its bar has the focus, and no typed letter goes to it.
+        assert!(slider.contains(".when(handle.is_focused(window), |d| d.bg(tint))"));
+        assert!(slider.contains("entry(bar, \"\", gpui::transparent_black()).focused_by(handle)"));
+        assert_eq!(super::next_match(&["", "Mute for me"], "v", None), None);
     }
 }

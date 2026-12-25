@@ -37,6 +37,16 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 0d06f39 (#785) | db709aa: in a sidebar under 272 px, the switch's picked option is its icon alone |
 | 407b0d4 (#787) | bb4f0c4: its test finds the do-not-disturb dot by its colour alone, as a0cb37f draws it |
 
+## Ported before `dev` has them
+
+Commits of the source's open pull requests. Once one is merged into `dev`, its commits and its merge get their rows in
+the list below, with the mark here; whatever its branch got after them is still to check.
+
+| Commit | PR | What | Status |
+|---|---|---|---|
+| 60c916e | #911 (#696) | a menu item kept open by a press (`closeOnSelect={false}`) tells a screen reader its own check | ➖ the port has no accessibility tree, and its items that stay open are drawn again with their check |
+| ce0484a | #911 (#696) | a volume, 0 to 200%, and Mute for me in the menu of each person in the user's voice, kept on the device; «Muted for you» on their tiles | ✅ #524 |
+
 ## The commits
 
 | # | Commit | PR | Kind | What | Status |
