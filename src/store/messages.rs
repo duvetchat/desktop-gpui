@@ -535,28 +535,8 @@ impl Store {
             clear.insert(sticker_field(sticker).into(), json!(sticker));
         }
         let text = (!out.content.is_empty()).then(|| out.content.clone());
-        // Its files as the person picked them; a voice note's with its length and its waveform (voiceNoteFacts).
-        let files: Vec<crate::e2e::files::OutgoingFile> = out
-            .files
-            .iter()
-            .map(|f| {
-                let mut one = crate::e2e::files::OutgoingFile { bytes: f.bytes.clone(), name: f.name.clone(), ..Default::default() };
-                if out.voice {
-                    if let Some((waveform, duration_ms)) = voice_note_facts(&f.bytes) {
-                        one.waveform = Some(waveform);
-                        one.duration_ms = Some(duration_ms);
-                    }
-                }
-                if f.content_type.starts_with("image/") {
-                    if let Some((w, h)) = crate::e2e::files::image_size(&f.bytes) {
-                        one.width = Some(w as u64);
-                        one.height = Some(h as u64);
-                    }
-                }
-                one
-            })
-            .collect();
-        let rx = crate::e2e::app::send_message(crate::e2e::engine::send::Outgoing { conversation: conversation.to_string(), nonce: nonce.clone(), text, clear, files });
+        let files = out.files.iter().map(|f| sealable(f, out.voice)).collect();
+        let rx = crate::e2e::app::send_message(crate::e2e::engine::send::Outgoing { conversation: conversation.to_string(), nonce: nonce.clone(), text, clear, files, ..Default::default() });
         let conversation = conversation.to_string();
         cx.spawn(async move |this, cx| {
             let got = rx.recv().await.unwrap_or(Err("failed".into()));
@@ -815,6 +795,25 @@ pub struct DraftFile {
     pub name: String,
     pub content_type: String,
     pub bytes: Vec<u8>,
+}
+
+/// A file as a conversation's message takes it, as the person picked it: a picture with its size, a voice note with its
+/// length and its waveform (voiceNoteFacts).
+pub(crate) fn sealable(f: &DraftFile, voice: bool) -> crate::e2e::files::OutgoingFile {
+    let mut one = crate::e2e::files::OutgoingFile { bytes: f.bytes.clone(), name: f.name.clone(), ..Default::default() };
+    if voice {
+        if let Some((waveform, duration_ms)) = voice_note_facts(&f.bytes) {
+            one.waveform = Some(waveform);
+            one.duration_ms = Some(duration_ms);
+        }
+    }
+    if f.content_type.starts_with("image/") {
+        if let Some((w, h)) = crate::e2e::files::image_size(&f.bytes) {
+            one.width = Some(w as u64);
+            one.height = Some(h as u64);
+        }
+    }
+    one
 }
 
 use crate::chat::default_stickers::{is_default_sticker_id, sticker_field};

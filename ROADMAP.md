@@ -176,6 +176,7 @@ The source's commits from `4844d6f` to `e008bae` (version 1.2.40), each checked 
 - ✅ Version 1.2.39 in `X-Duvet-Client` and the identify, and the port's own 0.2.45 ([#516](https://github.com/duvetchat/desktop-gpui/pull/516))
 - ✅ In a narrow window the Friends bar folds, its search to its icon and then Add friend to its own, where Add friend went past the window's edge (desktop#906) ([#518](https://github.com/duvetchat/desktop-gpui/pull/518))
 - ✅ Version 1.2.40 in `X-Duvet-Client` and the identify, and the port's own 0.2.46 ([#520](https://github.com/duvetchat/desktop-gpui/pull/520))
+- ✅ Forward, in a message's bar and its menu: to several rooms, direct messages and groups at once, with a note after it, each chat saying how it went, and «Forwarded» over a room's copies (desktop#912, before the source's `dev` has it) ([#526](https://github.com/duvetchat/desktop-gpui/pull/526))
 
 ## Found by using it
 

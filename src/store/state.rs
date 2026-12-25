@@ -894,6 +894,7 @@ impl State {
                             if m.attachments.is_none() { m.attachments = keep.attachments; }
                             if m.reactions.is_none() { m.reactions = keep.reactions; }
                             if m.referenced_message.is_none() { m.referenced_message = keep.referenced_message; }
+                            if m.forwarded_from.is_none() { m.forwarded_from = keep.forwarded_from; }
                             if m.interaction_metadata.is_none() { m.interaction_metadata = keep.interaction_metadata; }
                             m.pinned_at = keep.pinned_at;
                         } else if let Some(r) = m.referenced_message.as_mut().filter(|r| r.message_id.as_deref() == Some(updated.id.as_str())) {
@@ -1620,6 +1621,21 @@ mod tests {
         assert!(st.unread_rooms.contains("r3"));
         assert!(st.unread_conversations.contains("c2"));
         assert_eq!(st.last_read_rooms["r3"], "m10");
+    }
+
+    // #375: MESSAGE_UPDATE has no forwarded_from, and an update of a forward (its previews' copies) would take its label
+    // away.
+    #[test]
+    fn an_update_of_a_forward_leaves_it_one() {
+        let mut st = State::default();
+        st.apply("READY", &ready("a", &[]));
+        st.room_messages.insert("r1".into(), RoomList::default());
+        st.apply("MESSAGE_CREATE", &json!({"id": "m1", "room_id": "r1", "author_id": "a", "content": "hi", "forwarded_from": {"message_id": "m0", "room_id": "r2", "space_id": "s2", "author_id": "b"}}));
+        st.apply("MESSAGE_UPDATE", &json!({"id": "m1", "room_id": "r1", "author_id": "a", "content": "hi", "embeds": [{"type": "rich", "title": "A page"}]}));
+        let forward = &st.room_messages["r1"].messages[0];
+        assert_eq!(forward.embeds.as_ref().map(Vec::len), Some(1));
+        let from = forward.forwarded_from.as_ref().unwrap();
+        assert_eq!((from.message_id.as_str(), from.room_id.as_str(), from.space_id.as_str(), from.author_id.as_deref()), ("m0", "r2", "s2", Some("b")));
     }
 
     #[test]

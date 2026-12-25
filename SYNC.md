@@ -37,6 +37,15 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 0d06f39 (#785) | db709aa: in a sidebar under 272 px, the switch's picked option is its icon alone |
 | 407b0d4 (#787) | bb4f0c4: its test finds the do-not-disturb dot by its colour alone, as a0cb37f draws it |
 
+## Ported before `dev` has them
+
+Commits of the source's open pull requests. Once one is merged into `dev`, its commits and its merge get their rows in
+the list below, with the mark here; whatever its branch got after them is still to check.
+
+| Commit | PR | What | Status |
+|---|---|---|---|
+| 76e26d7 | #912 (#375) | a message forwarded to several rooms, direct messages and groups at once, with a note, and «Forwarded» over a room's copies | ✅ #526 (➖ `long-labels.json`, which the port doesn't keep) |
+
 ## The commits
 
 | # | Commit | PR | Kind | What | Status |

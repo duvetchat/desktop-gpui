@@ -2309,9 +2309,11 @@ fn message_row_inner(row: &Row, room: &str, space_id: &str, names: &crate::chat:
     };
     let mut body = div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(4.));
     if let Some(r) = &m.referenced_message {
-        body = body.child(with_reference_menu(reference_line(r, names, flat_tone(row), th), m, space_id, room, entity));
+        body = body.child(with_reference_menu(reference_line(r, names, flat_tone(row), th), m, space_id, room, entity, cx));
     } else if let Some(used) = &m.interaction_metadata {
-        body = body.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
+        body = body.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity, cx));
+    } else if let Some(from) = &m.forwarded_from {
+        body = body.child(with_reference_menu(forwarded_line(from, th, cx), m, space_id, room, entity, cx));
     }
     if row.shape.first {
         body = body.child(
@@ -2456,9 +2458,11 @@ fn bubble_row(row: &Row, room: &str, space_id: &str, names: &crate::chat::markdo
         );
     }
     if let Some(r) = &m.referenced_message {
-        column = column.child(with_reference_menu(reference_line(r, names, Tone::Page, th), m, space_id, room, entity));
+        column = column.child(with_reference_menu(reference_line(r, names, Tone::Page, th), m, space_id, room, entity, cx));
     } else if let Some(used) = &m.interaction_metadata {
-        column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity));
+        column = column.child(with_reference_menu(interaction_line(used, &row.author, room, th), m, space_id, room, entity, cx));
+    } else if let Some(from) = &m.forwarded_from {
+        column = column.child(with_reference_menu(forwarded_line(from, th, cx), m, space_id, room, entity, cx));
     }
     column = column.children(message_content(row, room, space_id, names, seen, entity, th, cx));
     if let Some(buttons) = &row.bar {
@@ -2732,16 +2736,19 @@ fn message_content(row: &Row, room: &str, space_id: &str, names: &crate::chat::m
     body
 }
 
-/// A reply's quote, or a command's line, with its menu (#445) where it names a message. A quote's click jumps to the
-/// message it quotes (quote_click), and lights the quote under the pointer; a command's line has its own.
-pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &str, room: &str, entity: &WeakEntity<AppView>) -> AnyElement {
-    let Some(menu) = crate::chat::context_menus::reference_menu(m, space, room, entity) else { return line };
+/// A reply's quote, a forward's label or a command's line, with its menu (#445) where it names a message. A quote's click
+/// jumps to the message it quotes, and a label's to the original (quote_click), which light under the pointer; a command's
+/// line has its own.
+pub(crate) fn with_reference_menu(line: AnyElement, m: &GatewayMessage, space: &str, room: &str, entity: &WeakEntity<AppView>, cx: &App) -> AnyElement {
+    let spaces = &store(cx).read(cx).state.spaces;
+    let Some(menu) = crate::chat::context_menus::reference_menu(m, space, room, spaces, entity) else { return line };
     let wrap = div().max_w_full().min_w_0().on_mouse_down(gpui::MouseButton::Right, menu);
-    match crate::chat::context_menus::quote_click(m, space, room) {
+    match crate::chat::context_menus::quote_click(m, space, room, spaces) {
         Some(link) => {
             let view = entity.clone();
             ui::lit(wrap.id(SharedString::from(format!("quote-{}", m.id))))
                 .cursor_pointer()
+                .when(m.forwarded_from.is_some(), |d| d.tooltip(ui::tooltip::tip(t("chat_jump_to_message"), None)))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| this.jump_to_link(&link, cx));
                 })
@@ -2820,6 +2827,33 @@ pub(crate) fn interaction_line(used: &serde_json::Value, bot: &str, room: &str, 
         }
         None => strip.into_any_element(),
     }
+}
+
+/// MessageReference's strip over a forward (#375): Forwarded, from whom when the app knows them. It lights, but the name,
+/// under the pointer on its click.
+pub(crate) fn forwarded_line(from: &crate::chat::model::ForwardOrigin, th: &Theme, cx: &App) -> AnyElement {
+    let by = crate::chat::forward::original_author(from, &store(cx).read(cx).state);
+    let strip = |ink: gpui::Hsla| {
+        let strip = div()
+            .max_w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(4.))
+            .text_size(px(12.5))
+            .line_height(relative(1.3))
+            .text_color(ink)
+            .child(ui::lucide("forward", 12., ink));
+        let Some(name) = by.clone() else { return strip.child(div().flex_none().child(t("chat_forwarded"))).into_any_element() };
+        strip
+            .children(crate::i18n::rich(&tv("chat_forwarded_from", &[("name", name.into())])).into_iter().map(|piece| match piece {
+                crate::i18n::Piece::Tag(_, text) => ui::ellipsis(text).min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(th.c.ink),
+                crate::i18n::Piece::Plain(text) => div().flex_none().child(text.trim().to_string()),
+            }))
+            .into_any_element()
+    };
+    ui::lit_part(strip(th.c.ink2), strip(th.c.ink)).into_any_element()
 }
 
 /// DeferredResponse: a bot's deferred answer, thinking for its 15 minutes, then said to have not responded.
@@ -3027,10 +3061,9 @@ impl AppView {
             .collect();
         let size = crate::api::form_body(&parts).1.len() + files.iter().map(|f| f.bytes.len()).sum::<usize>();
         if !files.is_empty() && size > crate::api::FORM_LIMIT {
-            let over = size - crate::api::FORM_LIMIT;
             view.files = files;
-            let what = if view.files.len() == 1 { "file" } else { "other" };
-            self.box_error.insert(room.to_string(), tv("error_too_large", &[("what", what.into()), ("size", crate::i18n::chat_file_size(size as u64).into()), ("over", crate::i18n::chat_file_size(over as u64).into()), ("limit", "32 MB".into())]));
+            let what = if view.files.len() == 1 { "file" } else { "files" };
+            self.box_error.insert(room.to_string(), crate::api::too_large(what, size));
             cx.notify();
             return;
         }
@@ -4549,7 +4582,7 @@ mod tests {
         assert!(body.contains("lf.pressed_text = true;"));
         assert!(body.contains("if !crate::chat::actions::editable(&row.message, row.mine) {\n        return body;\n    }"));
         assert!(body.contains("if ev.click_count == 2 {\n            let _ = view.update(cx, |this, cx| this.start_edit(&room, &m, window, cx));"));
-        let content = &code[code.find("fn message_content(").unwrap()..code.find("/// A reply's quote, or a command's line").unwrap()];
+        let content = &code[code.find("fn message_content(").unwrap()..code.find("/// A reply's quote, a forward's label or a command's line").unwrap()];
         assert_eq!(content.matches("message_body(").count(), 3);
         // The list's press puts the focus on the text or on the row; a focus the list lost, or the keyboard's, isn't the
         // text's.

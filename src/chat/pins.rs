@@ -155,10 +155,16 @@ pub fn preview(m: &GatewayMessage, space: Option<&Space>, room: &str, names: &Na
     if let Some(reactions) = m.reactions.as_ref().filter(|r| !r.is_empty()) {
         body = body.child(crate::chat::view::reactions_row(reactions, &m.id, room, false, entity, th, cx));
     }
+    // MessageReference: a reply's quote, or a forward's label.
+    let reference = match (&m.referenced_message, &m.forwarded_from) {
+        (Some(r), _) => Some(crate::chat::view::reference_line(r, names, Tone::Page, th)),
+        (None, Some(from)) => Some(crate::chat::view::forwarded_line(from, th, cx)),
+        (None, None) => None,
+    };
     div()
         .flex()
         .flex_col()
-        .children(m.referenced_message.as_ref().map(|r| crate::chat::view::with_reference_menu(crate::chat::view::reference_line(r, names, Tone::Page, th), m, space.map(|s| s.id.as_str()).unwrap_or(""), room, entity)))
+        .children(reference.map(|line| crate::chat::view::with_reference_menu(line, m, space.map(|s| s.id.as_str()).unwrap_or(""), room, entity, cx)))
         .child(div().flex().items_start().gap(px(10.)).child(div().mt(px(2.)).flex_none().child(avatar(SharedString::from(format!("pv-av-{}", m.id)), av, &author, 32.))).child(body))
         .into_any_element()
 }

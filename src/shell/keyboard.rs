@@ -497,7 +497,8 @@ impl AppView {
                 let asked = self.focused_list().and_then(|l| l.drawn(&id)).filter(|(m, _)| takes_keys(m)).map(|(m, mine)| (m.clone(), mine));
                 match (command, asked) {
                     (Command::Reply, Some((m, _))) => self.start_reply(&chat, &m.id, window, cx),
-                    (Command::Edit, Some((m, true))) => self.start_edit(&chat, &m, window, cx),
+                    // The API refuses the edit of a forward (#375), whose words are another's.
+                    (Command::Edit, Some((m, true))) if m.forwarded_from.is_none() => self.start_edit(&chat, &m, window, cx),
                     _ => {}
                 }
                 cx.notify();
