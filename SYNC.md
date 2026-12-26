@@ -1,7 +1,7 @@
 # Sync with desktop-electrobun `dev`
 
-The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `e008bae` (dev,
-2026-12-16, version 1.2.40): 271 in all, the 98 merges into `dev`, the 28 merges inside a pull request, and the 145
+The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `f5012a9` (dev,
+2026-12-26, version 1.2.40): 274 in all, the 99 merges into `dev`, the 28 merges inside a pull request, and the 147
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
@@ -36,16 +36,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 85484e1 (#785) | db709aa: `shell_new_chat`'s description names the one item it's left on, Friends' menu's |
 | 0d06f39 (#785) | db709aa: in a sidebar under 272 px, the switch's picked option is its icon alone |
 | 407b0d4 (#787) | bb4f0c4: its test finds the do-not-disturb dot by its colour alone, as a0cb37f draws it |
-
-## Ported before `dev` has them
-
-Commits of the source's open pull requests. Once one is merged into `dev`, its commits and its merge get their rows in
-the list below, with the mark here; whatever its branch got after them is still to check.
-
-| Commit | PR | What | Status |
-|---|---|---|---|
-| 60c916e | #911 (#696) | a menu item kept open by a press (`closeOnSelect={false}`) tells a screen reader its own check | ➖ the port has no accessibility tree, and its items that stay open are drawn again with their check |
-| ce0484a | #911 (#696) | a volume, 0 to 200%, and Mute for me in the menu of each person in the user's voice, kept on the device; «Muted for you» on their tiles | ✅ #524 |
 
 ## The commits
 
@@ -322,3 +312,6 @@ the list below, with the mark here; whatever its branch got after them is still 
 | 269 | 7121ec5 | merge #907 | merge | 58f3b1e | ✅ #518 |
 | 270 | 28b2854 | #908 | version | 1.2.40 | ✅ #520 (`APP_VERSION` 1.2.40) |
 | 271 | e008bae | merge #909 | merge | 28b2854 | ✅ #520, with the version |
+| 272 | 60c916e | #696 | app, tests | a menu item kept open by a press (`closeOnSelect={false}`) tells a screen reader its own check | ➖ the port has no accessibility tree, and its items that stay open are drawn again with their check |
+| 273 | ce0484a | #696 | app, translations, tests | a volume, 0 to 200%, and Mute for me in the menu of each person in the user's voice, kept on the device; «Muted for you» on their tiles | ✅ #524 |
+| 274 | f5012a9 | merge #911 | merge | 60c916e, ce0484a | ✅ #524 |
