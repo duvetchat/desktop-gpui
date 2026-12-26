@@ -298,6 +298,7 @@
 	"chat_forward_sent": "送信済み",
 	"chat_forward_title": "メッセージを転送",
 	"chat_forward_to": "転送先",
+	"chat_forward_went": "メッセージは次の宛先に送信されました：{names}",
 	"chat_forwarded": "転送されたメッセージ",
 	"chat_forwarded_from": "<who>{name}</who>から転送",
 	"chat_input_placeholder_room": "#{room}にメッセージ",

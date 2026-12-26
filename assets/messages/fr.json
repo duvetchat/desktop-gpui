@@ -298,6 +298,7 @@
 	"chat_forward_sent": "Envoyé",
 	"chat_forward_title": "Transférer le message",
 	"chat_forward_to": "Transférer à",
+	"chat_forward_went": "Le message a quand même été envoyé à {names}",
 	"chat_forwarded": "Transféré",
 	"chat_forwarded_from": "Transféré de <who>{name}</who>",
 	"chat_input_placeholder_room": "Message #{room}",

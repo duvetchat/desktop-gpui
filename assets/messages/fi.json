@@ -298,6 +298,7 @@
 	"chat_forward_sent": "Lähetetty",
 	"chat_forward_title": "Välitä viesti",
 	"chat_forward_to": "Välitä kohteeseen",
+	"chat_forward_went": "Viesti lähti silti näihin: {names}",
 	"chat_forwarded": "Välitetty",
 	"chat_forwarded_from": "Välitetty käyttäjältä <who>{name}</who>",
 	"chat_input_placeholder_room": "Viesti #{room}",

@@ -172,6 +172,13 @@ pub fn read_rows(next: std::collections::HashMap<String, std::collections::HashS
     }));
 }
 
+/// What this device's database holds of a message of the conversation, read now, blocking its caller, and kept nowhere: a
+/// forward's, as it's sent (deviceRows).
+pub fn device_row(conversation: &str, id: &str) -> anyhow::Result<Option<Value>> {
+    let (conversation, ids) = (conversation.to_string(), [id.to_string()]);
+    ask(Ok(None), move |e| Ok(super::engine::content::shown_messages(&e.parts, &conversation, &ids)?.pop()))
+}
+
 /// stopEngine: the user signed out; the core closes, and its database stays.
 pub fn stop() {
     super::content::forget();

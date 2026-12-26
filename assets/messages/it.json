@@ -298,6 +298,7 @@
 	"chat_forward_sent": "Inviato",
 	"chat_forward_title": "Inoltra messaggio",
 	"chat_forward_to": "Inoltra a",
+	"chat_forward_went": "Il messaggio è stato comunque inviato a {names}",
 	"chat_forwarded": "Inoltrato",
 	"chat_forwarded_from": "Inoltrato da <who>{name}</who>",
 	"chat_input_placeholder_room": "Messaggio #{room}",

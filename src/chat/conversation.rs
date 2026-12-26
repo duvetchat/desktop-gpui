@@ -395,45 +395,7 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
         wanted.push(m.id.clone());
         let author = m.author();
         if let Some(row) = crate::e2e::content::shown_row(id, &m.id, &author) {
-            m.content = row.get("text").and_then(|t| t.as_str()).map(str::to_string);
-            // Its files as this device's core holds them, at the API's signed URLs of their IDs (heldFiles).
-            let raw: Vec<serde_json::Value> = row.get("attachments").and_then(|a| a.as_array()).cloned().unwrap_or_default();
-            let urls: std::collections::HashMap<String, Option<String>> = m.attachments.iter().flatten().map(|a| (a.id.clone(), a.url.clone())).collect();
-            let url_of = |fid: &str| urls.get(fid).cloned().flatten();
-            let files: Vec<crate::chat::model::Attachment> = raw
-                .iter()
-                .filter_map(crate::e2e::files::shown_file)
-                .map(|file| {
-                    let sealed = crate::chat::model::SealedAttachment { url: url_of(&file.id), thumbnail_url: file.thumbnail_ref.as_ref().and_then(|r| url_of(&r.0)), file: file.clone() };
-                    crate::e2e::decrypted::know(sealed.openable());
-                    crate::chat::model::Attachment {
-                        id: file.id.clone(),
-                        message_id: Some(m.id.clone()),
-                        filename: file.name.clone(),
-                        content_type: if ["image/", "video/", "audio/"].iter().any(|p| file.said.starts_with(p)) { file.said.clone() } else { "application/octet-stream".into() },
-                        size_bytes: file.size,
-                        width: file.width.map(|w| w as u32),
-                        height: file.height.map(|h| h as u32),
-                        created_at: m.created_at.clone(),
-                        sealed: Some(Box::new(sealed)),
-                        ..Default::default()
-                    }
-                })
-                .collect();
-            // A voice note by the convention (drawnAs): no text, and one audio file with its waveform and length.
-            let drawn = crate::e2e::files::drawn_as(m.content.as_deref(), &raw, m.is_sticker());
-            if drawn == "voice_note" {
-                m.kind = crate::chat::model::kind::VOICE;
-            }
-            if !keeps_sticker(Some(drawn), None) {
-                m.drop_sticker();
-            }
-            m.attachments = (!files.is_empty()).then_some(files);
-            m.shared_by = row.get("shared_by").and_then(|v| v.as_str()).map(str::to_string);
-            if let Some(edited) = row.get("edited_at").and_then(|e| e.as_i64()) {
-                m.updated_at = crate::i18n::iso_utc(edited.div_euclid(1000));
-            }
-            m.held = Held::Shown;
+            draw_row(m, &row);
             continue;
         }
         // A numbered row's files are only ever the core's: the API's list has them as sealed bytes.
@@ -460,6 +422,50 @@ pub(crate) fn with_held_text(conv: &Conversation, messages: &mut Vec<crate::chat
     }
     crate::e2e::content::want(id, wanted);
     before_joining
+}
+
+/// A message of the conversation as this device's row of it (content.rs's `readable`) has it: its text, its files, the
+/// sticker it was sent alone as, who shared it and when it was edited.
+pub(crate) fn draw_row(m: &mut crate::chat::model::GatewayMessage, row: &serde_json::Value) {
+    m.content = row.get("text").and_then(|t| t.as_str()).map(str::to_string);
+    // Its files as this device's core holds them, at the API's signed URLs of their IDs (heldFiles).
+    let raw: Vec<serde_json::Value> = row.get("attachments").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let urls: std::collections::HashMap<String, Option<String>> = m.attachments.iter().flatten().map(|a| (a.id.clone(), a.url.clone())).collect();
+    let url_of = |fid: &str| urls.get(fid).cloned().flatten();
+    let files: Vec<crate::chat::model::Attachment> = raw
+        .iter()
+        .filter_map(crate::e2e::files::shown_file)
+        .map(|file| {
+            let sealed = crate::chat::model::SealedAttachment { url: url_of(&file.id), thumbnail_url: file.thumbnail_ref.as_ref().and_then(|r| url_of(&r.0)), file: file.clone() };
+            crate::e2e::decrypted::know(sealed.openable());
+            crate::chat::model::Attachment {
+                id: file.id.clone(),
+                message_id: Some(m.id.clone()),
+                filename: file.name.clone(),
+                content_type: if ["image/", "video/", "audio/"].iter().any(|p| file.said.starts_with(p)) { file.said.clone() } else { "application/octet-stream".into() },
+                size_bytes: file.size,
+                width: file.width.map(|w| w as u32),
+                height: file.height.map(|h| h as u32),
+                created_at: m.created_at.clone(),
+                sealed: Some(Box::new(sealed)),
+                ..Default::default()
+            }
+        })
+        .collect();
+    // A voice note by the convention (drawnAs): no text, and one audio file with its waveform and length.
+    let drawn = crate::e2e::files::drawn_as(m.content.as_deref(), &raw, m.is_sticker());
+    if drawn == "voice_note" {
+        m.kind = crate::chat::model::kind::VOICE;
+    }
+    if !keeps_sticker(Some(drawn), None) {
+        m.drop_sticker();
+    }
+    m.attachments = (!files.is_empty()).then_some(files);
+    m.shared_by = row.get("shared_by").and_then(|v| v.as_str()).map(str::to_string);
+    if let Some(edited) = row.get("edited_at").and_then(|e| e.as_i64()) {
+        m.updated_at = crate::i18n::iso_utc(edited.div_euclid(1000));
+    }
+    m.held = crate::chat::model::Held::Shown;
 }
 
 /// ConversationView's olderHeld: by conversation, the oldest numbered row loaded it was asked for, and the answer once

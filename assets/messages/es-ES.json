@@ -298,6 +298,7 @@
 	"chat_forward_sent": "Enviado",
 	"chat_forward_title": "Reenviar mensaje",
 	"chat_forward_to": "Reenviar a",
+	"chat_forward_went": "El mensaje se envió igualmente a {names}",
 	"chat_forwarded": "Reenviado",
 	"chat_forwarded_from": "Reenviado de <who>{name}</who>",
 	"chat_input_placeholder_room": "Escribe en #{room}",

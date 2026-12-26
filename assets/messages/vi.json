@@ -298,6 +298,7 @@
 	"chat_forward_sent": "Đã gửi",
 	"chat_forward_title": "Chuyển tiếp tin nhắn",
 	"chat_forward_to": "Chuyển tiếp đến",
+	"chat_forward_went": "Tin nhắn vẫn được gửi đến {names}",
 	"chat_forwarded": "Đã chuyển tiếp",
 	"chat_forwarded_from": "Chuyển tiếp từ <who>{name}</who>",
 	"chat_input_placeholder_room": "Nhắn tới #{room}",

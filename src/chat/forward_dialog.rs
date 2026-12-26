@@ -11,7 +11,7 @@ use gpui::{
 use crate::chat::forward::{self, Delivery, ForwardRequest, Place, Refused, Status, Stop, Target};
 use crate::chat::forward_send::{self, Sender};
 use crate::chat::model::GatewayMessage;
-use crate::i18n::{t, tv};
+use crate::i18n::{format_conjunction, t, tv};
 use crate::shell::AppView;
 use crate::store::store;
 use crate::theme::{Theme, faces, mix_alpha, radius, theme};
@@ -34,7 +34,7 @@ pub struct Forwarding {
     /// The forwards on their way, or how they went; none while the chats are picked.
     deliveries: Arc<Mutex<Vec<Delivery>>>,
     sender: Option<Arc<Sender>>,
-    /// What Cancel stops, while they're on their way.
+    /// What stops them as the dialog closes, while they're on their way.
     sending: Option<Stop>,
     /// Where its Cancel button was last drawn, which takes the focus as they start.
     dismiss: Stops,
@@ -76,7 +76,7 @@ impl AppView {
         });
         cx.subscribe(&note, |this, note, ev: &MessageBoxEvent, cx| match ev {
             MessageBoxEvent::Submitted => this.start_forward(cx),
-            MessageBoxEvent::Escape => this.dismiss_forward(cx),
+            MessageBoxEvent::Escape => this.close_forward(cx),
             _ => {
                 // The textarea's maxlength: what's typed past it doesn't go in.
                 let cut: Option<String> = Some(note.read(cx).text()).filter(|text| text.chars().count() > NOTE_MAX).map(|text| text.chars().take(NOTE_MAX).collect());
@@ -105,8 +105,7 @@ impl AppView {
     fn start_forward(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.forwarding.as_mut().filter(|f| f.sender.is_none() && !f.picked.is_empty()) else { return };
         let (ask, asks) = smol::channel::unbounded::<forward_send::Ask>();
-        let (went, late) = smol::channel::unbounded::<String>();
-        f.sender = Some(Arc::new(Sender::new(&f.request, f.note.read(cx).text(), ask, went)));
+        f.sender = Some(Arc::new(Sender::new(&f.request, f.note.read(cx).text(), ask)));
         *f.deliveries.lock().unwrap_or_else(|e| e.into_inner()) = f.picked.iter().cloned().map(forward::delivery_to).collect();
         // The question about a verified contact's changed key, which the sending threads ask here and wait for.
         cx.spawn(async move |this, cx| {
@@ -124,42 +123,20 @@ impl AppView {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            while let Ok(nonce) = late.recv().await {
-                let _ = this.update(cx, |this, cx| this.forward_went_late(&nonce, cx));
-            }
-        })
-        .detach();
         self.send_forwards(cx);
-    }
-
-    /// A message that went once its Cancel had been answered: its row says so, or, with the dialog closed, a notice does.
-    fn forward_went_late(&mut self, nonce: &str, cx: &mut Context<Self>) {
-        let Some(f) = self.forwarding.as_ref().filter(|f| f.deliveries().iter().any(|d| d.nonce == nonce || d.note_nonce == nonce)) else {
-            return self.toast(t("chat_upload_sent_before_cancel"), Kind::Info, cx);
-        };
-        // A retry on its way finds out by itself: its nonce posts nothing twice.
-        if f.sending.is_none() {
-            let note = f.sender.as_ref().is_some_and(|s| forward::ForwardSender::has_note(&**s));
-            if let Some(d) = f.deliveries.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.nonce == nonce || d.note_nonce == nonce) {
-                forward::went_late(d, nonce, note);
-            }
-            self.forwards_ended(cx);
-        }
     }
 
     /// Every chat it hasn't gone to yet: all of them at first, then those that failed.
     fn send_forwards(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.forwarding.as_mut().filter(|f| f.sending.is_none()) else { return };
         let Some(sender) = f.sender.clone() else { return };
-        // As it is as it goes, not as it was when the dialog opened.
-        sender.sees(forward::as_it_is(&f.request, &store(cx).read(cx).state));
         let stop = Stop::default();
         f.sending = Some(stop.clone());
         // The button that was pressed goes: the one beside it stays, and stops them.
         self.focus_soon = f.dismiss.borrow().first().map(|(_, cancel)| cancel.clone());
         let deliveries = f.deliveries.clone();
         let (changed, changes) = smol::channel::unbounded::<()>();
+        let run = (deliveries.clone(), sender.clone(), stop.clone());
         cx.background_spawn(async move {
             forward::deliver_all(&deliveries, &*sender, &stop, &|| {
                 let _ = changed.try_send(());
@@ -170,49 +147,52 @@ impl AppView {
             while changes.recv().await.is_ok() {
                 let _ = this.update(cx, |_, cx| cx.notify());
             }
-            let _ = this.update(cx, |this, cx| this.forwards_ended(cx));
+            let (deliveries, sender, stop) = run;
+            let _ = this.update(cx, |this, cx| match stop.stopped() {
+                true => this.forwards_left(&deliveries, sender, true, cx),
+                false => this.forwards_ended(cx),
+            });
         })
         .detach();
         cx.notify();
     }
 
+    /// They ended with the dialog still there: it closes once the message got to every chat, and one that failed stays, its
+    /// row saying why.
     fn forwards_ended(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.forwarding.as_mut() else { return };
-        let stopped = f.sending.take().is_some_and(|stop| stop.stopped());
-        let deliveries = f.deliveries();
-        let all_sent = deliveries.iter().all(|d| d.status == Status::Sent);
-        if all_sent {
+        f.sending = None;
+        if f.deliveries().iter().all(|d| d.status == Status::Sent) {
             self.toast(t("chat_forward_done"), Kind::Success, cx);
-        }
-        // One that went nowhere, stopped by the user, has nothing to say.
-        if all_sent || (stopped && !deliveries.iter().any(|d| d.forwarded)) {
             self.close_forward(cx);
         }
         cx.notify();
     }
 
-    /// Cancel, the sheet's × and Esc: they stop what's on its way, or close it. Neither waits for anything.
-    fn dismiss_forward(&mut self, cx: &mut Context<Self>) {
-        match self.forwarding.as_ref().and_then(|f| f.sending.as_ref()) {
-            Some(stop) => stop.stop(),
-            None => self.close_forward(cx),
+    /// Cancel, Close, Esc and the × alike, at once: what's still on its way ends behind, and a chat it got to all the same
+    /// is told of then.
+    fn close_forward(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.forwarding.take() else { return };
+        cx.notify();
+        match (f.sending, f.sender) {
+            // forwards_left, once they've ended.
+            (Some(stop), _) => stop.stop(),
+            (None, Some(sender)) => self.forwards_left(&f.deliveries, sender, false, cx),
+            (None, None) => {}
         }
     }
 
-    /// It closes, but not while they're on their way: each one's row says how it went.
-    fn close_forward(&mut self, cx: &mut Context<Self>) {
-        let Some(f) = self.forwarding.take_if(|f| f.sending.is_none()) else { return };
-        cx.notify();
-        // What didn't reach a conversation isn't sent later, on its own.
-        let deliveries = f.deliveries();
-        if deliveries.iter().all(|d| d.status == Status::Sent) {
-            return;
-        }
+    /// The dialog gone, nothing is on its way any more (`cancelled`: something was): what didn't reach a conversation goes no
+    /// more, and a notice names the chats the message still went to.
+    fn forwards_left(&mut self, deliveries: &Mutex<Vec<Delivery>>, sender: Arc<Sender>, cancelled: bool, cx: &mut Context<Self>) {
+        let deliveries = deliveries.lock().unwrap_or_else(|e| e.into_inner()).clone();
         cx.spawn(async move |this, cx| {
-            let went = cx.background_spawn(async move { forward_send::let_go_of_forwards(&deliveries) }).await;
-            if went > 0 {
-                let _ = this.update(cx, |this, cx| this.toast(t("chat_upload_sent_before_cancel"), Kind::Info, cx));
+            let went = cx.background_spawn(async move { forward::left(&deliveries, &*sender, cancelled) }).await;
+            if went.is_empty() {
+                return;
             }
+            let names: Vec<String> = went.iter().map(|t| if let Place::Room { .. } = t.place { format!("#{}", t.name) } else { t.name.clone() }).collect();
+            let _ = this.update(cx, |this, cx| this.toast(tv("chat_forward_went", &[("names", format_conjunction(&names).into())]), Kind::Info, cx));
         })
         .detach();
     }
@@ -238,7 +218,7 @@ impl AppView {
         f.dismiss.borrow_mut().clear();
         let dismiss = ui::button("forward-dismiss", t(if !deliveries.is_empty() && !sending { "shell_close" } else { "dialog_cancel" }), Variant::Quiet, Size::Md, false, cx)
             .listed(&f.dismiss, 0)
-            .on_click(cx.listener(|this, _, _, cx| this.dismiss_forward(cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.close_forward(cx)));
         let go = if deliveries.is_empty() {
             ui::button("forward-go", t("chat_forward"), Variant::Primary, Size::Md, f.picked.is_empty(), cx).when(!f.picked.is_empty(), |d| d.on_click(cx.listener(|this, _, _, cx| this.start_forward(cx))))
         } else if sending {
@@ -246,7 +226,7 @@ impl AppView {
         } else {
             ui::button("forward-again", t("dialog_try_again"), Variant::Primary, Size::Md, false, cx).on_click(cx.listener(|this, _, _, cx| this.send_forwards(cx)))
         };
-        let close_outside = !sending && deliveries.is_empty() && f.note.read(cx).text().trim().is_empty();
+        let close_outside = deliveries.is_empty() && f.note.read(cx).text().trim().is_empty();
         let view = cx.entity().downgrade();
         Some(
             ui::sheet::sheet(
@@ -259,7 +239,7 @@ impl AppView {
                     lead: None,
                     close_outside,
                 },
-                move |_, cx| drop(view.update(cx, |this, cx| this.dismiss_forward(cx))),
+                move |_, cx| drop(view.update(cx, |this, cx| this.close_forward(cx))),
                 window,
                 cx,
             )
@@ -470,19 +450,18 @@ mod tests {
         assert!(body("start_forward").contains(".filter(|f| f.sender.is_none() && !f.picked.is_empty())"));
         assert_eq!(code().matches("forward::delivery_to").count(), 1);
         assert!(body("send_forwards").contains(".filter(|f| f.sending.is_none())"));
-        // A conversation gets the message as it is at each try.
-        assert!(body("send_forwards").contains("sender.sees(forward::as_it_is(&f.request, "));
         assert!(body("forward_view").contains("t(\"dialog_try_again\")") && body("forward_view").contains("this.send_forwards(cx)"));
     }
 
     #[test]
-    fn it_stays_open_while_theyre_on_their_way_and_lets_go_of_what_didnt_reach_a_conversation_as_it_closes() {
+    fn cancel_close_escape_and_the_x_end_them_alike_the_dialog_gone_at_once() {
         let close = body("close_forward");
-        assert!(close.find(".take_if(|f| f.sending.is_none())").unwrap() < close.find("let_go_of_forwards(&deliveries)").unwrap());
-        // Cancel, its × and Esc stop them at once.
-        assert!(body("dismiss_forward").contains("Some(stop) => stop.stop(),\n            None => self.close_forward(cx),"));
-        assert_eq!(code().matches("this.dismiss_forward(cx)").count(), 3);
-        assert!(body("forward_view").contains("let close_outside = !sending && deliveries.is_empty() && f.note.read(cx).text().trim().is_empty();"));
+        assert!(close.find("self.forwarding.take()").unwrap() < close.find("(Some(stop), _) => stop.stop(),").unwrap());
+        // The note's Esc, the button beside Forward, and the sheet's × and Esc.
+        assert_eq!(code().matches("this.close_forward(cx)").count(), 3);
+        // What's told of comes once they've ended, and never while the dialog still has them.
+        assert!(body("send_forwards").contains("true => this.forwards_left(&deliveries, sender, true, cx),"));
+        assert!(body("forward_view").contains("let close_outside = deliveries.is_empty() && f.note.read(cx).text().trim().is_empty();"));
         // One dialog for the app, under the question a verified contact's changed key asks, and the panes' shortcuts wait
         // behind it as behind any other.
         let shell = include_str!("../shell/mod.rs").replace("\r\n", "\n");

@@ -298,6 +298,7 @@
 	"chat_forward_sent": "已发送",
 	"chat_forward_title": "转发消息",
 	"chat_forward_to": "转发到",
+	"chat_forward_went": "消息仍已发送到：{names}",
 	"chat_forwarded": "已转发",
 	"chat_forwarded_from": "转发自 <who>{name}</who>",
 	"chat_input_placeholder_room": "给#{room}发消息",

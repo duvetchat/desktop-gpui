@@ -1,58 +1,49 @@
 //! lib/forward-send.ts (#375): what a forward sends to each chat (forward.rs). To a room, the API makes the copy. A
 //! conversation is end-to-end encrypted, so the API can copy nothing into it: this device sends a message of its own
-//! there, with the text, the sticker and the files, encrypted as any other of the user's. A room's files are downloaded
-//! for it, and a conversation's are the ones this device decrypted; each conversation's copy is sealed anew. All of it
-//! blocks its caller, off the main thread.
-use std::sync::{Arc, Mutex, OnceLock};
+//! there, with the text, the sticker and the files, encrypted as any other of the user's, which goes only as the dialog
+//! asks for it. A room's files are downloaded for it, and a conversation's are the ones this device decrypted; each
+//! conversation's copy is sealed anew. All of it blocks its caller, off the main thread.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::api::{self, ANSWER_MS, Part};
+use crate::api::{self, Part};
 use crate::chat::default_stickers::sticker_field;
-use crate::chat::forward::{Delivery, ForwardRequest, ForwardSender, Place, Status, Stop, forwarded_files};
+use crate::chat::forward::{Delivery, ForwardRequest, ForwardSender, NotForwarded, Place, Stop, copies_to_conversations, forwarded_files};
 use crate::chat::model::{Attachment, GatewayMessage, kind};
 use crate::e2e::engine::send::Outgoing;
 use crate::e2e::files::{OutgoingFile, sealed_size};
 use crate::i18n::{t, tv};
 use crate::store::messages::{DraftFile, sealable};
 
-/// What stopped a forward before anything was sent, in the app's words. They can name a file of an encrypted message, so
-/// they're the person's alone to read: a log says only that it stopped.
-struct NotForwarded(String);
-
-impl std::fmt::Display for NotForwarded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("it stopped before anything was sent")
+/// The message as the API gave it now (`sent`), and in a conversation what this device holds of it (`row`), as its chat
+/// draws it: one deleted, or that this device doesn't hold, doesn't go, nor one left without anything a conversation shows.
+fn as_it_is(sent: anyhow::Result<GatewayMessage>, encrypted: bool, row: impl FnOnce() -> anyhow::Result<Option<Value>>) -> anyhow::Result<GatewayMessage> {
+    let gone = |cause: String| NotForwarded { words: t("error_message_not_found"), cause: Some(cause) };
+    let mut now = match sent {
+        Err(e) if e.downcast_ref::<api::ApiError>().is_some_and(|e| e.status == 404) => return Err(gone(e.to_string()).into()),
+        sent => sent?,
+    };
+    if encrypted {
+        let author = now.author();
+        let Some(row) = row()?.filter(|row| crate::e2e::content::readable(row, &author)) else { return Err(gone("this device doesn't hold the message".into()).into()) };
+        crate::chat::conversation::draw_row(&mut now, &row);
     }
-}
-
-impl std::fmt::Debug for NotForwarded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(self, f)
-    }
-}
-
-impl std::error::Error for NotForwarded {}
-
-/// What goes to a conversation: a message's text, its sticker (in the clear beside it) and its files.
-#[derive(Clone, Debug, Default)]
-struct Copy {
-    text: Option<String>,
-    clear: Map<String, Value>,
-    files: Vec<OutgoingFile>,
+    if copies_to_conversations(&now) { Ok(now) } else { Err(NotForwarded::new(t("chat_forward_not_to_chats")).into()) }
 }
 
 /// One of the message's files, whole: a room's, downloaded through the API, or a conversation's, decrypted here.
-fn file_of(a: &Attachment) -> Result<DraftFile, String> {
-    let missing = || tv("chat_forward_file_failed", &[("name", a.filename.clone().into())]);
+fn file_of(a: &Attachment) -> Result<DraftFile, NotForwarded> {
+    let missing = |cause: String| NotForwarded { words: tv("chat_forward_file_failed", &[("name", a.filename.clone().into())]), cause: Some(cause) };
     let bytes = match &a.sealed {
-        Some(sealed) => crate::e2e::decrypted::bytes_blocking(&sealed.openable()).map_err(|_| missing())?.as_ref().clone(),
+        Some(sealed) => crate::e2e::decrypted::bytes_blocking(&sealed.openable()).map_err(|e| missing(format!("a file's bytes here: {e:?}")))?.as_ref().clone(),
         None => {
             let url = a.url.clone().unwrap_or_else(|| format!("/attachments/{}", a.id));
-            let bytes = crate::e2e::files::download(&url, a.size_bytes).map_err(|_| missing())?;
+            let bytes = crate::e2e::files::download(&url, a.size_bytes).map_err(|e| missing(format!("a file's download: {e:?}")))?;
             if bytes.len() as u64 != a.size_bytes {
-                return Err(missing());
+                return Err(missing("a file's bytes are of another length than its message says".into()));
             }
             bytes
         }
@@ -78,24 +69,24 @@ fn too_large(files: &[(&str, &str, u64)]) -> Option<String> {
     (size > api::FORM_LIMIT).then(|| api::too_large("message", size))
 }
 
-/// What of a message goes to conversations, its files read once for all of them. An encrypted message's sticker is one
-/// sent alone: beside a text or files it goes in the clear and nobody is shown it, so it stays out. A voice note stays
-/// one: its file goes with its waveform.
-fn copy_of(m: &GatewayMessage) -> Result<Copy, String> {
+/// The message's files, whole, as they're sealed. A voice note stays one: its one file goes with its waveform.
+fn files_of(m: &GatewayMessage) -> Result<Vec<OutgoingFile>, NotForwarded> {
     let mut files = vec![];
     for a in forwarded_files(m) {
         files.push(file_of(&a)?);
     }
     let sizes: Vec<_> = files.iter().map(|f| (f.name.as_str(), f.content_type.as_str(), f.bytes.len() as u64)).collect();
     if let Some(why) = too_large(&sizes) {
-        return Err(why);
+        return Err(NotForwarded::new(why));
     }
-    let text = m.content.clone().filter(|c| !c.trim().is_empty());
-    let mut clear = Map::new();
-    if let Some(sticker) = m.sticker().filter(|_| text.is_none() && files.is_empty()) {
-        clear.insert(sticker_field(&sticker).into(), json!(sticker));
-    }
-    Ok(Copy { text, clear, files: files.iter().map(|f| sealable(f, m.kind == kind::VOICE)).collect() })
+    Ok(files.iter().map(|f| sealable(f, m.kind == kind::VOICE)).collect())
+}
+
+/// What of the message goes in the clear beside its text and `files`: its sticker, sent alone, as an encrypted message's
+/// is. Beside a text or files nobody is shown it, so it stays out.
+fn clear_of(m: &GatewayMessage, text: Option<&str>, files: &[OutgoingFile]) -> Map<String, Value> {
+    let sticker = m.sticker().filter(|_| text.is_none() && files.is_empty());
+    sticker.map(|sticker| Map::from_iter([(sticker_field(&sticker).to_string(), json!(sticker))])).unwrap_or_default()
 }
 
 /// The question about a verified contact's changed key before what goes to a conversation (askBeforeSending), which the
@@ -106,79 +97,63 @@ pub type Ask = (String, smol::channel::Sender<bool>);
 /// How often what waits looks at the user's Cancel.
 const LOOK: Duration = Duration::from_millis(20);
 
-/// What `work` gives, or the user's Cancel as soon as it comes, whichever is first (orCancel): nothing here can take back
-/// a request that's out, nor one the engine has in hand, and the user doesn't wait for it. One that ends well after its
-/// Cancel is `late`'s.
-fn or_cancel(stop: &Stop, work: impl FnOnce() -> anyhow::Result<()> + Send + 'static, late: impl FnOnce() + Send + 'static) -> anyhow::Result<()> {
-    stop.check()?;
-    // No room in it: what isn't taken is handed back, and nothing is lost in between.
-    let (tx, rx) = std::sync::mpsc::sync_channel(0);
-    std::thread::spawn(move || {
-        if let Err(std::sync::mpsc::SendError(Ok(()))) = tx.send(work()) {
-            late();
-        }
-    });
-    loop {
-        match rx.recv_timeout(LOOK) {
-            Ok(ended) => return ended,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => stop.check()?,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("what sent it ended without a word"),
-        }
-    }
-}
-
-/// The copy being read, or read.
-type Reading = Arc<OnceLock<Result<Copy, String>>>;
+/// A message's files being read, or read, and which they are.
+type Reading = Arc<OnceLock<Result<Vec<OutgoingFile>, NotForwarded>>>;
 
 /// What forwards a message, with the user's note after it, to rooms and to conversations (forwardSender).
 pub struct Sender {
-    /// The message's ID, and its room or conversation.
+    /// The message's ID, its room or conversation, and whether that's a conversation.
     message: String,
     channel: String,
+    encrypted: bool,
     note: String,
-    /// The message as it is as it's sent, for conversations: none once it's deleted.
-    now: Mutex<Option<GatewayMessage>>,
-    /// Its copy for them, read once for all, and again by the retry of a read that failed or of a message edited since.
-    copy: Mutex<Option<Reading>>,
+    /// The files, by their IDs, read once for every conversation, and again by the retry of a read that failed.
+    files: Mutex<Option<(String, Reading)>>,
     /// One conversation asks at a time: the app has one dialog for it.
     asking: Mutex<smol::channel::Sender<Ask>>,
-    /// Where the nonce of a message that went after its Cancel goes.
-    went: smol::channel::Sender<String>,
+    /// What this device was asked to send to a conversation, until it went: each message's text, by its nonce.
+    asked: Mutex<HashMap<String, String>>,
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Sender {
-    pub fn new(r: &ForwardRequest, note: &str, ask: smol::channel::Sender<Ask>, went: smol::channel::Sender<String>) -> Self {
-        Self { message: r.message.id.clone(), channel: r.channel.clone(), note: note.trim().to_string(), now: Mutex::new(Some(r.message.clone())), copy: Mutex::default(), asking: Mutex::new(ask), went }
+    pub fn new(r: &ForwardRequest, note: &str, ask: smol::channel::Sender<Ask>) -> Self {
+        Self { message: r.message.id.clone(), channel: r.channel.clone(), encrypted: r.space.is_empty(), note: note.trim().to_string(), files: Mutex::default(), asking: Mutex::new(ask), asked: Mutex::default() }
     }
 
-    /// The message as it is now (as_it_is), said before each try.
-    pub fn sees(&self, now: Option<GatewayMessage>) {
-        let mut last = self.now.lock().unwrap_or_else(|e| e.into_inner());
-        if *last != now {
-            *last = now;
-            self.copy.lock().unwrap_or_else(|e| e.into_inner()).take();
-        }
+    /// The message as it is now, not as the dialog opened on it.
+    fn now(&self) -> anyhow::Result<GatewayMessage> {
+        let (id, channel) = (&self.message, &self.channel);
+        let place = if self.encrypted { format!("/api/users/@me/conversations/{channel}") } else { format!("/api/rooms/{channel}") };
+        as_it_is(api::get(&format!("{place}/messages/{id}")), self.encrypted, || crate::e2e::app::device_row(channel, id))
     }
 
-    /// The copy, once read, or the user's Cancel once it comes.
-    fn copied(&self, stop: &Stop, read: fn(&GatewayMessage) -> Result<Copy, String>) -> anyhow::Result<Copy> {
-        let Some(message) = self.now.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return Err(NotForwarded(t("error_message_not_found")).into()) };
-        let kept = || self.copy.lock().unwrap_or_else(|e| e.into_inner());
-        let reading = kept()
-            .get_or_insert_with(|| {
-                let reading = Reading::default();
-                let made = reading.clone();
-                std::thread::spawn(move || made.set(read(&message)));
-                reading
-            })
-            .clone();
+    /// The message's files, once read, or the user's Cancel once it comes.
+    fn files_once(&self, now: &GatewayMessage, stop: &Stop, read: fn(&GatewayMessage) -> Result<Vec<OutgoingFile>, NotForwarded>) -> anyhow::Result<Vec<OutgoingFile>> {
+        let of = forwarded_files(now).iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(",");
+        let reading = {
+            let mut files = lock(&self.files);
+            match &*files {
+                Some((its, reading)) if *its == of => reading.clone(),
+                _ => {
+                    let reading = Reading::default();
+                    let (made, message) = (reading.clone(), now.clone());
+                    std::thread::spawn(move || made.set(read(&message)));
+                    *files = Some((of, reading.clone()));
+                    reading
+                }
+            }
+        };
         loop {
             stop.check()?;
             match reading.get() {
-                Some(Ok(copy)) => return Ok(copy.clone()),
-                Some(Err(why)) => {
-                    kept().take_if(|now| Arc::ptr_eq(now, &reading));
-                    return Err(NotForwarded(why.clone()).into());
+                Some(Ok(files)) => return Ok(files.clone()),
+                Some(Err(NotForwarded { words, cause })) => {
+                    lock(&self.files).take_if(|(_, now)| Arc::ptr_eq(now, &reading));
+                    return Err(NotForwarded { words: words.clone(), cause: cause.clone() }.into());
                 }
                 None => std::thread::sleep(LOOK),
             }
@@ -186,8 +161,8 @@ impl Sender {
     }
 
     /// Whether the person lets the conversation have it (askBeforeSending). A Cancel is a no.
-    fn asked(&self, conversation: &str, stop: &Stop) -> bool {
-        let ask = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+    fn allowed(&self, conversation: &str, stop: &Stop) -> bool {
+        let ask = lock(&self.asking);
         if stop.stopped() {
             return false;
         }
@@ -205,22 +180,28 @@ impl Sender {
         }
     }
 
-    /// Says a message went after its Cancel.
-    fn late(&self, nonce: &str) -> impl FnOnce() + Send + 'static {
-        let (went, nonce) = (self.went.clone(), nonce.to_string());
-        move || {
-            let _ = went.try_send(nonce);
+    /// Sends a message of this device's to a conversation. The engine settles one that fails: nothing of it goes later by
+    /// itself, and a Cancel ends an upload under way.
+    fn send(&self, out: Outgoing, stop: &Stop) -> anyhow::Result<()> {
+        if !self.allowed(&out.conversation, stop) {
+            return Err(NotForwarded::new(t("chat_forward_not_sent")).into());
         }
+        let nonce = out.nonce.clone();
+        lock(&self.asked).insert(nonce.clone(), out.text.clone().unwrap_or_default());
+        crate::e2e::app::send_asked(Outgoing { stop: Some(stop.flag()), ..out })?;
+        lock(&self.asked).remove(&nonce);
+        Ok(())
     }
 
-    /// Sends a message of the user's to a conversation, encrypted. The engine settles one that fails: nothing of it goes
-    /// later by itself.
-    fn encrypted(&self, out: Outgoing, stop: &Stop) -> anyhow::Result<()> {
-        if !self.asked(&out.conversation, stop) {
-            return Err(NotForwarded(t("chat_forward_not_sent")).into());
+    /// What the engine may still have of the conversation's copy from a try before, whose answer was lost: its retry sends
+    /// the same bytes, so one edited since is let go of first, and made anew. Whether it had gone as it was.
+    fn went_before(&self, d: &Delivery, text: &str) -> anyhow::Result<bool> {
+        let edited = lock(&self.asked).get(&d.nonce).is_some_and(|before| before != text);
+        let went = edited && crate::e2e::app::let_go(&d.target.id, &d.nonce)?;
+        if went {
+            lock(&self.asked).remove(&d.nonce);
         }
-        let (late, flag) = (self.late(&out.nonce), stop.flag());
-        or_cancel(stop, move || crate::e2e::app::send_asked(Outgoing { stop: Some(flag), ..out }).map(|_| ()), late)
+        Ok(went)
     }
 
     /// forwardMessage: the API copies the text, embeds, sticker and files it has. Nothing else goes with it: what the user
@@ -228,21 +209,26 @@ impl Sender {
     fn api_copy(&self, d: &Delivery) -> Value {
         json!({ "forward": { "room_id": self.channel, "message_id": self.message }, "nonce": d.nonce })
     }
+}
 
-    /// Posts a message in a room.
-    fn posted(&self, room: &str, nonce: &str, body: Value, stop: &Stop) -> anyhow::Result<()> {
-        let path = format!("/api/rooms/{room}/messages");
-        or_cancel(stop, move || api::request("POST", &path, Some(&body), ANSWER_MS).map(|_| ()), self.late(nonce))
-    }
+/// Posts a message in a room.
+fn post(room: &str, body: Value) -> anyhow::Result<()> {
+    api::post(&format!("/api/rooms/{room}/messages"), Some(&body)).map(|_| ())
 }
 
 impl ForwardSender for Sender {
     fn forward(&self, d: &Delivery, stop: &Stop) -> anyhow::Result<()> {
         if let Place::Room { .. } = d.target.place {
-            return self.posted(&d.target.id, &d.nonce, self.api_copy(d), stop);
+            return post(&d.target.id, self.api_copy(d));
         }
-        let Copy { text, clear, files } = self.copied(stop, copy_of)?;
-        self.encrypted(Outgoing { conversation: d.target.id.clone(), nonce: d.nonce.clone(), text, clear, files, mentions_nobody: true, ..Default::default() }, stop)
+        let now = self.now()?;
+        let files = self.files_once(&now, stop, files_of)?;
+        let text = now.content.clone().filter(|c| !c.trim().is_empty());
+        if self.went_before(d, text.as_deref().unwrap_or_default())? {
+            return Ok(());
+        }
+        let clear = clear_of(&now, text.as_deref(), &files);
+        self.send(Outgoing { conversation: d.target.id.clone(), nonce: d.nonce.clone(), text, clear, files, mentions_nobody: true, ..Default::default() }, stop)
     }
 
     fn has_note(&self) -> bool {
@@ -251,18 +237,18 @@ impl ForwardSender for Sender {
 
     fn note(&self, d: &Delivery, stop: &Stop) -> anyhow::Result<()> {
         if let Place::Room { .. } = d.target.place {
-            return self.posted(&d.target.id, &d.note_nonce, json!({ "content": self.note, "nonce": d.note_nonce }), stop);
+            return post(&d.target.id, json!({ "content": self.note, "nonce": d.note_nonce }));
         }
-        self.encrypted(Outgoing { conversation: d.target.id.clone(), nonce: d.note_nonce.clone(), text: Some(self.note.clone()), ..Default::default() }, stop)
+        self.send(Outgoing { conversation: d.target.id.clone(), nonce: d.note_nonce.clone(), text: Some(self.note.clone()), ..Default::default() }, stop)
     }
 
     fn words(&self, e: &anyhow::Error, d: &Delivery, stop: &Stop) -> String {
         let why = if stop.stopped() {
             t("chat_forward_not_sent")
-        } else if let Some(NotForwarded(why)) = e.downcast_ref() {
-            why.clone()
+        } else if let Some(stopped) = e.downcast_ref::<NotForwarded>() {
+            stopped.words.clone()
         } else if matches!(d.target.place, Place::Conversation(_)) && crate::e2e::engine::send::paused(e).is_some() {
-            // A forward waits for nobody's return: the person tries again.
+            // A conversation's own waits and goes once the pause ends; this one goes as it's asked for alone.
             t("chat_forward_paused")
         } else if let Place::Conversation(c) = &d.target.place {
             // A verified contact whose key changed is named as the conversation shows them.
@@ -272,20 +258,20 @@ impl ForwardSender for Sender {
         };
         if d.forwarded { tv("chat_forward_note_failed", &[("why", why.into())]) } else { why }
     }
-}
 
-/// Lets go of what didn't reach a conversation, blocking its caller: how many went after all, their answers lost
-/// (letGoOfForwards).
-pub fn let_go_of_forwards(deliveries: &[Delivery]) -> usize {
-    let mut went = 0;
-    for d in deliveries.iter().filter(|d| d.status != Status::Sent && matches!(d.target.place, Place::Conversation(_))) {
-        match crate::e2e::app::let_go(&d.target.id, if d.forwarded { &d.note_nonce } else { &d.nonce }) {
-            Ok(true) => went += 1,
-            Ok(false) => {}
-            Err(e) => log::warn!("[e2e] Whether a forward went isn't known until its conversation can be read: {e}"),
+    fn let_go(&self, d: &Delivery) -> bool {
+        let mut went = false;
+        for nonce in [&d.nonce, &d.note_nonce] {
+            if lock(&self.asked).remove(nonce).is_none() {
+                continue;
+            }
+            match crate::e2e::app::let_go(&d.target.id, nonce) {
+                Ok(gone) => went |= gone,
+                Err(e) => log::warn!("[e2e] A forward that didn't go stays on this device until its conversation can be read: {e}"),
+            }
         }
+        went
     }
-    went
 }
 
 #[cfg(test)]
@@ -302,8 +288,7 @@ mod tests {
 
     fn sender(note: &str) -> (Sender, smol::channel::Receiver<Ask>) {
         let (ask, asks) = smol::channel::unbounded();
-        let (went, _) = smol::channel::unbounded();
-        (Sender::new(&ForwardRequest { message: message("hello"), space: "alpha".into(), channel: "general".into() }, note, ask, went), asks)
+        (Sender::new(&ForwardRequest { message: message("hello"), space: "alpha".into(), channel: "general".into() }, note, ask), asks)
     }
 
     fn to(id: &str, place: Place) -> Delivery {
@@ -329,13 +314,35 @@ mod tests {
     }
 
     #[test]
-    fn a_sticker_goes_as_its_sticker_which_beside_a_text_stays_out() {
+    fn a_sticker_goes_as_its_sticker_which_beside_a_text_or_files_stays_out() {
         let sticker = GatewayMessage { content: None, sticker_attachment_id: Some("s".into()), ..message("") };
-        let copy = copy_of(&sticker).unwrap();
-        assert_eq!((copy.text, copy.files.len()), (None, 0));
-        assert_eq!(Value::Object(copy.clear), json!({ "sticker_attachment_id": "s" }));
-        let beside = copy_of(&GatewayMessage { content: Some("hi".into()), ..sticker }).unwrap();
-        assert_eq!((beside.text.as_deref(), beside.clear.len()), (Some("hi"), 0));
+        assert_eq!(Value::Object(clear_of(&sticker, None, &[])), json!({ "sticker_attachment_id": "s" }));
+        assert!(clear_of(&sticker, Some("hi"), &[]).is_empty());
+        assert!(clear_of(&sticker, None, &[sealable(&DraftFile { name: "a.txt".into(), content_type: "text/plain".into(), bytes: b"a".to_vec() }, false)]).is_empty());
+        assert!(clear_of(&message("hi"), None, &[]).is_empty());
+    }
+
+    // An edit made while the dialog was open goes as edited, and a message deleted meanwhile doesn't go.
+    #[test]
+    fn a_conversation_gets_the_message_as_it_is_when_its_sent() {
+        let no_row = || unreachable!("a room's message has none");
+        assert_eq!(as_it_is(Ok(message("edited")), false, no_row).unwrap().content.as_deref(), Some("edited"));
+        let failed = |status: u16| anyhow::Error::from(api::ApiError { status, said: Some("message not found".into()), detail: String::new(), body: None, retry_after_ms: None });
+        let words = |e: anyhow::Error| e.downcast_ref::<NotForwarded>().map(|e| e.words.clone());
+        assert_eq!(words(as_it_is(Err(failed(404)), false, no_row).unwrap_err()).as_deref(), Some("Message not found"));
+        // An answer that isn't about the message is that error's own, which a retry asks again.
+        assert_eq!(words(as_it_is(Err(failed(500)), false, no_row).unwrap_err()), None);
+        // Left with nothing a conversation shows.
+        assert_eq!(words(as_it_is(Ok(message(" ")), false, no_row).unwrap_err()), Some(t("chat_forward_not_to_chats")));
+
+        // A conversation's is the one this device holds, by the author the API names.
+        let sent = || Ok(GatewayMessage { author_id: Some("ana".into()), seq: Some(3), content: None, ..message("") });
+        let row = |user: &str, status: &str| Ok(Some(json!({ "user_id": user, "status": status, "text": "as this device has it" })));
+        let got = as_it_is(sent(), true, || row("ana", "ok")).unwrap();
+        assert_eq!((got.content.as_deref(), got.held), (Some("as this device has it"), crate::chat::model::Held::Shown));
+        for not_held in [Ok(None), row("ben", "ok"), row("ana", "pending")] {
+            assert_eq!(words(as_it_is(sent(), true, || not_held).unwrap_err()).as_deref(), Some("Message not found"));
+        }
     }
 
     #[test]
@@ -347,80 +354,47 @@ mod tests {
         assert!(too_large(&[("a.zip", "application/zip", half), ("b.zip", "application/zip", half)]).unwrap().contains("34"));
     }
 
+    fn with_files(ids: &[&str]) -> GatewayMessage {
+        GatewayMessage { attachments: Some(ids.iter().map(|id| Attachment { id: (*id).into(), ..Default::default() }).collect()), ..message("") }
+    }
+
     // The files are downloaded once for all the conversations; a retry after a read that failed reads them again.
     #[test]
-    fn a_messages_copy_is_read_once_and_again_after_a_failure() {
+    fn a_messages_files_are_read_once_and_again_after_a_failure() {
         static READS: AtomicUsize = AtomicUsize::new(0);
-        fn fails_first(m: &GatewayMessage) -> Result<Copy, String> {
-            if READS.fetch_add(1, Ordering::SeqCst) == 0 { Err("gone".into()) } else { Ok(Copy { text: m.content.clone(), ..Default::default() }) }
+        fn fails_first(m: &GatewayMessage) -> Result<Vec<OutgoingFile>, NotForwarded> {
+            if READS.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(NotForwarded { words: "“plans.pdf” couldn't be downloaded".into(), cause: Some("Download".into()) });
+            }
+            Ok(forwarded_files(m).iter().map(|a| sealable(&DraftFile { name: a.id.clone(), content_type: String::new(), bytes: vec![] }, false)).collect())
         }
         let (sender, _asks) = sender("");
         let stop = Stop::default();
-        let why = sender.copied(&stop, fails_first).unwrap_err();
-        assert_eq!(sender.words(&why, &to_chat("dm"), &stop), "gone");
+        let why = sender.files_once(&with_files(&["a", "b"]), &stop, fails_first).unwrap_err();
+        assert_eq!(sender.words(&why, &to_chat("dm"), &stop), "“plans.pdf” couldn't be downloaded");
+        assert_eq!(why.to_string(), "Download");
         for _ in 0..2 {
-            assert_eq!(sender.copied(&stop, fails_first).unwrap().text.as_deref(), Some("hello"));
+            assert_eq!(sender.files_once(&with_files(&["a", "b"]), &stop, fails_first).unwrap().len(), 2);
         }
         assert_eq!(READS.load(Ordering::SeqCst), 2);
-        // An edit since is read, the message as it was isn't again, and a deleted one has nothing to send.
-        sender.sees(Some(message("hello")));
-        sender.sees(Some(message("edited")));
-        assert_eq!(sender.copied(&stop, fails_first).unwrap().text.as_deref(), Some("edited"));
+        // One deleted since from its sender's storage doesn't go.
+        assert_eq!(sender.files_once(&with_files(&["a"]), &stop, fails_first).unwrap().len(), 1);
         assert_eq!(READS.load(Ordering::SeqCst), 3);
-        sender.sees(None);
-        let why = sender.copied(&stop, fails_first).unwrap_err();
-        assert_eq!(sender.words(&why, &to_chat("dm"), &stop), "Message not found");
-    }
-
-    // The words can name a file of an encrypted message.
-    #[test]
-    fn no_log_says_what_stopped_a_forward() {
-        let why = anyhow::Error::from(NotForwarded("“plans.pdf” couldn't be downloaded".into()));
-        assert!(!format!("{why} {why:#} {why:?}").contains("plans"));
     }
 
     #[test]
-    fn a_cancel_answers_at_once_and_what_went_after_it_is_said() {
-        let stop = Stop::default();
-        assert!(or_cancel(&stop, || Ok(()), || unreachable!()).is_ok());
-        assert_eq!(or_cancel(&stop, || anyhow::bail!("refused"), || unreachable!()).unwrap_err().to_string(), "refused");
-        let (tell, told) = std::sync::mpsc::channel();
-        let (go, held) = std::sync::mpsc::channel::<()>();
-        let (start, started) = std::sync::mpsc::channel();
-        let from = std::time::Instant::now();
-        std::thread::scope(|s| {
-            let (stop, tell) = (&stop, tell.clone());
-            let sends = move || {
-                start.send(())?;
-                Ok(held.recv()?)
-            };
-            let waits = s.spawn(move || or_cancel(stop, sends, move || tell.send(()).unwrap()));
-            started.recv().unwrap();
-            stop.stop();
-            assert!(waits.join().unwrap().is_err());
-        });
-        assert!(from.elapsed().as_secs() < 10);
-        // Its request ends well now that nobody waits for it.
-        assert!(told.try_recv().is_err());
-        go.send(()).unwrap();
-        told.recv_timeout(Duration::from_secs(10)).unwrap();
-        // Nothing goes out once cancelled, and one that fails after its Cancel has nothing to say.
-        assert!(or_cancel(&stop, || panic!("sent"), || unreachable!()).is_err());
-    }
-
-    #[test]
-    fn a_cancel_leaves_a_copy_still_being_read() {
-        fn slow(_: &GatewayMessage) -> Result<Copy, String> {
+    fn a_cancel_leaves_files_still_being_read() {
+        fn slow(_: &GatewayMessage) -> Result<Vec<OutgoingFile>, NotForwarded> {
             std::thread::sleep(Duration::from_secs(20));
-            Ok(Copy::default())
+            Ok(vec![])
         }
         let (sender, _asks) = sender("");
         let stop = Stop::default();
         let from = std::time::Instant::now();
         let left = std::thread::scope(|s| {
-            let copied = s.spawn(|| sender.copied(&stop, slow).unwrap_err());
+            let read = s.spawn(|| sender.files_once(&with_files(&["a"]), &stop, slow).map(|_| ()).unwrap_err());
             stop.stop();
-            copied.join().unwrap()
+            read.join().unwrap()
         });
         assert!(from.elapsed().as_secs() < 10);
         assert_eq!(sender.words(&left, &to_chat("dm"), &stop), t("chat_forward_not_sent"));
@@ -434,7 +408,7 @@ mod tests {
         let stop = Stop::default();
         for answer in [Some(true), Some(false), None] {
             let asked = std::thread::scope(|s| {
-                let asked = s.spawn(|| sender.asked("dm", &stop));
+                let asked = s.spawn(|| sender.allowed("dm", &stop));
                 let (conversation, tx) = asks.recv_blocking().unwrap();
                 assert_eq!(conversation, "dm");
                 if let Some(yes) = answer {
@@ -446,7 +420,7 @@ mod tests {
             assert_eq!(asked, answer == Some(true));
         }
         stop.stop();
-        assert!(!sender.asked("dm", &stop) && asks.is_empty());
+        assert!(!sender.allowed("dm", &stop) && asks.is_empty());
     }
 
     // e2e_paused says the message goes once they're back, and a forward doesn't by itself.
@@ -461,17 +435,36 @@ mod tests {
     #[test]
     fn a_forward_whose_note_alone_failed_says_so() {
         let (sender, _asks) = sender("see this");
-        let why = || anyhow::Error::from(NotForwarded("why".into()));
+        let why = || anyhow::Error::from(NotForwarded::new("why".into()));
         assert_eq!(sender.words(&why(), &to_chat("dm"), &Stop::default()), "why");
         let noted = Delivery { forwarded: true, ..to_room("news") };
         let words = sender.words(&why(), &noted, &Stop::default());
         assert!(words.starts_with("Forwarded, but") && words.contains("why"), "{words}");
     }
 
-    // What the API keeps none of has nothing to let go of: a room's forward, or one that went.
+    // Nothing was asked of the engine for a room's forward, nor is any left of one that went.
     #[test]
-    fn only_what_didnt_reach_a_conversation_is_let_go_of() {
-        let sent = Delivery { status: Status::Sent, forwarded: true, ..to_chat("dm") };
-        assert_eq!(let_go_of_forwards(&[sent, Delivery { status: Status::Failed, ..to_room("news") }]), 0);
+    fn only_what_a_conversation_was_still_to_get_is_let_go_of() {
+        let (sender, _asks) = sender("");
+        assert!(!sender.let_go(&to_room("news")) && !sender.let_go(&to_chat("dm")));
+        let d = to_chat("dm");
+        lock(&sender.asked).insert(d.note_nonce.clone(), "see this".into());
+        // No engine runs here: nothing had gone, and it isn't asked for twice.
+        assert!(!sender.let_go(&d) && lock(&sender.asked).is_empty());
+    }
+
+    // One the engine still holds from a try whose answer was lost goes again as it was only while the message is the same.
+    #[test]
+    fn one_edited_between_two_tries_is_made_anew() {
+        let (sender, _asks) = sender("");
+        let d = to_chat("dm");
+        assert!(!sender.went_before(&d, "hello").unwrap());
+        lock(&sender.asked).insert(d.nonce.clone(), "hello".into());
+        assert!(!sender.went_before(&d, "hello").unwrap() && !sender.went_before(&d, "edited").unwrap());
+        let code = include_str!("forward_send.rs").replace("\r\n", "\n");
+        let forward = &code[code.find("    fn forward(&self, d: &Delivery").unwrap()..];
+        assert!(forward.find("self.went_before(d, ").unwrap() < forward.find("self.send(Outgoing {").unwrap());
+        let before = &code[code.find("    fn went_before(").unwrap()..code.find("    /// forwardMessage: the API copies").unwrap()];
+        assert!(before.contains("let went = edited && crate::e2e::app::let_go(&d.target.id, &d.nonce)?;"));
     }
 }

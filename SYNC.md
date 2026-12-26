@@ -45,7 +45,9 @@ the list below, with the mark here; whatever its branch got after them is still 
 
 | Commit | PR | What | Status |
 |---|---|---|---|
-| 76e26d7 | #912 (#375) | a message forwarded to several rooms, direct messages and groups at once, with a note, and «Forwarded» over a room's copies | ✅ #526 (➖ `long-labels.json`, which the port doesn't keep) |
+| 1db20e1 | #912 (#375) | a message forwarded to several rooms, direct messages and groups at once, with a note, and «Forwarded» over a room's copies | ✅ #526 (➖ `long-labels.json`, which the port doesn't keep) |
+| 999f5ee | #912 (#375) | the engine holds a message that goes only when asked: no READY, pause's end or other message sends it, its conversation doesn't list it, and the next start lets go of it | ✅ #526; one that fails is let go of in the same turn, unless its answer may have been lost |
+| fcf150d | #912 (#375) | a forward that failed goes only by Try again, Cancel and Close answer at once and say which chats it still went to, a conversation gets the message as it is by then, a pause has its own words, and no file's name is logged | ✅ #526 |
 
 ## The commits
 

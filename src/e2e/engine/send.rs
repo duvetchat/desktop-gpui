@@ -424,18 +424,20 @@ impl Engine {
         Ok(went)
     }
 
-    /// What waits in the conversation, in its order, each by the nonce the person sent it with and its clear parts.
+    /// What waits in the conversation, in its order, each by the nonce the person sent it with and its clear parts: the
+    /// conversation's own, whose Retry and Dismiss it shows (none that goes only when asked).
     pub fn pending_messages(&self, id: &str) -> anyhow::Result<Vec<Value>> {
         let record = self.send_record();
         Ok(self
             .waiting(id)?
             .0
             .into_iter()
+            .filter(|row| !nonce_of(row).and_then(|n| record.get(&n)).is_some_and(asked_only))
             .map(|mut row| {
                 if let Some(n) = nonce_of(&row) {
                     if let Some(kept) = record.get(&n).and_then(Value::as_object) {
                         for (k, v) in kept {
-                            if !["first", "place", "drawn", "here", "conversation_id", "asked"].contains(&k.as_str()) {
+                            if !["first", "place", "drawn", "here", "conversation_id"].contains(&k.as_str()) {
                                 row[k] = v.clone();
                             }
                         }

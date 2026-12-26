@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::chat::model::{Attachment, ForwardOrigin, GatewayMessage, Held, flags};
-use crate::i18n::{t, tv};
 use crate::model::{Conversation, ROOM_TEXT, Space};
 use crate::permissions::{flag, has_permission};
 use crate::store::state::State;
@@ -57,19 +56,6 @@ pub fn refused_places(r: &ForwardRequest) -> Option<Refused> {
         return Some(Refused::Rooms);
     }
     (!copies_to_conversations(&r.message)).then_some(Refused::Conversations)
-}
-
-/// The message as it is now, which a conversation gets: as its chat's list has it, or as the dialog got it where that
-/// list no longer reaches it. None once it's deleted: the list goes past it on both sides without it.
-pub fn as_it_is(r: &ForwardRequest, st: &State) -> Option<GatewayMessage> {
-    let Some(list) = st.room_messages.get(&r.channel).filter(|l| !l.loading && !l.failed) else { return Some(r.message.clone()) };
-    if let Some(m) = list.messages.iter().find(|m| m.id == r.message.id) {
-        return Some(m.clone());
-    }
-    let sent = || list.messages.iter().filter(|m| !m.is_pending());
-    let from_before = !list.has_more || sent().any(|m| m.id < r.message.id);
-    let to_after = !list.has_more_below || sent().any(|m| m.id > r.message.id);
-    (!from_before || !to_after).then(|| r.message.clone())
 }
 
 /// A chat a message can be forwarded to: a room, with its Space's name, or a conversation.
@@ -168,18 +154,6 @@ pub fn delivery_to(target: Target) -> Delivery {
     Delivery { target, nonce: new_nonce(), note_nonce: new_nonce(), forwarded: false, status: Status::Waiting, error: String::new() }
 }
 
-/// One of a delivery's messages went after its Cancel, by its nonce: the forward, or the note after it (`note`: there is
-/// one).
-pub fn went_late(d: &mut Delivery, nonce: &str, note: bool) {
-    d.forwarded = true;
-    if note && d.nonce == nonce {
-        d.error = tv("chat_forward_note_failed", &[("why", t("chat_forward_not_sent").into())]);
-    } else {
-        d.status = Status::Sent;
-        d.error.clear();
-    }
-}
-
 /// The user's Cancel, which what's on its way looks at.
 #[derive(Clone, Debug, Default)]
 pub struct Stop(Arc<AtomicBool>);
@@ -204,6 +178,28 @@ impl Stop {
     }
 }
 
+/// What stopped a forward: the app's words on it, which can name a file this device decrypted, so they're the dialog's
+/// alone, and what's logged of it is its cause.
+#[derive(Debug)]
+pub struct NotForwarded {
+    pub words: String,
+    pub cause: Option<String>,
+}
+
+impl NotForwarded {
+    pub fn new(words: String) -> Self {
+        Self { words, cause: None }
+    }
+}
+
+impl std::fmt::Display for NotForwarded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.cause.as_deref().unwrap_or("it stopped before anything was sent"))
+    }
+}
+
+impl std::error::Error for NotForwarded {}
+
 /// What sends a forward to a chat (forward_send.rs), each call blocking its caller.
 pub trait ForwardSender: Sync {
     fn forward(&self, delivery: &Delivery, stop: &Stop) -> anyhow::Result<()>;
@@ -212,6 +208,9 @@ pub trait ForwardSender: Sync {
     fn note(&self, delivery: &Delivery, stop: &Stop) -> anyhow::Result<()>;
     /// Why one failed, in the app's words.
     fn words(&self, error: &anyhow::Error, delivery: &Delivery, stop: &Stop) -> String;
+    /// Lets go of what one that didn't end left on this device, which only a retry would send. Whether it had gone after
+    /// all, its answer lost.
+    fn let_go(&self, delivery: &Delivery) -> bool;
 }
 
 /// How many chats a message goes to at once.
@@ -256,8 +255,9 @@ pub fn deliver_all(deliveries: &Mutex<Vec<Delivery>>, sender: &dyn ForwardSender
         match went {
             Ok(()) => set(i, &|d| d.status = Status::Sent),
             Err(e) => {
-                // What it says names no file of the message's (forward_send.rs's NotForwarded).
-                log::error!("[forward] A message wasn't forwarded: {e}");
+                if let Some(cause) = logged(&e).filter(|_| !stop.stopped()) {
+                    log::error!("[forward] A message wasn't forwarded: {cause}");
+                }
                 let delivery = all()[i].clone();
                 let words = sender.words(&e, &delivery, stop);
                 set(i, &|d| {
@@ -278,6 +278,22 @@ pub fn deliver_all(deliveries: &Mutex<Vec<Delivery>>, sender: &dyn ForwardSender
             });
         }
     });
+}
+
+/// What a log says of a forward that failed: its error, or the cause of one said in the app's words, never the words.
+fn logged(e: &anyhow::Error) -> Option<String> {
+    match e.downcast_ref::<NotForwarded>() {
+        Some(stopped) => stopped.cause.clone(),
+        None => Some(e.to_string()),
+    }
+}
+
+/// The dialog has gone and what was on its way has ended (`cancelled`: something was): what this device was still asked
+/// to send to a conversation is let go of, blocking its caller. The chats it went to that the user has to be told of:
+/// after a Cancel, every one it got to; else those whose row says it failed, their answers lost.
+pub fn left(deliveries: &[Delivery], sender: &dyn ForwardSender, cancelled: bool) -> Vec<Target> {
+    let told = |d: &&Delivery| sender.let_go(d) || (cancelled && d.forwarded);
+    deliveries.iter().filter(told).map(|d| d.target.clone()).collect()
 }
 
 #[cfg(test)]
@@ -441,28 +457,6 @@ mod tests {
     }
 
     // An edit while the dialog is open goes too, and a message deleted meanwhile doesn't.
-    #[test]
-    fn a_conversation_gets_the_message_as_it_is_when_its_sent() {
-        use crate::store::state::RoomList;
-        let sent = |id: &str, content: &str| GatewayMessage { id: id.into(), content: Some(content.into()), ..Default::default() };
-        let request = from_room(sent("m5", "as the dialog got it"));
-        let now = |messages: &[GatewayMessage], has_more: bool, has_more_below: bool| {
-            let mut st = State::default();
-            st.room_messages.insert("general".into(), RoomList { messages: messages.to_vec(), has_more, has_more_below, ..Default::default() });
-            as_it_is(&request, &st).and_then(|m| m.content)
-        };
-        let (old, new) = (sent("m1", ""), sent("m9", ""));
-        assert_eq!(now(&[old.clone(), sent("m5", "edited"), new.clone()], true, true).as_deref(), Some("edited"));
-        assert_eq!(now(&[old.clone(), new.clone()], true, true), None);
-        assert_eq!(now(&[old.clone()], true, false), None);
-        assert_eq!(now(&[], false, false), None);
-        // A list cut back, one of another part of the chat, or none at all says nothing of it.
-        let got = Some("as the dialog got it");
-        assert_eq!(now(&[new], true, false).as_deref(), got);
-        assert_eq!(now(&[old], false, true).as_deref(), got);
-        assert_eq!(as_it_is(&request, &State::default()).and_then(|m| m.content).as_deref(), got);
-    }
-
     fn deliveries(ids: &[&str]) -> Mutex<Vec<Delivery>> {
         Mutex::new(ids.iter().map(|id| delivery_to(Target { id: id.to_string(), name: id.to_string(), place: Place::Room { space_name: "Alpha".into() } })).collect())
     }
@@ -502,6 +496,9 @@ mod tests {
         fn words(&self, e: &anyhow::Error, _: &Delivery, _: &Stop) -> String {
             e.to_string()
         }
+        fn let_go(&self, d: &Delivery) -> bool {
+            d.target.id == "went"
+        }
     }
 
     #[test]
@@ -539,20 +536,6 @@ mod tests {
         assert_eq!(nonces.values().flatten().collect::<BTreeSet<_>>().len(), 6);
     }
 
-    #[test]
-    fn one_that_went_after_its_cancel_says_so_but_for_a_note_that_didnt() {
-        let failed = || Delivery { status: Status::Failed, error: "Not sent".into(), ..deliveries(&["a"]).into_inner().unwrap().remove(0) };
-        let late = |nonce: fn(&Delivery) -> String, note: bool| {
-            let mut d = failed();
-            let nonce = nonce(&d);
-            went_late(&mut d, &nonce, note);
-            (d.forwarded, d.status, d.error)
-        };
-        assert_eq!(late(|d| d.nonce.clone(), false), (true, Status::Sent, String::new()));
-        assert_eq!(late(|d| d.note_nonce.clone(), true), (true, Status::Sent, String::new()));
-        assert_eq!(late(|d| d.nonce.clone(), true), (true, Status::Failed, "Forwarded, but without your message. Not sent".into()));
-    }
-
     /// Each forward waits until the test lets it go.
     struct Held3(Mutex<std::sync::mpsc::Receiver<()>>);
 
@@ -568,6 +551,9 @@ mod tests {
         }
         fn words(&self, _: &anyhow::Error, _: &Delivery, _: &Stop) -> String {
             "stopped".into()
+        }
+        fn let_go(&self, _: &Delivery) -> bool {
+            false
         }
     }
 
@@ -597,5 +583,29 @@ mod tests {
         // Those on their way went; the one still waiting didn't.
         assert_eq!(count(Status::Sent), 4);
         assert_eq!(stand(&all)[4], ("e".into(), Status::Failed, "stopped".into()));
+        // The user, who saw none of it end, is told of every chat it got to.
+        assert_eq!(names(&left(&all.into_inner().unwrap(), &sender, true)).len(), 4);
+    }
+
+    // Closed where some failed, the rows said how each one went: only one whose answer was lost has news.
+    #[test]
+    fn what_failed_is_let_go_of_as_the_dialog_closes_and_one_that_had_gone_is_told_of() {
+        let told = Told { fails: Mutex::new(HashSet::from(["forward went", "forward c"])), ..Default::default() };
+        let all = deliveries(&["a", "went", "c"]);
+        deliver_all(&all, &told, &Stop::default(), &|| {});
+        assert_eq!(names(&left(&all.lock().unwrap(), &told, false)), ["went"]);
+        // And with nothing on its way to stop and all of them there, nothing.
+        assert!(left(&deliveries(&["a"]).into_inner().unwrap(), &told, true).is_empty());
+    }
+
+    // The words can name a file of an encrypted message.
+    #[test]
+    fn a_log_has_a_failures_cause_and_never_its_words() {
+        let named = |cause: Option<&str>| anyhow::Error::from(NotForwarded { words: "“secret.txt” couldn't be downloaded".into(), cause: cause.map(str::to_string) });
+        assert_eq!(logged(&named(Some("404"))).as_deref(), Some("404"));
+        assert_eq!(logged(&named(None)), None);
+        assert_eq!(logged(&anyhow::anyhow!("500")).as_deref(), Some("500"));
+        let e = named(None);
+        assert!(!format!("{e} {e:#}").contains("secret"));
     }
 }
