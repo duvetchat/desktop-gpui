@@ -2,7 +2,8 @@
 
 The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `f5012a9` (dev,
 2026-12-26, version 1.2.40): 274 in all, the 99 merges into `dev`, the 28 merges inside a pull request, and the 147
-commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it.
+commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it. Past
+`f5012a9`, #918's (282 to 284) are ported ahead of 275 to 281, which have no rows yet: #914, #915 and #917.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -315,3 +316,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 272 | 60c916e | #696 | app, tests | a menu item kept open by a press (`closeOnSelect={false}`) tells a screen reader its own check | ➖ the port has no accessibility tree, and its items that stay open are drawn again with their check |
 | 273 | ce0484a | #696 | app, translations, tests | a volume, 0 to 200%, and Mute for me in the menu of each person in the user's voice, kept on the device; «Muted for you» on their tiles | ✅ #524 |
 | 274 | f5012a9 | merge #911 | merge | 60c916e, ce0484a | ✅ #524 |
+| 282 | 627c365 | #373 | app, CI, tests | the macOS app's icon in Liquid Glass: `AppIcon.icon`, compiled by Xcode's `actool` into the bundle's `Assets.car` before it's signed, and CI's check of it | ✅ #528, the same `AppIcon.icon`, compiled in `scripts/package.sh` |
+| 283 | 6ca50e9 | #373 | app, tests | that icon's ghost at the logo's full size, as the iconset's | ✅ #528 |
+| 284 | b0c68cc | merge #918 | merge | 627c365, 6ca50e9 | ✅ #528 |
