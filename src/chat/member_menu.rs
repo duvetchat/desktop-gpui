@@ -2,8 +2,9 @@
 //! members column, a message's author on a right-click of their picture or under their name in the message's menu).
 //! What it offers is worked out as the API allows it: an item the user can't use isn't there. Its groups, a line
 //! before each one shown after another: who they are to the user (Profile, Mention, Message, Call), the friendship,
-//! what's theirs or the user's own (Roles, Change display name), what removes them (Kick, Ban), Copy user ID, and Duvet
-//! staff's editor. UserFlagsSheet is that editor.
+//! what's theirs or the user's own (Roles, Change display name), how loud they play for the user in voice (Volume, Mute
+//! for me), what a moderator does to them there, what removes them (Kick, Ban), Copy user ID, and Duvet staff's editor.
+//! UserFlagsSheet is that editor.
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -64,6 +65,8 @@ pub struct Items {
     pub display_name: bool,
     /// Transfer ownership of the Space to them (canTransferSpace).
     pub transfer: bool,
+    /// How loud they play for the user alone, and Mute for me (voice/people.rs).
+    pub sound: bool,
     /// In a voice room of the Space, what the user may do to them there (voiceModerationOf).
     pub voice: Option<VoiceItems>,
     pub moderation: Option<(ModerationTarget, bool, bool)>,
@@ -168,8 +171,10 @@ fn in_column_order(rooms: &[crate::model::GatewayRoom]) -> Vec<&crate::model::Ga
     top
 }
 
-/// memberMenuItems.
-pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, profile: bool, mention: bool) -> Items {
+/// memberMenuItems. `in_my_voice`: they're in the voice the user is in, a voice room or a call, wherever the list is of,
+/// which offers their volume and Mute for me on anyone else (desktop#696).
+#[allow(clippy::too_many_arguments)]
+pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: Option<&Space>, ties: Ties, busy: bool, in_my_voice: bool, profile: bool, mention: bool) -> Items {
     let me_id = me.map(|m| m.0);
     let own = me_id == Some(person.id.as_str());
     let other = me_id.is_some() && !own;
@@ -203,6 +208,7 @@ pub fn member_menu_items(me: Option<(&str, bool)>, person: &MenuPerson, space: O
         roles,
         display_name: own,
         transfer: space.is_some_and(|sp| can_transfer_space(me_id, sp, person)),
+        sound: other && in_my_voice,
         voice: if other { me_id.and_then(|m| voice_moderation_of(m, person, space)) } else { None },
         moderation: if other { space.and_then(|sp| moderation_of(sp, &person.id, person.member_id.as_deref(), &person.name)) } else { None },
         staff: me.is_some_and(|m| m.1) && person.flags.is_some(),
@@ -398,7 +404,8 @@ impl AppView {
         let ties = me.as_ref().map(|(id, _)| ties_of(&person.id, id, &st)).unwrap_or_default();
         // A profile beside them only for a member the Space has loaded; Mention only into a text room's box.
         let profile = known && space.as_ref().is_none_or(|sp| sp.users.iter().any(|u| u.id == person.id));
-        let items = member_menu_items(me.as_ref().map(|(id, staff)| (id.as_str(), *staff)), &person, space.as_ref(), ties, false, profile, room.is_some());
+        let in_my_voice = crate::shell::stream_window::voice_place(&st).is_some_and(|p| p.states.iter().any(|(id, _, _)| *id == person.id));
+        let items = member_menu_items(me.as_ref().map(|(id, staff)| (id.as_str(), *staff)), &person, space.as_ref(), ties, false, in_my_voice, profile, room.is_some());
         let e = cx.entity().downgrade();
         let mut groups: Vec<Vec<AnyElement>> = (0..6).map(|_| vec![]).collect();
         // Hovering any other item closes the Roles submenu.
@@ -563,6 +570,25 @@ impl AppView {
                 }), cx));
             }
         }
+        // How loud they play for the user alone (desktop#696): neither closes the menu.
+        let mut sound_group: Vec<AnyElement> = vec![];
+        if items.sound {
+            use crate::voice::people::{PERSON_VOLUME_MAX, PERSON_VOLUME_STEP, person_sound, set_person_muted, set_person_volume};
+            let sound = person_sound(&person.id);
+            let (e2, user) = (e.clone(), person.id.clone());
+            let volume = menu::menu_slider("mm-volume", t("people_menu_volume"), sound.volume, PERSON_VOLUME_MAX, PERSON_VOLUME_STEP, Rc::new(move |v, _, cx| {
+                set_person_volume(&user, v);
+                let _ = e2.update(cx, |_, cx| cx.notify());
+            }), window, cx);
+            let (e2, user) = (e.clone(), person.id.clone());
+            let mute = menu::check_item("mm-mute-for-me", Some("volume-x"), t("people_menu_mute_for_me"), sound.muted, move |_, _, cx| {
+                set_person_muted(&user, !sound.muted);
+                let _ = e2.update(cx, |_, cx| cx.notify());
+            }, cx);
+            for (id, el) in [("mmh-volume", volume), ("mmh-mute-for-me", mute)] {
+                sound_group.push(div().w_full().child(el).id(id).on_hover(close_sub(&e)).into_any_element());
+            }
+        }
         // Their voice, as a moderator changes it (desktop#672): the gateway's VOICE_STATE_UPDATE shows it, and a refusal
         // the API's reason.
         let mut voice_group: Vec<AnyElement> = vec![];
@@ -654,8 +680,8 @@ impl AppView {
                 cx.notify();
             }), cx));
         }
-        let _ = window;
         groups.insert(3, voice_group);
+        groups.insert(3, sound_group);
         let mut out = vec![];
         for group in groups.into_iter().filter(|g| !g.is_empty()) {
             if !out.is_empty() {
@@ -781,28 +807,28 @@ mod tests {
     #[test]
     fn someone_elses_menu_offers_a_chat_only_to_a_friend_or_a_dm() {
         let p = person("bob", false);
-        let stranger = member_menu_items(Some(("me", false)), &p, None, Ties::default(), false, true, false);
+        let stranger = member_menu_items(Some(("me", false)), &p, None, Ties::default(), false, false, true, false);
         assert!(!stranger.message && !stranger.call);
         assert_eq!(stranger.friend, Some(FriendItem::Add));
-        let friend = member_menu_items(Some(("me", false)), &p, None, Ties { friend: true, ..Ties::default() }, false, true, false);
+        let friend = member_menu_items(Some(("me", false)), &p, None, Ties { friend: true, ..Ties::default() }, false, false, true, false);
         assert!(friend.message && friend.call);
         assert_eq!(friend.friend, Some(FriendItem::Remove));
-        let busy = member_menu_items(Some(("me", false)), &p, None, Ties { dm: true, ..Ties::default() }, true, true, false);
+        let busy = member_menu_items(Some(("me", false)), &p, None, Ties { dm: true, ..Ties::default() }, true, false, true, false);
         assert!(busy.message && !busy.call);
     }
 
     #[test]
     fn a_request_either_way_changes_the_friend_item() {
         let p = person("bob", false);
-        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_me: true, ..Ties::default() }, false, true, false).friend, Some(FriendItem::Accept));
-        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_them: true, ..Ties::default() }, false, true, false).friend, None);
+        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_me: true, ..Ties::default() }, false, false, true, false).friend, Some(FriendItem::Accept));
+        assert_eq!(member_menu_items(Some(("me", false)), &p, None, Ties { asked_them: true, ..Ties::default() }, false, false, true, false).friend, None);
     }
 
     #[test]
     fn a_bot_takes_no_friendship_nor_call_and_ones_own_row_the_display_name() {
-        let bot = member_menu_items(Some(("me", false)), &person("helper", true), None, Ties { friend: true, ..Ties::default() }, false, true, false);
+        let bot = member_menu_items(Some(("me", false)), &person("helper", true), None, Ties { friend: true, ..Ties::default() }, false, false, true, false);
         assert!(bot.friend.is_none() && !bot.call && !bot.message);
-        let own = member_menu_items(Some(("me", false)), &person("me", false), None, Ties::default(), false, true, false);
+        let own = member_menu_items(Some(("me", false)), &person("me", false), None, Ties::default(), false, false, true, false);
         assert!(own.display_name && own.friend.is_none() && own.moderation.is_none());
     }
 
@@ -811,14 +837,42 @@ mod tests {
         let space = Space { id: "s".into(), owner_id: "me".into(), ..Default::default() };
         let bob = person("bob", false);
         assert!(can_transfer_space(Some("me"), &space, &bob));
-        assert!(member_menu_items(Some(("me", false)), &bob, Some(&space), Ties::default(), false, true, false).transfer);
+        assert!(member_menu_items(Some(("me", false)), &bob, Some(&space), Ties::default(), false, false, true, false).transfer);
         // Not to themselves, a bot, or someone whose member ID the list doesn't know; nor by anyone but the owner.
         assert!(!can_transfer_space(Some("me"), &space, &person("me", false)));
         assert!(!can_transfer_space(Some("me"), &space, &person("helper", true)));
         assert!(!can_transfer_space(Some("me"), &space, &MenuPerson { member_id: None, ..bob.clone() }));
         assert!(!can_transfer_space(Some("carol"), &space, &bob));
         assert!(!can_transfer_space(None, &space, &bob));
-        assert!(!member_menu_items(Some(("me", false)), &bob, None, Ties::default(), false, true, false).transfer);
+        assert!(!member_menu_items(Some(("me", false)), &bob, None, Ties::default(), false, false, true, false).transfer);
+    }
+
+    // desktop#696: how loud someone plays for the user alone, which nobody needs a permission, a friendship or a Space for.
+    #[test]
+    fn a_volume_and_mute_for_me_are_on_anyone_else_in_the_users_voice_in_any_list() {
+        let sound = |me: Option<&str>, p: &MenuPerson, space: Option<&Space>, in_my_voice: bool| member_menu_items(me.map(|m| (m, false)), p, space, Ties::default(), false, in_my_voice, true, false).sound;
+        let bob = person("bob", false);
+        assert!(sound(Some("me"), &bob, Some(&voice_space("me", "owner")), true));
+        assert!(sound(Some("me"), &bob, None, true));
+        assert!(sound(Some("me"), &person("helper", true), None, true));
+        // Not someone who's elsewhere, nor the user, whose own voice doesn't play here.
+        assert!(!sound(Some("me"), &bob, None, false));
+        assert!(!sound(Some("me"), &person("me", false), None, true));
+        assert!(!sound(None, &bob, None, true));
+    }
+
+    // Their group comes after what's theirs and before what a moderator does to them in voice: the slider, then the check
+    // with VolumeX, and neither closes the menu.
+    #[test]
+    fn the_sound_group_is_the_slider_and_the_check_before_the_moderators_voice() {
+        let source = include_str!("member_menu.rs").replace("\r\n", "\n");
+        let code = &source[..source.find("mod tests {").unwrap()];
+        assert!(code.contains("groups.insert(3, voice_group);\n        groups.insert(3, sound_group);"));
+        let group = &code[code.find("if items.sound {").unwrap()..code.find("// Their voice, as a moderator changes it").unwrap()];
+        assert!(group.contains("menu::menu_slider(\"mm-volume\", t(\"people_menu_volume\"), sound.volume, PERSON_VOLUME_MAX, PERSON_VOLUME_STEP,"));
+        assert!(group.contains("menu::check_item(\"mm-mute-for-me\", Some(\"volume-x\"), t(\"people_menu_mute_for_me\"), sound.muted,"));
+        assert!(group.contains("[(\"mmh-volume\", volume), (\"mmh-mute-for-me\", mute)]"));
+        assert!(!group.contains("close_menus"));
     }
 
     /// A Space the user `me` is in, with three voice rooms and bob in the first: `me` owns it unless `owner` says else.
@@ -866,10 +920,10 @@ mod tests {
     #[test]
     fn staff_edit_only_whom_the_list_has_flags_for() {
         let mut p = person("bob", false);
-        assert!(member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, true, false).staff);
+        assert!(member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, false, true, false).staff);
         p.flags = None;
-        assert!(!member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, true, false).staff);
-        assert!(!member_menu_items(Some(("me", false)), &person("bob", false), None, Ties::default(), false, true, false).staff);
+        assert!(!member_menu_items(Some(("me", true)), &p, None, Ties::default(), false, false, true, false).staff);
+        assert!(!member_menu_items(Some(("me", false)), &person("bob", false), None, Ties::default(), false, false, true, false).staff);
     }
 
     #[test]

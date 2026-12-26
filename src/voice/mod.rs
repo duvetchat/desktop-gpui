@@ -13,6 +13,7 @@ mod keyframes;
 pub mod screen;
 pub mod mic;
 pub mod mixer;
+pub mod people;
 pub mod video;
 
 use std::collections::HashMap;
@@ -360,9 +361,7 @@ pub fn output_volume() -> f32 {
 pub fn set_output_volume(v: f32) {
     let v = v.clamp(0., 1.);
     crate::storage::Storage::shared().set("duvet_voice_output_volume", &v.to_string());
-    if let Some(o) = engine().output.clone() {
-        o.set_volume(v);
-    }
+    mixer::set_volume(v);
 }
 
 /// Losing Speak in the voice room mutes at once, and the gateway is told: when SpeakInVoice comes back it keeps

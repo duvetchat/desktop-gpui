@@ -1,6 +1,6 @@
 # Roadmap
 
-The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `e008bae` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
+The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-electrobun) to GPUI, feature for feature, at the pinned commit `f5012a9` (see [PLAN.md](PLAN.md); [SYNC.md](SYNC.md) walks the commits since `4844d6f`). Each part lands as a pull request with screenshots of the port beside the source.
 
 **Status:** ✅ done · 🚧 in a pull request · ⬜ to do
 
@@ -96,7 +96,7 @@ The port of [duvetchat/desktop-electrobun](https://github.com/duvetchat/desktop-
 
 ## 8. Up to date with the source's `dev`
 
-The source's commits from `4844d6f` to `e008bae` (version 1.2.40), each checked 1:1 in [SYNC.md](SYNC.md).
+The source's commits from `4844d6f` to `f5012a9` (version 1.2.40), each checked 1:1 in [SYNC.md](SYNC.md).
 
 - ✅ Version 1.2.13 in `X-Duvet-Client` and the identify; an SVG is a file, not a picture; Duvet's own pipes checked as Discord's, within a second; the German, French and Spanish informal you; a Space saved with a new image clears its description or locale; a thread leaves out the pin notices of its messages ([#184](https://github.com/duvetchat/desktop-gpui/pull/184))
 - ✅ The API's errors in the app's words (error-wording.ts, which the port lacked); a common password's refusal, and the reset form kept for another try (desktop#377) ([#186](https://github.com/duvetchat/desktop-gpui/pull/186))
@@ -176,6 +176,7 @@ The source's commits from `4844d6f` to `e008bae` (version 1.2.40), each checked 
 - ✅ Version 1.2.39 in `X-Duvet-Client` and the identify, and the port's own 0.2.45 ([#516](https://github.com/duvetchat/desktop-gpui/pull/516))
 - ✅ In a narrow window the Friends bar folds, its search to its icon and then Add friend to its own, where Add friend went past the window's edge (desktop#906) ([#518](https://github.com/duvetchat/desktop-gpui/pull/518))
 - ✅ Version 1.2.40 in `X-Duvet-Client` and the identify, and the port's own 0.2.46 ([#520](https://github.com/duvetchat/desktop-gpui/pull/520))
+- ✅ A volume, from 0 to 200%, and Mute for me in the menu of each person in voice, over their microphone and their screen's sound, kept on the device, with «Muted for you» on their tiles (desktop#696) ([#524](https://github.com/duvetchat/desktop-gpui/pull/524))
 
 ## Found by using it
 

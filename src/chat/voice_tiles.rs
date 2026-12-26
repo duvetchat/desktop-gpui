@@ -370,6 +370,9 @@ impl AppView {
         } else {
             None
         };
+        // Muted for the user alone, which takes the sound of their screen too (voice/people.rs): not the user's own, whom
+        // another account may have muted on this device.
+        let muted_for_me = me.as_deref() != Some(person.id.as_str()) && crate::voice::people::person_sound(&person.id).muted;
         let label = div()
             .absolute()
             .flex()
@@ -380,6 +383,15 @@ impl AppView {
             .line_height(relative(1.2))
             .text_color(th.c.media_ink)
             .map(|d| if small { d.bottom(px(6.)).left(px(6.)).gap(px(4.)).px(px(7.)).py(px(4.)).text_size(px(11.5)) } else { d.bottom(px(10.)).left(px(10.)).gap(px(6.)).px(px(10.)).py(px(5.)).text_size(px(12.5)) })
+            .when(muted_for_me, |d| {
+                d.child(
+                    div()
+                        .id("muted-for-me")
+                        .flex_none()
+                        .tooltip(ui::tooltip::tip(t("call_muted_for_me"), None))
+                        .child(ui::lucide("volume-x", if small { 12. } else { 13. }, th.c.call_red_ink)),
+                )
+            })
             .map(|d| match tile.kind {
                 TileKind::Screen => d.child(ui::lucide("screen-share", if small { 12. } else { 13. }, th.c.media_ink)).child(div().truncate().child(tv("call_stream_of", &[("name", person.name.clone().into())]))),
                 TileKind::Person => d.children(mark).child(div().truncate().child(person.name.clone())),
@@ -501,4 +513,21 @@ impl AppView {
 
 fn glow(th: &Theme) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow { color: crate::theme::mix_alpha(th.c.alive, 0.6), offset: gpui::point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(-6.) }]
+}
+
+#[cfg(test)]
+mod tests {
+    // desktop#696: someone muted for the user has the mark on their tile and on their screen's, before what the label says,
+    // in every size; the user's own tiles never do.
+    #[test]
+    fn someone_muted_for_the_user_is_marked_on_their_tile_and_their_screens() {
+        let source = include_str!("voice_tiles.rs").replace("\r\n", "\n");
+        let code = &source[..source.find("mod tests {").unwrap()];
+        assert!(code.contains("let muted_for_me = me.as_deref() != Some(person.id.as_str()) && crate::voice::people::person_sound(&person.id).muted;"));
+        let label = &code[code.find("let label = div()").unwrap()..];
+        let (mark, kinds) = (label.find(".when(muted_for_me, |d| {").unwrap(), label.find(".map(|d| match tile.kind {").unwrap());
+        assert!(mark < kinds, "before the screen's icon or their own marks");
+        assert!(label[mark..kinds].contains(".tooltip(ui::tooltip::tip(t(\"call_muted_for_me\"), None))"));
+        assert!(label[mark..kinds].contains("ui::lucide(\"volume-x\", if small { 12. } else { 13. }, th.c.call_red_ink)"));
+    }
 }
