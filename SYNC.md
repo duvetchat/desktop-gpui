@@ -3,7 +3,8 @@
 The port followed desktop-electrobun at `4844d6f`. This file walks every commit from there to `f5012a9` (dev,
 2026-12-26, version 1.2.40): 274 in all, the 99 merges into `dev`, the 28 merges inside a pull request, and the 147
 commits they bring. Each one is checked against the port 1:1 and marked here, and its entry in ROADMAP.md with it. Past
-`f5012a9`, #918's (282 to 284) are ported ahead of 275 to 281, which have no rows yet: #914, #915 and #917.
+`f5012a9`, #918's and #912's (282 to 288) are ported ahead of 275 to 281, which have no rows yet: #914, #915 and
+#917.
 
 **Status:** ⬜ to check · 🔧 being ported · ✅ ported (the port's PR) · ➖ nothing to port (why).
 
@@ -37,17 +38,6 @@ A commit that fixes or finishes another is ported with it, in the same pull requ
 | 85484e1 (#785) | db709aa: `shell_new_chat`'s description names the one item it's left on, Friends' menu's |
 | 0d06f39 (#785) | db709aa: in a sidebar under 272 px, the switch's picked option is its icon alone |
 | 407b0d4 (#787) | bb4f0c4: its test finds the do-not-disturb dot by its colour alone, as a0cb37f draws it |
-
-## Ported before `dev` has them
-
-Commits of the source's open pull requests. Once one is merged into `dev`, its commits and its merge get their rows in
-the list below, with the mark here; whatever its branch got after them is still to check.
-
-| Commit | PR | What | Status |
-|---|---|---|---|
-| 1db20e1 | #912 (#375) | a message forwarded to several rooms, direct messages and groups at once, with a note, and «Forwarded» over a room's copies | ✅ #526 (➖ `long-labels.json`, which the port doesn't keep) |
-| 999f5ee | #912 (#375) | the engine holds a message that goes only when asked: no READY, pause's end or other message sends it, its conversation doesn't list it, and the next start lets go of it | ✅ #526; one that fails is let go of in the same turn, unless its answer may have been lost |
-| fcf150d | #912 (#375) | a forward that failed goes only by Try again, Cancel and Close answer at once and say which chats it still went to, a conversation gets the message as it is by then, a pause has its own words, and no file's name is logged | ✅ #526 |
 
 ## The commits
 
@@ -330,3 +320,7 @@ the list below, with the mark here; whatever its branch got after them is still 
 | 282 | 627c365 | #373 | app, CI, tests | the macOS app's icon in Liquid Glass: `AppIcon.icon`, compiled by Xcode's `actool` into the bundle's `Assets.car` before it's signed, and CI's check of it | ✅ #528, the same `AppIcon.icon`, compiled in `scripts/package.sh` |
 | 283 | 6ca50e9 | #373 | app, tests | that icon's ghost at the logo's full size, as the iconset's | ✅ #528 |
 | 284 | b0c68cc | merge #918 | merge | 627c365, 6ca50e9 | ✅ #528 |
+| 285 | 1db20e1 | #375 | app, translations, tests | a message forwarded to several rooms, direct messages and groups at once, with a note, and «Forwarded» over a room's copies | ✅ #526 (➖ `long-labels.json`, which the port doesn't keep) |
+| 286 | 999f5ee | #375 | app, tests | the engine holds a message that goes only when asked: no READY, pause's end or other message sends it, its conversation doesn't list it, and the next start lets go of it | ✅ #526; one that fails is let go of in the same turn, unless its answer may have been lost |
+| 287 | fcf150d | #375 | app, translations, tests | a forward that failed goes only by Try again, Cancel and Close answer at once and say which chats it still went to, a conversation gets the message as it is by then, a pause has its own words, and no file's name is logged | ✅ #526 |
+| 288 | c816513 | merge #912 | merge | 1db20e1, 999f5ee, fcf150d | ✅ #526 |
