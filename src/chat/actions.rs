@@ -134,11 +134,13 @@ pub struct Confirm {
 pub type ConfirmThen = std::rc::Rc<dyn Fn(&mut AppView, bool, &mut Context<AppView>)>;
 pub type ConfirmNo = Box<dyn FnOnce(&mut AppView, &mut Context<AppView>)>;
 
-/// editable: the user's own message with text, which isn't a voice note, a sticker, a deferred answer or components.
+/// editable: the user's own message with text, which isn't a voice note, a sticker, a deferred answer or components, nor
+/// a forward, which stays as its original was (#375).
 pub fn editable(m: &GatewayMessage, mine: bool) -> bool {
     mine && !m.content.as_deref().unwrap_or("").trim().is_empty()
         && m.kind != crate::chat::model::kind::VOICE
         && !m.is_sticker()
+        && m.forwarded_from.is_none()
         && m.flags.unwrap_or(0) & (crate::chat::model::flags::LOADING | crate::chat::model::flags::IS_COMPONENTS_V2) == 0
 }
 
@@ -232,6 +234,8 @@ pub enum BarButton {
     React(String),
     Add,
     Reply,
+    /// The message to other chats (#375).
+    Forward,
     Edit,
     More,
     /// A notice's one button, for whoever may delete it (#333).
@@ -239,10 +243,13 @@ pub enum BarButton {
 }
 
 /// The bar's buttons in their order, which Tab follows (#316): its quick reactions (`quick`, in the order the bar took as
-/// it showed), Add reaction, Reply, Edit for the user's own text, and More.
+/// it showed), Add reaction, Reply, Forward where it can go to other chats, Edit for the user's own text, and More.
 pub fn bar_buttons(m: &GatewayMessage, mine: bool, quick: &[String]) -> Vec<BarButton> {
     let mut buttons: Vec<BarButton> = quick.iter().cloned().map(BarButton::React).collect();
     buttons.extend([BarButton::Add, BarButton::Reply]);
+    if crate::chat::forward::can_forward(m) {
+        buttons.push(BarButton::Forward);
+    }
     if editable(m, mine) {
         buttons.push(BarButton::Edit);
     }
@@ -357,6 +364,10 @@ pub fn hover_bar(room: &str, space: &str, m: &GatewayMessage, mine: bool, button
             BarButton::Reply => ui::icon_button(SharedString::from(format!("reply-{}", m.id)), "reply", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
                 .skip(true)
                 .tooltip(ui::tooltip::tip(t("chat_reply"), None))
+                .into_any_element(),
+            BarButton::Forward => ui::icon_button(SharedString::from(format!("forward-{}", m.id)), "forward", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
+                .skip(true)
+                .tooltip(ui::tooltip::tip(t("chat_forward"), None))
                 .into_any_element(),
             BarButton::Edit => ui::icon_button(SharedString::from(format!("edit-{}", m.id)), "pencil", Size::Sm, false, false, move |ev, window, cx| press(at(ev), window, cx), cx)
                 .skip(true)
@@ -531,6 +542,7 @@ impl AppView {
                 self.open_picker(crate::chat::picker::Target::Reaction { room: room.to_string(), message: m.id.clone(), from }, crate::chat::picker::Tab::Emoji, gpui::point(at.x + px(14.), at.y - px(20.)), window, cx);
             }
             BarButton::Reply => self.start_reply(room, &m.id, window, cx),
+            BarButton::Forward => self.open_forward(room, space, m, cx),
             BarButton::Edit => self.start_edit(room, m, window, cx),
             BarButton::More => {
                 self.message_menu = Some(more_menu(room, space, m, mine, at, from));
@@ -891,6 +903,10 @@ impl AppView {
             items.push(row.into_any_element());
             let (r, id) = (room.clone(), m.id.clone());
             items.push(menu::menu_item("msg-reply", Some("reply"), t("chat_reply"), None, false, false, cx.listener(move |this, _, window, cx| this.start_reply(&r, &id, window, cx)), cx));
+            if crate::chat::forward::can_forward(&m) {
+                let (r, s, msg) = (room.clone(), space.clone(), m.clone());
+                items.push(menu::menu_item("msg-forward", Some("forward"), t("chat_forward"), None, false, false, cx.listener(move |this, _, _, cx| this.open_forward(&r, &s, &msg, cx)), cx));
+            }
             let (r, msg) = (room.clone(), m.clone());
             items.push(menu::menu_item("msg-thread", Some("messages-square"), t("chat_thread_view"), None, false, false, cx.listener(move |this, _, window, cx| this.open_thread(&r, msg.clone(), window, cx)), cx));
             if !m.text().is_empty() {
@@ -1089,12 +1105,35 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditHold, Said, edit_refusal, gives_way};
+    use super::{BarButton, EditHold, Said, bar_buttons, edit_refusal, editable, gives_way};
+    use crate::chat::model::GatewayMessage;
     use crate::i18n::t;
 
     // The file as committed: a Windows checkout has CRLF.
     fn source(s: &str) -> String {
         s.replace("\r\n", "\n")
+    }
+
+    // #375: Forward, in the hover bar and in the message's menu, on what can_forward takes alone; and the API refuses the
+    // edit of a forward, whose words are another's, so neither its row nor the keyboard's edit offers one.
+    #[test]
+    fn forward_goes_after_reply_and_a_forward_isnt_edited() {
+        let words = GatewayMessage { id: "m".into(), content: Some("hello".into()), ..Default::default() };
+        let after_reply = |m: &GatewayMessage| {
+            let bar = bar_buttons(m, true, &[]);
+            let reply = bar.iter().position(|b| matches!(b, BarButton::Reply)).unwrap();
+            matches!(bar[reply + 1], BarButton::Forward)
+        };
+        assert!(after_reply(&words));
+        assert!(!after_reply(&GatewayMessage { flags: Some(crate::chat::model::flags::IS_COMPONENTS_V2), ..words.clone() }));
+        assert!(editable(&words, true));
+        assert!(!editable(&GatewayMessage { forwarded_from: Some(Default::default()), ..words }, true));
+        let actions = source(include_str!("actions.rs"));
+        let code = &actions[..actions.find("mod tests {").unwrap()];
+        let menu = &code[code.find("\"msg-reply\"").unwrap()..code.find("\"msg-thread\"").unwrap()];
+        assert!(menu.contains("if crate::chat::forward::can_forward(&m) {") && menu.contains("\"msg-forward\", Some(\"forward\"), t(\"chat_forward\")"));
+        assert_eq!(code.matches("self.open_forward(room, space, m, cx)").count() + code.matches("this.open_forward(&r, &s, &msg, cx)").count(), 2);
+        assert!(source(include_str!("../shell/keyboard.rs")).contains("(Command::Edit, Some((m, true))) if m.forwarded_from.is_none() => self.start_edit("));
     }
 
     // #326, EditBox.save: one save at a time, and the chat keeps the edit from the first; a change taken ends it, a

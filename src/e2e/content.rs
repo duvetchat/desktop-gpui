@@ -38,7 +38,12 @@ pub fn held_row(conversation: &str, id: &str) -> Option<Option<Value>> {
 
 /// The row the core holds of a message, to draw as it: one sent by the author the API names, opened.
 pub fn shown_row(conversation: &str, id: &str, author: &str) -> Option<Value> {
-    held_row(conversation, id).flatten().filter(|r| r.get("status").and_then(Value::as_str) == Some("ok") && r.get("user_id").and_then(Value::as_str) == Some(author))
+    held_row(conversation, id).flatten().filter(|row| readable(row, author))
+}
+
+/// Whether a row of the core's holds a message of `author`, whom the API names, opened.
+pub fn readable(row: &Value, author: &str) -> bool {
+    row.get("status").and_then(Value::as_str) == Some("ok") && row.get("user_id").and_then(Value::as_str) == Some(author)
 }
 
 /// The text the person typed of their own message, only for a row naming them its author (#575, N-M5).

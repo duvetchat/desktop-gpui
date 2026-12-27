@@ -19,7 +19,7 @@ pub mod sidebar_menus;
 pub mod status_menu;
 pub mod prefs;
 pub mod sidebar;
-mod switcher;
+pub(crate) mod switcher;
 mod voice_note_bar;
 mod call_card;
 pub(crate) mod media_window;
@@ -330,6 +330,8 @@ pub struct AppView {
     pub(crate) calls_popover: Option<crate::chat::calls::CallsPopover>,
     pub(crate) members_popover: Option<crate::chat::members::MembersPopover>,
     pub(crate) new_chat: Option<crate::shell::new_chat::NewChat>,
+    /// ForwardDialog (#375): a message on its way to other chats.
+    pub(crate) forwarding: Option<crate::chat::forward_dialog::Forwarding>,
     /// The Create chooser, open (#771).
     pub(crate) create_chooser: Option<create_chooser::CreateChooser>,
     /// Add a Space, open (AddSpaceModal), and Join a Space, which its Join half opens (JoinInviteModal).
@@ -396,7 +398,7 @@ pub struct AppView {
     pub(crate) link_copied: Option<String>,
     pub(crate) link_copy_round: u64,
     /// The field a dialog just opened with the keyboard in, focused as the app next draws (focus_when_drawn).
-    focus_soon: Option<gpui::FocusHandle>,
+    pub(crate) focus_soon: Option<gpui::FocusHandle>,
     /// The parts of the window drawn as views of their own, which GPUI keeps between frames (region.rs).
     pub(crate) regions: region::Regions,
     /// Where each members list is scrolled to, by the list's place: the rows in view are the only ones drawn.
@@ -556,6 +558,7 @@ impl AppView {
             calls_popover: None,
             members_popover: None,
             new_chat: None,
+            forwarding: None,
             create_chooser: None,
             add_space: None,
             join_invite: None,
@@ -787,6 +790,7 @@ impl AppView {
             || self.prompt.is_some()
             || self.custom_status.is_some()
             || self.new_chat.is_some()
+            || self.forwarding.is_some()
             || self.create_chooser.is_some()
             || self.add_space.is_some()
             || self.join_invite.is_some()
@@ -1221,6 +1225,8 @@ impl Render for AppView {
             .children(self.reactors_view(window, cx))
             .children(self.preview_view(window, cx))
             .children(self.plus_menu_view(cx))
+            // Under the question a forward to a verified contact whose key changed asks.
+            .children(self.forward_view(window, cx))
             .children(self.confirm_view(window, cx))
             .children(self.members_popover_view(window, cx))
             .children(self.calls_view(window, cx))

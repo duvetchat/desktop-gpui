@@ -89,6 +89,17 @@ pub struct ReferencedMessage {
     pub created_at: Option<String>,
 }
 
+/// ForwardOrigin: what a forward (#375) was copied from, a message of a room; the first one, for a forward of a forward.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForwardOrigin {
+    pub message_id: String,
+    pub room_id: String,
+    pub space_id: String,
+    /// Who wrote it, a person, a bot or a webhook; left out once their account is gone.
+    pub author_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GatewayMessage {
@@ -108,6 +119,9 @@ pub struct GatewayMessage {
     pub nonce: Option<String>,
     pub user: Option<GatewayUser>,
     pub referenced_message: Option<ReferencedMessage>,
+    /// The room's message it was forwarded from (#375): a room's alone, as a conversation's forward is a message like any
+    /// other of its sender's.
+    pub forwarded_from: Option<ForwardOrigin>,
     pub embeds: Option<Vec<Value>>,
     pub attachments: Option<Vec<Attachment>>,
     pub reactions: Option<Vec<MessageReaction>>,

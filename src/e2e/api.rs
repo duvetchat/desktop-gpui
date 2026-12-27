@@ -117,7 +117,8 @@ pub fn leave(conversation: &str, statement: Option<&str>) -> Answer {
     request("DELETE", &format!("{}/members/@me", conv(conversation)), body.as_ref(), ANSWER_MS)
 }
 /// A message, its sealed files (if any) in a form after its fields, in the order its attachment_ids name them.
-pub fn send_message(conversation: &str, message: &Value, files: Vec<Vec<u8>>) -> Answer {
+/// Posts a message, its files' upload given up once `stop` is set.
+pub fn send_message(conversation: &str, message: &Value, files: Vec<Vec<u8>>, stop: &std::sync::atomic::AtomicBool) -> Answer {
     let path = format!("{}/messages", conv(conversation));
     if files.is_empty() {
         return post(&path, message.clone());
@@ -141,7 +142,7 @@ pub fn send_message(conversation: &str, message: &Value, files: Vec<Vec<u8>>) ->
     for f in files {
         parts.push(crate::api::Part::File { name: "files".into(), filename: "file".into(), content_type: "application/octet-stream".into(), bytes: f });
     }
-    crate::api::send_form("POST", &path, &parts)
+    crate::api::send_form_until("POST", &path, &parts, stop)
 }
 pub fn edit_message(conversation: &str, message: &str, ciphertext: &str) -> Answer {
     request("PATCH", &format!("{}/messages/{message}", conv(conversation)), Some(&json!({ "ciphertext": ciphertext })), ANSWER_MS)

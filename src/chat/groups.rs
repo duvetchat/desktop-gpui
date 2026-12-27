@@ -1,5 +1,5 @@
 //! lib/message-groups.ts: which messages join their author's group (the same author, no more than five minutes later,
-//! on the same day; notices, replies, interactions' answers and the first unread message each start one), the day's
+//! on the same day; notices, replies, forwards, interactions' answers and the first unread message each start one), the day's
 //! separator, and the times a row shows, in the system's clock.
 use crate::chat::model::GatewayMessage;
 use crate::i18n::{local_date, parse_rfc3339, t, tv};
@@ -27,7 +27,8 @@ fn joins(previous: &GatewayMessage, was: i64, message: &GatewayMessage, is: i64)
     if previous.is_notice() || message.is_notice() {
         return false;
     }
-    if message.referenced_message.is_some() || message.interaction_metadata.is_some() {
+    // A reply, a forward and a bot's answer show what they're about above them, the first of a group.
+    if message.referenced_message.is_some() || message.forwarded_from.is_some() || message.interaction_metadata.is_some() {
         return false;
     }
     if previous.author() != message.author() || author_name_of(previous) != author_name_of(message) {
@@ -40,7 +41,7 @@ fn joins(previous: &GatewayMessage, was: i64, message: &GatewayMessage, is: i64)
 }
 
 /// What a webhook's messages go by: each may carry its own name.
-fn author_name_of(m: &GatewayMessage) -> String {
+pub(crate) fn author_name_of(m: &GatewayMessage) -> String {
     m.webhook_author.as_ref().and_then(|w| w.get("username")).and_then(|v| v.as_str()).map(str::to_string).or_else(|| m.user.as_ref().map(|u| u.name().to_string())).unwrap_or_default()
 }
 
@@ -181,6 +182,14 @@ mod tests {
         assert_eq!(s.iter().map(|g| g.first).collect::<Vec<_>>(), [true, false, true, true]);
         assert_eq!(s.iter().map(|g| g.last).collect::<Vec<_>>(), [false, true, true, true]);
         assert!(group_shapes(&list, Some(1))[1].first);
+    }
+
+    // #375: a forward's label says whose the words are.
+    #[test]
+    fn a_forward_starts_a_group_which_its_authors_next_message_goes_on() {
+        let forward = GatewayMessage { forwarded_from: Some(Default::default()), ..msg("2", "a", "2026-11-29T10:01:00Z") };
+        let list = vec![msg("1", "a", "2026-11-29T10:00:00Z"), forward, msg("3", "a", "2026-11-29T10:02:00Z")];
+        assert_eq!(group_shapes(&list, None).iter().map(|g| g.first).collect::<Vec<_>>(), [true, true, false]);
     }
 
     #[test]

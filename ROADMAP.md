@@ -178,6 +178,7 @@ The source's commits from `4844d6f` to `f5012a9` (version 1.2.40), each checked 
 - ✅ Version 1.2.40 in `X-Duvet-Client` and the identify, and the port's own 0.2.46 ([#520](https://github.com/duvetchat/desktop-gpui/pull/520))
 - ✅ A volume, from 0 to 200%, and Mute for me in the menu of each person in voice, over their microphone and their screen's sound, kept on the device, with «Muted for you» on their tiles (desktop#696) ([#524](https://github.com/duvetchat/desktop-gpui/pull/524))
 - ✅ On macOS 26 Duvet.app's icon is in Liquid Glass, in light, dark and tinted (desktop#373) ([#528](https://github.com/duvetchat/desktop-gpui/pull/528))
+- ✅ Forward, in a message's bar and its menu: to several rooms, direct messages and groups at once, with a note after it, each chat saying how it went, and «Forwarded» over a room's copies (desktop#912) ([#526](https://github.com/duvetchat/desktop-gpui/pull/526))
 
 ## Found by using it
 
